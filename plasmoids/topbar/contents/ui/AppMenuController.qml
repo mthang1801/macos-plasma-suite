@@ -9,6 +9,7 @@ Item {
     required property var tracker
     property bool enabled: true
     property bool fallbackEnabled: true
+    property bool showFallbackNotice: true
     property int maxTopMenus: 8
 
     property bool isNativeMenu: false
@@ -217,6 +218,7 @@ Item {
             String(maxTopMenus),
             tracker.hasActiveWindow ? "1" : "0",
             tracker.appId,
+            tracker.appName,
             tracker.menuServiceName,
             tracker.menuObjectPath,
             tracker.launcherUrl
@@ -438,20 +440,22 @@ Item {
                 hasSubmenu: false,
                 destructive: false
             });
-            items.push({ type: "separator", id: -405 });
-            items.push({
-                id: -406,
-                type: "item",
-                kind: "info",
-                label: i18n("Smart Fallback (app does not export DBusMenu)"),
-                iconName: "",
-                shortcut: "",
-                enabled: false,
-                checkable: false,
-                checked: false,
-                hasSubmenu: false,
-                destructive: false
-            });
+            if (controller.showFallbackNotice) {
+                items.push({ type: "separator", id: -405 });
+                items.push({
+                    id: -406,
+                    type: "item",
+                    kind: "info",
+                    label: i18n("Smart Fallback (app does not export DBusMenu)"),
+                    iconName: "",
+                    shortcut: "",
+                    enabled: false,
+                    checkable: false,
+                    checked: false,
+                    hasSubmenu: false,
+                    destructive: false
+                });
+            }
         }
         currentMenuItems = items;
     }
@@ -560,6 +564,11 @@ Item {
 
     onEnabledChanged: syncTopMenus(true)
     onFallbackEnabledChanged: syncTopMenus(true)
+    onShowFallbackNoticeChanged: {
+        if (activeMenuKey === "fb:help") {
+            rebuildFallbackMenu("fb:help");
+        }
+    }
     onMaxTopMenusChanged: syncTopMenus(true)
 
     Connections {

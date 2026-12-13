@@ -18,8 +18,11 @@ Glass.GlassSurface {
     property bool sandboxMode: false
     property int glassIntensity: 1
     property real menuOpacity: 0.34
+    property int popupWidth: 264
     property bool attachWindowGlass: false
     property bool showMenuIcons: true
+    property bool showMenuShortcuts: true
+    property bool showPowerActions: true
     property string sandboxNotice: ""
 
     property Item dialogBgItem: null
@@ -36,7 +39,7 @@ Glass.GlassSurface {
     intensity: glassIntensity
     fillOpacity: menuOpacity
     showChrome: !popupHookAttached
-    implicitWidth: 264
+    implicitWidth: Math.max(200, Math.min(380, popupWidth))
     implicitHeight: contentColumn.implicitHeight + (Glass.GlassTokens.paddingMenu * 2)
 
     Sessions.SessionManagement {
@@ -256,10 +259,12 @@ Glass.GlassSurface {
             }
 
             Glass.GlassDivider {
+                visible: popupRoot.showPowerActions
                 intensity: popupRoot.glassIntensity
             }
 
             Glass.GlassMenuItem {
+                visible: popupRoot.showPowerActions
                 text: i18n("Sleep")
                 iconName: "system-suspend-symbolic"
                 showIcon: popupRoot.showMenuIcons
@@ -271,6 +276,7 @@ Glass.GlassSurface {
             }
 
             Glass.GlassMenuItem {
+                visible: popupRoot.showPowerActions
                 text: i18n("Restart…")
                 iconName: "system-reboot-symbolic"
                 showIcon: popupRoot.showMenuIcons
@@ -283,6 +289,7 @@ Glass.GlassSurface {
             }
 
             Glass.GlassMenuItem {
+                visible: popupRoot.showPowerActions
                 text: i18n("Shut Down…")
                 iconName: "system-shutdown-symbolic"
                 showIcon: popupRoot.showMenuIcons
@@ -301,7 +308,7 @@ Glass.GlassSurface {
             Glass.GlassMenuItem {
                 text: i18n("Lock Screen")
                 iconName: "system-lock-screen-symbolic"
-                shortcutText: "Meta+L"
+                shortcutText: popupRoot.showMenuShortcuts ? "Meta+L" : ""
                 showIcon: popupRoot.showMenuIcons
                 intensity: popupRoot.glassIntensity
                 enabled: sessionManagement.canLock || popupRoot.sandboxMode
@@ -631,7 +638,9 @@ Glass.GlassSurface {
                                 height: implicitHeight
                                 text: String((rowDelegate.modelData && rowDelegate.modelData.label) || "")
                                 iconName: String((rowDelegate.modelData && rowDelegate.modelData.iconName) || "")
-                                shortcutText: String((rowDelegate.modelData && rowDelegate.modelData.shortcut) || "")
+                                shortcutText: popupRoot.showMenuShortcuts
+                                    ? String((rowDelegate.modelData && rowDelegate.modelData.shortcut) || "")
+                                    : ""
                                 showIcon: popupRoot.showMenuIcons
                                 destructive: Boolean(rowDelegate.modelData && rowDelegate.modelData.destructive === true)
                                 checkable: Boolean(rowDelegate.modelData && rowDelegate.modelData.checkable === true)

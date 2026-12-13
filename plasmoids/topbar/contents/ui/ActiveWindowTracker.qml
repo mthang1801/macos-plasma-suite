@@ -8,9 +8,13 @@ Item {
 
     property bool freezeUpdates: false
     property string fallbackLabel: "Desktop"
+    property bool filterByScreen: true
+    property rect screenGeometry: Qt.rect(0, 0, 0, 0)
+    property bool keepLastScreenWindow: true
 
     property bool hasActiveWindow: false
-    property string appName: fallbackLabel
+    property bool isWindowActive: false
+    property string appName: "Desktop"
     property string windowTitle: ""
     property string appId: ""
     property var appIcon: ""
@@ -32,6 +36,7 @@ Item {
 
     property var targetIndex: null
     property var targetWinIdList: null
+    property var lastScreenWinIdList: null
 
     readonly property int roleDisplay: Qt.DisplayRole !== undefined ? Qt.DisplayRole : 0
     readonly property int roleDecoration: Qt.DecorationRole !== undefined ? Qt.DecorationRole : 1
@@ -46,11 +51,12 @@ Item {
 
     TaskManager.TasksModel {
         id: tasksModel
-        sortMode: TaskManager.TasksModel.SortAlpha
+        sortMode: TaskManager.TasksModel.SortLastActivated
         groupMode: TaskManager.TasksModel.GroupDisabled
         filterByVirtualDesktop: true
         filterByActivity: true
-        filterByScreen: false
+        filterByScreen: tracker.filterByScreen && tracker.screenGeometry.width > 0 && tracker.screenGeometry.height > 0
+        screenGeometry: tracker.screenGeometry
         virtualDesktop: virtualDesktopInfo.currentDesktop
         activity: activityInfo.currentActivity
 
@@ -66,6 +72,10 @@ Item {
             refresh(true);
         }
     }
+
+    onFilterByScreenChanged: refresh(true)
+    onScreenGeometryChanged: refresh(true)
+    onKeepLastScreenWindowChanged: refresh(true)
 
     onFallbackLabelChanged: {
         if (!hasActiveWindow) {
@@ -169,6 +179,49 @@ Item {
         return null;
     }
 
+    function toTimestampMs(val) {
+        if (val === undefined || val === null) {
+            return -1;
+        }
+        if (val instanceof Date) {
+            const ms = val.getTime();
+            return isNaN(ms) ? -1 : ms;
+        }
+        if (typeof val === "number") {
+            return isNaN(val) ? -1 : val;
+        }
+        const parsed = Date.parse(String(val));
+        return isNaN(parsed) ? -1 : parsed;
+    }
+
+    function findTopVisibleRow() {
+        const count = tasksModel.rowCount();
+        let bestIdx = null;
+        let bestTs = -1;
+        let bestStack = -1;
+        for (let r = 0; r < count; ++r) {
+            const idx = tasksModel.makeModelIndex(r);
+            if (!isIndexValidWindow(idx)) {
+                continue;
+            }
+            if (tasksModel.data(idx, TaskManager.AbstractTasksModel.IsMinimized) === true) {
+                continue;
+            }
+            if (tasksModel.data(idx, TaskManager.AbstractTasksModel.SkipTaskbar) === true) {
+                continue;
+            }
+            const ts = toTimestampMs(tasksModel.data(idx, TaskManager.AbstractTasksModel.LastActivated));
+            const rawStack = Number(tasksModel.data(idx, TaskManager.AbstractTasksModel.StackingOrder));
+            const stack = isNaN(rawStack) ? -1 : rawStack;
+            if (bestIdx === null || ts > bestTs || (ts === bestTs && stack > bestStack)) {
+                bestIdx = idx;
+                bestTs = ts;
+                bestStack = stack;
+            }
+        }
+        return bestIdx;
+    }
+
     function resolveTargetIndex() {
         if (targetWinIdList) {
             const matched = findRowByWinIds(targetWinIdList);
@@ -176,18 +229,25 @@ Item {
                 targetIndex = matched;
                 return matched;
             }
+            return null;
         }
         if (isIndexValidWindow(targetIndex)) {
             return targetIndex;
         }
-        const activeIdx = tasksModel.activeTask;
-        if (isIndexValidWindow(activeIdx)) {
-            return activeIdx;
+        const activeRow = findActiveRow();
+        if (activeRow) {
+            return activeRow;
         }
-        return findActiveRow();
+        if (!tasksModel.filterByScreen) {
+            const activeIdx = tasksModel.activeTask;
+            if (isIndexValidWindow(activeIdx)) {
+                return activeIdx;
+            }
+        }
+        return null;
     }
 
-    function applyFromIndex(idx) {
+    function applyFromIndex(idx, activeFlag) {
         const rawId = tasksModel.data(idx, TaskManager.AbstractTasksModel.AppId);
         const rawName = tasksModel.data(idx, TaskManager.AbstractTasksModel.AppName);
         const genericName = tasksModel.data(idx, TaskManager.AbstractTasksModel.GenericName);
@@ -195,7 +255,9 @@ Item {
 
         targetIndex = idx;
         targetWinIdList = tasksModel.data(idx, TaskManager.AbstractTasksModel.WinIdList);
+        lastScreenWinIdList = targetWinIdList;
         hasActiveWindow = true;
+        isWindowActive = activeFlag === true;
         appId = String(rawId || "");
         windowTitle = String(rawTitle || "");
         appName = prettyAppName(rawName, genericName, rawId, rawTitle);
@@ -221,7 +283,9 @@ Item {
     function clearActiveWindow() {
         targetIndex = null;
         targetWinIdList = null;
+        lastScreenWinIdList = null;
         hasActiveWindow = false;
+        isWindowActive = false;
         appId = "";
         windowTitle = "";
         appName = tracker.fallbackLabel;
@@ -244,11 +308,12 @@ Item {
 
     function refresh(force) {
         if (freezeUpdates && !force) {
-            // Keep cached target while interacting with panel/menu, unless its window closed.
+            // Keep cached target while interacting with panel/menu, unless its window closed or left this screen.
             if (hasActiveWindow && targetWinIdList) {
                 const stillThere = findRowByWinIds(targetWinIdList);
                 if (stillThere) {
-                    applyFromIndex(stillThere);
+                    const activeNow = tasksModel.data(stillThere, TaskManager.AbstractTasksModel.IsActive) === true;
+                    applyFromIndex(stillThere, activeNow);
                 } else {
                     clearActiveWindow();
                 }
@@ -256,15 +321,34 @@ Item {
             return;
         }
 
-        let idx = tasksModel.activeTask;
-        if (!isIndexValidWindow(idx)) {
-            idx = findActiveRow();
+        let activeIdx = findActiveRow();
+        if (!activeIdx && !tasksModel.filterByScreen) {
+            const globalActive = tasksModel.activeTask;
+            if (isIndexValidWindow(globalActive)) {
+                activeIdx = globalActive;
+            }
         }
-        if (idx && idx.valid) {
-            applyFromIndex(idx);
-        } else {
-            clearActiveWindow();
+        if (activeIdx && activeIdx.valid) {
+            applyFromIndex(activeIdx, true);
+            return;
         }
+
+        if (tasksModel.filterByScreen && tracker.keepLastScreenWindow) {
+            if (lastScreenWinIdList) {
+                const remembered = findRowByWinIds(lastScreenWinIdList);
+                if (remembered && tasksModel.data(remembered, TaskManager.AbstractTasksModel.IsMinimized) !== true) {
+                    applyFromIndex(remembered, false);
+                    return;
+                }
+            }
+            const topRow = findTopVisibleRow();
+            if (topRow && topRow.valid) {
+                applyFromIndex(topRow, false);
+                return;
+            }
+        }
+
+        clearActiveWindow();
     }
 
     function newWindow() {

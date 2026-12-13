@@ -9,8 +9,13 @@ Item {
 
     property string logoIcon: "start-here-kde-symbolic"
     property string appName: "Desktop"
+    property var appIcon: ""
+    property bool showAppIcon: false
     property bool hasActiveWindow: false
     property int maxAppNameWidth: 220
+    property int barFontSize: 13
+    property int menuItemSpacing: 2
+    property bool dimWhenInactive: false
     property bool expanded: false
     property string menuMode: "system"
     property bool hoverSwitchMenus: true
@@ -21,6 +26,10 @@ Item {
     property int hoveredMenuCount: 0
 
     readonly property bool anyHovered: logoPill.hovered || appPill.hovered || hoveredMenuCount > 0
+    readonly property int resolvedFontSize: Math.max(11, Math.min(16, barFontSize))
+    readonly property int resolvedSpacing: Math.max(0, Math.min(10, menuItemSpacing))
+    readonly property real inactiveAppOpacity: (dimWhenInactive && !expanded && !anyHovered) ? 0.62 : 1.0
+    readonly property real inactiveLogoOpacity: (dimWhenInactive && !expanded && !anyHovered) ? 0.80 : 1.0
 
     signal logoClicked(var pill)
     signal appClicked(var pill)
@@ -41,7 +50,7 @@ Item {
         id: pillRow
         anchors.verticalCenter: parent.verticalCenter
         anchors.left: parent.left
-        spacing: Glass.GlassTokens.spacingCompact
+        spacing: compactRoot.resolvedSpacing
 
         Glass.GlassPill {
             id: logoPill
@@ -65,7 +74,15 @@ Item {
                 implicitHeight: 16
                 isMask: compactRoot.logoIcon.endsWith("-symbolic")
                 color: Glass.GlassTokens.textPrimary
+                opacity: compactRoot.inactiveLogoOpacity
                 Layout.alignment: Qt.AlignVCenter
+
+                Behavior on opacity {
+                    NumberAnimation {
+                        duration: Glass.GlassTokens.animNormal
+                        easing.type: Easing.OutCubic
+                    }
+                }
             }
         }
 
@@ -85,14 +102,35 @@ Item {
                 }
             }
 
-            Label {
-                text: compactRoot.appName
-                font.weight: Font.DemiBold
-                font.pixelSize: 13
-                color: Glass.GlassTokens.textPrimary
-                elide: Text.ElideRight
-                Layout.maximumWidth: compactRoot.maxAppNameWidth
+            RowLayout {
+                spacing: 5
+                opacity: compactRoot.inactiveAppOpacity
                 Layout.alignment: Qt.AlignVCenter
+
+                Behavior on opacity {
+                    NumberAnimation {
+                        duration: Glass.GlassTokens.animNormal
+                        easing.type: Easing.OutCubic
+                    }
+                }
+
+                Kirigami.Icon {
+                    visible: compactRoot.showAppIcon && compactRoot.hasActiveWindow
+                    implicitWidth: Math.max(14, compactRoot.resolvedFontSize + 1)
+                    implicitHeight: implicitWidth
+                    source: compactRoot.appIcon
+                    Layout.alignment: Qt.AlignVCenter
+                }
+
+                Label {
+                    text: compactRoot.appName
+                    font.weight: Font.DemiBold
+                    font.pixelSize: compactRoot.resolvedFontSize
+                    color: Glass.GlassTokens.textPrimary
+                    elide: Text.ElideRight
+                    Layout.maximumWidth: compactRoot.maxAppNameWidth
+                    Layout.alignment: Qt.AlignVCenter
+                }
             }
         }
 
@@ -111,8 +149,15 @@ Item {
                 horizontalPadding: 8
                 verticalPadding: 3
                 accessibleName: modelData.label
-                opacity: modelData.enabled !== false ? 1.0 : 0.45
+                opacity: (modelData.enabled !== false ? 1.0 : 0.45) * compactRoot.inactiveAppOpacity
                 Layout.alignment: Qt.AlignVCenter
+
+                Behavior on opacity {
+                    NumberAnimation {
+                        duration: Glass.GlassTokens.animNormal
+                        easing.type: Easing.OutCubic
+                    }
+                }
 
                 onHoveredChanged: {
                     if (hovered && !trackedHover) {
@@ -146,7 +191,7 @@ Item {
 
                 Label {
                     text: menuPill.modelData.label
-                    font.pixelSize: 13
+                    font.pixelSize: compactRoot.resolvedFontSize
                     font.weight: Font.Normal
                     color: Glass.GlassTokens.textPrimary
                     Layout.alignment: Qt.AlignVCenter

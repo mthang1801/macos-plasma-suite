@@ -154,6 +154,9 @@ PlasmoidItem {
         id: windowTracker
         freezeUpdates: root.inPanel ? (root.expanded || root.compactHovered) : false
         fallbackLabel: String(Plasmoid.configuration.desktopFallbackLabel || "Desktop")
+        filterByScreen: root.inPanel && Plasmoid.configuration.filterByScreen
+        screenGeometry: root.screenGeometry
+        keepLastScreenWindow: Plasmoid.configuration.keepLastScreenWindow
     }
 
     AppMenuController {
@@ -161,6 +164,7 @@ PlasmoidItem {
         tracker: windowTracker
         enabled: Plasmoid.configuration.showAppMenuBar
         fallbackEnabled: Plasmoid.configuration.showFallbackMenu
+        showFallbackNotice: Plasmoid.configuration.showFallbackNotice
         maxTopMenus: Plasmoid.configuration.maxTopMenus
 
         onCloseRequested: root.closeMenuPopup()
@@ -172,8 +176,17 @@ PlasmoidItem {
         id: compactBar
         logoIcon: root.resolvedLogoIcon
         appName: windowTracker.appName
+        appIcon: windowTracker.appIcon
+        showAppIcon: Plasmoid.configuration.showAppIcon
         hasActiveWindow: windowTracker.hasActiveWindow
         maxAppNameWidth: Plasmoid.configuration.maxAppNameWidth
+        barFontSize: Plasmoid.configuration.barFontSize
+        menuItemSpacing: Plasmoid.configuration.menuItemSpacing
+        dimWhenInactive: root.inPanel
+            && Plasmoid.configuration.filterByScreen
+            && Plasmoid.configuration.dimInactiveScreen
+            && windowTracker.hasActiveWindow
+            && !windowTracker.isWindowActive
         expanded: root.expanded
         menuMode: root.menuMode
         hoverSwitchMenus: Plasmoid.configuration.hoverSwitchMenus
@@ -303,8 +316,13 @@ PlasmoidItem {
                         TopBarCompact {
                             logoIcon: root.resolvedLogoIcon
                             appName: windowTracker.appName
+                            appIcon: windowTracker.appIcon
+                            showAppIcon: Plasmoid.configuration.showAppIcon
                             hasActiveWindow: windowTracker.hasActiveWindow
                             maxAppNameWidth: Plasmoid.configuration.maxAppNameWidth
+                            barFontSize: Plasmoid.configuration.barFontSize
+                            menuItemSpacing: Plasmoid.configuration.menuItemSpacing
+                            dimWhenInactive: false
                             expanded: root.previewPopupOpen
                             menuMode: root.menuMode
                             hoverSwitchMenus: Plasmoid.configuration.hoverSwitchMenus
@@ -338,9 +356,12 @@ PlasmoidItem {
                 sandboxMode: root.sandboxMode
                 glassIntensity: Plasmoid.configuration.glassIntensity
                 menuOpacity: Plasmoid.configuration.menuOpacity / 100.0
+                popupWidth: Plasmoid.configuration.popupWidth
                 tintMode: Plasmoid.configuration.glassTintMode
                 attachWindowGlass: root.inPanel
                 showMenuIcons: Plasmoid.configuration.showMenuIcons
+                showMenuShortcuts: Plasmoid.configuration.showMenuShortcuts
+                showPowerActions: Plasmoid.configuration.showPowerActions
 
                 onCloseRequested: root.closeMenuPopup()
                 onRunCommandRequested: function(cmd) {

@@ -51,6 +51,56 @@
       <default>8</default>
     </entry>
 
+    <entry name="filterByScreen" type="Bool">
+      <label>Only track and manage applications on this panel's screen.</label>
+      <default>true</default>
+    </entry>
+
+    <entry name="keepLastScreenWindow" type="Bool">
+      <label>Keep tracking the last visible window on this screen when focus moves to another screen.</label>
+      <default>true</default>
+    </entry>
+
+    <entry name="dimInactiveScreen" type="Bool">
+      <label>Subtly dim app name and menu items when this screen does not hold the active window.</label>
+      <default>true</default>
+    </entry>
+
+    <entry name="showAppIcon" type="Bool">
+      <label>Show a compact application icon next to the active app name.</label>
+      <default>false</default>
+    </entry>
+
+    <entry name="barFontSize" type="Int">
+      <label>Font size in pixels for the top bar app name and menu items (11-16).</label>
+      <default>13</default>
+    </entry>
+
+    <entry name="menuItemSpacing" type="Int">
+      <label>Horizontal spacing in pixels between top bar pills (0-10).</label>
+      <default>2</default>
+    </entry>
+
+    <entry name="popupWidth" type="Int">
+      <label>Width in pixels for dropdown menus (200-380).</label>
+      <default>264</default>
+    </entry>
+
+    <entry name="showMenuShortcuts" type="Bool">
+      <label>Show keyboard shortcut hints in dropdown menu rows.</label>
+      <default>true</default>
+    </entry>
+
+    <entry name="showPowerActions" type="Bool">
+      <label>Show Sleep / Restart / Shut Down items in the System menu.</label>
+      <default>true</default>
+    </entry>
+
+    <entry name="showFallbackNotice" type="Bool">
+      <label>Show the Smart Fallback info row at the bottom of the Help fallback menu.</label>
+      <default>true</default>
+    </entry>
+
     <entry name="glassIntensity" type="Int">
       <label>Liquid Glass specular and highlight intensity (0 = Subtle, 1 = Balanced, 2 = Vivid).</label>
       <default>1</default>

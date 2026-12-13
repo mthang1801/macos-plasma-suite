@@ -9,6 +9,8 @@ ENSURE_TOPBAR=0
 REPLACE_APPMENU=0
 REMOVE_TITLEBAR=0
 REMOVE_DARWINMENU=0
+SYNC_TOPBAR_CONFIG=0
+SOURCE_SCREEN="auto"
 KEEP_OPACITY=0
 DRY_RUN=0
 DO_RESTORE=0
@@ -34,6 +36,8 @@ Options:
   --remove-titlebar            Remove window-title/traffic-light widgets on panels with com.macosglass.topbar
   --clean-macos                Clean macOS left bar preset (--replace-appmenu + --remove-titlebar
                                + remove duplicate org.latgardi.darwinmenu on panels with com.macosglass.topbar)
+  --sync-topbar-config         Copy com.macosglass.topbar [General] settings from source screen to other screens
+  --source-screen <N>          Source screen number to copy settings from (default: screen 0 or first found)
   --keep-opacity               Do not alter panel lengthMode (fill) or opacity (translucent)
   --dry-run                    Preview planned Left/Middle/Right layout with zero changes
   --restore [backup-dir]       Restore configs from backup-dir (or latest backup)
@@ -46,6 +50,8 @@ Examples:
   $0 --mode 3zone --middle clock --restart
   $0 --mode 2zone --clean-macos --dry-run
   $0 --mode 2zone --clean-macos --restart
+  $0 --mode 2zone --ensure-topbar --clean-macos --sync-topbar-config --dry-run
+  $0 --mode 2zone --ensure-topbar --clean-macos --sync-topbar-config --restart
   $0 --restore --restart
 EOF
 }
@@ -85,6 +91,14 @@ while [[ $# -gt 0 ]]; do
             REMOVE_TITLEBAR=1
             REMOVE_DARWINMENU=1
             shift
+            ;;
+        --sync-topbar-config)
+            SYNC_TOPBAR_CONFIG=1
+            shift
+            ;;
+        --source-screen)
+            SOURCE_SCREEN="${2:?Missing value for --source-screen}"
+            shift 2
             ;;
         --keep-opacity)
             KEEP_OPACITY=1
@@ -131,6 +145,11 @@ esac
 
 if [[ "$SCREEN_FILTER" != "all" ]] && ! [[ "$SCREEN_FILTER" =~ ^[0-9]+$ ]]; then
     echo "Error: --screen must be 'all' or a non-negative integer (got '$SCREEN_FILTER')" >&2
+    exit 1
+fi
+
+if [[ "$SOURCE_SCREEN" != "auto" ]] && ! [[ "$SOURCE_SCREEN" =~ ^[0-9]+$ ]]; then
+    echo "Error: --source-screen must be 'auto' or a non-negative integer (got '$SOURCE_SCREEN')" >&2
     exit 1
 fi
 
@@ -217,6 +236,8 @@ const ENSURE_TOPBAR = $([[ "$ENSURE_TOPBAR" -eq 1 ]] && echo "true" || echo "fal
 const REPLACE_APPMENU = $([[ "$REPLACE_APPMENU" -eq 1 ]] && echo "true" || echo "false");
 const REMOVE_TITLEBAR = $([[ "$REMOVE_TITLEBAR" -eq 1 ]] && echo "true" || echo "false");
 const REMOVE_DARWINMENU = $([[ "$REMOVE_DARWINMENU" -eq 1 ]] && echo "true" || echo "false");
+const SYNC_TOPBAR_CONFIG = $([[ "$SYNC_TOPBAR_CONFIG" -eq 1 ]] && echo "true" || echo "false");
+const SOURCE_SCREEN = "$SOURCE_SCREEN";
 const KEEP_OPACITY = $([[ "$KEEP_OPACITY" -eq 1 ]] && echo "true" || echo "false");
 const DRY_RUN = $([[ "$DRY_RUN" -eq 1 ]] && echo "true" || echo "false");
 EOF
@@ -317,7 +338,80 @@ function formatNames(entries) {
     }).join(", ");
 }
 
+const TOPBAR_CONFIG_KEYS = [
+    "logoIcon",
+    "customLogoIcon",
+    "desktopFallbackLabel",
+    "maxAppNameWidth",
+    "hoverSwitchMenus",
+    "showMenuIcons",
+    "showMenuShortcuts",
+    "showAppMenuBar",
+    "showFallbackMenu",
+    "showFallbackNotice",
+    "showPowerActions",
+    "maxTopMenus",
+    "showAppIcon",
+    "barFontSize",
+    "menuItemSpacing",
+    "popupWidth",
+    "filterByScreen",
+    "keepLastScreenWindow",
+    "dimInactiveScreen",
+    "glassIntensity",
+    "enablePanelGlass",
+    "panelOpacity",
+    "menuOpacity",
+    "glassTintMode"
+];
+
 const allPanels = panels();
+let srcTopbarPanelId = -1;
+let srcTopbarScreen = -1;
+const syncedConfigEntries = [];
+
+if (SYNC_TOPBAR_CONFIG) {
+    let fallbackCandidate = null;
+    let preferredCandidate = null;
+    for (let i = 0; i < allPanels.length; ++i) {
+        const p = allPanels[i];
+        if (p.location !== "top") {
+            continue;
+        }
+        const pw = p.widgets();
+        for (let j = 0; j < pw.length; ++j) {
+            if (pw[j].type === "com.macosglass.topbar") {
+                const candidate = { panelId: p.id, screen: p.screen, widget: pw[j] };
+                if (SOURCE_SCREEN !== "auto") {
+                    if (String(p.screen) === SOURCE_SCREEN && !preferredCandidate) {
+                        preferredCandidate = candidate;
+                    }
+                } else {
+                    if (p.screen === 0 && !preferredCandidate) {
+                        preferredCandidate = candidate;
+                    }
+                    if (!fallbackCandidate) {
+                        fallbackCandidate = candidate;
+                    }
+                }
+            }
+        }
+    }
+    const chosen = preferredCandidate || fallbackCandidate;
+    if (chosen) {
+        srcTopbarPanelId = chosen.panelId;
+        srcTopbarScreen = chosen.screen;
+        chosen.widget.currentConfigGroup = ["General"];
+        for (let k = 0; k < TOPBAR_CONFIG_KEYS.length; ++k) {
+            const key = TOPBAR_CONFIG_KEYS[k];
+            const val = chosen.widget.readConfig(key, "__UNSET__");
+            if (String(val) !== "__UNSET__") {
+                syncedConfigEntries.push({ key: key, value: val });
+            }
+        }
+    }
+}
+
 let matchedPanels = 0;
 
 for (let pIdx = 0; pIdx < allPanels.length; ++pIdx) {
@@ -364,17 +458,42 @@ for (let pIdx = 0; pIdx < allPanels.length; ++pIdx) {
     }
 
     let hasTopbar = false;
+    const topbarWidgets = [];
     for (let i = 0; i < contentWidgets.length; ++i) {
         if (contentWidgets[i].type === "com.macosglass.topbar") {
             hasTopbar = true;
-            break;
+            topbarWidgets.push(contentWidgets[i]);
         }
     }
     if (ENSURE_TOPBAR && !hasTopbar && !DRY_RUN) {
         const addedTopbar = panel.addWidget("com.macosglass.topbar");
         if (addedTopbar) {
             contentWidgets.push(addedTopbar);
+            topbarWidgets.push(addedTopbar);
             hasTopbar = true;
+        }
+    }
+
+    let syncSummary = "";
+    if (SYNC_TOPBAR_CONFIG && (hasTopbar || ENSURE_TOPBAR) && panel.id !== srcTopbarPanelId) {
+        if (srcTopbarPanelId < 0) {
+            syncSummary = "No source com.macosglass.topbar found (source screen filter: " + SOURCE_SCREEN + ")";
+        } else {
+            const summaryPairs = syncedConfigEntries.map(function(e) {
+                return e.key + "=" + String(e.value);
+            });
+            syncSummary = "from Panel " + srcTopbarPanelId + " (screen " + srcTopbarScreen + "): "
+                + (summaryPairs.length > 0 ? summaryPairs.join(", ") : "(all defaults)");
+            if (!DRY_RUN) {
+                for (let tw = 0; tw < topbarWidgets.length; ++tw) {
+                    const targetWidget = topbarWidgets[tw];
+                    targetWidget.currentConfigGroup = ["General"];
+                    for (let eIdx = 0; eIdx < syncedConfigEntries.length; ++eIdx) {
+                        targetWidget.writeConfig(syncedConfigEntries[eIdx].key, syncedConfigEntries[eIdx].value);
+                    }
+                    try { targetWidget.reloadConfig(); } catch (e) {}
+                }
+            }
         }
     }
 
@@ -424,6 +543,9 @@ for (let pIdx = 0; pIdx < allPanels.length; ++pIdx) {
     log("  Current AppletOrder: " + (orderRaw.length > 0 ? orderRaw : "(auto)") + " (existing spacers: " + existingSpacers.length + ")");
     if (removedNames.length > 0) {
         log("  Removing redundant widgets: " + removedNames.join(", "));
+    }
+    if (syncSummary.length > 0) {
+        log("  Syncing topbar config " + syncSummary);
     }
     log("  Left:   " + formatNames(leftItems) + ((DRY_RUN && ENSURE_TOPBAR && !hasTopbar) ? " (+ com.macosglass.topbar)" : ""));
     if (effectiveMode === "3zone") {
