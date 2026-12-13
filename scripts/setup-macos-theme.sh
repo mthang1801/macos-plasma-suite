@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DIRECTORY=public
 
 sudo dnf update -y 
@@ -59,6 +60,9 @@ unzip -o $DIRECTORY/plasma6macos-kde-config.zip -d $HOME
 
 kquitapp6 plasmashell
 unzip -o $DIRECTORY/plasma6macos-kde-config.zip -d $HOME
+if [[ -x "$SCRIPT_DIR/fix-dolphin-background.sh" ]]; then
+    "$SCRIPT_DIR/fix-dolphin-background.sh"
+fi
 kstart plasmashell &>/dev/null &
 
 qdbus6-qt6 org.kde.Shutdown /Shutdown org.kde.Shutdown.logout
