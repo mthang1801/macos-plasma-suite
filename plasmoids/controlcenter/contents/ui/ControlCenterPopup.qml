@@ -135,8 +135,7 @@ Glass.GlassSurface {
         ? Math.max(0, Math.min(100, Math.round((primaryBrightness * 100) / primaryMaxBrightness)))
         : 100
 
-    // Dark Mode, Night Light, Keep Awake, Power Profile, Battery
-    readonly property bool darkModeOn: BrightnessControl.DarkModeControl.darkMode === true
+    // Night Light, Keep Awake, Power Profile, Battery
     readonly property bool nightLightOn: servicesCtrl ? servicesCtrl.nightLightEnabled : false
     readonly property bool keepAwakeOn: powerInhibition.isManuallyInhibited === true
     readonly property bool micMuted: audioCtrl ? audioCtrl.micMuted : false
@@ -559,7 +558,6 @@ Glass.GlassSurface {
         }
         switch (entry.id) {
         case "bluetooth": return btOn;
-        case "darkmode": return darkModeOn;
         case "nightlight": return nightLightOn;
         case "keepawake": return keepAwakeOn;
         case "micmute": return micMuted;
@@ -599,8 +597,6 @@ Glass.GlassSurface {
             if (activePowerProfile === "power-saver") return "battery-profile-powersave-symbolic";
             if (activePowerProfile === "performance") return "battery-profile-performance-symbolic";
             return "speedometer-symbolic";
-        case "darkmode":
-            return darkModeOn ? "weather-clear-night-symbolic" : "weather-clear-symbolic";
         default:
             return String(entry.icon || "applications-system-symbolic");
         }
@@ -627,7 +623,7 @@ Glass.GlassSurface {
         }
         switch (entry.id) {
         case "bluetooth": return btSubtitle;
-        case "darkmode": return darkModeOn ? i18n("On") : i18n("Off");
+        case "overview": return i18n("Mission Control");
         case "nightlight": return nightLightOn ? i18n("On") : i18n("Off");
         case "keepawake": return keepAwakeOn ? i18n("Active") : i18n("Off");
         case "micmute": return micMuted ? i18n("Muted") : i18n("Live");
@@ -651,8 +647,9 @@ Glass.GlassSurface {
         case "bluetooth":
             toggleBluetooth();
             break;
-        case "darkmode":
-            BrightnessControl.DarkModeControl.darkMode = !darkModeOn;
+        case "overview":
+            closeRequested();
+            runCommandRequested("qdbus org.kde.kglobalaccel /component/kwin invokeShortcut Overview");
             break;
         case "nightlight":
             if (audioCtrl) {
@@ -709,9 +706,9 @@ Glass.GlassSurface {
         } else if (entry.id === "nightlight") {
             closeRequested();
             KCM.KCMLauncher.openSystemSettings("kcm_nightlight");
-        } else if (entry.id === "darkmode") {
+        } else if (entry.id === "overview") {
             closeRequested();
-            KCM.KCMLauncher.openSystemSettings("kcm_lookandfeel");
+            KCM.KCMLauncher.openSystemSettings("kcm_kwinvirtualdesktops");
         } else if (entry.id === "micmute") {
             activeView = "audio";
         } else if (entry.id === "powerprofile" || entry.id === "battery") {

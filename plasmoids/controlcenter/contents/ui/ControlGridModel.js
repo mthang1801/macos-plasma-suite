@@ -9,10 +9,10 @@ var BUILTIN_CATALOG = [
         defaultSize: "pill"
     },
     {
-        id: "darkmode",
+        id: "overview",
         kind: "builtin",
-        label: "Dark Mode",
-        icon: "dark-mode-symbolic",
+        label: "Overview",
+        icon: "virtual-desktops-symbolic",
         defaultSize: "circle"
     },
     {
@@ -135,7 +135,9 @@ function parseControls(jsonStr) {
             if (item.kind === "custom") {
                 out.push(cloneEntry(item));
             } else {
-                var def = findBuiltinDef(String(item.id));
+                var rawId = String(item.id);
+                var lookupId = (rawId === "darkmode") ? "overview" : rawId;
+                var def = findBuiltinDef(lookupId);
                 if (def) {
                     out.push({
                         id: def.id,
