@@ -197,6 +197,12 @@ if [[ -f /usr/lib64/qt6/plugins/plasma/applets/dev.xarbit.appgrid.so ]] \
     APPGRID_INSTALLED=true
 fi
 
+PIN_BRIDGE_INSTALLED=false
+if [[ -f "$DATA_DIR/plasma/plasmoids/org.kde.plasma.expandingiconstaskmanager/metadata.json" ]] \
+    || [[ -f /usr/share/plasma/plasmoids/org.kde.plasma.expandingiconstaskmanager/metadata.json ]]; then
+    PIN_BRIDGE_INSTALLED=true
+fi
+
 if ! command -v qdbus >/dev/null 2>&1; then
     echo "Error: qdbus command not found" >&2
     exit 1
@@ -224,6 +230,8 @@ const SCREEN_FILTER = "$SCREEN_ARG";
 const DOCK_HEIGHT = $HEIGHT;
 const STANDALONE_DOCK = $([[ "$STANDALONE_DOCK" -eq 1 ]] && echo "true" || echo "false");
 const APPGRID_INSTALLED = $APPGRID_INSTALLED;
+const PIN_BRIDGE_INSTALLED = $PIN_BRIDGE_INSTALLED;
+const PIN_BRIDGE_ID = "org.kde.plasma.expandingiconstaskmanager";
 const APPGRID_ICON = "${APPGRID_ICON//\"/}";
 const LAUNCHER_CMD = "qdbus org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell.activateLauncherMenu";
 const BACKDROP_MODE = $BACKDROP_MODE;
@@ -304,7 +312,7 @@ for (let i = 0; i < allPanels.length; ++i) {
 if (targetPanels.length === 0) {
     if (DRY_RUN) {
         log("No existing bottom panel found on screen filter '" + SCREEN_FILTER + "'.");
-        log("Apply mode would create a floating FitContent bottom panel (height=" + DOCK_HEIGHT + ", backdrop=" + BACKDROP_NAME + ") with " + ((!STANDALONE_DOCK && APPGRID_INSTALLED) ? "dev.xarbit.appgrid + com.macosglass.dock." : "com.macosglass.dock."));
+        log("Apply mode would create a floating FitContent bottom panel (height=" + DOCK_HEIGHT + ", backdrop=" + BACKDROP_NAME + ") with " + ((!STANDALONE_DOCK && APPGRID_INSTALLED) ? "dev.xarbit.appgrid + com.macosglass.dock" : "com.macosglass.dock") + (PIN_BRIDGE_INSTALLED ? (" + " + PIN_BRIDGE_ID) : "") + ".");
         print(outLines.join("\n"));
     } else {
         const screenNum = SCREEN_FILTER === "all" ? 0 : Number(SCREEN_FILTER);
@@ -331,6 +339,10 @@ if (targetPanels.length === 0) {
         }
 
         const dockW = created.addWidget("com.macosglass.dock");
+        let bridgeW = null;
+        if (PIN_BRIDGE_INSTALLED) {
+            try { bridgeW = created.addWidget(PIN_BRIDGE_ID); } catch (e) {}
+        }
         if (dockW) {
             const useExtAppGrid = appgridW !== null;
             dockW.currentConfigGroup = ["General"];
@@ -339,7 +351,11 @@ if (targetPanels.length === 0) {
             dockW.writeConfig("showLeadingSeparator", useExtAppGrid);
             dockW.writeConfig("launchpadCommand", LAUNCHER_CMD);
             try { dockW.reloadConfig(); } catch (e) {}
-            const orderIds = useExtAppGrid ? (appgridW.id + ";" + dockW.id) : String(dockW.id);
+            const orderParts = [];
+            if (useExtAppGrid) orderParts.push(String(appgridW.id));
+            orderParts.push(String(dockW.id));
+            if (bridgeW) orderParts.push(String(bridgeW.id));
+            const orderIds = orderParts.join(";");
             log("=== Created Bottom Panel " + created.id + " (screen " + created.screen + ") ===");
             log("__APPLY_PANEL__|" + created.id + "|" + orderIds);
         }
@@ -354,6 +370,7 @@ if (targetPanels.length === 0) {
         let importedLaunchers = [];
         let dockWidget = null;
         let appgridWidget = null;
+        let pinBridgeWidget = null;
         const removeList = [];
         const otherKeepList = [];
 
@@ -385,6 +402,12 @@ if (targetPanels.length === 0) {
                 } else {
                     removeList.push(w);
                 }
+            } else if (t === PIN_BRIDGE_ID) {
+                if (!pinBridgeWidget) {
+                    pinBridgeWidget = w;
+                } else {
+                    removeList.push(w);
+                }
             } else {
                 otherKeepList.push(w);
             }
@@ -400,6 +423,11 @@ if (targetPanels.length === 0) {
         previewWidgets.push(dockWidget ? (dockWidget.type + "#" + dockWidget.id) : "(+ com.macosglass.dock)");
         for (let k = 0; k < otherKeepList.length; ++k) {
             previewWidgets.push(otherKeepList[k].type + "#" + otherKeepList[k].id);
+        }
+        if (PIN_BRIDGE_INSTALLED) {
+            previewWidgets.push(pinBridgeWidget ? (pinBridgeWidget.type + "#" + pinBridgeWidget.id) : ("(+ " + PIN_BRIDGE_ID + ")"));
+        } else if (pinBridgeWidget) {
+            previewWidgets.push(pinBridgeWidget.type + "#" + pinBridgeWidget.id);
         }
 
         const previewSample = importedLaunchers.slice(0, 5).map(function(u) {
@@ -429,6 +457,10 @@ if (targetPanels.length === 0) {
                 log("  ERROR: failed to add com.macosglass.dock (did you run ./scripts/install.sh dock?)");
                 continue;
             }
+        }
+
+        if (PIN_BRIDGE_INSTALLED && !pinBridgeWidget) {
+            try { pinBridgeWidget = panel.addWidget(PIN_BRIDGE_ID); } catch (e) {}
         }
 
         const activeAppGrid = willUseAppGrid && appgridWidget !== null;
@@ -468,6 +500,9 @@ if (targetPanels.length === 0) {
         orderedWidgets.push(dockWidget);
         for (let k = 0; k < otherKeepList.length; ++k) {
             orderedWidgets.push(otherKeepList[k]);
+        }
+        if (pinBridgeWidget) {
+            orderedWidgets.push(pinBridgeWidget);
         }
         const orderedIds = orderedWidgets.map(function(w) { return w.id; }).join(";");
         log("  Planned AppletOrder: " + orderedIds);

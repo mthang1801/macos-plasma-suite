@@ -27,6 +27,7 @@ PlasmoidItem {
     property bool tooltipShown: false
     property Item pendingSwitcherItem: null
     property var pendingSwitcherInfo: null
+    property var pendingFileManagerActivation: null
 
     readonly property int baseIconSize: Math.max(32, Math.min(64, Plasmoid.configuration.iconSize))
     readonly property int desiredPillHeight: baseIconSize + 16
@@ -48,6 +49,59 @@ PlasmoidItem {
         : 1.0
     readonly property bool hasRightUtility: Plasmoid.configuration.showDownloads || Plasmoid.configuration.showTrash
     readonly property int preferredShelfHeight: effectiveIconSize + 18
+    readonly property bool supportsLaunchers: true
+
+    function hasLauncher(url: url): bool {
+        if (tasksModel.launcherPosition(url) !== -1) {
+            return true;
+        }
+        const norm = DockMath.desktopPathToApplicationsUrl(url);
+        if (norm.length > 0 && tasksModel.launcherPosition(norm) !== -1) {
+            return true;
+        }
+        const cleaned = DockMath.cleanLauncherList(tasksModel.launcherList);
+        return norm.length > 0 && cleaned.indexOf(norm) !== -1;
+    }
+
+    function addLauncher(url: url): void {
+        if (Plasmoid.immutability === PlasmaCore.Types.SystemImmutable) {
+            return;
+        }
+        if (hasLauncher(url)) {
+            return;
+        }
+        if (!tasksModel.requestAddLauncher(url)) {
+            const norm = DockMath.desktopPathToApplicationsUrl(url);
+            if (norm.length > 0 && norm !== String(url)) {
+                tasksModel.requestAddLauncher(norm);
+            }
+        }
+    }
+
+    function removeLauncher(url: url): void {
+        if (Plasmoid.immutability === PlasmaCore.Types.SystemImmutable) {
+            return;
+        }
+        if (!tasksModel.requestRemoveLauncher(url)) {
+            const norm = DockMath.desktopPathToApplicationsUrl(url);
+            if (norm.length > 0 && norm !== String(url)) {
+                tasksModel.requestRemoveLauncher(norm);
+            }
+        }
+    }
+
+    function extractDroppableLauncherUrls(urls) {
+        const out = [];
+        if (!urls) {
+            return out;
+        }
+        for (let i = 0; i < urls.length; ++i) {
+            if (DockMath.isDroppableLauncherUrl(urls[i])) {
+                out.push(urls[i]);
+            }
+        }
+        return out;
+    }
 
     Plasmoid.backgroundHints: PlasmaCore.Types.NoBackground
     Plasmoid.status: PlasmaCore.Types.ActiveStatus
@@ -85,6 +139,9 @@ PlasmoidItem {
             if (defaultsLoaded) {
                 root.maybeSeedDefaultLaunchers();
             }
+        }
+        onTargetOpened: function(appId, pid, windowTitle, openedInExisting) {
+            root.activateOpenedFileManager(appId, pid, windowTitle, openedInExisting);
         }
     }
 
@@ -133,6 +190,45 @@ PlasmoidItem {
         onModelReset: {
             Qt.callLater(root.recomputeFirstUnpinned);
             root.schedulePublishGeometries();
+        }
+    }
+
+    TaskManager.TasksModel {
+        id: windowLookupModel
+        sortMode: TaskManager.TasksModel.SortDisabled
+        groupMode: TaskManager.TasksModel.GroupDisabled
+        separateLaunchers: false
+        filterByActivity: false
+        filterByVirtualDesktop: false
+        filterByScreen: false
+
+        onRowsInserted: function(parent, first, last) {
+            if (root.pendingFileManagerActivation) {
+                root.tryActivatePendingFileManager(true);
+            }
+        }
+    }
+
+    Timer {
+        id: pendingFileManagerTimer
+        interval: 120
+        repeat: true
+        onTriggered: {
+            if (!root.pendingFileManagerActivation) {
+                stop();
+                return;
+            }
+            const nextReq = Object.assign({}, root.pendingFileManagerActivation);
+            nextReq.attempts = Number(nextReq.attempts || 0) + 1;
+            root.pendingFileManagerActivation = nextReq;
+            if (root.tryActivatePendingFileManager(false)) {
+                stop();
+                return;
+            }
+            if (nextReq.attempts >= 15) {
+                root.pendingFileManagerActivation = null;
+                stop();
+            }
         }
     }
 
@@ -238,6 +334,172 @@ PlasmoidItem {
         nextMap[String(row)] = targetChild;
         lastGroupCycleByRow = nextMap;
         tasksModel.requestActivate(tasksModel.makeModelIndex(row, targetChild));
+    }
+
+    function normalizeAppId(raw) {
+        let s = String(raw || "").trim().toLowerCase();
+        if (s.length === 0) {
+            return "";
+        }
+        if (s.indexOf("applications:") === 0) {
+            s = s.slice("applications:".length);
+        }
+        const slashIdx = s.lastIndexOf("/");
+        if (slashIdx >= 0) {
+            s = s.slice(slashIdx + 1);
+        }
+        if (s.endsWith(".desktop")) {
+            s = s.slice(0, -".desktop".length);
+        }
+        return s;
+    }
+
+    function appIdsMatch(candidate, target) {
+        if (!candidate || !target) {
+            return false;
+        }
+        return candidate === target
+            || target.endsWith("." + candidate)
+            || candidate.endsWith("." + target);
+    }
+
+    function windowLookupKey(idx) {
+        const winIds = windowLookupModel.data(idx, TaskManager.AbstractTasksModel.WinIdList);
+        const rowPid = Number(windowLookupModel.data(idx, TaskManager.AbstractTasksModel.AppPid) || 0);
+        return String(winIds || "") + "|" + (isNaN(rowPid) ? 0 : rowPid);
+    }
+
+    function snapshotMatchingWindowKeys(appId) {
+        const target = normalizeAppId(appId);
+        const keys = {};
+        if (target.length === 0) {
+            return keys;
+        }
+        for (let r = 0; r < windowLookupModel.count; ++r) {
+            const idx = windowLookupModel.makeModelIndex(r);
+            if (windowLookupModel.data(idx, TaskManager.AbstractTasksModel.IsWindow) !== true) {
+                continue;
+            }
+            const rowAppId = normalizeAppId(windowLookupModel.data(idx, TaskManager.AbstractTasksModel.AppId));
+            const rowLauncher = normalizeAppId(windowLookupModel.data(idx, TaskManager.AbstractTasksModel.LauncherUrlWithoutIcon));
+            if (appIdsMatch(rowAppId, target) || appIdsMatch(rowLauncher, target)) {
+                keys[windowLookupKey(idx)] = true;
+            }
+        }
+        return keys;
+    }
+
+    function findBestWindowRowForFileManager(appId, pid, windowTitle, excludeKeys, requirePid) {
+        const targetAppId = normalizeAppId(appId);
+        const targetPid = Number(pid || 0);
+        const targetTitle = String(windowTitle || "").trim().toLowerCase();
+        let bestRow = -1;
+        let bestScore = -1;
+        let bestTime = -1;
+
+        for (let r = 0; r < windowLookupModel.count; ++r) {
+            const idx = windowLookupModel.makeModelIndex(r);
+            if (windowLookupModel.data(idx, TaskManager.AbstractTasksModel.IsWindow) !== true) {
+                continue;
+            }
+            if (excludeKeys && excludeKeys[windowLookupKey(idx)] === true) {
+                continue;
+            }
+
+            const rowPid = Number(windowLookupModel.data(idx, TaskManager.AbstractTasksModel.AppPid) || 0);
+            const pidMatches = (targetPid > 0 && rowPid === targetPid);
+            if (requirePid && targetPid > 0 && !pidMatches) {
+                continue;
+            }
+
+            const rowAppId = normalizeAppId(windowLookupModel.data(idx, TaskManager.AbstractTasksModel.AppId));
+            const rowLauncher = normalizeAppId(windowLookupModel.data(idx, TaskManager.AbstractTasksModel.LauncherUrlWithoutIcon));
+            const appMatches = targetAppId.length > 0
+                && (appIdsMatch(rowAppId, targetAppId) || appIdsMatch(rowLauncher, targetAppId));
+
+            if (!pidMatches && !appMatches) {
+                continue;
+            }
+
+            let score = 0;
+            if (pidMatches) {
+                score += 100;
+            }
+            if (appMatches) {
+                score += 20;
+            }
+
+            if (targetTitle.length > 0) {
+                const rowTitle = String(windowLookupModel.data(idx, Qt.DisplayRole) || "").trim().toLowerCase();
+                if (rowTitle.length > 0) {
+                    if (rowTitle === targetTitle
+                            || rowTitle.indexOf(targetTitle + " ") === 0
+                            || rowTitle.indexOf(targetTitle + " —") === 0
+                            || rowTitle.indexOf(targetTitle + " -") === 0) {
+                        score += 50;
+                    } else if (rowTitle.indexOf(targetTitle) !== -1 || targetTitle.indexOf(rowTitle) !== -1) {
+                        score += 30;
+                    }
+                }
+            }
+
+            if (windowLookupModel.data(idx, TaskManager.AbstractTasksModel.IsDemandingAttention) === true) {
+                score += 15;
+            }
+
+            const ts = windowLookupModel.data(idx, TaskManager.AbstractTasksModel.LastActivated);
+            const lastActivated = (ts instanceof Date) ? ts.getTime() : Number(ts || 0);
+
+            if (score > bestScore || (score === bestScore && lastActivated > bestTime)) {
+                bestScore = score;
+                bestTime = lastActivated;
+                bestRow = r;
+            }
+        }
+        return bestRow;
+    }
+
+    function activateOpenedFileManager(appId, pid, windowTitle, openedInExisting) {
+        const normalizedPid = Number(pid || 0);
+        const isExisting = openedInExisting === true;
+        pendingFileManagerActivation = {
+            appId: String(appId || ""),
+            pid: isNaN(normalizedPid) ? 0 : normalizedPid,
+            windowTitle: String(windowTitle || ""),
+            openedInExisting: isExisting,
+            baselineKeys: isExisting ? null : snapshotMatchingWindowKeys(appId),
+            attempts: 0
+        };
+        if (tryActivatePendingFileManager(false)) {
+            pendingFileManagerTimer.stop();
+        } else {
+            pendingFileManagerTimer.restart();
+        }
+    }
+
+    function tryActivatePendingFileManager(fromInsert) {
+        const req = pendingFileManagerActivation;
+        if (!req) {
+            return false;
+        }
+        let row = -1;
+        if (req.openedInExisting) {
+            row = findBestWindowRowForFileManager(req.appId, req.pid, req.windowTitle, null, false);
+        } else if (req.pid > 0) {
+            row = findBestWindowRowForFileManager(req.appId, req.pid, req.windowTitle, null, true);
+        } else {
+            row = findBestWindowRowForFileManager(req.appId, 0, req.windowTitle, req.baselineKeys, false);
+            if (row < 0 && !fromInsert && Number(req.attempts || 0) >= 3) {
+                row = findBestWindowRowForFileManager(req.appId, 0, req.windowTitle, null, false);
+            }
+        }
+        if (row >= 0) {
+            windowLookupModel.requestActivate(windowLookupModel.makeModelIndex(row));
+            pendingFileManagerActivation = null;
+            pendingFileManagerTimer.stop();
+            return true;
+        }
+        return false;
     }
 
     function syncLaunchersFromConfig() {
@@ -717,6 +979,31 @@ PlasmoidItem {
                     if (hovered) {
                         dockRow.updatePointerFromStage(point.position.x);
                     }
+                }
+            }
+
+            DropArea {
+                id: dockDropArea
+                anchors.fill: parent
+
+                onEntered: function(drag) {
+                    drag.accepted = drag.hasUrls && root.extractDroppableLauncherUrls(drag.urls).length > 0;
+                }
+
+                onDropped: function(drop) {
+                    if (!drop.hasUrls) {
+                        drop.accepted = false;
+                        return;
+                    }
+                    const urls = root.extractDroppableLauncherUrls(drop.urls);
+                    if (urls.length === 0) {
+                        drop.accepted = false;
+                        return;
+                    }
+                    for (let i = 0; i < urls.length; ++i) {
+                        root.addLauncher(urls[i]);
+                    }
+                    drop.accepted = true;
                 }
             }
 

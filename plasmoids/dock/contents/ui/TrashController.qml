@@ -12,6 +12,8 @@ Item {
     property var defaultLaunchers: []
     property bool defaultsLoaded: false
 
+    signal targetOpened(string appId, int pid, string windowTitle, bool openedInExisting)
+
     readonly property string helperPath: decodeURIComponent(
         Qt.resolvedUrl("../code/trash_helper.py").toString().replace(/^file:\/\//, "")
     )
@@ -47,6 +49,14 @@ Item {
             } else if (parsed.action === "default-launchers" && Array.isArray(parsed.launchers)) {
                 trashCtrl.defaultLaunchers = parsed.launchers;
                 trashCtrl.defaultsLoaded = true;
+            } else if ((parsed.action === "open" || parsed.action === "open-folder") && parsed.ok === true) {
+                const pid = Number(parsed.pid || 0);
+                trashCtrl.targetOpened(
+                    String(parsed.appId || ""),
+                    isNaN(pid) ? 0 : pid,
+                    String(parsed.windowTitle || ""),
+                    parsed.openedInExisting === true
+                );
             }
         }
     }

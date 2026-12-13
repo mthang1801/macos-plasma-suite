@@ -81,6 +81,7 @@ if (dockW) {
     dockW.writeConfig("launchpadCommand", "qdbus org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell.activateLauncherMenu");
     try { dockW.reloadConfig(); } catch (e) {}
 }
+try { bottomPanel.addWidget("org.kde.plasma.expandingiconstaskmanager"); } catch (e) {}
 EOF
 )
     if qdbus org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell.evaluateScript "$LAYOUT_JS" >/dev/null 2>&1; then

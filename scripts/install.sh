@@ -39,9 +39,14 @@ case "$TARGET" in
         for w in "${ALL_WIDGETS[@]}"; do
             install_widget "$w"
         done
+        install_widget "dock-pin-bridge"
         ;;
-    topbar|controlcenter|dock)
+    topbar|controlcenter)
         install_widget "$TARGET"
+        ;;
+    dock)
+        install_widget "dock"
+        install_widget "dock-pin-bridge"
         ;;
     *)
         echo "Usage: $0 [topbar|controlcenter|dock|all]" >&2

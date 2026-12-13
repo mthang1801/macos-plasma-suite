@@ -7,6 +7,7 @@ import os
 import shutil
 import subprocess
 import sys
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 DEFAULT_DESKTOP_CANDIDATES = [
@@ -43,21 +44,211 @@ def get_trash_status() -> dict:
     }
 
 
-def spawn_detached(cmd: list[str]) -> bool:
+def spawn_detached_pid(cmd: list[str]) -> int | None:
     try:
-        subprocess.Popen(
+        proc = subprocess.Popen(
             cmd,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             start_new_session=True,
         )
-        return True
+        return proc.pid
     except OSError:
-        return False
+        return None
 
 
-def open_target(uri_or_path: str) -> bool:
+def spawn_detached(cmd: list[str]) -> bool:
+    return spawn_detached_pid(cmd) is not None
+
+
+def normalize_file_manager_url(uri_or_path: str) -> str:
+    if uri_or_path.startswith("trash:") or "://" in uri_or_path:
+        return uri_or_path
+    return Path(uri_or_path).expanduser().absolute().as_uri()
+
+
+def get_default_file_manager_desktop() -> str:
+    xdg_mime = shutil.which("xdg-mime")
+    if not xdg_mime:
+        return ""
+    try:
+        out = subprocess.check_output(
+            [xdg_mime, "query", "default", "inode/directory"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+            timeout=2,
+        )
+        return out.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def dolphin_prefers_tabs() -> bool:
+    xdg_config = os.environ.get("XDG_CONFIG_HOME", "").strip()
+    cfg_path = (Path(xdg_config) if xdg_config else (Path.home() / ".config")) / "dolphinrc"
+    try:
+        lines = cfg_path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return True
+
+    in_general = False
+    for raw_line in lines:
+        line = raw_line.strip()
+        if not line or line.startswith("#") or line.startswith(";"):
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            section_name = line[1:-1].strip().split("[", 1)[0].strip()
+            in_general = section_name == "General"
+            continue
+        if not in_general or "=" not in line:
+            continue
+        key, val = line.split("=", 1)
+        key_name = key.strip().split("[", 1)[0].strip()
+        if key_name == "OpenExternallyCalledFolderInNewTab":
+            return val.strip().lower() not in ("false", "0", "no")
+    return True
+
+
+def _list_dolphin_dbus_windows(bus) -> list[tuple[str, int, str]]:
+    try:
+        import dbus
+    except ImportError:
+        return []
+
+    windows: list[tuple[str, int, str]] = []
+    try:
+        names = [str(n) for n in bus.list_names()]
+    except Exception:
+        return windows
+
+    for svc in names:
+        if not svc.startswith("org.kde.dolphin-"):
+            continue
+        suffix = svc[len("org.kde.dolphin-") :]
+        if not suffix.isdigit():
+            continue
+        pid = int(suffix)
+        paths: list[str] = []
+        try:
+            obj = bus.get_object(svc, "/dolphin")
+            intro = dbus.Interface(obj, "org.freedesktop.DBus.Introspectable")
+            xml_text = str(intro.Introspect(timeout=2) or "")
+            root = ET.fromstring(xml_text)
+            for child in root:
+                if child.tag == "node":
+                    node_name = child.attrib.get("name", "")
+                    if node_name.startswith("Dolphin_"):
+                        paths.append(f"/dolphin/{node_name}")
+        except Exception:
+            paths = []
+
+        if not paths:
+            fallback_path = "/dolphin/Dolphin_1"
+            try:
+                obj = bus.get_object(svc, fallback_path)
+                dbus.Interface(obj, "org.freedesktop.DBus.Peer").Ping(timeout=2)
+                paths = [fallback_path]
+            except Exception:
+                paths = []
+
+        for obj_path in paths:
+            windows.append((svc, pid, obj_path))
+
+    return windows
+
+
+def try_open_in_existing_dolphin(uri_or_path: str) -> dict | None:
+    try:
+        import dbus
+    except ImportError:
+        return None
+
+    try:
+        bus = dbus.SessionBus()
+    except Exception:
+        return None
+
+    windows = _list_dolphin_dbus_windows(bus)
+    if not windows:
+        return None
+
+    url = normalize_file_manager_url(uri_or_path)
+    candidates: list[tuple[tuple[int, int, int], str, int, str, object, object]] = []
+
+    for svc, pid, obj_path in windows:
+        try:
+            win_obj = bus.get_object(svc, obj_path)
+            mw = dbus.Interface(win_obj, "org.kde.dolphin.MainWindow")
+            props = dbus.Interface(win_obj, "org.freedesktop.DBus.Properties")
+            is_open = bool(mw.isUrlOpen(url, timeout=2))
+            if not is_open and uri_or_path != url:
+                is_open = bool(mw.isUrlOpen(uri_or_path, timeout=2))
+        except Exception:
+            continue
+
+        try:
+            is_active = bool(mw.isActiveWindow(timeout=2))
+        except Exception:
+            is_active = False
+        try:
+            minimized = bool(props.Get("org.qtproject.Qt.QWidget", "minimized", timeout=2))
+        except Exception:
+            minimized = False
+
+        rank = (1 if is_open else 0, 1 if is_active else 0, 0 if minimized else 1)
+        candidates.append((rank, svc, pid, obj_path, mw, props))
+
+    if not candidates:
+        return None
+
+    candidates.sort(key=lambda item: item[0], reverse=True)
+    for _, _svc, pid, _obj_path, mw, props in candidates:
+        try:
+            mw.openDirectories(dbus.Array([url], signature="s"), False, timeout=3)
+        except Exception:
+            continue
+        window_title = ""
+        try:
+            window_title = str(props.Get("org.qtproject.Qt.QWidget", "windowTitle", timeout=2) or "")
+        except Exception:
+            window_title = ""
+        return {
+            "ok": True,
+            "appId": "org.kde.dolphin",
+            "pid": pid,
+            "windowTitle": window_title,
+            "openedInExisting": True,
+        }
+
+    return None
+
+
+def open_target(uri_or_path: str) -> dict:
+    default_desktop = get_default_file_manager_desktop()
+    app_id = default_desktop[:-8] if default_desktop.endswith(".desktop") else default_desktop
+    is_dolphin_default = default_desktop in ("", "org.kde.dolphin.desktop")
+
+    if is_dolphin_default and dolphin_prefers_tabs():
+        existing = try_open_in_existing_dolphin(uri_or_path)
+        if existing:
+            return existing
+
+    if is_dolphin_default and not dolphin_prefers_tabs():
+        dolphin_exe = shutil.which("dolphin")
+        if dolphin_exe:
+            pid = spawn_detached_pid(
+                [dolphin_exe, "--new-window", normalize_file_manager_url(uri_or_path)]
+            )
+            if pid is not None:
+                return {
+                    "ok": True,
+                    "appId": "org.kde.dolphin",
+                    "pid": pid,
+                    "windowTitle": "",
+                    "openedInExisting": False,
+                }
+
     for tool, args in (
         ("kioclient", ["exec", uri_or_path]),
         ("kioclient6", ["exec", uri_or_path]),
@@ -66,9 +257,24 @@ def open_target(uri_or_path: str) -> bool:
         ("xdg-open", [uri_or_path]),
     ):
         exe = shutil.which(tool)
-        if exe and spawn_detached([exe, *args]):
-            return True
-    return False
+        if exe:
+            pid = spawn_detached_pid([exe, *args])
+            if pid is not None:
+                return {
+                    "ok": True,
+                    "appId": app_id or ("org.kde.dolphin" if tool == "dolphin" else ""),
+                    "pid": pid if tool == "dolphin" else 0,
+                    "windowTitle": "",
+                    "openedInExisting": False,
+                }
+
+    return {
+        "ok": False,
+        "appId": app_id,
+        "pid": 0,
+        "windowTitle": "",
+        "openedInExisting": False,
+    }
 
 
 def empty_trash() -> dict:
@@ -172,13 +378,16 @@ def main() -> int:
         print(json.dumps(empty_trash()))
         return 0
     if args.open:
-        ok = open_target("trash:/")
-        print(json.dumps({"ok": ok, "action": "open"}))
+        result = open_target("trash:/")
+        result["action"] = "open"
+        print(json.dumps(result))
         return 0
     if args.open_folder:
         target = str(resolve_user_folder(args.open_folder))
-        ok = open_target(target)
-        print(json.dumps({"ok": ok, "action": "open-folder", "path": target}))
+        result = open_target(target)
+        result["action"] = "open-folder"
+        result["path"] = target
+        print(json.dumps(result))
         return 0
     if args.default_launchers:
         print(json.dumps({

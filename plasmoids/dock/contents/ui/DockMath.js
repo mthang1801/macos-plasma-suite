@@ -72,3 +72,62 @@ function listsEqual(a, b) {
     return true;
 }
 
+function desktopPathToApplicationsUrl(rawUrl) {
+    var str = String(rawUrl || "").trim();
+    if (str.length === 0) {
+        return "";
+    }
+    var qIdx = str.indexOf("?");
+    if (qIdx !== -1) {
+        str = str.slice(0, qIdx);
+    }
+    if (str.length === 0) {
+        return "";
+    }
+    if (str.indexOf("applications:") === 0) {
+        return str;
+    }
+
+    var wasFileUrl = str.indexOf("file://") === 0;
+    var path = str;
+    if (wasFileUrl) {
+        path = str.slice("file://".length);
+        try {
+            path = decodeURIComponent(path);
+        } catch (e) {}
+    }
+
+    var appsMarker = "/applications/";
+    var markerIdx = path.indexOf(appsMarker);
+    if (markerIdx !== -1 && path.endsWith(".desktop")) {
+        var rel = path.slice(markerIdx + appsMarker.length);
+        if (rel.length > 0) {
+            return "applications:" + rel.replace(/\//g, "-");
+        }
+    }
+
+    if (path.endsWith(".desktop")) {
+        if (wasFileUrl) {
+            return str;
+        }
+        if (str.charAt(0) === "/") {
+            return "file://" + str;
+        }
+        return "applications:" + str;
+    }
+
+    return "";
+}
+
+function isDroppableLauncherUrl(rawUrl) {
+    var str = String(rawUrl || "").trim();
+    if (str.length === 0) {
+        return false;
+    }
+    var qIdx = str.indexOf("?");
+    if (qIdx !== -1) {
+        str = str.slice(0, qIdx);
+    }
+    return str.indexOf("applications:") === 0 || str.endsWith(".desktop");
+}
+

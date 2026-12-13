@@ -1,0 +1,26 @@
+{
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "mthang1801"
+            }
+        ],
+        "Category": "Windows and Tasks",
+        "Description": "Invisible Plasma Kicker Pin-to-Task-Manager bridge for macOS Liquid Glass Dock (com.macosglass.dock)",
+        "EnabledByDefault": true,
+        "Icon": "window-pin-symbolic",
+        "Id": "org.kde.plasma.expandingiconstaskmanager",
+        "License": "MIT",
+        "Name": "macOS Dock Pin Bridge",
+        "Version": "0.1.0",
+        "Website": "https://github.com/mthang1801/macos-plasma-suite"
+    },
+    "KPackageStructure": "Plasma/Applet",
+    "NoDisplay": true,
+    "X-Plasma-API-Minimum-Version": "6.0",
+    "X-Plasma-MainScript": "ui/main.qml",
+    "X-Plasma-Provides": [
+        "org.kde.plasma.multitasking"
+    ]
+}
+

@@ -24,14 +24,27 @@ uninstall_widget() {
     echo "Removed $plugin_id"
 }
 
+uninstall_bridge_if_present() {
+    local bridge_dir="${XDG_DATA_HOME:-$HOME/.local/share}/plasma/plasmoids/org.kde.plasma.expandingiconstaskmanager"
+    if [[ -d "$bridge_dir" ]]; then
+        kpackagetool6 --type Plasma/Applet -r "org.kde.plasma.expandingiconstaskmanager" || true
+        echo "Removed org.kde.plasma.expandingiconstaskmanager"
+    fi
+}
+
 case "$TARGET" in
     all)
         for w in "${ALL_WIDGETS[@]}"; do
             uninstall_widget "$w"
         done
+        uninstall_bridge_if_present
         ;;
-    topbar|controlcenter|dock)
+    topbar|controlcenter)
         uninstall_widget "$TARGET"
+        ;;
+    dock)
+        uninstall_widget "dock"
+        uninstall_bridge_if_present
         ;;
     *)
         echo "Usage: $0 [topbar|controlcenter|dock|all]" >&2
