@@ -23,7 +23,7 @@
 
     <entry name="glassOpacity" type="Int">
       <label>Dock Liquid Glass fill opacity percentage (0-70%).</label>
-      <default>26</default>
+      <default>8</default>
     </entry>
 
     <entry name="glassIntensity" type="Int">

@@ -14,6 +14,7 @@ Item {
     property int tintMode: 0
     property int customRadius: -1
     property bool hidePanelBlurCompletely: false
+    property bool clearGlassRim: false
 
     property Item panelRoot: null
     property Item containmentParent: null
@@ -36,9 +37,13 @@ Item {
         id: backdropComponent
 
         GlassSurface {
-            anchors.fill: parent
-            z: -100
+            x: hook.primaryBgItem ? hook.primaryBgItem.x : 0
+            y: hook.primaryBgItem ? hook.primaryBgItem.y : 0
+            width: hook.primaryBgItem ? hook.primaryBgItem.width : (parent ? parent.width : 0)
+            height: hook.primaryBgItem ? hook.primaryBgItem.height : (parent ? parent.height : 0)
+            z: -1
             isPanelBar: true
+            clearGlassRim: hook.clearGlassRim
             enablePointerSheen: false
             visible: hook.active && !hook.hidePanelBlurCompletely
             intensity: hook.intensity
@@ -182,12 +187,12 @@ Item {
         }
         primaryBgItem = chosenBg;
 
-        if (!backdropInstance || backdropInstance.parent !== containmentParent) {
+        if (!backdropInstance || backdropInstance.parent !== panelRoot) {
             if (backdropInstance) {
                 backdropInstance.destroy();
                 backdropInstance = null;
             }
-            backdropInstance = backdropComponent.createObject(containmentParent);
+            backdropInstance = backdropComponent.createObject(panelRoot);
         }
     }
 }

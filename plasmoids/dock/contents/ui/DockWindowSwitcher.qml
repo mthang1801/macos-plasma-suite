@@ -6,6 +6,8 @@ import QtQml.Models
 import org.kde.kirigami as Kirigami
 import org.kde.plasma.core as PlasmaCore
 import org.kde.plasma.plasmoid
+import org.kde.taskmanager as TaskManager
+import org.kde.pipewire as PipeWire
 import "shared" as Glass
 
 PlasmaCore.Dialog {
@@ -195,7 +197,7 @@ PlasmaCore.Dialog {
         radius: 16
         enablePointerSheen: false
 
-        readonly property int desiredWidth: Math.max(296, Math.min(720, mainCol.implicitWidth + 20))
+        readonly property int desiredWidth: Math.max(320, Math.min(960, mainCol.implicitWidth + 20))
         readonly property int desiredHeight: mainCol.implicitHeight + 20
 
         implicitWidth: desiredWidth
@@ -305,13 +307,13 @@ PlasmaCore.Dialog {
             Flickable {
                 readonly property int expectedCardsW: {
                     const cnt = Math.min(4, Math.max(2, switcherDlg.childCount));
-                    return (cnt * 168) + (Math.max(0, cnt - 1) * 8);
+                    return (cnt * 224) + (Math.max(0, cnt - 1) * 10);
                 }
                 Layout.fillWidth: true
                 Layout.preferredWidth: Math.max(cardsRow.implicitWidth, expectedCardsW)
-                Layout.preferredHeight: Math.max(68, cardsRow.implicitHeight)
+                Layout.preferredHeight: Math.max(164, cardsRow.implicitHeight)
                 implicitWidth: Math.max(cardsRow.implicitWidth, expectedCardsW)
-                implicitHeight: Math.max(68, cardsRow.implicitHeight)
+                implicitHeight: Math.max(164, cardsRow.implicitHeight)
                 contentWidth: cardsRow.implicitWidth
                 contentHeight: cardsRow.implicitHeight
                 clip: true
@@ -320,7 +322,7 @@ PlasmaCore.Dialog {
 
                 RowLayout {
                     id: cardsRow
-                    spacing: 8
+                    spacing: 10
 
                     Repeater {
                         model: windowsModel
@@ -335,25 +337,54 @@ PlasmaCore.Dialog {
                             readonly property bool isWinMinimized: model.IsMinimized === true
                             readonly property bool isWinClosable: model.IsClosable === true
                             readonly property bool isWinUrgent: model.IsDemandingAttention === true
+                            readonly property string waylandUuid: {
+                                const list = model.WinIdList;
+                                if (list && list.length > 0) {
+                                    const s = String(list[0]);
+                                    if (s.indexOf("-") !== -1) {
+                                        return s;
+                                    }
+                                }
+                                return "";
+                            }
+                            readonly property int liveNodeId: waylandStream.nodeId
+                            readonly property bool liveReady: livePreview.ready
 
                             shape: "card"
-                            active: isWinActive
+                            active: false
                             intensity: switcherDlg.glassIntensity
                             tintMode: switcherDlg.tintMode
-                            fillOpacity: isWinActive ? -1 : (Glass.GlassTokens.isDark ? 0.34 : 0.56)
-                            implicitWidth: 168
-                            implicitHeight: 68
+                            fillOpacity: Glass.GlassTokens.isDark ? 0.30 : 0.46
+                            implicitWidth: 224
+                            implicitHeight: 164
                             accessibleName: String(model.display || switcherDlg.appName)
+
+                            TaskManager.ScreencastingRequest {
+                                id: waylandStream
+                                uuid: (switcherDlg.visible && winCard.waylandUuid.length > 0)
+                                    ? winCard.waylandUuid
+                                    : ""
+                            }
 
                             onClicked: {
                                 switcherDlg.activateChildRequested(switcherDlg.taskRow, index);
                                 switcherDlg.closeSwitcher();
                             }
 
+                            // Crisp luminous Tahoe ring for active window without tinting preview
+                            Rectangle {
+                                visible: winCard.isWinActive
+                                anchors.fill: parent
+                                radius: 20
+                                color: "transparent"
+                                border.width: 1.5
+                                border.color: "#0A84FF"
+                            }
+
                             ColumnLayout {
                                 anchors.fill: parent
-                                anchors.margins: 9
-                                spacing: 5
+                                anchors.margins: 8
+                                spacing: 6
 
                                 RowLayout {
                                     Layout.fillWidth: true
@@ -365,7 +396,7 @@ PlasmaCore.Dialog {
                                         radius: 3.5
                                         color: {
                                             if (winCard.isWinUrgent) return "#FF9F0A";
-                                            if (winCard.isWinActive) return "#ffffff";
+                                            if (winCard.isWinActive) return "#0A84FF";
                                             if (winCard.isWinMinimized) return Glass.GlassTokens.textMuted;
                                             return "#30D158";
                                         }
@@ -373,15 +404,30 @@ PlasmaCore.Dialog {
 
                                     Label {
                                         Layout.fillWidth: true
-                                        text: winCard.isWinActive
-                                            ? i18n("Active")
-                                            : (winCard.isWinMinimized ? i18n("Minimized") : i18n("Window"))
-                                        font.pixelSize: 10
-                                        font.weight: Font.DemiBold
-                                        color: winCard.isWinActive
-                                            ? Qt.rgba(1, 1, 1, 0.90)
-                                            : Glass.GlassTokens.textMuted
+                                        text: String(winCard.model.display || switcherDlg.appName)
+                                        font.pixelSize: 11
+                                        font.weight: winCard.isWinActive ? Font.DemiBold : Font.Medium
+                                        color: Glass.GlassTokens.textPrimary
                                         elide: Text.ElideRight
+                                    }
+
+                                    Rectangle {
+                                        visible: winCard.isWinActive
+                                        radius: 999
+                                        color: Qt.rgba(0.04, 0.52, 1.0, 0.24)
+                                        border.width: 1
+                                        border.color: Qt.rgba(0.25, 0.64, 1.0, 0.65)
+                                        implicitWidth: activePillLabel.implicitWidth + 10
+                                        implicitHeight: 16
+
+                                        Label {
+                                            id: activePillLabel
+                                            anchors.centerIn: parent
+                                            text: i18n("Active")
+                                            font.pixelSize: 9
+                                            font.weight: Font.DemiBold
+                                            color: "#64B5FF"
+                                        }
                                     }
 
                                     Glass.GlassTile {
@@ -399,22 +445,53 @@ PlasmaCore.Dialog {
                                             height: 11
                                             source: "window-close-symbolic"
                                             isMask: true
-                                            color: winCard.isWinActive ? "#ffffff" : Glass.GlassTokens.textPrimary
+                                            color: Glass.GlassTokens.textPrimary
                                         }
                                     }
                                 }
 
-                                Label {
+                                // Live Wayland PipeWire mini-window viewport
+                                Rectangle {
+                                    id: previewFrame
                                     Layout.fillWidth: true
                                     Layout.fillHeight: true
-                                    text: String(winCard.model.display || switcherDlg.appName)
-                                    font.pixelSize: 11
-                                    font.weight: winCard.isWinActive ? Font.DemiBold : Font.Medium
-                                    color: winCard.isWinActive ? "#ffffff" : Glass.GlassTokens.textPrimary
-                                    wrapMode: Text.WordWrap
-                                    maximumLineCount: 2
-                                    elide: Text.ElideRight
-                                    verticalAlignment: Text.AlignVCenter
+                                    radius: 9
+                                    clip: true
+                                    color: Qt.rgba(0.05, 0.06, 0.09, 0.45)
+                                    border.width: 1
+                                    border.color: winCard.isWinActive
+                                        ? Qt.rgba(0.20, 0.58, 1.0, 0.55)
+                                        : Qt.rgba(1.0, 1.0, 1.0, 0.14)
+
+                                    PipeWire.PipeWireSourceItem {
+                                        id: livePreview
+                                        anchors.fill: parent
+                                        anchors.margins: 2
+                                        visible: waylandStream.nodeId > 0
+                                        nodeId: waylandStream.nodeId
+                                        objectSerial: waylandStream.objectSerial
+                                    }
+
+                                    ColumnLayout {
+                                        anchors.centerIn: parent
+                                        spacing: 4
+                                        visible: waylandStream.nodeId === 0 || !livePreview.ready
+
+                                        Kirigami.Icon {
+                                            Layout.alignment: Qt.AlignHCenter
+                                            implicitWidth: 38
+                                            implicitHeight: 38
+                                            source: switcherDlg.appIcon || "application-x-executable"
+                                            roundToIconSize: false
+                                        }
+
+                                        Label {
+                                            Layout.alignment: Qt.AlignHCenter
+                                            text: winCard.isWinMinimized ? i18n("Minimized") : i18n("Window Preview")
+                                            font.pixelSize: 10
+                                            color: Glass.GlassTokens.textMuted
+                                        }
+                                    }
                                 }
                             }
                         }

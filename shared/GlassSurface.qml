@@ -11,6 +11,7 @@ Item {
     property bool isPanelBar: false
     property bool showChrome: true
     property bool enablePointerSheen: true
+    property bool clearGlassRim: false
     default property alias contentData: contentContainer.data
 
     readonly property bool flushPanelBar: root.isPanelBar && root.radius <= 0
@@ -22,9 +23,15 @@ Item {
         anchors.fill: parent
         radius: root.radius
         clip: true
-        color: root.isPanelBar
-            ? GlassTokens.panelSurfaceFill(root.intensity, root.fillOpacity, root.tintMode)
-            : GlassTokens.surfaceFill(root.intensity, root.fillOpacity, root.tintMode)
+        color: {
+            if (root.clearGlassRim && (root.tintMode === 0 || root.tintMode === 1)) {
+                const a = GlassTokens.clampOpacity(root.fillOpacity, 0.08);
+                return Qt.rgba(1.0, 1.0, 1.0, a * (GlassTokens.isDark ? 0.55 : 0.90));
+            }
+            return root.isPanelBar
+                ? GlassTokens.panelSurfaceFill(root.intensity, root.fillOpacity, root.tintMode)
+                : GlassTokens.surfaceFill(root.intensity, root.fillOpacity, root.tintMode);
+        }
 
         Behavior on color {
             ColorAnimation {
@@ -57,6 +64,7 @@ Item {
             visible: !root.flushPanelBar
             anchors.fill: parent
             radius: root.radius
+            opacity: root.clearGlassRim ? (root.fillOpacity <= 0.02 ? 0.0 : 0.35) : 1.0
             gradient: Gradient {
                 GradientStop {
                     position: 0.0
@@ -154,7 +162,9 @@ Item {
         radius: Math.max(0, root.radius - 1)
         color: "transparent"
         border.width: 1
-        border.color: GlassTokens.specularBottomColor(root.intensity)
+        border.color: root.clearGlassRim
+            ? Qt.rgba(1.0, 1.0, 1.0, GlassTokens.isDark ? 0.12 : 0.24)
+            : GlassTokens.specularBottomColor(root.intensity)
     }
 
     // Crisp outer hairline edge (rounded cards/floating bars only)
@@ -164,7 +174,11 @@ Item {
         radius: root.radius
         color: "transparent"
         border.width: 1
-        border.color: GlassTokens.outerBorderColor(root.intensity)
+        border.color: root.clearGlassRim
+            ? (GlassTokens.isDark
+                ? Qt.rgba(1.0, 1.0, 1.0, [0.28, 0.38, 0.52][GlassTokens.clampIntensity(root.intensity)])
+                : Qt.rgba(1.0, 1.0, 1.0, [0.46, 0.62, 0.78][GlassTokens.clampIntensity(root.intensity)]))
+            : GlassTokens.outerBorderColor(root.intensity)
     }
 
     HoverHandler {

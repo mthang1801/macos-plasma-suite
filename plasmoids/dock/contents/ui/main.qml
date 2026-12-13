@@ -30,7 +30,7 @@ PlasmoidItem {
 
     readonly property int baseIconSize: Math.max(32, Math.min(64, Plasmoid.configuration.iconSize))
     readonly property int effectiveIconSize: (root.inPanel && !root.popOutMode && fullRepresentationItem)
-        ? Math.min(baseIconSize, Math.max(28, Math.floor(fullRepresentationItem.panelOrPreviewHeight - 16)))
+        ? Math.min(baseIconSize, Math.max(28, Math.floor(fullRepresentationItem.panelOrPreviewHeight - 10)))
         : baseIconSize
     readonly property int iconGap: Math.max(2, Math.min(14, Plasmoid.configuration.iconSpacing))
     readonly property int dividerSlotW: 10
@@ -325,6 +325,7 @@ PlasmoidItem {
         anchorItem: fullRepresentationItem
         active: root.inPanel
         hidePanelBlurCompletely: Plasmoid.configuration.backdropMode === 1
+        clearGlassRim: true
         customRadius: Math.max(10, Math.min(28, Plasmoid.configuration.cornerRadius))
         intensity: Plasmoid.configuration.glassIntensity
         glassOpacity: Plasmoid.configuration.glassOpacity / 100.0
@@ -535,7 +536,7 @@ PlasmoidItem {
 
         readonly property int previewPadX: root.inPanel ? 0 : 28
         readonly property int previewMinW: root.inPanel ? 0 : 540
-        readonly property int shelfPadX: 10
+        readonly property int shelfPadX: root.popOutMode ? 10 : 2
         readonly property int panelOrPreviewHeight: root.inPanel ? Math.max(40, dockRoot.height) : 148
         readonly property int shelfHeight: root.popOutMode
             ? Math.min(root.preferredShelfHeight, Math.max(40, Math.round(panelOrPreviewHeight * 0.80)))
@@ -586,9 +587,20 @@ PlasmoidItem {
             return sum;
         }
 
+        readonly property real achievableMaxZoom: {
+            if (!Plasmoid.configuration.enableMagnification) {
+                return 1.0;
+            }
+            if (root.popOutMode) {
+                return root.maxZoomFactor;
+            }
+            const maxSide = Math.max(root.effectiveIconSize, Math.floor(panelOrPreviewHeight - 10));
+            return Math.min(root.maxZoomFactor, maxSide / Math.max(1, root.effectiveIconSize));
+        }
+
         readonly property int waveBuffer: DockMath.maxWaveExtraWidth(
             root.effectiveIconSize,
-            root.maxZoomFactor,
+            achievableMaxZoom,
             Plasmoid.configuration.enableMagnification
         )
 
@@ -669,8 +681,9 @@ PlasmoidItem {
                 width: Math.min(dockStage.width, Math.max(64, dockRow.implicitWidth + (dockRoot.shelfPadX * 2)))
                 height: dockRoot.shelfHeight
                 radius: Math.max(12, Math.min(28, Plasmoid.configuration.cornerRadius))
+                clearGlassRim: true
                 intensity: Plasmoid.configuration.glassIntensity
-                fillOpacity: Math.max(0.26, Plasmoid.configuration.glassOpacity / 100.0)
+                fillOpacity: Math.max(0.14, Plasmoid.configuration.glassOpacity / 100.0)
                 tintMode: Plasmoid.configuration.glassTintMode
                 enablePointerSheen: false
                 showChrome: true

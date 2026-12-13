@@ -9,7 +9,7 @@ KCM.SimpleKCM {
 
     property int cfg_backdropMode: 0
     property int cfg_glassTintMode: 0
-    property int cfg_glassOpacity: 26
+    property int cfg_glassOpacity: 8
     property int cfg_glassIntensity: 1
     property alias cfg_iconSize: iconSizeSpinBox.value
     property alias cfg_iconSpacing: iconSpacingSpinBox.value

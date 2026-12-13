@@ -52,7 +52,7 @@ topPanel.addWidget("org.kde.plasma.digitalclock");
 
 const bottomPanel = new Panel("org.kde.panel");
 bottomPanel.location = "bottom";
-bottomPanel.height = 76;
+bottomPanel.height = 68;
 try { bottomPanel.floating = true; } catch (e) {}
 try { bottomPanel.hiding = "none"; } catch (e) {}
 try { bottomPanel.lengthMode = "fit"; } catch (e) {}
