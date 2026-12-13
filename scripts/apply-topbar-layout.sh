@@ -1,0 +1,520 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+MODE="3zone"
+MIDDLE="weather"
+SCREEN_FILTER="all"
+SPACING=0
+ENSURE_TOPBAR=0
+KEEP_OPACITY=0
+DRY_RUN=0
+DO_RESTORE=0
+RESTORE_DIR=""
+DO_RESTART=0
+
+usage() {
+    cat <<EOF
+Usage: $0 [options]
+Synchronize existing KDE Plasma 6 Top Panel widgets into Left / Middle / Right zones
+without deleting user widgets or losing widget configurations.
+
+Options:
+  --mode <3zone|2zone>         Layout mode (default: 3zone)
+                                 3zone: [Left] <Flex> [Middle] <Flex> [Right]
+                                 2zone: [Left] <Flex> [Right]
+  --middle <weather|clock|title>
+                               Which widget group to center in 3zone mode (default: weather)
+  --screen <all|N>             Apply to all top panels or only screen N (default: all)
+  --spacing <px>               Fixed pixel spacer between Right-zone widgets (default: 0)
+  --ensure-topbar              Add com.macosglass.topbar to Left zone if missing
+  --keep-opacity               Do not alter panel lengthMode (fill) or opacity (translucent)
+  --dry-run                    Preview planned Left/Middle/Right layout with zero changes
+  --restore [backup-dir]       Restore configs from backup-dir (or latest backup)
+  --restart                    Restart user plasmashell after apply/restore to reload layout
+  -h, --help                   Show this help message
+
+Examples:
+  $0 --dry-run
+  $0 --mode 3zone --middle weather --restart
+  $0 --mode 3zone --middle clock --restart
+  $0 --mode 2zone --restart
+  $0 --restore --restart
+EOF
+}
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --mode)
+            MODE="${2:?Missing value for --mode}"
+            shift 2
+            ;;
+        --middle)
+            MIDDLE="${2:?Missing value for --middle}"
+            shift 2
+            ;;
+        --screen)
+            SCREEN_FILTER="${2:?Missing value for --screen}"
+            shift 2
+            ;;
+        --spacing)
+            SPACING="${2:?Missing value for --spacing}"
+            shift 2
+            ;;
+        --ensure-topbar)
+            ENSURE_TOPBAR=1
+            shift
+            ;;
+        --keep-opacity)
+            KEEP_OPACITY=1
+            shift
+            ;;
+        --dry-run)
+            DRY_RUN=1
+            shift
+            ;;
+        --restore)
+            DO_RESTORE=1
+            if [[ $# -ge 2 && "${2}" != -* ]]; then
+                RESTORE_DIR="$2"
+                shift 2
+            else
+                shift
+            fi
+            ;;
+        --restart)
+            DO_RESTART=1
+            shift
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        *)
+            echo "Unknown option: $1" >&2
+            usage >&2
+            exit 1
+            ;;
+    esac
+done
+
+case "$MODE" in
+    3zone|2zone) ;;
+    *) echo "Error: --mode must be '3zone' or '2zone' (got '$MODE')" >&2; exit 1 ;;
+esac
+
+case "$MIDDLE" in
+    weather|clock|title) ;;
+    *) echo "Error: --middle must be 'weather', 'clock', or 'title' (got '$MIDDLE')" >&2; exit 1 ;;
+esac
+
+if [[ "$SCREEN_FILTER" != "all" ]] && ! [[ "$SCREEN_FILTER" =~ ^[0-9]+$ ]]; then
+    echo "Error: --screen must be 'all' or a non-negative integer (got '$SCREEN_FILTER')" >&2
+    exit 1
+fi
+
+if ! [[ "$SPACING" =~ ^[0-9]+$ ]]; then
+    echo "Error: --spacing must be a non-negative integer (got '$SPACING')" >&2
+    exit 1
+fi
+
+CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}"
+DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}"
+BACKUP_BASE="$DATA_DIR/macos-plasma-suite/backups"
+
+restart_plasmashell_if_requested() {
+    if [[ "$DO_RESTART" -eq 1 ]]; then
+        echo "Restarting plasma-plasmashell..."
+        systemctl --user restart plasma-plasmashell
+    else
+        echo "Note: Run the following command (or re-run with --restart) for plasmashell to reload the updated panel layout:"
+        echo "  systemctl --user restart plasma-plasmashell"
+    fi
+}
+
+if [[ "$DO_RESTORE" -eq 1 ]]; then
+    if [[ -z "$RESTORE_DIR" ]]; then
+        if [[ ! -d "$BACKUP_BASE" ]]; then
+            echo "Error: No backup directory found at $BACKUP_BASE" >&2
+            exit 1
+        fi
+        RESTORE_DIR="$(find "$BACKUP_BASE" -mindepth 1 -maxdepth 1 -type d | sort | tail -n 1)"
+    fi
+
+    if [[ -z "$RESTORE_DIR" || ! -d "$RESTORE_DIR" ]]; then
+        echo "Error: Backup directory not found: ${RESTORE_DIR:-<none>}" >&2
+        exit 1
+    fi
+
+    restored_any=0
+    mkdir -p "$CONFIG_DIR"
+    for fname in plasma-org.kde.plasma.desktop-appletsrc plasmashellrc; do
+        if [[ -f "$RESTORE_DIR/$fname" ]]; then
+            cp -a "$RESTORE_DIR/$fname" "$CONFIG_DIR/$fname"
+            echo "Restored $CONFIG_DIR/$fname from $RESTORE_DIR/$fname"
+            restored_any=1
+        fi
+    done
+
+    if [[ "$restored_any" -eq 0 ]]; then
+        echo "Error: No Plasma config backups found inside $RESTORE_DIR" >&2
+        exit 1
+    fi
+
+    restart_plasmashell_if_requested
+    exit 0
+fi
+
+if ! command -v qdbus >/dev/null 2>&1; then
+    echo "Error: qdbus command not found" >&2
+    exit 1
+fi
+
+if ! qdbus org.kde.plasmashell /PlasmaShell org.freedesktop.DBus.Peer.Ping >/dev/null 2>&1; then
+    echo "Error: org.kde.plasmashell D-Bus service is not reachable in this session." >&2
+    exit 1
+fi
+
+if [[ "$DRY_RUN" -eq 0 ]]; then
+    BACKUP_DIR="$BACKUP_BASE/$(date +%Y%m%d-%H%M%S)"
+    mkdir -p "$BACKUP_DIR"
+    for fname in plasma-org.kde.plasma.desktop-appletsrc plasmashellrc; do
+        if [[ -f "$CONFIG_DIR/$fname" ]]; then
+            cp -a "$CONFIG_DIR/$fname" "$BACKUP_DIR/$fname"
+        fi
+    done
+    echo "Backup created: $BACKUP_DIR"
+    echo "Rollback anytime: $0 --restore \"$BACKUP_DIR\""
+fi
+
+PHASE1_JS="$(cat <<EOF
+const MODE = "$MODE";
+const MIDDLE_TARGET = "$MIDDLE";
+const SCREEN_FILTER = "$SCREEN_FILTER";
+const SPACING_PX = $SPACING;
+const ENSURE_TOPBAR = $([[ "$ENSURE_TOPBAR" -eq 1 ]] && echo "true" || echo "false");
+const KEEP_OPACITY = $([[ "$KEEP_OPACITY" -eq 1 ]] && echo "true" || echo "false");
+const DRY_RUN = $([[ "$DRY_RUN" -eq 1 ]] && echo "true" || echo "false");
+EOF
+)"
+
+PHASE1_JS="$PHASE1_JS"$'\n'"$(cat <<'EOF'
+const outLines = [];
+
+function log(line) {
+    outLines.push(line);
+}
+
+function isWeather(t) {
+    return t === "Chaac.Complete.Weather"
+        || t === "Minimal.chaac.weather"
+        || t === "org.kde.plasma.weather"
+        || /weather/i.test(t);
+}
+
+function isClock(t) {
+    return t === "org.kde.plasma.digitalclock"
+        || t === "org.kde.plasma.clearclock"
+        || t === "com.github.prayag2.modernclock"
+        || /clock/i.test(t);
+}
+
+function isTitle(t) {
+    return t === "com.github.antroids.application-title-bar"
+        || t === "org.kde.windowtitle"
+        || t === "org.kde.windowtitle.Fork"
+        || /title/i.test(t);
+}
+
+function isMiddleCandidate(t) {
+    if (MODE !== "3zone") {
+        return false;
+    }
+    if (MIDDLE_TARGET === "weather") {
+        return isWeather(t);
+    }
+    if (MIDDLE_TARGET === "clock") {
+        return isClock(t);
+    }
+    if (MIDDLE_TARGET === "title") {
+        return isTitle(t);
+    }
+    return false;
+}
+
+function leftRank(t) {
+    if (t === "com.macosglass.topbar") {
+        return 10;
+    }
+    if (t === "org.latgardi.darwinmenu"
+            || t === "org.51n7.kMenu"
+            || t === "org.kde.plasma.kickoff"
+            || t === "org.kde.plasma.kicker") {
+        return 15;
+    }
+    if (isTitle(t)) {
+        return 20;
+    }
+    if (t === "org.kde.plasma.appmenu") {
+        return 30;
+    }
+    return -1;
+}
+
+function rightRank(t) {
+    if (isWeather(t)) {
+        return 10;
+    }
+    if (t === "org.kde.milou"
+            || t === "org.kde.plasma.krunner"
+            || /search/i.test(t)) {
+        return 20;
+    }
+    if (t === "org.kde.plasma.systemtray") {
+        return 40;
+    }
+    if (t === "com.macosglass.controlcenter"
+            || t === "Plasma.Flex.Hub"
+            || t === "Plasma.Control.Hub") {
+        return 50;
+    }
+    if (isClock(t)) {
+        return 60;
+    }
+    return 30;
+}
+
+function formatNames(entries) {
+    if (entries.length === 0) {
+        return "(none)";
+    }
+    return entries.map(function(e) {
+        return e.w.type + "#" + e.w.id;
+    }).join(", ");
+}
+
+const allPanels = panels();
+let matchedPanels = 0;
+
+for (let pIdx = 0; pIdx < allPanels.length; ++pIdx) {
+    const panel = allPanels[pIdx];
+    if (panel.location !== "top") {
+        continue;
+    }
+    if (SCREEN_FILTER !== "all" && String(panel.screen) !== SCREEN_FILTER) {
+        continue;
+    }
+    matchedPanels += 1;
+
+    panel.currentConfigGroup = ["General"];
+    const orderRaw = String(panel.readConfig("AppletOrder", ""));
+    const orderMap = {};
+    if (orderRaw.length > 0) {
+        const parts = orderRaw.split(";");
+        for (let i = 0; i < parts.length; ++i) {
+            if (parts[i].length > 0) {
+                orderMap[parts[i]] = i;
+            }
+        }
+    }
+
+    const widgets = panel.widgets().slice();
+    widgets.sort(function(a, b) {
+        const oa = orderMap[String(a.id)] !== undefined ? orderMap[String(a.id)] : 100000;
+        const ob = orderMap[String(b.id)] !== undefined ? orderMap[String(b.id)] : 100000;
+        if (oa !== ob) {
+            return oa - ob;
+        }
+        return a.id - b.id;
+    });
+
+    const existingSpacers = [];
+    const contentWidgets = [];
+    for (let i = 0; i < widgets.length; ++i) {
+        const w = widgets[i];
+        if (w.type === "org.kde.plasma.panelspacer") {
+            existingSpacers.push(w);
+        } else {
+            contentWidgets.push(w);
+        }
+    }
+
+    let hasTopbar = false;
+    for (let i = 0; i < contentWidgets.length; ++i) {
+        if (contentWidgets[i].type === "com.macosglass.topbar") {
+            hasTopbar = true;
+            break;
+        }
+    }
+    if (ENSURE_TOPBAR && !hasTopbar && !DRY_RUN) {
+        const addedTopbar = panel.addWidget("com.macosglass.topbar");
+        if (addedTopbar) {
+            contentWidgets.push(addedTopbar);
+            hasTopbar = true;
+        }
+    }
+
+    const leftItems = [];
+    const middleItems = [];
+    const rightItems = [];
+
+    for (let i = 0; i < contentWidgets.length; ++i) {
+        const w = contentWidgets[i];
+        const t = w.type;
+        if (isMiddleCandidate(t)) {
+            middleItems.push({ w: w, origIdx: i, rank: 0 });
+            continue;
+        }
+        const lr = leftRank(t);
+        if (lr >= 0) {
+            leftItems.push({ w: w, origIdx: i, rank: lr });
+            continue;
+        }
+        rightItems.push({ w: w, origIdx: i, rank: rightRank(t) });
+    }
+
+    leftItems.sort(function(a, b) { return (a.rank - b.rank) || (a.origIdx - b.origIdx); });
+    middleItems.sort(function(a, b) { return a.origIdx - b.origIdx; });
+    rightItems.sort(function(a, b) { return (a.rank - b.rank) || (a.origIdx - b.origIdx); });
+
+    const effectiveMode = (MODE === "3zone" && middleItems.length > 0) ? "3zone" : "2zone";
+
+    log("=== Panel " + panel.id + " (screen " + panel.screen + ", " + (DRY_RUN ? "DRY-RUN" : "APPLY") + ", " + effectiveMode + ") ===");
+    log("  Current AppletOrder: " + (orderRaw.length > 0 ? orderRaw : "(auto)") + " (existing spacers: " + existingSpacers.length + ")");
+    log("  Left:   " + formatNames(leftItems) + ((DRY_RUN && ENSURE_TOPBAR && !hasTopbar) ? " (+ com.macosglass.topbar)" : ""));
+    if (effectiveMode === "3zone") {
+        log("  Middle: " + formatNames(middleItems));
+    } else if (MODE === "3zone") {
+        log("  Middle: (none matching --middle=" + MIDDLE_TARGET + "; falling back to 2zone)");
+    }
+    log("  Right:  " + formatNames(rightItems));
+
+    if (DRY_RUN) {
+        continue;
+    }
+
+    const flexNeeded = (effectiveMode === "3zone") ? 2 : 1;
+    const fixedNeeded = (SPACING_PX > 0 && rightItems.length > 1) ? (rightItems.length - 1) : 0;
+    const totalNeeded = flexNeeded + fixedNeeded;
+
+    const pool = existingSpacers.slice();
+    while (pool.length < totalNeeded) {
+        const sp = panel.addWidget("org.kde.plasma.panelspacer");
+        if (!sp) {
+            break;
+        }
+        pool.push(sp);
+    }
+
+    const flexSpacers = [];
+    const fixedSpacers = [];
+    for (let i = 0; i < pool.length; ++i) {
+        const sp = pool[i];
+        if (i < flexNeeded) {
+            sp.currentConfigGroup = ["General"];
+            sp.writeConfig("expanding", true);
+            try { sp.reloadConfig(); } catch (e) {}
+            flexSpacers.push(sp);
+        } else if (i < totalNeeded) {
+            sp.currentConfigGroup = ["General"];
+            sp.writeConfig("expanding", false);
+            sp.writeConfig("length", SPACING_PX);
+            try { sp.reloadConfig(); } catch (e) {}
+            fixedSpacers.push(sp);
+        } else {
+            sp.remove();
+        }
+    }
+
+    const orderedIds = [];
+    for (let i = 0; i < leftItems.length; ++i) {
+        orderedIds.push(leftItems[i].w.id);
+    }
+    if (flexSpacers.length > 0) {
+        orderedIds.push(flexSpacers[0].id);
+    }
+    if (effectiveMode === "3zone") {
+        for (let i = 0; i < middleItems.length; ++i) {
+            orderedIds.push(middleItems[i].w.id);
+        }
+        if (flexSpacers.length > 1) {
+            orderedIds.push(flexSpacers[1].id);
+        }
+    }
+    for (let i = 0; i < rightItems.length; ++i) {
+        if (i > 0 && fixedSpacers.length >= i) {
+            orderedIds.push(fixedSpacers[i - 1].id);
+        }
+        orderedIds.push(rightItems[i].w.id);
+    }
+
+    if (!KEEP_OPACITY) {
+        try { panel.lengthMode = "fill"; } catch (e) {}
+        try { panel.opacity = "translucent"; } catch (e) {}
+    }
+
+    const orderStr = orderedIds.join(";");
+    log("  Planned AppletOrder: " + orderStr);
+    log("__APPLY_ORDER__|" + panel.id + "|" + orderStr);
+}
+
+if (matchedPanels === 0) {
+    log("No matching top panels found (screen filter: " + SCREEN_FILTER + ").");
+}
+
+print(outLines.join("\n"));
+EOF
+)"
+
+RAW_OUTPUT="$(qdbus org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell.evaluateScript "$PHASE1_JS")"
+
+ORDER_PAIRS=()
+while IFS= read -r line; do
+    if [[ "$line" == __APPLY_ORDER__\|* ]]; then
+        ORDER_PAIRS+=("${line#__APPLY_ORDER__|}")
+    elif [[ -n "$line" ]]; then
+        printf '%s\n' "$line"
+    fi
+done <<< "$RAW_OUTPUT"
+
+if [[ "$DRY_RUN" -eq 0 && "${#ORDER_PAIRS[@]}" -gt 0 ]]; then
+    # Wait briefly so org.kde.panel's async appletRemoved -> save() completes before Phase 2 commits AppletOrder
+    sleep 0.5
+
+    PHASE2_JS="const TARGET_ORDERS = {"
+    for pair in "${ORDER_PAIRS[@]}"; do
+        pid="${pair%%|*}"
+        ord="${pair#*|}"
+        PHASE2_JS+=$'\n'"  \"${pid}\": \"${ord}\","
+    done
+    PHASE2_JS+=$'\n'"};"$'\n'"$(cat <<'EOF'
+const updated = [];
+const allPanels = panels();
+for (let i = 0; i < allPanels.length; ++i) {
+    const p = allPanels[i];
+    const key = String(p.id);
+    if (TARGET_ORDERS[key] !== undefined) {
+        p.currentConfigGroup = ["General"];
+        p.writeConfig("AppletOrder", TARGET_ORDERS[key]);
+        try { p.reloadConfig(); } catch (e) {}
+        updated.push("Panel " + key + " -> AppletOrder=" + TARGET_ORDERS[key]);
+    }
+}
+print(updated.join("\n"));
+EOF
+)"
+
+    PHASE2_OUTPUT="$(qdbus org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell.evaluateScript "$PHASE2_JS")"
+    if [[ -n "$PHASE2_OUTPUT" ]]; then
+        printf '%s\n' "$PHASE2_OUTPUT"
+    fi
+
+    if [[ "$KEEP_OPACITY" -eq 0 ]] && command -v kwriteconfig6 >/dev/null 2>&1; then
+        for pair in "${ORDER_PAIRS[@]}"; do
+            pid="${pair%%|*}"
+            kwriteconfig6 --file "$CONFIG_DIR/plasmashellrc" --group PlasmaViews --group "Panel $pid" --key panelOpacity 2
+            kwriteconfig6 --file "$CONFIG_DIR/plasmashellrc" --group PlasmaViews --group "Panel $pid" --key panelLengthMode 0
+        done
+    fi
+
+    restart_plasmashell_if_requested
+fi
