@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<kcfg xmlns="http://www.kde.org/standards/kcfg/1.0"
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:schemaLocation="http://www.kde.org/standards/kcfg/1.0
+      http://www.kde.org/standards/kcfg/1.0/kcfg.xsd">
+  <kcfgfile name=""/>
+
+  <group name="General">
+    <entry name="logoIcon" type="String">
+      <label>Preset icon name for the system logo pill.</label>
+      <default>start-here-kde-symbolic</default>
+    </entry>
+
+    <entry name="customLogoIcon" type="String">
+      <label>Optional custom icon name or file path overriding the preset logo icon.</label>
+      <default></default>
+    </entry>
+
+    <entry name="desktopFallbackLabel" type="String">
+      <label>Label displayed when no application window is active.</label>
+      <default>Desktop</default>
+    </entry>
+
+    <entry name="maxAppNameWidth" type="Int">
+      <label>Maximum pixel width for the active application name pill.</label>
+      <default>220</default>
+    </entry>
+
+    <entry name="hoverSwitchMenus" type="Bool">
+      <label>Switch open dropdown menu when hovering between Logo and App pills.</label>
+      <default>true</default>
+    </entry>
+
+    <entry name="showMenuIcons" type="Bool">
+      <label>Show symbolic icons inside dropdown menu rows.</label>
+      <default>true</default>
+    </entry>
+
+    <entry name="glassIntensity" type="Int">
+      <label>Liquid Glass intensity preset (0 = Subtle, 1 = Balanced, 2 = Vivid).</label>
+      <default>1</default>
+    </entry>
+  </group>
+</kcfg>
+

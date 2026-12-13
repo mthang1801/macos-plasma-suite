@@ -1,0 +1,281 @@
+import QtQuick
+import org.kde.taskmanager as TaskManager
+
+Item {
+    id: tracker
+
+    visible: false
+
+    property bool freezeUpdates: false
+    property string fallbackLabel: "Desktop"
+
+    property bool hasActiveWindow: false
+    property string appName: fallbackLabel
+    property string windowTitle: ""
+    property string appId: ""
+    property var appIcon: ""
+    property bool isMaximized: false
+    property bool isMinimized: false
+    property bool isKeepAbove: false
+    property bool isClosable: false
+    property bool isMaximizable: false
+    property bool isMinimizable: false
+    property bool canLaunchNewInstance: false
+
+    property var targetIndex: null
+    property var targetWinIdList: null
+
+    readonly property int roleDisplay: Qt.DisplayRole !== undefined ? Qt.DisplayRole : 0
+    readonly property int roleDecoration: Qt.DecorationRole !== undefined ? Qt.DecorationRole : 1
+
+    TaskManager.VirtualDesktopInfo {
+        id: virtualDesktopInfo
+    }
+
+    TaskManager.ActivityInfo {
+        id: activityInfo
+    }
+
+    TaskManager.TasksModel {
+        id: tasksModel
+        sortMode: TaskManager.TasksModel.SortAlpha
+        groupMode: TaskManager.TasksModel.GroupDisabled
+        filterByVirtualDesktop: true
+        filterByActivity: true
+        filterByScreen: false
+        virtualDesktop: virtualDesktopInfo.currentDesktop
+        activity: activityInfo.currentActivity
+
+        onActiveTaskChanged: tracker.refresh(false)
+        onDataChanged: tracker.refresh(false)
+        onRowsInserted: tracker.refresh(false)
+        onRowsRemoved: tracker.refresh(false)
+        onModelReset: tracker.refresh(false)
+    }
+
+    onFreezeUpdatesChanged: {
+        if (!freezeUpdates) {
+            refresh(true);
+        }
+    }
+
+    onFallbackLabelChanged: {
+        if (!hasActiveWindow) {
+            appName = fallbackLabel;
+        }
+    }
+
+    Component.onCompleted: refresh(true)
+
+    function isShellWindow(rawAppId, rawAppName) {
+        const idStr = String(rawAppId || "").toLowerCase();
+        const nameStr = String(rawAppName || "").toLowerCase();
+        return idStr === "org.kde.plasmashell"
+            || idStr === "plasmashell"
+            || idStr === "org.kde.krunner"
+            || nameStr === "plasma"
+            || nameStr === "plasmashell";
+    }
+
+    function prettyAppName(rawAppName, genericName, rawAppId, displayTitle) {
+        const nameTrimmed = String(rawAppName || "").trim();
+        if (nameTrimmed.length > 0) {
+            return nameTrimmed;
+        }
+        const genericTrimmed = String(genericName || "").trim();
+        if (genericTrimmed.length > 0) {
+            return genericTrimmed;
+        }
+        let idStr = String(rawAppId || "").trim();
+        if (idStr.length > 0) {
+            idStr = idStr.replace(/\.desktop$/i, "");
+            const parts = idStr.split(".");
+            const tail = parts[parts.length - 1];
+            if (tail && tail.length > 0) {
+                return tail.charAt(0).toUpperCase() + tail.slice(1);
+            }
+            return idStr;
+        }
+        const titleTrimmed = String(displayTitle || "").trim();
+        if (titleTrimmed.length > 0) {
+            return titleTrimmed;
+        }
+        return tracker.fallbackLabel;
+    }
+
+    function winIdListsMatch(a, b) {
+        if (!a || !b || a.length === 0 || b.length === 0) {
+            return false;
+        }
+        const firstA = String(a[0]);
+        for (let i = 0; i < b.length; ++i) {
+            if (String(b[i]) === firstA) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    function isIndexValidWindow(idx) {
+        if (!idx || !idx.valid) {
+            return false;
+        }
+        const isWin = tasksModel.data(idx, TaskManager.AbstractTasksModel.IsWindow) === true;
+        if (!isWin) {
+            return false;
+        }
+        const rawId = tasksModel.data(idx, TaskManager.AbstractTasksModel.AppId);
+        const rawName = tasksModel.data(idx, TaskManager.AbstractTasksModel.AppName);
+        return !isShellWindow(rawId, rawName);
+    }
+
+    function findRowByWinIds(winIds) {
+        if (!winIds || winIds.length === 0) {
+            return null;
+        }
+        const count = tasksModel.rowCount();
+        for (let r = 0; r < count; ++r) {
+            const idx = tasksModel.makeModelIndex(r);
+            if (!isIndexValidWindow(idx)) {
+                continue;
+            }
+            const rowWinIds = tasksModel.data(idx, TaskManager.AbstractTasksModel.WinIdList);
+            if (winIdListsMatch(winIds, rowWinIds)) {
+                return idx;
+            }
+        }
+        return null;
+    }
+
+    function findActiveRow() {
+        const count = tasksModel.rowCount();
+        for (let r = 0; r < count; ++r) {
+            const idx = tasksModel.makeModelIndex(r);
+            if (!isIndexValidWindow(idx)) {
+                continue;
+            }
+            if (tasksModel.data(idx, TaskManager.AbstractTasksModel.IsActive) === true) {
+                return idx;
+            }
+        }
+        return null;
+    }
+
+    function resolveTargetIndex() {
+        if (targetWinIdList) {
+            const matched = findRowByWinIds(targetWinIdList);
+            if (matched) {
+                targetIndex = matched;
+                return matched;
+            }
+        }
+        if (isIndexValidWindow(targetIndex)) {
+            return targetIndex;
+        }
+        const activeIdx = tasksModel.activeTask;
+        if (isIndexValidWindow(activeIdx)) {
+            return activeIdx;
+        }
+        return findActiveRow();
+    }
+
+    function applyFromIndex(idx) {
+        const rawId = tasksModel.data(idx, TaskManager.AbstractTasksModel.AppId);
+        const rawName = tasksModel.data(idx, TaskManager.AbstractTasksModel.AppName);
+        const genericName = tasksModel.data(idx, TaskManager.AbstractTasksModel.GenericName);
+        const rawTitle = tasksModel.data(idx, roleDisplay);
+
+        targetIndex = idx;
+        targetWinIdList = tasksModel.data(idx, TaskManager.AbstractTasksModel.WinIdList);
+        hasActiveWindow = true;
+        appId = String(rawId || "");
+        windowTitle = String(rawTitle || "");
+        appName = prettyAppName(rawName, genericName, rawId, rawTitle);
+        appIcon = tasksModel.data(idx, roleDecoration) || "application-x-executable";
+        isMaximized = tasksModel.data(idx, TaskManager.AbstractTasksModel.IsMaximized) === true;
+        isMinimized = tasksModel.data(idx, TaskManager.AbstractTasksModel.IsMinimized) === true;
+        isKeepAbove = tasksModel.data(idx, TaskManager.AbstractTasksModel.IsKeepAbove) === true;
+        isClosable = tasksModel.data(idx, TaskManager.AbstractTasksModel.IsClosable) === true;
+        isMaximizable = tasksModel.data(idx, TaskManager.AbstractTasksModel.IsMaximizable) === true;
+        isMinimizable = tasksModel.data(idx, TaskManager.AbstractTasksModel.IsMinimizable) === true;
+        canLaunchNewInstance = tasksModel.data(idx, TaskManager.AbstractTasksModel.CanLaunchNewInstance) === true;
+    }
+
+    function clearActiveWindow() {
+        targetIndex = null;
+        targetWinIdList = null;
+        hasActiveWindow = false;
+        appId = "";
+        windowTitle = "";
+        appName = tracker.fallbackLabel;
+        appIcon = "";
+        isMaximized = false;
+        isMinimized = false;
+        isKeepAbove = false;
+        isClosable = false;
+        isMaximizable = false;
+        isMinimizable = false;
+        canLaunchNewInstance = false;
+    }
+
+    function refresh(force) {
+        if (freezeUpdates && !force) {
+            // Keep cached target while interacting with panel/menu, unless its window closed.
+            if (hasActiveWindow && targetWinIdList) {
+                const stillThere = findRowByWinIds(targetWinIdList);
+                if (stillThere) {
+                    applyFromIndex(stillThere);
+                } else {
+                    clearActiveWindow();
+                }
+            }
+            return;
+        }
+
+        let idx = tasksModel.activeTask;
+        if (!isIndexValidWindow(idx)) {
+            idx = findActiveRow();
+        }
+        if (idx && idx.valid) {
+            applyFromIndex(idx);
+        } else {
+            clearActiveWindow();
+        }
+    }
+
+    function newWindow() {
+        const idx = resolveTargetIndex();
+        if (idx && idx.valid) {
+            tasksModel.requestNewInstance(idx);
+        }
+    }
+
+    function minimize() {
+        const idx = resolveTargetIndex();
+        if (idx && idx.valid) {
+            tasksModel.requestToggleMinimized(idx);
+        }
+    }
+
+    function toggleMaximize() {
+        const idx = resolveTargetIndex();
+        if (idx && idx.valid) {
+            tasksModel.requestToggleMaximized(idx);
+        }
+    }
+
+    function toggleKeepAbove() {
+        const idx = resolveTargetIndex();
+        if (idx && idx.valid) {
+            tasksModel.requestToggleKeepAbove(idx);
+        }
+    }
+
+    function closeWindow() {
+        const idx = resolveTargetIndex();
+        if (idx && idx.valid) {
+            tasksModel.requestClose(idx);
+        }
+    }
+}
+

@@ -1,0 +1,7 @@
+.sandbox/
+plasmoids/*/contents/ui/shared/
+*.qmlc
+*.jsc
+.DS_Store
+*~
+
