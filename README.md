@@ -36,7 +36,15 @@ Các tuỳ chọn hữu ích:
 - `--width 1440 --height 900`: chỉnh kích thước cửa sổ sandbox
 - `--with-app`: tự mở thêm Konsole bên trong sandbox để test Active App Name & App Menu
 - `--bwrap`: bọc thêm Linux mount namespace qua `bwrap` để ẩn `$HOME` thật
+- `--light`: chạy sandbox ở chế độ Breeze Light (mặc định: Breeze Dark để nổi rõ Liquid Glass)
 - `--reset`: xoá trạng thái `.sandbox/tier2` để boot lại layout sạch
+
+## Tuỳ chỉnh độ trong suốt Liquid Glass (kiểu CSS `opacity`)
+Trong **Configure macOS Liquid Glass Top Bar → General → Liquid Glass**:
+- **Apply Liquid Glass transparency to parent Top Panel**: thay lớp nền đục của Top Panel bằng lớp kính trong suốt (giữ nguyên KWin Blur).
+- **Glass tint mode**: `Auto (Follow Theme)`, `Clear Neutral`, `Dark Smoked`, `Light Frosted`.
+- **Top Panel opacity (%)** (`0–70%`, mặc định `18%`) và **Dropdown menu opacity (%)** (`10–80%`, mặc định `34%`).
+- **Specular intensity**: `Subtle` / `Balanced` / `Vivid` điều chỉnh độ sáng viền kính và hiệu ứng sheen.
 
 ## Cài đặt ra Desktop thật (khi đã test xong)
 

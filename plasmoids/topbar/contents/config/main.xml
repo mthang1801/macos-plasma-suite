@@ -37,9 +37,28 @@
     </entry>
 
     <entry name="glassIntensity" type="Int">
-      <label>Liquid Glass intensity preset (0 = Subtle, 1 = Balanced, 2 = Vivid).</label>
+      <label>Liquid Glass specular and highlight intensity (0 = Subtle, 1 = Balanced, 2 = Vivid).</label>
       <default>1</default>
+    </entry>
+
+    <entry name="enablePanelGlass" type="Bool">
+      <label>Apply CSS-opacity Liquid Glass backdrop across the parent Top Panel while keeping KWin Blur.</label>
+      <default>true</default>
+    </entry>
+
+    <entry name="panelOpacity" type="Int">
+      <label>Top Panel background opacity percentage (0-70%).</label>
+      <default>18</default>
+    </entry>
+
+    <entry name="menuOpacity" type="Int">
+      <label>Dropdown menu background opacity percentage (10-80%).</label>
+      <default>34</default>
+    </entry>
+
+    <entry name="glassTintMode" type="Int">
+      <label>Glass tint mode (0 = Auto, 1 = Clear Neutral, 2 = Dark Smoked, 3 = Light Frosted).</label>
+      <default>0</default>
     </entry>
   </group>
 </kcfg>
-

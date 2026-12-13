@@ -95,6 +95,7 @@ PlasmoidItem {
     }
 
     compactRepresentation: TopBarCompact {
+        id: compactBar
         logoIcon: root.resolvedLogoIcon
         appName: windowTracker.appName
         hasActiveWindow: windowTracker.hasActiveWindow
@@ -109,15 +110,23 @@ PlasmoidItem {
         onAppClicked: root.openOrToggleMode("app")
         onLogoHovered: root.hoverSwitchMode("system")
         onAppHovered: root.hoverSwitchMode("app")
+
+        Glass.PanelGlassBackdrop {
+            anchorItem: compactBar
+            active: root.inPanel && Plasmoid.configuration.enablePanelGlass
+            intensity: Plasmoid.configuration.glassIntensity
+            glassOpacity: Plasmoid.configuration.panelOpacity / 100.0
+            tintMode: Plasmoid.configuration.glassTintMode
+        }
     }
 
     fullRepresentation: Item {
         id: fullRoot
 
-        readonly property int previewMargin: root.inPanel ? 0 : 12
+        readonly property int previewMargin: root.inPanel ? 0 : 14
         readonly property int bodyWidth: root.inPanel
             ? popupCard.implicitWidth
-            : (Math.max(280, popupCard.implicitWidth) + previewMargin * 2)
+            : (Math.max(300, popupCard.implicitWidth) + previewMargin * 2)
         readonly property int bodyHeight: root.inPanel
             ? popupCard.implicitHeight
             : (previewStrip.implicitHeight + (root.previewPopupOpen ? popupCard.implicitHeight + 8 : 0) + previewMargin * 2)
@@ -129,6 +138,51 @@ PlasmoidItem {
         Layout.minimumWidth: bodyWidth
         Layout.minimumHeight: bodyHeight
 
+        // Tier 1 plasmawindowed preview backdrop so CSS-opacity glass shines over color
+        Rectangle {
+            visible: !root.inPanel
+            anchors.fill: parent
+            radius: 14
+            clip: true
+
+            gradient: Gradient {
+                GradientStop {
+                    position: 0.0
+                    color: Glass.GlassTokens.isDark ? "#131c31" : "#5e7ce2"
+                }
+                GradientStop {
+                    position: 0.55
+                    color: Glass.GlassTokens.isDark ? "#231942" : "#9c6ade"
+                }
+                GradientStop {
+                    position: 1.0
+                    color: Glass.GlassTokens.isDark ? "#0f2c3f" : "#f28482"
+                }
+            }
+
+            Rectangle {
+                width: 180
+                height: 180
+                radius: 90
+                x: -30
+                y: -20
+                color: Glass.GlassTokens.isDark ? "#3a86ff" : "#ffd166"
+                opacity: 0.35
+            }
+
+            Rectangle {
+                width: 210
+                height: 210
+                radius: 105
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                anchors.rightMargin: -50
+                anchors.bottomMargin: -40
+                color: Glass.GlassTokens.isDark ? "#ff006e" : "#4cc9f0"
+                opacity: 0.28
+            }
+        }
+
         ColumnLayout {
             anchors.fill: parent
             anchors.margins: fullRoot.previewMargin
@@ -137,10 +191,13 @@ PlasmoidItem {
             Glass.GlassSurface {
                 id: previewStrip
                 visible: !root.inPanel
+                isPanelBar: true
                 intensity: Plasmoid.configuration.glassIntensity
-                radius: 12
+                fillOpacity: Plasmoid.configuration.panelOpacity / 100.0
+                tintMode: Plasmoid.configuration.glassTintMode
+                radius: 10
                 Layout.fillWidth: true
-                implicitWidth: Math.max(280, (previewBarLoader.item ? previewBarLoader.item.implicitWidth : 180) + 16)
+                implicitWidth: Math.max(300, (previewBarLoader.item ? previewBarLoader.item.implicitWidth : 180) + 16)
                 implicitHeight: 34
 
                 Loader {
@@ -177,6 +234,9 @@ PlasmoidItem {
                 tracker: windowTracker
                 sandboxMode: root.sandboxMode
                 glassIntensity: Plasmoid.configuration.glassIntensity
+                menuOpacity: Plasmoid.configuration.menuOpacity / 100.0
+                tintMode: Plasmoid.configuration.glassTintMode
+                attachWindowGlass: root.inPanel
                 showMenuIcons: Plasmoid.configuration.showMenuIcons
 
                 onCloseRequested: {

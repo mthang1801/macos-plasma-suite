@@ -15,11 +15,11 @@ QtObject {
     // Typography & Semantic Colors
     readonly property color textPrimary: palette.windowText
     readonly property color textSecondary: isDark
-        ? Qt.rgba(palette.windowText.r, palette.windowText.g, palette.windowText.b, 0.78)
-        : Qt.rgba(palette.windowText.r, palette.windowText.g, palette.windowText.b, 0.76)
+        ? Qt.rgba(palette.windowText.r, palette.windowText.g, palette.windowText.b, 0.80)
+        : Qt.rgba(palette.windowText.r, palette.windowText.g, palette.windowText.b, 0.78)
     readonly property color textMuted: isDark
-        ? Qt.rgba(palette.windowText.r, palette.windowText.g, palette.windowText.b, 0.54)
-        : Qt.rgba(palette.windowText.r, palette.windowText.g, palette.windowText.b, 0.52)
+        ? Qt.rgba(palette.windowText.r, palette.windowText.g, palette.windowText.b, 0.56)
+        : Qt.rgba(palette.windowText.r, palette.windowText.g, palette.windowText.b, 0.54)
 
     readonly property color accentColor: palette.highlight
     readonly property color destructiveColor: isDark ? "#ff5f57" : "#d92d20"
@@ -50,24 +50,64 @@ QtObject {
         return Math.max(0, Math.min(2, Math.round(intensity)));
     }
 
-    // 0 = Subtle (high legibility), 1 = Balanced (default), 2 = Vivid (deep translucent glass)
-    function surfaceFill(intensity) {
-        const lvl = clampIntensity(intensity);
-        if (isDark) {
-            const alphas = [0.78, 0.62, 0.46];
-            return Qt.rgba(0.11, 0.12, 0.16, alphas[lvl]);
+    function clampOpacity(alpha, fallback) {
+        if (alpha === undefined || alpha === null || isNaN(alpha) || alpha < 0) {
+            return fallback;
         }
-        const alphas = [0.84, 0.70, 0.54];
-        return Qt.rgba(0.96, 0.97, 1.0, alphas[lvl]);
+        return Math.max(0.0, Math.min(1.0, alpha));
+    }
+
+    // 0 = Auto (Follow Theme), 1 = Clear Neutral, 2 = Dark Smoked, 3 = Light Frosted
+    function clampTintMode(tintMode) {
+        if (tintMode === undefined || tintMode === null) {
+            return 0;
+        }
+        return Math.max(0, Math.min(3, Math.round(tintMode)));
+    }
+
+    function resolveGlassRgb(tintMode) {
+        const mode = clampTintMode(tintMode);
+        if (mode === 1) {
+            return { r: 0.45, g: 0.48, b: 0.56, alphaScale: 0.55 };
+        }
+        if (mode === 2) {
+            return { r: 0.07, g: 0.08, b: 0.12, alphaScale: 1.0 };
+        }
+        if (mode === 3) {
+            return { r: 0.96, g: 0.97, b: 1.0, alphaScale: 1.0 };
+        }
+        // Auto: dark smoked in dark theme, ultra-sheer cool frost in light theme
+        if (isDark) {
+            return { r: 0.07, g: 0.08, b: 0.12, alphaScale: 1.0 };
+        }
+        return { r: 0.95, g: 0.97, b: 1.0, alphaScale: 0.78 };
+    }
+
+    // CSS-opacity-like translucent fill for docked/floating top bar
+    function panelSurfaceFill(intensity, opacityOverride, tintMode) {
+        const lvl = clampIntensity(intensity);
+        const defaultAlphas = [0.30, 0.18, 0.10];
+        const baseAlpha = clampOpacity(opacityOverride, defaultAlphas[lvl]);
+        const rgb = resolveGlassRgb(tintMode);
+        return Qt.rgba(rgb.r, rgb.g, rgb.b, Math.min(1.0, baseAlpha * rgb.alphaScale));
+    }
+
+    // CSS-opacity-like translucent fill for dropdown menus and popups
+    function surfaceFill(intensity, opacityOverride, tintMode) {
+        const lvl = clampIntensity(intensity);
+        const defaultAlphas = [0.48, 0.34, 0.22];
+        const baseAlpha = clampOpacity(opacityOverride, defaultAlphas[lvl]);
+        const rgb = resolveGlassRgb(tintMode);
+        return Qt.rgba(rgb.r, rgb.g, rgb.b, Math.min(1.0, baseAlpha * rgb.alphaScale));
     }
 
     function surfaceTopGradient(intensity) {
         const lvl = clampIntensity(intensity);
         if (isDark) {
-            const alphas = [0.10, 0.15, 0.22];
+            const alphas = [0.06, 0.10, 0.15];
             return Qt.rgba(1.0, 1.0, 1.0, alphas[lvl]);
         }
-        const alphas = [0.42, 0.54, 0.66];
+        const alphas = [0.12, 0.18, 0.24];
         return Qt.rgba(1.0, 1.0, 1.0, alphas[lvl]);
     }
 
@@ -77,27 +117,27 @@ QtObject {
             const alphas = [0.02, 0.03, 0.05];
             return Qt.rgba(0.0, 0.0, 0.0, alphas[lvl]);
         }
-        const alphas = [0.04, 0.07, 0.11];
+        const alphas = [0.03, 0.05, 0.08];
         return Qt.rgba(0.75, 0.80, 0.90, alphas[lvl]);
     }
 
     function specularTopColor(intensity) {
         const lvl = clampIntensity(intensity);
         if (isDark) {
-            const alphas = [0.22, 0.34, 0.48];
+            const alphas = [0.22, 0.32, 0.44];
             return Qt.rgba(1.0, 1.0, 1.0, alphas[lvl]);
         }
-        const alphas = [0.72, 0.86, 0.95];
+        const alphas = [0.48, 0.62, 0.76];
         return Qt.rgba(1.0, 1.0, 1.0, alphas[lvl]);
     }
 
     function specularBottomColor(intensity) {
         const lvl = clampIntensity(intensity);
         if (isDark) {
-            const alphas = [0.08, 0.13, 0.20];
+            const alphas = [0.06, 0.10, 0.16];
             return Qt.rgba(1.0, 1.0, 1.0, alphas[lvl]);
         }
-        const alphas = [0.22, 0.32, 0.44];
+        const alphas = [0.16, 0.24, 0.34];
         return Qt.rgba(1.0, 1.0, 1.0, alphas[lvl]);
     }
 
@@ -107,7 +147,7 @@ QtObject {
             const alphas = [0.14, 0.18, 0.24];
             return Qt.rgba(1.0, 1.0, 1.0, alphas[lvl]);
         }
-        const alphas = [0.10, 0.13, 0.17];
+        const alphas = [0.10, 0.14, 0.19];
         return Qt.rgba(0.05, 0.08, 0.14, alphas[lvl]);
     }
 
@@ -117,7 +157,7 @@ QtObject {
             const alphas = [0.12, 0.15, 0.19];
             return Qt.rgba(1.0, 1.0, 1.0, alphas[lvl]);
         }
-        const alphas = [0.09, 0.12, 0.15];
+        const alphas = [0.09, 0.12, 0.16];
         return Qt.rgba(0.04, 0.07, 0.12, alphas[lvl]);
     }
 
@@ -127,7 +167,7 @@ QtObject {
             const alphas = [0.12, 0.16, 0.22];
             return Qt.rgba(1.0, 1.0, 1.0, alphas[lvl]);
         }
-        const alphas = [0.18, 0.28, 0.38];
+        const alphas = [0.18, 0.26, 0.36];
         return Qt.rgba(1.0, 1.0, 1.0, alphas[lvl]);
     }
 
@@ -137,7 +177,7 @@ QtObject {
             const alphas = [0.20, 0.26, 0.34];
             return Qt.rgba(1.0, 1.0, 1.0, alphas[lvl]);
         }
-        const alphas = [0.34, 0.46, 0.58];
+        const alphas = [0.30, 0.42, 0.54];
         return Qt.rgba(1.0, 1.0, 1.0, alphas[lvl]);
     }
 
@@ -158,8 +198,7 @@ QtObject {
             const alphas = [0.06, 0.10, 0.16];
             return Qt.rgba(1.0, 1.0, 1.0, alphas[lvl]);
         }
-        const alphas = [0.16, 0.24, 0.34];
+        const alphas = [0.14, 0.20, 0.28];
         return Qt.rgba(1.0, 1.0, 1.0, alphas[lvl]);
     }
 }
-

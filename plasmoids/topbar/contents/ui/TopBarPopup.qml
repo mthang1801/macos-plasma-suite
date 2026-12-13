@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls
+import QtQuick.Window
 import org.kde.kirigami as Kirigami
 import org.kde.kcmutils as KCM
 import org.kde.plasma.private.sessions as Sessions
@@ -13,19 +14,117 @@ Glass.GlassSurface {
     required property var tracker
     property bool sandboxMode: false
     property int glassIntensity: 1
+    property real menuOpacity: 0.34
+    property bool attachWindowGlass: false
     property bool showMenuIcons: true
     property string sandboxNotice: ""
+
+    property Item dialogBgItem: null
+    property Item dialogGlassBackdrop: null
+    readonly property bool popupHookAttached: dialogBgItem !== null && dialogGlassBackdrop !== null
+    readonly property var hostWindow: popupRoot.Window.window
 
     signal closeRequested()
     signal runCommandRequested(string command)
 
     intensity: glassIntensity
+    fillOpacity: menuOpacity
+    showChrome: !popupHookAttached
     implicitWidth: 264
     implicitHeight: contentColumn.implicitHeight + (Glass.GlassTokens.paddingMenu * 2)
 
     Sessions.SessionManagement {
         id: sessionManagement
     }
+
+    // Replace AppletPopup's opaque FrameSvgItem visually while keeping visible=true for KWin Blur
+    Binding {
+        target: popupRoot.dialogBgItem
+        property: "opacity"
+        value: 0
+        when: popupRoot.popupHookAttached && popupRoot.attachWindowGlass
+        restoreMode: Binding.RestoreBindingOrValue
+    }
+
+    Component {
+        id: dialogGlassComponent
+
+        Glass.GlassSurface {
+            anchors.fill: popupRoot.dialogBgItem
+            z: popupRoot.dialogBgItem ? popupRoot.dialogBgItem.z : 0
+            radius: 10
+            intensity: popupRoot.glassIntensity
+            fillOpacity: popupRoot.menuOpacity
+            tintMode: popupRoot.tintMode
+            enablePointerSheen: true
+            visible: popupRoot.dialogBgItem !== null && popupRoot.attachWindowGlass && popupRoot.visible
+        }
+    }
+
+    function findDialogBackground(item, depth) {
+        if (!item || depth > 2) {
+            return null;
+        }
+        const kids = item.children;
+        if (!kids) {
+            return null;
+        }
+        for (let i = 0; i < kids.length; ++i) {
+            const child = kids[i];
+            if (child && child.imagePath !== undefined) {
+                const pathStr = String(child.imagePath);
+                if (pathStr.indexOf("widgets/background") !== -1
+                        || pathStr.indexOf("dialogs/background") !== -1) {
+                    return child;
+                }
+            }
+        }
+        for (let i = 0; i < kids.length; ++i) {
+            const nested = findDialogBackground(kids[i], depth + 1);
+            if (nested) {
+                return nested;
+            }
+        }
+        return null;
+    }
+
+    function detachDialogGlass() {
+        if (dialogGlassBackdrop) {
+            dialogGlassBackdrop.destroy();
+            dialogGlassBackdrop = null;
+        }
+        dialogBgItem = null;
+    }
+
+    function tryAttachDialogGlass() {
+        if (!attachWindowGlass || !visible || !hostWindow || !hostWindow.contentItem) {
+            return;
+        }
+        if (popupHookAttached) {
+            return;
+        }
+        const bg = findDialogBackground(hostWindow.contentItem, 0);
+        if (bg && bg.parent) {
+            dialogBgItem = bg;
+            dialogGlassBackdrop = dialogGlassComponent.createObject(bg.parent);
+        }
+    }
+
+    onVisibleChanged: {
+        if (visible) {
+            Qt.callLater(tryAttachDialogGlass);
+        }
+    }
+    onHostWindowChanged: Qt.callLater(tryAttachDialogGlass)
+    onAttachWindowGlassChanged: {
+        if (!attachWindowGlass) {
+            detachDialogGlass();
+        } else {
+            Qt.callLater(tryAttachDialogGlass);
+        }
+    }
+    Component.onCompleted: Qt.callLater(tryAttachDialogGlass)
+    Component.onDestruction: detachDialogGlass()
 
     onMenuModeChanged: sandboxNotice = ""
 

@@ -3,4 +3,4 @@ GlassSurface 1.0 GlassSurface.qml
 GlassPill 1.0 GlassPill.qml
 GlassMenuItem 1.0 GlassMenuItem.qml
 GlassDivider 1.0 GlassDivider.qml
-
+PanelGlassBackdrop 1.0 PanelGlassBackdrop.qml

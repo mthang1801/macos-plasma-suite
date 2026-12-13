@@ -6,16 +6,25 @@ Item {
 
     property int intensity: 1
     property real radius: GlassTokens.radiusMenu
+    property real fillOpacity: -1
+    property int tintMode: 0
+    property bool isPanelBar: false
+    property bool showChrome: true
     property bool enablePointerSheen: true
     default property alias contentData: contentContainer.data
+
+    readonly property bool flushPanelBar: root.isPanelBar && root.radius <= 0
 
     // Base glass plate + clipped interior layers
     Rectangle {
         id: clipShell
+        visible: root.showChrome
         anchors.fill: parent
         radius: root.radius
         clip: true
-        color: GlassTokens.surfaceFill(root.intensity)
+        color: root.isPanelBar
+            ? GlassTokens.panelSurfaceFill(root.intensity, root.fillOpacity, root.tintMode)
+            : GlassTokens.surfaceFill(root.intensity, root.fillOpacity, root.tintMode)
 
         Behavior on color {
             ColorAnimation {
@@ -24,8 +33,28 @@ Item {
             }
         }
 
-        // Liquid vertical depth gloss
+        // Flush panel top sheen (keeps panel bar translucent without whitewash)
         Rectangle {
+            visible: root.flushPanelBar
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            height: Math.round(parent.height * 0.55)
+            gradient: Gradient {
+                GradientStop {
+                    position: 0.0
+                    color: GlassTokens.surfaceTopGradient(root.intensity)
+                }
+                GradientStop {
+                    position: 1.0
+                    color: "transparent"
+                }
+            }
+        }
+
+        // Rounded surface liquid vertical gloss
+        Rectangle {
+            visible: !root.flushPanelBar
             anchors.fill: parent
             radius: root.radius
             gradient: Gradient {
@@ -79,8 +108,20 @@ Item {
             }
         }
 
-        // Top specular rim highlight (bright upper glass bevel)
+        // Crisp bottom specular hairline for docked full-width top bar
         Rectangle {
+            visible: root.flushPanelBar
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            height: 1
+            color: GlassTokens.specularTopColor(root.intensity)
+            opacity: 0.65
+        }
+
+        // Top specular rim highlight (rounded cards/floating bars)
+        Rectangle {
+            visible: !root.flushPanelBar
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.top: parent.top
@@ -91,8 +132,9 @@ Item {
             color: GlassTokens.specularTopColor(root.intensity)
         }
 
-        // Soft bottom bounce highlight
+        // Soft bottom bounce highlight (rounded cards/floating bars)
         Rectangle {
+            visible: !root.flushPanelBar
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.bottom: parent.bottom
@@ -104,8 +146,9 @@ Item {
         }
     }
 
-    // Inner specular bevel ring
+    // Inner specular bevel ring (rounded cards/floating bars only)
     Rectangle {
+        visible: root.showChrome && !root.flushPanelBar
         anchors.fill: parent
         anchors.margins: 1
         radius: Math.max(0, root.radius - 1)
@@ -114,8 +157,9 @@ Item {
         border.color: GlassTokens.specularBottomColor(root.intensity)
     }
 
-    // Crisp outer hairline edge
+    // Crisp outer hairline edge (rounded cards/floating bars only)
     Rectangle {
+        visible: root.showChrome && !root.flushPanelBar
         anchors.fill: parent
         radius: root.radius
         color: "transparent"
@@ -125,7 +169,7 @@ Item {
 
     HoverHandler {
         id: surfaceHover
-        enabled: root.enablePointerSheen
+        enabled: root.showChrome && root.enablePointerSheen
     }
 
     Item {
@@ -133,4 +177,3 @@ Item {
         anchors.fill: parent
     }
 }
-

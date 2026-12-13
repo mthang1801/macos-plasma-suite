@@ -9,6 +9,7 @@ HEIGHT=900
 RESET=0
 WITH_APP=0
 USE_BWRAP=0
+LIGHT_MODE=0
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -32,6 +33,10 @@ while [[ $# -gt 0 ]]; do
             USE_BWRAP=1
             shift
             ;;
+        --light)
+            LIGHT_MODE=1
+            shift
+            ;;
         -h|--help)
             cat <<EOF
 Usage: $0 [options]
@@ -40,6 +45,7 @@ Usage: $0 [options]
   --reset       Reset .sandbox/tier2 state before starting
   --with-app    Launch Konsole inside sandbox to test active app tracking
   --bwrap       Isolate real \$HOME inside a bubblewrap mount namespace
+  --light       Boot sandbox in Breeze Light theme (default: Breeze Dark)
 EOF
             exit 0
             ;;
@@ -63,6 +69,28 @@ cat > "$SANDBOX/config/kwinrc" <<'EOF'
 [Plugins]
 blurEnabled=true
 EOF
+
+if [[ "$LIGHT_MODE" -eq 1 ]]; then
+    COLOR_SCHEME="BreezeLight"
+    PLASMA_THEME="breeze-light"
+else
+    COLOR_SCHEME="BreezeDark"
+    PLASMA_THEME="breeze-dark"
+fi
+
+if [[ ! -f "$SANDBOX/config/kdeglobals" || "$RESET" -eq 1 || "$LIGHT_MODE" -eq 1 ]]; then
+    cat > "$SANDBOX/config/kdeglobals" <<EOF
+[General]
+ColorScheme=$COLOR_SCHEME
+EOF
+fi
+
+if [[ ! -f "$SANDBOX/config/plasmarc" || "$RESET" -eq 1 || "$LIGHT_MODE" -eq 1 ]]; then
+    cat > "$SANDBOX/config/plasmarc" <<EOF
+[Theme]
+name=$PLASMA_THEME
+EOF
+fi
 
 for metadata in "$REPO_ROOT"/plasmoids/*/metadata.json; do
     [[ -f "$metadata" ]] || continue
