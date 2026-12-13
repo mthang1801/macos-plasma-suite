@@ -25,6 +25,8 @@ PlasmoidItem {
     property string hoveredTitle: ""
     property string hoveredSubtitle: ""
     property bool tooltipShown: false
+    property Item pendingSwitcherItem: null
+    property var pendingSwitcherInfo: null
 
     readonly property int baseIconSize: Math.max(32, Math.min(64, Plasmoid.configuration.iconSize))
     readonly property int effectiveIconSize: (root.inPanel && !root.popOutMode && fullRepresentationItem)
@@ -155,17 +157,79 @@ PlasmoidItem {
         }
     }
 
+    function findActiveChildIndex(row, childCount) {
+        for (let c = 0; c < childCount; ++c) {
+            const idx = tasksModel.makeModelIndex(row, c);
+            if (tasksModel.data(idx, TaskManager.AbstractTasksModel.IsActive) === true) {
+                return c;
+            }
+        }
+        const activeIdx = tasksModel.activeTask;
+        if (activeIdx && activeIdx.valid) {
+            const parentIdx = tasksModel.makeModelIndex(row);
+            if (activeIdx.parent === parentIdx && activeIdx.row >= 0 && activeIdx.row < childCount) {
+                return activeIdx.row;
+            }
+        }
+        return -1;
+    }
+
+    function findMostRecentChildIndex(row, childCount) {
+        let bestChild = -1;
+        let bestTime = -1;
+        for (let c = 0; c < childCount; ++c) {
+            const idx = tasksModel.makeModelIndex(row, c);
+            const ts = tasksModel.data(idx, TaskManager.AbstractTasksModel.LastActivated);
+            const ms = (ts instanceof Date) ? ts.getTime() : Number(ts || 0);
+            if (ms > bestTime) {
+                bestTime = ms;
+                bestChild = c;
+            }
+        }
+        if (bestChild >= 0) {
+            return bestChild;
+        }
+        const prev = lastGroupCycleByRow[String(row)];
+        if (prev !== undefined && Number(prev) >= 0 && Number(prev) < childCount) {
+            return Number(prev);
+        }
+        return 0;
+    }
+
     function cycleGroupWindow(row, childCount, delta) {
         if (childCount <= 0) {
             return;
         }
-        const key = String(row);
-        const prev = lastGroupCycleByRow[key] !== undefined ? Number(lastGroupCycleByRow[key]) : -1;
-        const nextChild = (prev < 0) ? 0 : ((prev + delta + childCount) % childCount);
+        const activeChild = findActiveChildIndex(row, childCount);
+        let targetChild = 0;
+        if (activeChild >= 0) {
+            targetChild = (activeChild + delta + childCount) % childCount;
+        } else {
+            const prev = lastGroupCycleByRow[String(row)];
+            if (prev !== undefined && Number(prev) >= 0 && Number(prev) < childCount) {
+                targetChild = (Number(prev) + delta + childCount) % childCount;
+            } else {
+                targetChild = 0;
+            }
+        }
         const nextMap = Object.assign({}, lastGroupCycleByRow);
-        nextMap[key] = nextChild;
+        nextMap[String(row)] = targetChild;
         lastGroupCycleByRow = nextMap;
-        tasksModel.requestActivate(tasksModel.makeModelIndex(row, nextChild));
+        tasksModel.requestActivate(tasksModel.makeModelIndex(row, targetChild));
+    }
+
+    function activateOrCycleGroup(row, childCount, delta) {
+        if (childCount <= 0) {
+            return;
+        }
+        const activeChild = findActiveChildIndex(row, childCount);
+        const targetChild = (activeChild >= 0)
+            ? ((activeChild + delta + childCount) % childCount)
+            : findMostRecentChildIndex(row, childCount);
+        const nextMap = Object.assign({}, lastGroupCycleByRow);
+        nextMap[String(row)] = targetChild;
+        lastGroupCycleByRow = nextMap;
+        tasksModel.requestActivate(tasksModel.makeModelIndex(row, targetChild));
     }
 
     function syncLaunchersFromConfig() {
@@ -261,7 +325,7 @@ PlasmoidItem {
         anchorItem: fullRepresentationItem
         active: root.inPanel
         hidePanelBlurCompletely: Plasmoid.configuration.backdropMode === 1
-        customRadius: Math.max(12, Math.min(28, Plasmoid.configuration.cornerRadius))
+        customRadius: Math.max(10, Math.min(28, Plasmoid.configuration.cornerRadius))
         intensity: Plasmoid.configuration.glassIntensity
         glassOpacity: Plasmoid.configuration.glassOpacity / 100.0
         tintMode: Plasmoid.configuration.glassTintMode
@@ -278,13 +342,66 @@ PlasmoidItem {
         }
     }
 
-    function onItemHovered(item, title, subtitle) {
-        if (dockMenu.visible || dockSwitcher.visible) {
+    Timer {
+        id: switcherShowTimer
+        interval: 180
+        repeat: false
+        onTriggered: {
+            if (!dockMenu.visible
+                    && root.pendingSwitcherItem
+                    && root.pendingSwitcherInfo
+                    && root.hoveredDockItem === root.pendingSwitcherItem) {
+                root.hideTooltipNow();
+                dockSwitcher.openForTask(root.pendingSwitcherItem, root.pendingSwitcherInfo);
+            }
+        }
+    }
+
+    Timer {
+        id: switcherHideTimer
+        interval: 340
+        repeat: false
+        onTriggered: {
+            if (!dockSwitcher.containsPointer && root.hoveredDockItem !== dockSwitcher.anchorItem) {
+                dockSwitcher.closeSwitcher();
+            }
+        }
+    }
+
+    function cancelSwitcherHover() {
+        switcherShowTimer.stop();
+        switcherHideTimer.stop();
+        pendingSwitcherItem = null;
+        pendingSwitcherInfo = null;
+    }
+
+    function onItemHovered(item, title, subtitle, groupInfo) {
+        if (dockMenu.visible) {
             return;
         }
         hoveredDockItem = item;
         hoveredTitle = String(title || "");
         hoveredSubtitle = String(subtitle || "");
+
+        if (groupInfo && groupInfo.childCount > 1 && Plasmoid.configuration.hoverWindowSwitcher) {
+            hideTooltipNow();
+            switcherHideTimer.stop();
+            pendingSwitcherItem = item;
+            pendingSwitcherInfo = groupInfo;
+            if (dockSwitcher.visible) {
+                dockSwitcher.openForTask(item, groupInfo);
+            } else {
+                switcherShowTimer.restart();
+            }
+            return;
+        }
+
+        switcherShowTimer.stop();
+        pendingSwitcherItem = null;
+        pendingSwitcherInfo = null;
+        if (dockSwitcher.visible) {
+            dockSwitcher.closeSwitcher();
+        }
         if (Plasmoid.configuration.showTooltips && hoveredTitle.length > 0) {
             if (tooltipShown) {
                 // Move smoothly between adjacent dock icons once open
@@ -301,6 +418,14 @@ PlasmoidItem {
             hoveredDockItem = null;
             hoveredTitle = "";
             hoveredSubtitle = "";
+        }
+        if (pendingSwitcherItem === item) {
+            switcherShowTimer.stop();
+            pendingSwitcherItem = null;
+            pendingSwitcherInfo = null;
+        }
+        if (dockSwitcher.visible && dockSwitcher.anchorItem === item && !dockSwitcher.containsPointer) {
+            switcherHideTimer.restart();
         }
     }
 
@@ -326,7 +451,18 @@ PlasmoidItem {
         tintMode: Plasmoid.configuration.glassTintMode
         menuOpacity: Math.max(0.28, Plasmoid.configuration.glassOpacity / 100.0)
 
+        onContainsPointerChanged: {
+            if (containsPointer) {
+                switcherHideTimer.stop();
+            } else if (visible && root.hoveredDockItem !== anchorItem) {
+                switcherHideTimer.restart();
+            }
+        }
         onActivateChildRequested: function(row, childRow) {
+            root.cancelSwitcherHover();
+            const nextMap = Object.assign({}, root.lastGroupCycleByRow);
+            nextMap[String(row)] = childRow;
+            root.lastGroupCycleByRow = nextMap;
             tasksModel.requestActivate(tasksModel.makeModelIndex(row, childRow));
         }
         onCloseChildRequested: function(row, childRow) {
@@ -547,7 +683,7 @@ PlasmoidItem {
                 height: dockStage.height
                 spacing: root.iconGap
 
-                readonly property bool pointerActive: stageHover.hovered && !dockMenu.visible && !dockSwitcher.visible
+                readonly property bool pointerActive: stageHover.hovered && !dockMenu.visible
                 readonly property real pointerX: stageHover.point.position.x - ((dockStage.width - dockRoot.restTotalWidth) / 2.0)
 
                 // 1. Optional Launchpad / Overview button
@@ -696,38 +832,39 @@ PlasmoidItem {
                                     const modelIdx = tasksModel.makeModelIndex(taskWrapper.index);
                                     const childCnt = Number(model.ChildCount || 0);
                                     if (model.IsGroupParent === true && childCnt > 1) {
-                                        if (dockSwitcher.visible && dockSwitcher.taskRow === taskWrapper.index) {
-                                            dockSwitcher.closeSwitcher();
-                                            return;
-                                        }
-                                        if (model.IsActive !== true) {
-                                            dockSwitcher.closeSwitcher();
-                                            tasksModel.requestActivate(tasksModel.makeModelIndex(taskWrapper.index, 0));
-                                            return;
-                                        }
                                         const actionMode = Plasmoid.configuration.clickGroupedAction;
-                                        if (actionMode === 1) {
+                                        if (actionMode === 2) {
+                                            root.cancelSwitcherHover();
+                                            if (dockSwitcher.visible && dockSwitcher.taskRow === taskWrapper.index) {
+                                                dockSwitcher.closeSwitcher();
+                                            } else {
+                                                dockSwitcher.openForTask(taskItem, {
+                                                    row: taskWrapper.index,
+                                                    appName: taskItem.labelText,
+                                                    appIcon: taskItem.iconSource,
+                                                    childCount: childCnt,
+                                                    canLaunchNew: model.CanLaunchNewInstance === true
+                                                });
+                                            }
+                                        } else if (actionMode === 1) {
+                                            root.cancelSwitcherHover();
                                             dockSwitcher.closeSwitcher();
                                             root.runCommand("qdbus org.kde.kglobalaccel /component/kwin invokeShortcut ExposeClass");
-                                        } else if (actionMode === 2) {
-                                            dockSwitcher.closeSwitcher();
-                                            root.cycleGroupWindow(taskWrapper.index, childCnt, 1);
                                         } else {
-                                            dockSwitcher.openForTask(taskItem, {
-                                                row: taskWrapper.index,
-                                                appName: taskItem.labelText,
-                                                appIcon: taskItem.iconSource,
-                                                childCount: childCnt,
-                                                canLaunchNew: model.CanLaunchNewInstance === true
-                                            });
+                                            root.cancelSwitcherHover();
+                                            dockSwitcher.closeSwitcher();
+                                            root.activateOrCycleGroup(taskWrapper.index, childCnt, 1);
                                         }
                                         return;
                                     }
 
+                                    root.cancelSwitcherHover();
                                     dockSwitcher.closeSwitcher();
                                     if (taskWrapper.delegateIsLauncher && !taskWrapper.delegateIsWindow) {
                                         taskItem.playBounce();
                                         tasksModel.requestNewInstance(modelIdx);
+                                    } else if (model.IsActive === true && model.IsMinimizable !== false) {
+                                        tasksModel.requestToggleMinimized(modelIdx);
                                     } else {
                                         tasksModel.requestActivate(modelIdx);
                                     }
@@ -735,6 +872,7 @@ PlasmoidItem {
 
                                 onMiddleClicked: {
                                     root.hideTooltipNow();
+                                    root.cancelSwitcherHover();
                                     dockMenu.closeMenu();
                                     dockSwitcher.closeSwitcher();
                                     taskItem.playBounce();
@@ -750,6 +888,7 @@ PlasmoidItem {
 
                                 onContextRequested: {
                                     root.hideTooltipNow();
+                                    root.cancelSwitcherHover();
                                     dockSwitcher.closeSwitcher();
                                     dockMenu.openTaskMenu(taskItem, {
                                         row: taskWrapper.index,
@@ -769,7 +908,19 @@ PlasmoidItem {
                                     });
                                 }
 
-                                onEnteredItem: root.onItemHovered(taskItem, labelText, subtitleText)
+                                onEnteredItem: {
+                                    const childCnt = Number(model.ChildCount || 0);
+                                    const groupInfo = (model.IsGroupParent === true && childCnt > 1)
+                                        ? {
+                                            row: taskWrapper.index,
+                                            appName: taskItem.labelText,
+                                            appIcon: taskItem.iconSource,
+                                            childCount: childCnt,
+                                            canLaunchNew: model.CanLaunchNewInstance === true
+                                        }
+                                        : null;
+                                    root.onItemHovered(taskItem, labelText, subtitleText, groupInfo);
+                                }
                                 onExitedItem: root.onItemExited(taskItem)
                             }
                         }
@@ -824,6 +975,7 @@ PlasmoidItem {
                     }
                     onContextRequested: {
                         root.hideTooltipNow();
+                        root.cancelSwitcherHover();
                         dockSwitcher.closeSwitcher();
                         dockMenu.openDownloadsMenu(downloadsItem);
                     }
@@ -864,6 +1016,7 @@ PlasmoidItem {
                     }
                     onContextRequested: {
                         root.hideTooltipNow();
+                        root.cancelSwitcherHover();
                         dockSwitcher.closeSwitcher();
                         dockMenu.openTrashMenu(trashItem, trashCtrl.itemCount, trashCtrl.isEmpty);
                     }

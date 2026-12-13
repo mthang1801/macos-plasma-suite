@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls
+import QtQuick.Window
 import QtQml.Models
 import org.kde.kirigami as Kirigami
 import org.kde.plasma.core as PlasmaCore
@@ -26,6 +27,7 @@ PlasmaCore.Dialog {
     property Item dialogBgItem: null
     property Item dialogGlassBackdrop: null
     readonly property bool popupHookAttached: dialogBgItem !== null && dialogGlassBackdrop !== null
+    readonly property bool containsPointer: contentSurface.pointerInside
 
     signal activateChildRequested(int row, int childRow)
     signal closeChildRequested(int row, int childRow)
@@ -33,16 +35,26 @@ PlasmaCore.Dialog {
     signal exposeAppRequested()
 
     visible: false
-    visualParent: (anchorItem && anchorItem.Window.window) ? anchorItem : null
+    visualParent: (anchorItem && anchorItem.Window.window)
+        ? (anchorItem.popupAnchor ? anchorItem.popupAnchor : anchorItem)
+        : null
     location: Plasmoid.location !== PlasmaCore.Types.Floating
         ? Plasmoid.location
         : PlasmaCore.Types.BottomEdge
-    type: PlasmaCore.Dialog.PopupMenu
-    hideOnWindowDeactivate: true
+    type: PlasmaCore.Dialog.Tooltip
+    flags: Qt.ToolTip | Qt.WindowDoesNotAcceptFocus | Qt.FramelessWindowHint
+    hideOnWindowDeactivate: false
     backgroundHints: PlasmaCore.Dialog.StandardBackground
 
     function openForTask(item, info) {
         if (!item || !item.Window.window || !info) {
+            return;
+        }
+        if (switcherDlg.visible && switcherDlg.anchorItem === item && switcherDlg.taskRow === info.row) {
+            appName = String(info.appName || i18n("Application"));
+            appIcon = info.appIcon || "application-x-executable";
+            childCount = Number(info.childCount || 0);
+            canLaunchNew = info.canLaunchNew === true;
             return;
         }
         anchorItem = item;
@@ -65,7 +77,7 @@ PlasmaCore.Dialog {
     }
 
     function findDialogBackground(item, depth) {
-        if (!item || depth > 3) {
+        if (!item || depth > 4) {
             return null;
         }
         const kids = item.children;
@@ -77,7 +89,8 @@ PlasmaCore.Dialog {
             if (child && child.imagePath !== undefined) {
                 const pathStr = String(child.imagePath);
                 if (pathStr.indexOf("widgets/background") !== -1
-                        || pathStr.indexOf("dialogs/background") !== -1) {
+                        || pathStr.indexOf("dialogs/background") !== -1
+                        || pathStr.indexOf("widgets/tooltip") !== -1) {
                     return child;
                 }
             }
@@ -126,6 +139,13 @@ PlasmaCore.Dialog {
 
     mainItem: Glass.GlassSurface {
         id: contentSurface
+
+        readonly property bool pointerInside: switcherHover.hovered
+
+        HoverHandler {
+            id: switcherHover
+            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+        }
 
         Binding {
             target: switcherDlg.dialogBgItem
@@ -283,11 +303,15 @@ PlasmaCore.Dialog {
 
             // Horizontal window cards strip
             Flickable {
+                readonly property int expectedCardsW: {
+                    const cnt = Math.min(4, Math.max(2, switcherDlg.childCount));
+                    return (cnt * 168) + (Math.max(0, cnt - 1) * 8);
+                }
                 Layout.fillWidth: true
-                Layout.preferredWidth: cardsRow.implicitWidth
-                Layout.preferredHeight: cardsRow.implicitHeight
-                implicitWidth: cardsRow.implicitWidth
-                implicitHeight: cardsRow.implicitHeight
+                Layout.preferredWidth: Math.max(cardsRow.implicitWidth, expectedCardsW)
+                Layout.preferredHeight: Math.max(68, cardsRow.implicitHeight)
+                implicitWidth: Math.max(cardsRow.implicitWidth, expectedCardsW)
+                implicitHeight: Math.max(68, cardsRow.implicitHeight)
                 contentWidth: cardsRow.implicitWidth
                 contentHeight: cardsRow.implicitHeight
                 clip: true

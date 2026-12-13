@@ -36,17 +36,7 @@ Item {
         id: backdropComponent
 
         GlassSurface {
-            readonly property bool useBgInset: hook.panelRoot !== null
-                && hook.panelRoot.floatingness !== undefined
-                && hook.panelRoot.floatingness > 0.01
-                && hook.primaryBgItem !== null
-                && hook.primaryBgItem.inset !== undefined
-
             anchors.fill: parent
-            anchors.leftMargin: useBgInset ? Math.round(hook.primaryBgItem.inset.left) : 0
-            anchors.rightMargin: useBgInset ? Math.round(hook.primaryBgItem.inset.right) : 0
-            anchors.topMargin: useBgInset ? Math.round(hook.primaryBgItem.inset.top) : 0
-            anchors.bottomMargin: useBgInset ? Math.round(hook.primaryBgItem.inset.bottom) : 0
             z: -100
             isPanelBar: true
             enablePointerSheen: false

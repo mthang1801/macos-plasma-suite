@@ -33,6 +33,16 @@ Item {
 
     property real bounceOffset: 0
     property real animatedScale: targetScale
+    readonly property Item popupAnchor: popupAnchorItem
+
+    Item {
+        id: popupAnchorItem
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.top
+        anchors.bottomMargin: 12
+        width: parent.width
+        height: 1
+    }
 
     Behavior on animatedScale {
         SmoothedAnimation {

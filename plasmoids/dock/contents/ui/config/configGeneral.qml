@@ -15,6 +15,7 @@ KCM.SimpleKCM {
     property alias cfg_showTooltips: showTooltipsCheckBox.checked
     property alias cfg_onlyCurrentScreen: onlyScreenCheckBox.checked
     property alias cfg_onlyCurrentDesktop: onlyDesktopCheckBox.checked
+    property alias cfg_hoverWindowSwitcher: hoverSwitcherCheckBox.checked
     property int cfg_clickGroupedAction: 0
     property var cfg_launchers: []
 
@@ -78,13 +79,18 @@ KCM.SimpleKCM {
             text: i18n("Show only windows from current virtual desktop")
         }
 
+        CheckBox {
+            id: hoverSwitcherCheckBox
+            text: i18n("Show floating window switcher when hovering multi-window icons")
+        }
+
         ComboBox {
             id: groupedClickCombo
             Kirigami.FormData.label: i18n("Click grouped app:")
             model: [
-                i18n("Show macOS Window Switcher (when already focused)"),
-                i18n("Open App Exposé / Present Windows (when already focused)"),
-                i18n("Cycle through open windows")
+                i18n("Switch to next open window (cycle)"),
+                i18n("Open App Exposé / Present Windows"),
+                i18n("Show floating Window Switcher")
             ]
             currentIndex: Math.max(0, Math.min(2, configRoot.cfg_clickGroupedAction))
             onActivated: function(index) {
