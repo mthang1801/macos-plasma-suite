@@ -356,3 +356,4 @@ if [[ "$RESTART_DOLPHIN" -eq 1 ]]; then
 else
     echo "Note: Close and reopen Dolphin (or re-run with --restart-dolphin) to apply the solid background immediately."
 fi
+
