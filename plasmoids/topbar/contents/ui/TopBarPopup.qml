@@ -551,6 +551,12 @@ Glass.GlassSurface {
                 clip: menuItemsCol.implicitHeight > 440
                 boundsBehavior: Flickable.StopAtBounds
 
+                Connections {
+                    target: popupRoot.menuController
+                    function onActiveMenuKeyChanged() { menuFlickable.contentY = 0; }
+                    function onCurrentMenuItemsChanged() { menuFlickable.contentY = 0; }
+                }
+
                 ScrollBar.vertical: ScrollBar {
                     policy: ScrollBar.AsNeeded
                 }

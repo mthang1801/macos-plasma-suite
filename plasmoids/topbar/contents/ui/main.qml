@@ -163,6 +163,7 @@ PlasmoidItem {
         id: appMenuController
         tracker: windowTracker
         enabled: Plasmoid.configuration.showAppMenuBar
+        registerAppMenuView: root.inPanel
         fallbackEnabled: Plasmoid.configuration.showFallbackMenu
         showFallbackNotice: Plasmoid.configuration.showFallbackNotice
         maxTopMenus: Plasmoid.configuration.maxTopMenus

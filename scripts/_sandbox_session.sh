@@ -5,6 +5,7 @@ SANDBOX_ROOT="${SANDBOX_ROOT:?SANDBOX_ROOT is required}"
 SANDBOX_DEMO_APP="${SANDBOX_DEMO_APP:-0}"
 
 PLASMA_PID=""
+KDED_PID=""
 DEMO_PID=""
 
 cleanup() {
@@ -16,8 +17,18 @@ cleanup() {
         kill "$PLASMA_PID" 2>/dev/null || true
         wait "$PLASMA_PID" 2>/dev/null || true
     fi
+    if [[ -n "$KDED_PID" ]] && kill -0 "$KDED_PID" 2>/dev/null; then
+        kill "$KDED_PID" 2>/dev/null || true
+        wait "$KDED_PID" 2>/dev/null || true
+    fi
 }
 trap cleanup EXIT INT TERM
+
+if command -v kded6 >/dev/null 2>&1; then
+    kded6 >/dev/null 2>&1 &
+    KDED_PID=$!
+    sleep 0.6
+fi
 
 plasmashell --no-respawn &
 PLASMA_PID=$!

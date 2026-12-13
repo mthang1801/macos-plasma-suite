@@ -8,6 +8,8 @@ Item {
 
     required property var tracker
     property bool enabled: true
+    property bool registerAppMenuView: false
+    readonly property bool shouldHoldAppMenuView: enabled && registerAppMenuView
     property bool fallbackEnabled: true
     property bool showFallbackNotice: true
     property int maxTopMenus: 8
@@ -29,6 +31,11 @@ Item {
     property string currentDesktopComment: ""
     property var currentDesktopActions: []
     property string lastSyncKey: ""
+    property string lastWindowTargetKey: ""
+    property int toplevelRetryCount: 0
+    property string holderToken: "tb-" + Date.now() + "-" + Math.floor(Math.random() * 1000000)
+    property string activeHolderCmd: ""
+    property int holderRestartCount: 0
 
     signal closeRequested()
     signal runCommandRequested(string command)
@@ -68,8 +75,80 @@ Item {
         }
     }
 
+    Plasma5Support.DataSource {
+        id: viewHolderEngine
+        engine: "executable"
+        connectedSources: []
+
+        onNewData: function(sourceName, _data) {
+            disconnectSource(sourceName);
+            if (sourceName === controller.activeHolderCmd) {
+                controller.activeHolderCmd = "";
+                if (controller.shouldHoldAppMenuView && controller.holderRestartCount < 5) {
+                    controller.holderRestartCount += 1;
+                    holderRestartTimer.restart();
+                }
+            }
+        }
+    }
+
+    Timer {
+        id: holderRestartTimer
+        interval: 2000
+        repeat: false
+        onTriggered: controller.syncAppMenuViewHolder()
+    }
+
+    Timer {
+        id: toplevelRetryTimer
+        interval: 250
+        repeat: false
+        onTriggered: {
+            if (controller.enabled && controller.tracker.hasNativeAppMenu) {
+                controller.fetchNativeTopMenus();
+            }
+        }
+    }
+
     function shQuote(val) {
         return "'" + String(val === undefined || val === null ? "" : val).replace(/'/g, "'\\''") + "'";
+    }
+
+    function syncAppMenuViewHolder() {
+        if (shouldHoldAppMenuView) {
+            if (activeHolderCmd.length === 0) {
+                const cmd = "exec python3 " + shQuote(bridgePath) + " hold-view " + shQuote(holderToken);
+                activeHolderCmd = cmd;
+                viewHolderEngine.connectSource(cmd);
+            }
+        } else {
+            stopAppMenuViewHolder();
+        }
+    }
+
+    function stopAppMenuViewHolder() {
+        holderRestartTimer.stop();
+        holderRestartCount = 0;
+        if (activeHolderCmd.length > 0) {
+            const prev = activeHolderCmd;
+            activeHolderCmd = "";
+            viewHolderEngine.disconnectSource(prev);
+            runBridge(["release-view", holderToken], { kind: "release-view" });
+        }
+    }
+
+    function fetchNativeTopMenus() {
+        const svc = tracker.menuServiceName;
+        const path = tracker.menuObjectPath;
+        if (!svc || !path) {
+            activateFallbackMenus();
+            return;
+        }
+        activeToplevelSeq = runBridge(["toplevel", svc, path], {
+            kind: "toplevel",
+            service: svc,
+            path: path
+        });
     }
 
     function runBridge(args, meta) {
@@ -133,6 +212,8 @@ Item {
                 return;
             }
             if (parsed && parsed.ok && Array.isArray(parsed.items) && parsed.items.length > 0) {
+                toplevelRetryCount = 0;
+                toplevelRetryTimer.stop();
                 const limit = Math.max(1, controller.maxTopMenus);
                 const limited = parsed.items.slice(0, limit);
                 const menus = [];
@@ -149,9 +230,18 @@ Item {
                 }
                 isNativeMenu = true;
                 topMenus = menus;
+            } else if (tracker.hasNativeAppMenu && toplevelRetryCount < 2) {
+                toplevelRetryCount += 1;
+                toplevelRetryTimer.restart();
             } else {
+                toplevelRetryCount = 0;
+                toplevelRetryTimer.stop();
                 activateFallbackMenus();
             }
+            return;
+        }
+
+        if (meta.kind === "release-view") {
             return;
         }
 
@@ -198,6 +288,7 @@ Item {
     }
 
     function activateFallbackMenus() {
+        activeToplevelSeq = 0;
         isNativeMenu = false;
         if (!fallbackEnabled || !tracker.hasActiveWindow) {
             topMenus = [];
@@ -212,6 +303,21 @@ Item {
     }
 
     function syncTopMenus(force) {
+        const targetKey = [
+            tracker.hasActiveWindow ? "1" : "0",
+            tracker.appId,
+            tracker.menuServiceName,
+            tracker.menuObjectPath
+        ].join("|");
+        if (targetKey !== lastWindowTargetKey) {
+            lastWindowTargetKey = targetKey;
+            toplevelRetryCount = 0;
+            toplevelRetryTimer.stop();
+            if (activeMenuKey.length > 0) {
+                clearActiveMenu();
+            }
+        }
+
         const key = [
             enabled ? "1" : "0",
             fallbackEnabled ? "1" : "0",
@@ -230,6 +336,9 @@ Item {
         lastSyncKey = key;
 
         if (!enabled || !tracker.hasActiveWindow) {
+            activeToplevelSeq = 0;
+            toplevelRetryCount = 0;
+            toplevelRetryTimer.stop();
             isNativeMenu = false;
             topMenus = [];
             clearActiveMenu();
@@ -237,14 +346,12 @@ Item {
         }
 
         if (tracker.hasNativeAppMenu) {
-            const svc = tracker.menuServiceName;
-            const path = tracker.menuObjectPath;
-            activeToplevelSeq = runBridge(["toplevel", svc, path], {
-                kind: "toplevel",
-                service: svc,
-                path: path
-            });
+            toplevelRetryCount = 0;
+            toplevelRetryTimer.stop();
+            fetchNativeTopMenus();
         } else {
+            toplevelRetryCount = 0;
+            toplevelRetryTimer.stop();
             activateFallbackMenus();
         }
     }
@@ -476,6 +583,7 @@ Item {
                 { kind: "submenu", parentId: entry.id }
             );
         } else {
+            activeSubmenuSeq = 0;
             loadingMenu = false;
             rebuildFallbackMenu(entry.key);
         }
@@ -504,6 +612,7 @@ Item {
         if (submenuStack.length === 0) {
             return;
         }
+        activeSubmenuSeq = 0;
         const nextStack = submenuStack.slice();
         const prev = nextStack.pop();
         submenuStack = nextStack;
@@ -513,6 +622,7 @@ Item {
     }
 
     function clearActiveMenu() {
+        activeSubmenuSeq = 0;
         activeMenuKey = "";
         currentMenuTitle = "";
         currentMenuItems = [];
@@ -529,11 +639,16 @@ Item {
             return;
         }
         if (item.kind === "native") {
-            runBridge(
-                ["trigger", tracker.menuServiceName, tracker.menuObjectPath, String(item.id)],
-                { kind: "trigger", itemId: item.id }
-            );
+            const svc = tracker.menuServiceName;
+            const path = tracker.menuObjectPath;
+            const itemId = String(item.id);
             closeRequested();
+            if (svc.length > 0 && path.length > 0) {
+                runBridge(
+                    ["trigger", svc, path, itemId],
+                    { kind: "trigger", itemId: item.id }
+                );
+            }
             return;
         }
         if (item.kind === "desktop-action") {
@@ -563,6 +678,7 @@ Item {
     }
 
     onEnabledChanged: syncTopMenus(true)
+    onShouldHoldAppMenuViewChanged: syncAppMenuViewHolder()
     onFallbackEnabledChanged: syncTopMenus(true)
     onShowFallbackNoticeChanged: {
         if (activeMenuKey === "fb:help") {
@@ -594,6 +710,10 @@ Item {
         }
     }
 
-    Component.onCompleted: syncTopMenus(true)
+    Component.onCompleted: {
+        syncAppMenuViewHolder();
+        syncTopMenus(true);
+    }
+    Component.onDestruction: stopAppMenuViewHolder()
 }
 

@@ -4,10 +4,13 @@
 from __future__ import annotations
 
 import configparser
+import ctypes
 import json
 import os
+import pathlib
 import re
 import shlex
+import signal
 import subprocess
 import sys
 import time
@@ -59,9 +62,9 @@ def get_session_bus() -> Gio.DBusConnection:
     return Gio.bus_get_sync(Gio.BusType.SESSION, None)
 
 
-def dbus_about_to_show(bus: Gio.DBusConnection, service: str, path: str, item_id: int) -> None:
+def dbus_about_to_show(bus: Gio.DBusConnection, service: str, path: str, item_id: int) -> bool:
     try:
-        bus.call_sync(
+        res = bus.call_sync(
             service,
             path,
             "com.canonical.dbusmenu",
@@ -72,17 +75,53 @@ def dbus_about_to_show(bus: Gio.DBusConnection, service: str, path: str, item_id
             500,
             None,
         )
+        unpacked = res.unpack()
+        if isinstance(unpacked, tuple) and len(unpacked) > 0:
+            return bool(unpacked[0])
+        return bool(unpacked)
     except Exception:
-        pass
+        return False
 
 
-def dbus_get_layout(bus: Gio.DBusConnection, service: str, path: str, parent_id: int, timeout_ms: int):
+def dbus_send_event(
+    bus: Gio.DBusConnection,
+    service: str,
+    path: str,
+    item_id: int,
+    event_id: str,
+    timeout_ms: int = 500,
+) -> bool:
+    try:
+        bus.call_sync(
+            service,
+            path,
+            "com.canonical.dbusmenu",
+            "Event",
+            GLib.Variant("(isvu)", (item_id, event_id, GLib.Variant("s", ""), int(time.time()))),
+            None,
+            Gio.DBusCallFlags.NONE,
+            timeout_ms,
+            None,
+        )
+        return True
+    except Exception:
+        return False
+
+
+def dbus_get_layout(
+    bus: Gio.DBusConnection,
+    service: str,
+    path: str,
+    parent_id: int,
+    recursion_depth: int,
+    timeout_ms: int,
+):
     res = bus.call_sync(
         service,
         path,
         "com.canonical.dbusmenu",
         "GetLayout",
-        GLib.Variant("(iias)", (parent_id, 1, [])),
+        GLib.Variant("(iias)", (parent_id, recursion_depth, [])),
         None,
         Gio.DBusCallFlags.NONE,
         timeout_ms,
@@ -93,9 +132,14 @@ def dbus_get_layout(bus: Gio.DBusConnection, service: str, path: str, parent_id:
 
 def cmd_toplevel(service: str, path: str) -> dict:
     bus = get_session_bus()
-    dbus_about_to_show(bus, service, path, 0)
-    revision, layout = dbus_get_layout(bus, service, path, 0, 600)
+    need_update = dbus_about_to_show(bus, service, path, 0)
+    revision, layout = dbus_get_layout(bus, service, path, 0, 1, 700)
     children = layout[2] if len(layout) > 2 else []
+
+    if need_update or len(children) == 0:
+        time.sleep(0.04)
+        revision, layout = dbus_get_layout(bus, service, path, 0, 1, 700)
+        children = layout[2] if len(layout) > 2 else []
 
     items = []
     for child in children:
@@ -122,9 +166,20 @@ def cmd_toplevel(service: str, path: str) -> dict:
 def cmd_submenu(service: str, path: str, parent_id_str: str) -> dict:
     parent_id = int(parent_id_str)
     bus = get_session_bus()
-    dbus_about_to_show(bus, service, path, parent_id)
-    revision, layout = dbus_get_layout(bus, service, path, parent_id, 700)
+    need_update = dbus_about_to_show(bus, service, path, parent_id)
+    revision, layout = dbus_get_layout(bus, service, path, parent_id, 2, 700)
     children = layout[2] if len(layout) > 2 else []
+
+    if need_update or len(children) == 0:
+        time.sleep(0.04)
+        revision, layout = dbus_get_layout(bus, service, path, parent_id, 2, 700)
+        children = layout[2] if len(layout) > 2 else []
+
+    if len(children) == 0:
+        if dbus_send_event(bus, service, path, parent_id, "opened", 400):
+            time.sleep(0.04)
+            revision, layout = dbus_get_layout(bus, service, path, parent_id, 2, 700)
+            children = layout[2] if len(layout) > 2 else []
 
     normalized = []
     for child in children:
@@ -184,6 +239,183 @@ def cmd_trigger(service: str, path: str, item_id_str: str) -> dict:
         None,
     )
     return {"ok": True, "triggered": item_id}
+
+
+def _runtime_view_dir() -> pathlib.Path:
+    base = os.environ.get("XDG_RUNTIME_DIR") or f"/tmp/runtime-{os.getuid()}"
+    view_dir = pathlib.Path(base) / "macosglass-appmenu-view"
+    view_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        os.chmod(view_dir, 0o700)
+    except Exception:
+        pass
+    return view_dir
+
+
+def _sanitize_token(token: str) -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9._-]", "", token or "")
+    return cleaned or "default"
+
+
+def _set_pdeathsig_term() -> None:
+    try:
+        libc = ctypes.CDLL("libc.so.6", use_errno=True)
+        # PR_SET_PDEATHSIG = 1
+        libc.prctl(1, signal.SIGTERM, 0, 0, 0)
+    except Exception:
+        pass
+
+
+def _ensure_kde_registrar_active(connection: Gio.DBusConnection) -> None:
+    has_registrar = False
+    try:
+        res = connection.call_sync(
+            "org.freedesktop.DBus",
+            "/org/freedesktop/DBus",
+            "org.freedesktop.DBus",
+            "NameHasOwner",
+            GLib.Variant("(s)", ("com.canonical.AppMenu.Registrar",)),
+            None,
+            Gio.DBusCallFlags.NONE,
+            400,
+            None,
+        )
+        unpacked = res.unpack()
+        has_registrar = bool(unpacked[0]) if isinstance(unpacked, tuple) and unpacked else False
+    except Exception:
+        has_registrar = False
+
+    if not has_registrar:
+        try:
+            connection.call_sync(
+                "org.kde.kded6",
+                "/kded",
+                "org.kde.kded6",
+                "loadModule",
+                GLib.Variant("(s)", ("appmenu",)),
+                None,
+                Gio.DBusCallFlags.NONE,
+                500,
+                None,
+            )
+        except Exception:
+            pass
+
+    try:
+        connection.call_sync(
+            "org.kde.kappmenu",
+            "/KAppMenu",
+            "org.kde.kappmenu",
+            "reconfigure",
+            None,
+            None,
+            Gio.DBusCallFlags.NONE,
+            500,
+            None,
+        )
+    except Exception:
+        pass
+
+
+def _prune_stale_view_pids(view_dir: pathlib.Path) -> None:
+    """Remove leftover hold-view PID files whose processes no longer exist."""
+    for pid_file in view_dir.glob("*.pid"):
+        try:
+            pid = int(pid_file.read_text(encoding="utf-8").strip())
+            cmdline_path = pathlib.Path(f"/proc/{pid}/cmdline")
+            if cmdline_path.is_file():
+                cmdline = cmdline_path.read_bytes().replace(b"\x00", b" ").decode("utf-8", "replace")
+                if "appmenu_bridge.py" in cmdline and "hold-view" in cmdline:
+                    continue
+            pid_file.unlink()
+        except Exception:
+            try:
+                pid_file.unlink()
+            except Exception:
+                pass
+
+
+def cmd_hold_view(token: str) -> int:
+    """Keep org.kde.kappmenuview owned on the session bus until signaled or parent exits."""
+    _set_pdeathsig_term()
+    safe_token = _sanitize_token(token)
+    view_dir = _runtime_view_dir()
+    _prune_stale_view_pids(view_dir)
+    pid_path = view_dir / f"{safe_token}.pid"
+    pid_str = str(os.getpid())
+    pid_path.write_text(pid_str, encoding="utf-8")
+
+    loop = GLib.MainLoop()
+
+    def request_quit(*_args) -> bool:
+        if loop.is_running():
+            loop.quit()
+        return False
+
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        try:
+            GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, sig, request_quit)
+        except Exception:
+            signal.signal(sig, lambda _s, _f: request_quit())
+
+    def on_bus_acquired(connection: Gio.DBusConnection, _name: str) -> None:
+        connection.connect("closed", lambda *_args: request_quit())
+
+    def on_name_acquired(connection: Gio.DBusConnection, _name: str) -> None:
+        _ensure_kde_registrar_active(connection)
+
+    owner_id = Gio.bus_own_name(
+        Gio.BusType.SESSION,
+        "org.kde.kappmenuview",
+        Gio.BusNameOwnerFlags.NONE,
+        on_bus_acquired,
+        on_name_acquired,
+        None,
+    )
+
+    try:
+        loop.run()
+    finally:
+        try:
+            Gio.bus_unown_name(owner_id)
+        except Exception:
+            pass
+        try:
+            if pid_path.is_file() and pid_path.read_text(encoding="utf-8").strip() == pid_str:
+                pid_path.unlink()
+        except Exception:
+            pass
+    return 0
+
+
+def cmd_release_view(token: str) -> dict:
+    """Terminate the matching hold-view helper process recorded under token."""
+    safe_token = _sanitize_token(token)
+    pid_path = _runtime_view_dir() / f"{safe_token}.pid"
+    if not pid_path.is_file():
+        return {"ok": True, "released": False}
+
+    released = False
+    try:
+        raw_pid = pid_path.read_text(encoding="utf-8").strip()
+        pid = int(raw_pid)
+        cmdline_path = pathlib.Path(f"/proc/{pid}/cmdline")
+        if cmdline_path.is_file():
+            cmdline = cmdline_path.read_bytes().replace(b"\x00", b" ").decode("utf-8", "replace")
+            if "appmenu_bridge.py" in cmdline and safe_token in cmdline:
+                os.kill(pid, signal.SIGTERM)
+                released = True
+    except ProcessLookupError:
+        released = False
+    except Exception:
+        released = False
+    finally:
+        try:
+            pid_path.unlink()
+        except Exception:
+            pass
+
+    return {"ok": True, "released": released}
 
 
 def resolve_desktop_file(ref: str) -> str:
@@ -344,6 +576,10 @@ def main(argv: list[str]) -> int:
             emit(cmd_desktop_actions(argv[2]))
         elif subcmd == "launch-action" and len(argv) >= 4:
             emit(cmd_launch_action(argv[2], argv[3]))
+        elif subcmd == "hold-view":
+            return cmd_hold_view(argv[2] if len(argv) >= 3 else "default")
+        elif subcmd == "release-view":
+            emit(cmd_release_view(argv[2] if len(argv) >= 3 else "default"))
         else:
             emit({"ok": False, "error": f"Invalid arguments for '{subcmd}'"})
     except Exception as exc:
