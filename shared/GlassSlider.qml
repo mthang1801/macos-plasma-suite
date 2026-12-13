@@ -18,9 +18,13 @@ GlassTile {
     property bool accessoryActive: false
     property string accessoryTooltip: ""
     property bool sliderEnabled: true
+    property bool titleClickable: false
+    property string titleTooltip: ""
 
     signal moved(real newValue)
+    signal interactionFinished(real finalValue)
     signal leftIconClicked()
+    signal titleClicked()
     signal accessoryClicked()
 
     readonly property real clampedRatio: {
@@ -36,17 +40,23 @@ GlassTile {
     implicitWidth: 320
     implicitHeight: root.title.length > 0 ? 52 : 34
 
-    function updateFromX(posX) {
-        if (!root.enabled || !root.sliderEnabled || trackArea.width <= 0) {
-            return;
+    function valueFromX(posX) {
+        if (trackArea.width <= 0) {
+            return root.value;
         }
         const ratio = Math.max(0, Math.min(1, posX / trackArea.width));
         let nextVal = root.from + ratio * (root.to - root.from);
         if (root.stepSize > 0) {
             nextVal = Math.round(nextVal / root.stepSize) * root.stepSize;
         }
-        nextVal = Math.max(root.from, Math.min(root.to, nextVal));
-        root.moved(nextVal);
+        return Math.max(root.from, Math.min(root.to, nextVal));
+    }
+
+    function updateFromX(posX) {
+        if (!root.enabled || !root.sliderEnabled || trackArea.width <= 0) {
+            return;
+        }
+        root.moved(root.valueFromX(posX));
     }
 
     RowLayout {
@@ -64,13 +74,28 @@ GlassTile {
             opacity: root.sliderEnabled ? 1.0 : 0.48
 
             Label {
+                id: titleLabel
                 visible: root.title.length > 0
                 text: root.title
                 font.pixelSize: 11
                 font.weight: Font.DemiBold
-                color: GlassTokens.textSecondary
+                color: (root.titleClickable && titleMouse.containsMouse)
+                    ? GlassTokens.textPrimary
+                    : GlassTokens.textSecondary
                 elide: Text.ElideRight
                 Layout.fillWidth: true
+
+                MouseArea {
+                    id: titleMouse
+                    anchors.fill: parent
+                    enabled: root.titleClickable
+                    hoverEnabled: root.titleClickable
+                    cursorShape: root.titleClickable ? Qt.PointingHandCursor : Qt.ArrowCursor
+                    onClicked: function() { root.titleClicked(); }
+                }
+
+                ToolTip.visible: titleMouse.containsMouse && root.titleTooltip.length > 0
+                ToolTip.text: root.titleTooltip
             }
 
             RowLayout {
@@ -104,7 +129,7 @@ GlassTile {
                 Item {
                     id: trackArea
                     Layout.fillWidth: true
-                    implicitHeight: 18
+                    implicitHeight: 20
                     Layout.alignment: Qt.AlignVCenter
 
                     // Background recessed trough
@@ -153,11 +178,17 @@ GlassTile {
                         id: trackMouse
                         anchors.fill: parent
                         enabled: root.enabled && root.sliderEnabled
+                        preventStealing: true
                         cursorShape: (root.enabled && root.sliderEnabled) ? Qt.PointingHandCursor : Qt.ArrowCursor
                         onPressed: function(mouse) { root.updateFromX(mouse.x); }
                         onPositionChanged: function(mouse) {
                             if (pressed) {
                                 root.updateFromX(mouse.x);
+                            }
+                        }
+                        onReleased: function(mouse) {
+                            if (root.enabled && root.sliderEnabled && trackArea.width > 0) {
+                                root.interactionFinished(root.valueFromX(mouse.x));
                             }
                         }
                         onWheel: function(wheel) {

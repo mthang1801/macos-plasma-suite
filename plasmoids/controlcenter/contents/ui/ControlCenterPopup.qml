@@ -61,11 +61,12 @@ Glass.GlassSurface {
     // Native Focus / Do Not Disturb status
     readonly property bool dndActive: {
         const dt = notifSettings.notificationsInhibitedUntil;
-        return dt !== undefined
+        const untilActive = dt !== undefined
             && dt !== null
             && typeof dt.getTime === "function"
             && !isNaN(dt.getTime())
             && dt.getTime() > Date.now();
+        return untilActive || notifSettings.notificationsInhibitedByApplication === true;
     }
 
     // Native Wi-Fi status
@@ -110,11 +111,26 @@ Glass.GlassSurface {
         return i18n("On");
     }
 
-    // Primary Display Brightness tracking
-    property string primaryDisplayName: ""
-    property string primaryDisplayLabel: i18n("Display")
-    property int primaryBrightness: 100
-    property int primaryMaxBrightness: 100
+    // Multi-display Brightness tracking & optimistic local cache
+    property var displayEntries: ({})
+    property var displayOrder: []
+    property string manualDisplayName: ""
+    property string pendingBrightnessDisplay: ""
+    property int pendingBrightnessRaw: -1
+    property double lastUserBrightnessMs: 0
+
+    readonly property int displayCount: displayOrder.length
+    readonly property string primaryDisplayName: resolvePreferredDisplayName()
+    readonly property var activeDisplayEntry: primaryDisplayName.length > 0 ? displayEntries[primaryDisplayName] : null
+    readonly property int activeDisplayIndex: Math.max(0, displayOrder.indexOf(primaryDisplayName))
+    readonly property string primaryDisplayLabel: activeDisplayEntry
+        ? (activeDisplayEntry.label || i18n("Display"))
+        : i18n("Display")
+    readonly property int primaryBrightness: activeDisplayEntry ? activeDisplayEntry.brightness : 100
+    readonly property int primaryMaxBrightness: (activeDisplayEntry && activeDisplayEntry.maxBrightness > 0)
+        ? activeDisplayEntry.maxBrightness
+        : 100
+    readonly property bool activeDisplayIsInternal: activeDisplayEntry ? activeDisplayEntry.isInternal === true : true
     readonly property int displayPercent: primaryMaxBrightness > 0
         ? Math.max(0, Math.min(100, Math.round((primaryBrightness * 100) / primaryMaxBrightness)))
         : 100
@@ -167,9 +183,10 @@ Glass.GlassSurface {
 
     BrightnessControl.ScreenBrightnessControl {
         id: screenBrightness
+        isSilent: true
     }
 
-    // Hidden helper to track primary display brightness roles cleanly
+    // Track all displays reliably instead of letting rows race over a single property
     Item {
         visible: false
         Repeater {
@@ -182,18 +199,24 @@ Glass.GlassSurface {
                 required property int maxBrightness
                 required property bool isInternal
 
-                function syncDisplay() {
-                    if (index === 0 || isInternal || popupRoot.primaryDisplayName.length === 0) {
-                        popupRoot.primaryDisplayName = displayName;
-                        popupRoot.primaryDisplayLabel = label || i18n("Display");
-                        popupRoot.primaryBrightness = brightness;
-                        popupRoot.primaryMaxBrightness = maxBrightness > 0 ? maxBrightness : 100;
-                    }
+                function syncDisplay(fromBrightness) {
+                    popupRoot.upsertDisplay(
+                        index,
+                        displayName,
+                        label,
+                        brightness,
+                        maxBrightness,
+                        isInternal,
+                        fromBrightness === true
+                    );
                 }
-                Component.onCompleted: syncDisplay()
-                onBrightnessChanged: syncDisplay()
-                onMaxBrightnessChanged: syncDisplay()
-                onDisplayNameChanged: syncDisplay()
+                Component.onCompleted: syncDisplay(false)
+                Component.onDestruction: popupRoot.removeDisplay(displayName)
+                onBrightnessChanged: function() { syncDisplay(true); }
+                onMaxBrightnessChanged: function() { syncDisplay(false); }
+                onLabelChanged: function() { syncDisplay(false); }
+                onDisplayNameChanged: function() { syncDisplay(false); }
+                onIsInternalChanged: function() { syncDisplay(false); }
             }
         }
     }
@@ -292,6 +315,8 @@ Glass.GlassSurface {
         if (visible) {
             Qt.callLater(tryAttachDialogGlass);
         } else {
+            brightnessCommitTimer.stop();
+            flushPendingBrightness();
             activeView = "main";
             editMode = false;
             sandboxNotice = "";
@@ -312,7 +337,11 @@ Glass.GlassSurface {
     // === Control Actions & Edit Mutations ===
     function toggleDnd() {
         if (dndActive) {
-            notifSettings.resetNotificationsInhibitedUntil();
+            // Q_PROPERTY RESET accessor in QML is triggered by assigning undefined
+            notifSettings.notificationsInhibitedUntil = undefined;
+            if (notifSettings.notificationsInhibitedByApplication) {
+                notifSettings.revokeApplicationInhibitions();
+            }
         } else {
             const until = new Date();
             until.setFullYear(until.getFullYear() + 1);
@@ -365,12 +394,163 @@ Glass.GlassSurface {
         powerProfiles.setProfile(nextProfile);
     }
 
-    function setDisplayPercent(pct) {
-        if (!screenBrightness.isBrightnessAvailable || primaryDisplayName.length === 0 || primaryMaxBrightness <= 0) {
+    function resolvePreferredDisplayName() {
+        const manual = popupRoot.manualDisplayName;
+        const map = popupRoot.displayEntries;
+        const order = popupRoot.displayOrder;
+        if (manual.length > 0 && map[manual]) {
+            return manual;
+        }
+        if (!order || order.length === 0) {
+            return "";
+        }
+        const winScreen = popupRoot.hostWindow ? popupRoot.hostWindow.screen : null;
+        if (winScreen) {
+            const sName = String(winScreen.name || "");
+            const sModel = String(winScreen.model || "").trim().toLowerCase();
+            const sMfr = String(winScreen.manufacturer || "").trim().toLowerCase();
+            if (/^(eDP|LVDS|DSI)/i.test(sName)) {
+                for (let i = 0; i < order.length; ++i) {
+                    const e = map[order[i]];
+                    if (e && e.isInternal === true) {
+                        return order[i];
+                    }
+                }
+            } else {
+                if (sModel.length >= 3) {
+                    for (let i = 0; i < order.length; ++i) {
+                        const e = map[order[i]];
+                        if (e && !e.isInternal && String(e.label || "").toLowerCase().indexOf(sModel) !== -1) {
+                            return order[i];
+                        }
+                    }
+                }
+                if (sMfr.length >= 3) {
+                    for (let i = 0; i < order.length; ++i) {
+                        const e = map[order[i]];
+                        if (e && !e.isInternal && String(e.label || "").toLowerCase().indexOf(sMfr) !== -1) {
+                            return order[i];
+                        }
+                    }
+                }
+                for (let i = 0; i < order.length; ++i) {
+                    const e = map[order[i]];
+                    if (e && !e.isInternal) {
+                        return order[i];
+                    }
+                }
+            }
+        }
+        for (let i = 0; i < order.length; ++i) {
+            const e = map[order[i]];
+            if (e && e.isInternal === true) {
+                return order[i];
+            }
+        }
+        return order[0];
+    }
+
+    function upsertDisplay(orderIdx, name, dispLabel, brightVal, maxVal, internalFlag, fromBrightnessSignal) {
+        if (!name || String(name).length === 0) {
             return;
         }
-        const raw = Math.round((Math.max(0, Math.min(100, pct)) / 100.0) * primaryMaxBrightness);
-        screenBrightness.setBrightness(primaryDisplayName, raw);
+        const key = String(name);
+        const nextMap = Object.assign({}, displayEntries);
+        const existing = nextMap[key];
+        let resolvedBright = Number(brightVal);
+        if (!fromBrightnessSignal && existing
+                && (Date.now() - lastUserBrightnessMs < 400)
+                && key === pendingBrightnessDisplay) {
+            resolvedBright = existing.brightness;
+        }
+        nextMap[key] = {
+            displayName: key,
+            label: String(dispLabel || ""),
+            brightness: resolvedBright,
+            maxBrightness: Number(maxVal) > 0 ? Number(maxVal) : 100,
+            isInternal: internalFlag === true,
+            order: Number(orderIdx)
+        };
+        displayOrder = Object.keys(nextMap).sort(function(a, b) {
+            return nextMap[a].order - nextMap[b].order;
+        });
+        displayEntries = nextMap;
+    }
+
+    function removeDisplay(name) {
+        if (!name) {
+            return;
+        }
+        const key = String(name);
+        if (!displayEntries || !displayEntries[key]) {
+            return;
+        }
+        const nextMap = Object.assign({}, displayEntries);
+        delete nextMap[key];
+        displayOrder = Object.keys(nextMap).sort(function(a, b) {
+            return nextMap[a].order - nextMap[b].order;
+        });
+        displayEntries = nextMap;
+        if (manualDisplayName === key) {
+            manualDisplayName = "";
+        }
+    }
+
+    function cycleActiveDisplay() {
+        if (displayOrder.length <= 1) {
+            return;
+        }
+        flushPendingBrightness();
+        const idx = displayOrder.indexOf(primaryDisplayName);
+        manualDisplayName = displayOrder[(idx + 1) % displayOrder.length];
+    }
+
+    function flushPendingBrightness() {
+        if (pendingBrightnessDisplay.length === 0 || pendingBrightnessRaw < 0) {
+            return;
+        }
+        const target = pendingBrightnessDisplay;
+        const raw = pendingBrightnessRaw;
+        pendingBrightnessDisplay = "";
+        pendingBrightnessRaw = -1;
+        if (screenBrightness.isBrightnessAvailable) {
+            screenBrightness.setBrightness(target, raw);
+        }
+    }
+
+    function setDisplayPercent(pct, immediate) {
+        if (primaryDisplayName.length === 0 || primaryMaxBrightness <= 0) {
+            return;
+        }
+        const minPct = activeDisplayIsInternal ? 5 : 0;
+        const clamped = Math.max(minPct, Math.min(100, Number(pct)));
+        const raw = Math.round((clamped / 100.0) * primaryMaxBrightness);
+
+        // ScreenBrightnessControl ignores self-originated D-Bus echoes, so update our local cache optimistically
+        const nextMap = Object.assign({}, displayEntries);
+        if (nextMap[primaryDisplayName]) {
+            const updated = Object.assign({}, nextMap[primaryDisplayName]);
+            updated.brightness = raw;
+            nextMap[primaryDisplayName] = updated;
+            displayEntries = nextMap;
+        }
+
+        pendingBrightnessDisplay = primaryDisplayName;
+        pendingBrightnessRaw = raw;
+        lastUserBrightnessMs = Date.now();
+        if (immediate === true) {
+            brightnessCommitTimer.stop();
+            flushPendingBrightness();
+        } else if (!brightnessCommitTimer.running) {
+            brightnessCommitTimer.restart();
+        }
+    }
+
+    Timer {
+        id: brightnessCommitTimer
+        interval: 60
+        repeat: false
+        onTriggered: popupRoot.flushPendingBrightness()
     }
 
     function isEntryActive(entry) {
@@ -918,12 +1098,16 @@ Glass.GlassSurface {
                 Glass.GlassSlider {
                     visible: popupRoot.showDisplaySlider
                     Layout.fillWidth: true
-                    title: screenBrightness.isBrightnessAvailable
-                        ? popupRoot.primaryDisplayLabel
-                        : i18n("Display (Fixed Brightness)")
+                    title: !screenBrightness.isBrightnessAvailable
+                        ? i18n("Display (Fixed Brightness)")
+                        : (popupRoot.displayCount > 1
+                            ? (popupRoot.primaryDisplayLabel + "  ⇄ (" + (popupRoot.activeDisplayIndex + 1) + "/" + popupRoot.displayCount + ")")
+                            : popupRoot.primaryDisplayLabel)
+                    titleClickable: screenBrightness.isBrightnessAvailable && popupRoot.displayCount > 1
+                    titleTooltip: i18n("Click to switch display (%1 of %2)", popupRoot.activeDisplayIndex + 1, popupRoot.displayCount)
                     sliderEnabled: screenBrightness.isBrightnessAvailable && popupRoot.primaryDisplayName.length > 0
                     value: popupRoot.displayPercent
-                    from: 5
+                    from: popupRoot.activeDisplayIsInternal ? 5 : 0
                     to: 100
                     stepSize: 1
                     leftIcon: "brightness-low-symbolic"
@@ -934,7 +1118,9 @@ Glass.GlassSurface {
                     intensity: popupRoot.glassIntensity
                     fillOpacity: popupRoot.tileOpacity
                     tintMode: popupRoot.glassTintMode
-                    onMoved: function(newVal) { popupRoot.setDisplayPercent(newVal); }
+                    onTitleClicked: popupRoot.cycleActiveDisplay()
+                    onMoved: function(newVal) { popupRoot.setDisplayPercent(newVal, false); }
+                    onInteractionFinished: function(finalVal) { popupRoot.setDisplayPercent(finalVal, true); }
                     onAccessoryClicked: {
                         if (popupRoot.audioCtrl) {
                             popupRoot.audioCtrl.toggleNightLight();
