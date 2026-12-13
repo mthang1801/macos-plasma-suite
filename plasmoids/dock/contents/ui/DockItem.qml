@@ -23,6 +23,7 @@ Item {
     property int tintMode: 0
     property bool showDot: true
     property bool isUtility: false
+    property bool hoverBounceEnabled: true
 
     signal activated()
     signal middleClicked()
@@ -30,8 +31,10 @@ Item {
     signal wheelCycled(int delta)
     signal enteredItem()
     signal exitedItem()
+    signal pointerMoved(real localX)
 
     property real bounceOffset: 0
+    property real hoverBounceOffset: 0
     property real animatedScale: targetScale
     readonly property Item popupAnchor: popupAnchorItem
 
@@ -45,26 +48,61 @@ Item {
     }
 
     Behavior on animatedScale {
-        SmoothedAnimation {
-            velocity: 8.0
-            duration: 70
-            reversingMode: SmoothedAnimation.Immediate
+        SpringAnimation {
+            spring: 4.5
+            damping: 0.36
+            mass: 0.55
+            epsilon: 0.002
         }
     }
 
     readonly property int renderPixelSize: Math.max(64, Math.ceil(baseSize * maxZoomCap))
-    readonly property int dotReserve: 8
-    readonly property int maxVisualSide: Math.max(baseSize, Math.floor(height - dotReserve - 2))
+    readonly property int dotReserve: 7
+    readonly property int bounceReserve: hoverBounceEnabled ? 6 : 3
+    readonly property int maxVisualSide: Math.max(baseSize, Math.floor(height - dotReserve - bounceReserve - 1))
     readonly property real visualSide: Math.min(baseSize * animatedScale, maxVisualSide)
-    readonly property real remainingHeadroom: Math.max(0, height - dotReserve - visualSide - 2)
+    readonly property real remainingHeadroom: Math.max(0, height - dotReserve - visualSide - 1)
     readonly property real liftAmount: DockMath.computeLift(animatedScale, baseSize, popOutMode, remainingHeadroom)
+    readonly property real totalVerticalOffset: Math.min(remainingHeadroom, liftAmount + hoverBounceOffset + bounceOffset)
     readonly property real slotWidth: Math.max(baseSize + 4, visualSide + 4)
 
     implicitWidth: Math.round(slotWidth)
     implicitHeight: parent ? parent.height : (baseSize + 18)
 
     function playBounce() {
+        hoverBounceAnim.stop();
+        hoverBounceOffset = 0;
         bounceAnim.restart();
+    }
+
+    function playHoverBounce() {
+        if (!bounceAnim.running && !hoverBounceAnim.running) {
+            hoverBounceAnim.restart();
+        }
+    }
+
+    onIsDemandingAttentionChanged: {
+        if (isDemandingAttention && !bounceAnim.running) {
+            playBounce();
+        }
+    }
+
+    SequentialAnimation {
+        id: hoverBounceAnim
+        NumberAnimation {
+            target: itemRoot
+            property: "hoverBounceOffset"
+            to: 7
+            duration: 95
+            easing.type: Easing.OutCubic
+        }
+        NumberAnimation {
+            target: itemRoot
+            property: "hoverBounceOffset"
+            to: 0
+            duration: 210
+            easing.type: Easing.OutBounce
+        }
     }
 
     SequentialAnimation {
@@ -109,7 +147,7 @@ Item {
         height: Math.round(itemRoot.visualSide)
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: dotSlot.top
-        anchors.bottomMargin: Math.round(2 + itemRoot.liftAmount + itemRoot.bounceOffset)
+        anchors.bottomMargin: Math.round(2 + itemRoot.totalVerticalOffset)
         scale: mouseArea.pressed ? 0.90 : 1.0
         opacity: itemRoot.isMinimized ? 0.78 : 1.0
 
@@ -156,7 +194,7 @@ Item {
         id: dotSlot
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
-        anchors.bottomMargin: 2
+        anchors.bottomMargin: 1
         width: 16
         height: 4
 
@@ -196,7 +234,16 @@ Item {
         preventStealing: true
         cursorShape: Qt.PointingHandCursor
 
-        onEntered: itemRoot.enteredItem()
+        onEntered: {
+            itemRoot.pointerMoved(mouseX);
+            itemRoot.enteredItem();
+            if (itemRoot.hoverBounceEnabled) {
+                itemRoot.playHoverBounce();
+            }
+        }
+        onPositionChanged: function(mouse) {
+            itemRoot.pointerMoved(mouse.x);
+        }
         onExited: itemRoot.exitedItem()
         onWheel: function(wheel) {
             if (Math.abs(wheel.angleDelta.y) >= 15) {

@@ -15,16 +15,36 @@ Item {
     property int customRadius: -1
     property bool hidePanelBlurCompletely: false
     property bool clearGlassRim: false
+    property int bottomAlignedHeight: -1
 
     property Item panelRoot: null
     property Item containmentParent: null
     property var panelBgItems: []
     property Item primaryBgItem: null
+    property Item floatingBgItem: null
     property Item backdropInstance: null
     property int retryCount: 0
+    property real anchorTopInPanel: 0
     readonly property var panelContainmentPlasmoid: (panelRoot && panelRoot.containment && panelRoot.containment.plasmoid)
         ? panelRoot.containment.plasmoid
         : null
+    readonly property bool panelReady: panelRoot !== null && primaryBgItem !== null
+    readonly property real panelWindowHeight: panelRoot ? panelRoot.height : 0
+    readonly property real panelHorizPadding: panelRoot ? (Number(panelRoot.leftPadding || 0) + Number(panelRoot.rightPadding || 0)) : 0
+    readonly property real panelThickness: panelRoot ? Math.max(0, panelRoot.height - Number(panelRoot.fixedTopFloatingPadding || 0) - Number(panelRoot.fixedBottomFloatingPadding || 0)) : 0
+    readonly property real pillBottomY: panelRoot ? (panelRoot.height - Math.round(Number(panelRoot.fixedBottomFloatingPadding || 0) * Number(panelRoot.floatingness !== undefined ? panelRoot.floatingness : 0))) : 0
+    readonly property real targetPillHeight: (bottomAlignedHeight > 0 && panelThickness > 0) ? Math.min(panelThickness, bottomAlignedHeight) : panelThickness
+    readonly property bool shouldShrinkBottomPill: hook.active
+        && !hook.hidePanelBlurCompletely
+        && hook.bottomAlignedHeight > 0
+        && hook.floatingBgItem !== null
+        && hook.panelRoot !== null
+        && hook.panelRoot.bottomEdge === true
+        && hook.targetPillHeight > 0
+        && hook.targetPillHeight < hook.panelThickness
+    readonly property real glassPillTop: primaryBgItem ? primaryBgItem.y : 0
+    readonly property real glassPillHeight: primaryBgItem ? primaryBgItem.height : 0
+    readonly property real glassPillBottom: primaryBgItem ? (primaryBgItem.y + primaryBgItem.height) : 0
 
     Timer {
         id: retryTimer
@@ -66,6 +86,23 @@ Item {
         restoreMode: Binding.RestoreBindingOrValue
     }
 
+    // Opt-in bottom-aligned glass pill height so floating bottom docks keep clear headroom above the glass rim
+    Binding {
+        target: hook.floatingBgItem
+        property: "height"
+        value: hook.targetPillHeight
+        when: hook.shouldShrinkBottomPill
+        restoreMode: Binding.RestoreBindingOrValue
+    }
+
+    Binding {
+        target: hook.floatingBgItem
+        property: "y"
+        value: Math.max(0, hook.pillBottomY - hook.targetPillHeight)
+        when: hook.shouldShrinkBottomPill
+        restoreMode: Binding.RestoreBindingOrValue
+    }
+
     // Bind opacity=0 without toggling visible=false so Panel.qml keeps KWin Blur mask active
     Repeater {
         model: hook.panelBgItems
@@ -98,7 +135,45 @@ Item {
             if (hook.active && hook.backdropInstance === null) {
                 hook.retryCount = 0;
                 hook.attachToPanel();
+            } else {
+                hook.recomputeAnchorGeometry();
             }
+        }
+        function onYChanged() {
+            hook.recomputeAnchorGeometry();
+        }
+        function onHeightChanged() {
+            hook.recomputeAnchorGeometry();
+        }
+    }
+
+    Connections {
+        target: hook.panelRoot
+        function onHeightChanged() {
+            hook.recomputeAnchorGeometry();
+        }
+        function onFloatingnessChanged() {
+            hook.recomputeAnchorGeometry();
+        }
+    }
+
+    Connections {
+        target: hook.primaryBgItem
+        function onYChanged() {
+            hook.recomputeAnchorGeometry();
+        }
+        function onHeightChanged() {
+            hook.recomputeAnchorGeometry();
+        }
+    }
+
+    Connections {
+        target: hook.containmentParent
+        function onYChanged() {
+            hook.recomputeAnchorGeometry();
+        }
+        function onHeightChanged() {
+            hook.recomputeAnchorGeometry();
         }
     }
 
@@ -119,6 +194,17 @@ Item {
     Component.onCompleted: attachToPanel()
     Component.onDestruction: detachBackdrop()
 
+    function recomputeAnchorGeometry() {
+        if (!anchorItem || !panelRoot) {
+            anchorTopInPanel = 0;
+            return;
+        }
+        const pt = anchorItem.mapToItem(panelRoot, 0, 0);
+        if (pt && isFinite(pt.y)) {
+            anchorTopInPanel = pt.y;
+        }
+    }
+
     function detachBackdrop() {
         retryTimer.stop();
         if (backdropInstance) {
@@ -127,8 +213,10 @@ Item {
         }
         panelBgItems = [];
         primaryBgItem = null;
+        floatingBgItem = null;
         panelRoot = null;
         containmentParent = null;
+        anchorTopInPanel = 0;
     }
 
     function attachToPanel() {
@@ -150,7 +238,7 @@ Item {
                 for (let i = 0; i < kids.length; ++i) {
                     const child = kids[i];
                     if (child && child.imagePath !== undefined
-                            && child.width > 0 && child.height > 0
+                            && child.width > 24 && child.height > 24
                             && String(child.imagePath).indexOf("panel-background") !== -1) {
                         candidates.push(child);
                     }
@@ -178,14 +266,20 @@ Item {
         panelRoot = foundRoot;
         containmentParent = foundContainmentParent;
         panelBgItems = matched;
+        const nonSolid = [];
         let chosenBg = matched.length > 0 ? matched[0] : null;
+        let foundVisible = false;
         for (let i = 0; i < matched.length; ++i) {
-            if (matched[i].visible) {
+            if (String(matched[i].imagePath).indexOf("solid/") === -1) {
+                nonSolid.push(matched[i]);
+            }
+            if (!foundVisible && matched[i].visible) {
                 chosenBg = matched[i];
-                break;
+                foundVisible = true;
             }
         }
         primaryBgItem = chosenBg;
+        floatingBgItem = nonSolid.length >= 2 ? nonSolid[1] : chosenBg;
 
         if (!backdropInstance || backdropInstance.parent !== panelRoot) {
             if (backdropInstance) {
@@ -194,5 +288,8 @@ Item {
             }
             backdropInstance = backdropComponent.createObject(panelRoot);
         }
+
+        recomputeAnchorGeometry();
+        Qt.callLater(recomputeAnchorGeometry);
     }
 }

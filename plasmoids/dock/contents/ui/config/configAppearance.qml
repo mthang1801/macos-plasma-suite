@@ -15,6 +15,7 @@ KCM.SimpleKCM {
     property alias cfg_iconSpacing: iconSpacingSpinBox.value
     property alias cfg_enableMagnification: magnificationCheckBox.checked
     property alias cfg_magnificationScale: magnificationScaleSpinBox.value
+    property alias cfg_enableHoverBounce: hoverBounceCheckBox.checked
     property alias cfg_cornerRadius: cornerRadiusSpinBox.value
 
     Kirigami.FormLayout {
@@ -144,11 +145,17 @@ KCM.SimpleKCM {
             Kirigami.FormData.label: i18n("Zoom factor:")
             enabled: magnificationCheckBox.checked
             from: 110
-            to: 160
+            to: 165
             stepSize: 2
             textFromValue: function(value) {
                 return value + "%";
             }
+        }
+
+        CheckBox {
+            id: hoverBounceCheckBox
+            Kirigami.FormData.label: i18n("Hover bounce:")
+            text: i18n("Add a playful elastic hop when entering an icon")
         }
     }
 }

@@ -29,15 +29,22 @@ PlasmoidItem {
     property var pendingSwitcherInfo: null
 
     readonly property int baseIconSize: Math.max(32, Math.min(64, Plasmoid.configuration.iconSize))
-    readonly property int effectiveIconSize: (root.inPanel && !root.popOutMode && fullRepresentationItem)
-        ? Math.min(baseIconSize, Math.max(28, Math.floor(fullRepresentationItem.panelOrPreviewHeight - 10)))
-        : baseIconSize
+    readonly property int desiredPillHeight: baseIconSize + 16
+    readonly property int effectiveIconSize: {
+        if (root.inPanel && !root.popOutMode) {
+            const panelThick = (panelBackdrop && panelBackdrop.panelThickness > 0)
+                ? panelBackdrop.panelThickness
+                : (fullRepresentationItem ? (fullRepresentationItem.panelOrPreviewHeight + 16) : (baseIconSize + 16));
+            return Math.min(baseIconSize, Math.max(28, Math.floor(panelThick - 16)));
+        }
+        return baseIconSize;
+    }
     readonly property int iconGap: Math.max(2, Math.min(14, Plasmoid.configuration.iconSpacing))
     readonly property int dividerSlotW: 10
     readonly property int slotRestWidth: effectiveIconSize + 4
     readonly property bool popOutMode: !inPanel || Plasmoid.configuration.backdropMode === 1
     readonly property real maxZoomFactor: Plasmoid.configuration.enableMagnification
-        ? (Math.max(110, Math.min(160, Plasmoid.configuration.magnificationScale)) / 100.0)
+        ? (Math.max(110, Math.min(165, Plasmoid.configuration.magnificationScale)) / 100.0)
         : 1.0
     readonly property bool hasRightUtility: Plasmoid.configuration.showDownloads || Plasmoid.configuration.showTrash
     readonly property int preferredShelfHeight: effectiveIconSize + 18
@@ -144,7 +151,8 @@ PlasmoidItem {
         if (!fullRepresentationItem || !fullRepresentationItem.taskRepeaterRef) {
             return;
         }
-        if (fullRepresentationItem.stageHoverRef && fullRepresentationItem.stageHoverRef.hovered) {
+        if ((fullRepresentationItem.stageHoverRef && fullRepresentationItem.stageHoverRef.hovered)
+                || (fullRepresentationItem.dockRowRef && fullRepresentationItem.dockRowRef.effectivePointerActive)) {
             publishGeomTimer.restart();
             return;
         }
@@ -322,9 +330,11 @@ PlasmoidItem {
     }
 
     Glass.PanelGlassBackdrop {
+        id: panelBackdrop
         anchorItem: fullRepresentationItem
         active: root.inPanel
         hidePanelBlurCompletely: Plasmoid.configuration.backdropMode === 1
+        bottomAlignedHeight: (root.inPanel && Plasmoid.configuration.backdropMode === 0) ? root.desiredPillHeight : -1
         clearGlassRim: true
         customRadius: Math.max(10, Math.min(28, Plasmoid.configuration.cornerRadius))
         intensity: Plasmoid.configuration.glassIntensity
@@ -427,6 +437,9 @@ PlasmoidItem {
         }
         if (dockSwitcher.visible && dockSwitcher.anchorItem === item && !dockSwitcher.containsPointer) {
             switcherHideTimer.restart();
+        }
+        if (fullRepresentationItem && fullRepresentationItem.dockRowRef) {
+            fullRepresentationItem.dockRowRef.schedulePointerClear();
         }
     }
 
@@ -533,14 +546,27 @@ PlasmoidItem {
 
         property alias taskRepeaterRef: taskRepeater
         property alias stageHoverRef: stageHover
+        property alias dockRowRef: dockRow
 
         readonly property int previewPadX: root.inPanel ? 0 : 28
         readonly property int previewMinW: root.inPanel ? 0 : 540
         readonly property int shelfPadX: root.popOutMode ? 10 : 2
         readonly property int panelOrPreviewHeight: root.inPanel ? Math.max(40, dockRoot.height) : 148
+        readonly property int topExtend: (root.inPanel && panelBackdrop.panelReady)
+            ? Math.max(0, Math.round(panelBackdrop.anchorTopInPanel))
+            : 0
+        readonly property real targetBottomInPanel: (Plasmoid.configuration.backdropMode === 0 && panelBackdrop.glassPillBottom > 0)
+            ? (panelBackdrop.glassPillBottom - 1)
+            : (panelBackdrop.pillBottomY > 0 ? (panelBackdrop.pillBottomY - 1) : 0)
+        readonly property int bottomExtend: (root.inPanel && panelBackdrop.panelReady && targetBottomInPanel > 0)
+            ? Math.max(0, Math.round(targetBottomInPanel - (panelBackdrop.anchorTopInPanel + dockRoot.height)))
+            : 0
+        readonly property int stageHeight: root.inPanel
+            ? Math.max(dockRoot.height, dockRoot.topExtend + dockRoot.height + dockRoot.bottomExtend)
+            : 134
         readonly property int shelfHeight: root.popOutMode
-            ? Math.min(root.preferredShelfHeight, Math.max(40, Math.round(panelOrPreviewHeight * 0.80)))
-            : panelOrPreviewHeight
+            ? Math.min(root.desiredPillHeight, Math.max(40, Math.round(stageHeight * 0.72)))
+            : Math.min(stageHeight, root.desiredPillHeight)
 
         onHeightChanged: root.schedulePublishGeometries()
 
@@ -591,18 +617,27 @@ PlasmoidItem {
             if (!Plasmoid.configuration.enableMagnification) {
                 return 1.0;
             }
-            if (root.popOutMode) {
-                return root.maxZoomFactor;
-            }
-            const maxSide = Math.max(root.effectiveIconSize, Math.floor(panelOrPreviewHeight - 10));
+            const reserve = Plasmoid.configuration.enableHoverBounce ? 14 : 11;
+            const maxSide = Math.max(root.effectiveIconSize, Math.floor(stageHeight - reserve));
             return Math.min(root.maxZoomFactor, maxSide / Math.max(1, root.effectiveIconSize));
         }
 
-        readonly property int waveBuffer: DockMath.maxWaveExtraWidth(
+        readonly property real rawWaveBuffer: DockMath.maxWaveExtraWidth(
             root.effectiveIconSize,
             achievableMaxZoom,
             Plasmoid.configuration.enableMagnification
         )
+
+        readonly property int waveBuffer: {
+            if (!Plasmoid.configuration.enableMagnification || rawWaveBuffer <= 0) {
+                return 0;
+            }
+            if (root.inPanel && !root.popOutMode) {
+                const builtInPad = Math.min(10, Math.max(0, panelBackdrop.panelHorizPadding - 10));
+                return Math.max(14, Math.round(rawWaveBuffer - builtInPad));
+            }
+            return Math.ceil(rawWaveBuffer);
+        }
 
         function taskRestCenterX(idx) {
             const sepBefore = (Plasmoid.configuration.showSeparators
@@ -658,10 +693,9 @@ PlasmoidItem {
         Item {
             id: dockStage
             anchors.horizontalCenter: parent.horizontalCenter
-            anchors.bottom: parent.bottom
-            anchors.bottomMargin: root.inPanel ? 0 : 14
+            y: root.inPanel ? -dockRoot.topExtend : Math.max(0, parent.height - height - 14)
             width: Math.max(64, dockRoot.restTotalWidth + dockRoot.waveBuffer + (dockRoot.shelfPadX * 2))
-            height: dockRoot.panelOrPreviewHeight
+            height: dockRoot.stageHeight
             implicitWidth: width
             implicitHeight: root.popOutMode
                 ? (root.preferredShelfHeight + 24)
@@ -669,7 +703,18 @@ PlasmoidItem {
 
             HoverHandler {
                 id: stageHover
-                acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                onHoveredChanged: {
+                    if (hovered) {
+                        dockRow.updatePointerFromStage(point.position.x);
+                    } else {
+                        dockRow.schedulePointerClear();
+                    }
+                }
+                onPointChanged: {
+                    if (hovered) {
+                        dockRow.updatePointerFromStage(point.position.x);
+                    }
+                }
             }
 
             // Inner Liquid Glass shelf (used in Mode 1 Pop-Out Capsule and Tier 1 Preview)
@@ -696,8 +741,44 @@ PlasmoidItem {
                 height: dockStage.height
                 spacing: root.iconGap
 
-                readonly property bool pointerActive: stageHover.hovered && !dockMenu.visible
-                readonly property real pointerX: stageHover.point.position.x - ((dockStage.width - dockRoot.restTotalWidth) / 2.0)
+                property bool pointerActive: false
+                property real stagePointerX: 0
+
+                Timer {
+                    id: pointerExitTimer
+                    interval: 45
+                    repeat: false
+                    onTriggered: {
+                        if (!stageHover.hovered) {
+                            dockRow.pointerActive = false;
+                        }
+                    }
+                }
+
+                function updatePointerFromStage(sx) {
+                    pointerExitTimer.stop();
+                    stagePointerX = sx;
+                    pointerActive = true;
+                }
+
+                function updatePointerFromItem(item, localX) {
+                    if (!item || !dockStage) {
+                        return;
+                    }
+                    const pt = item.mapToItem(dockStage, localX, 0);
+                    if (pt && isFinite(pt.x)) {
+                        updatePointerFromStage(pt.x);
+                    }
+                }
+
+                function schedulePointerClear() {
+                    if (!stageHover.hovered) {
+                        pointerExitTimer.restart();
+                    }
+                }
+
+                readonly property bool effectivePointerActive: pointerActive && !dockMenu.visible
+                readonly property real pointerX: stagePointerX - ((dockStage.width - dockRoot.restTotalWidth) / 2.0)
 
                 // 1. Optional Launchpad / Overview button
                 DockItem {
@@ -712,13 +793,14 @@ PlasmoidItem {
                     baseSize: root.effectiveIconSize
                     maxZoomCap: root.maxZoomFactor
                     popOutMode: root.popOutMode
+                    hoverBounceEnabled: Plasmoid.configuration.enableHoverBounce
                     glassIntensity: Plasmoid.configuration.glassIntensity
                     tintMode: Plasmoid.configuration.glassTintMode
                     showDot: false
                     targetScale: DockMath.computeScale(
                         root.slotRestWidth / 2,
                         dockRow.pointerX,
-                        dockRow.pointerActive,
+                        dockRow.effectivePointerActive,
                         root.effectiveIconSize,
                         root.maxZoomFactor,
                         Plasmoid.configuration.enableMagnification
@@ -730,6 +812,7 @@ PlasmoidItem {
                         launchpadItem.playBounce();
                         root.runCommand(Plasmoid.configuration.launchpadCommand);
                     }
+                    onPointerMoved: function(localX) { dockRow.updatePointerFromItem(launchpadItem, localX); }
                     onEnteredItem: root.onItemHovered(launchpadItem, labelText, subtitleText)
                     onExitedItem: root.onItemExited(launchpadItem)
                 }
@@ -821,6 +904,7 @@ PlasmoidItem {
                                 baseSize: root.effectiveIconSize
                                 maxZoomCap: root.maxZoomFactor
                                 popOutMode: root.popOutMode
+                                hoverBounceEnabled: Plasmoid.configuration.enableHoverBounce
                                 glassIntensity: Plasmoid.configuration.glassIntensity
                                 tintMode: Plasmoid.configuration.glassTintMode
                                 isRunning: taskWrapper.delegateIsWindow
@@ -833,7 +917,7 @@ PlasmoidItem {
                                 targetScale: DockMath.computeScale(
                                     dockRoot.taskRestCenterX(taskWrapper.index),
                                     dockRow.pointerX,
-                                    dockRow.pointerActive,
+                                    dockRow.effectivePointerActive,
                                     root.effectiveIconSize,
                                     root.maxZoomFactor,
                                     Plasmoid.configuration.enableMagnification
@@ -921,6 +1005,7 @@ PlasmoidItem {
                                     });
                                 }
 
+                                onPointerMoved: function(localX) { dockRow.updatePointerFromItem(taskItem, localX); }
                                 onEnteredItem: {
                                     const childCnt = Number(model.ChildCount || 0);
                                     const groupInfo = (model.IsGroupParent === true && childCnt > 1)
@@ -968,13 +1053,14 @@ PlasmoidItem {
                     baseSize: root.effectiveIconSize
                     maxZoomCap: root.maxZoomFactor
                     popOutMode: root.popOutMode
+                    hoverBounceEnabled: Plasmoid.configuration.enableHoverBounce
                     glassIntensity: Plasmoid.configuration.glassIntensity
                     tintMode: Plasmoid.configuration.glassTintMode
                     showDot: false
                     targetScale: DockMath.computeScale(
                         dockRoot.rightUtilRestCenterX(0),
                         dockRow.pointerX,
-                        dockRow.pointerActive,
+                        dockRow.effectivePointerActive,
                         root.effectiveIconSize,
                         root.maxZoomFactor,
                         Plasmoid.configuration.enableMagnification
@@ -992,6 +1078,7 @@ PlasmoidItem {
                         dockSwitcher.closeSwitcher();
                         dockMenu.openDownloadsMenu(downloadsItem);
                     }
+                    onPointerMoved: function(localX) { dockRow.updatePointerFromItem(downloadsItem, localX); }
                     onEnteredItem: root.onItemHovered(downloadsItem, labelText, "")
                     onExitedItem: root.onItemExited(downloadsItem)
                 }
@@ -1009,13 +1096,14 @@ PlasmoidItem {
                     baseSize: root.effectiveIconSize
                     maxZoomCap: root.maxZoomFactor
                     popOutMode: root.popOutMode
+                    hoverBounceEnabled: Plasmoid.configuration.enableHoverBounce
                     glassIntensity: Plasmoid.configuration.glassIntensity
                     tintMode: Plasmoid.configuration.glassTintMode
                     showDot: false
                     targetScale: DockMath.computeScale(
                         dockRoot.rightUtilRestCenterX(Plasmoid.configuration.showDownloads ? 1 : 0),
                         dockRow.pointerX,
-                        dockRow.pointerActive,
+                        dockRow.effectivePointerActive,
                         root.effectiveIconSize,
                         root.maxZoomFactor,
                         Plasmoid.configuration.enableMagnification
@@ -1033,6 +1121,7 @@ PlasmoidItem {
                         dockSwitcher.closeSwitcher();
                         dockMenu.openTrashMenu(trashItem, trashCtrl.itemCount, trashCtrl.isEmpty);
                     }
+                    onPointerMoved: function(localX) { dockRow.updatePointerFromItem(trashItem, localX); }
                     onEnteredItem: root.onItemHovered(trashItem, labelText, subtitleText)
                     onExitedItem: root.onItemExited(trashItem)
                 }

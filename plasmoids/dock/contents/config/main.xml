@@ -47,8 +47,13 @@
     </entry>
 
     <entry name="magnificationScale" type="Int">
-      <label>Maximum hover zoom percentage (110-160%).</label>
-      <default>134</default>
+      <label>Maximum hover zoom percentage (110-165%).</label>
+      <default>140</default>
+    </entry>
+
+    <entry name="enableHoverBounce" type="Bool">
+      <label>Add subtle macOS-style elastic bounce when hovering dock icons.</label>
+      <default>true</default>
     </entry>
 
     <entry name="cornerRadius" type="Int">
