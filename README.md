@@ -2,6 +2,30 @@
 
 Bộ widget (Plasmoid) phong cách **Liquid Glass-inspired** cho **KDE Plasma 6 (Wayland)**, chạy hoàn toàn ở **user-space** (thuần QML/JS, không sửa hệ điều hành, không cài gói dev).
 
+## Demo tính năng
+
+### Tổng quan Desktop (Top Bar · Control Center · Floating Dock · AppGrid)
+
+![Tổng quan macOS Liquid Glass Plasma Suite](docs/media/demo-overview.webp)
+
+### 1. Liquid Glass Top Bar & Global Menu (`com.macosglass.topbar`)
+
+Tích hợp Logo Menu, tên ứng dụng đang focus và Global Menu (`File / Edit / View / Window / Help`) với nền kính KWin Blur.
+
+![Top Bar & Global Menu](docs/media/demo-topbar.webp)
+
+### 2. Tahoe Control Center & System Services (`com.macosglass.controlcenter`)
+
+Bố cục bong bóng nổi macOS 26 Tahoe với `System Services` (hiển thị tiến trình đang dùng camera/mic/quay màn hình), thanh trượt Display/Audio và các tile điều khiển nhanh.
+
+![Tahoe Control Center & System Services](docs/media/demo-controlcenter.webp)
+
+### 3. Floating Dock & PipeWire Window Switcher (`com.macosglass.dock`)
+
+Phóng to parabolic mượt theo con trỏ, hover bounce, tooltip Liquid Glass nổi, preview cửa sổ trực tiếp qua PipeWire, mở/focus Dolphin đúng tab Downloads/Trash và hỗ trợ ghim từ AppGrid (`dock-pin-bridge`) hoặc kéo-thả.
+
+![Floating Dock & PipeWire Window Switcher](docs/media/demo-dock.webp)
+
 ## Cấu trúc Monorepo
 
 ```text
@@ -10,16 +34,21 @@ macos-plasma-suite/
 ├── plasmoids/
 │   ├── topbar/                  # [A] com.macosglass.topbar — Logo Menu + Active App + Global Menu (v0.3.0)
 │   ├── controlcenter/           # [B] com.macosglass.controlcenter — Tahoe Control Center + System Services (v0.1.0)
-│   └── dock/                    # [C] com.macosglass.dock — Liquid Glass Floating Dock (v0.1.0)
+│   ├── dock/                    # [C] com.macosglass.dock — Liquid Glass Floating Dock (v0.1.0)
+│   └── dock-pin-bridge/         # Bridge ẩn cho phép "Pin to Task Manager" từ AppGrid/Kickoff ghim vào Dock
 ├── scripts/
 │   ├── sync-shared.sh           # Đồng bộ shared/ vào từng widget
 │   ├── preview.sh               # Sandbox Cấp 1 (plasmawindowed cô lập)
 │   ├── sandbox-desktop.sh       # Sandbox Cấp 2 (nested kwin_wayland + plasmashell)
 │   ├── apply-topbar-layout.sh   # Đồng bộ bố cục Top Panel Left / Middle / Right
 │   ├── apply-dock-layout.sh     # Cấu hình Bottom Floating Dock và chuyển launchers
+│   ├── setup-macos-theme.sh     # Cài bộ theme/icon/cursor/Kvantum/SDDM macOS cho Plasma
+│   ├── fix-dolphin-background.sh# Giữ nền đục cho cửa sổ Dolphin khi dùng theme Darkly/Kvantum
 │   ├── install.sh               # Cài widget vào ~/.local/share/plasma/plasmoids
 │   └── uninstall.sh             # Gỡ widget khỏi ~/.local/share/plasma/plasmoids
-└── docs/specs/                  # Tài liệu thiết kế
+└── docs/
+    ├── media/                   # Screencast Animated WebP minh hoạ tính năng
+    └── specs/                   # Tài liệu thiết kế
 ```
 
 ## Kiểm thử an toàn trong Sandbox (không đụng desktop thật)
