@@ -29,6 +29,13 @@ PlasmoidItem {
     property var pendingSwitcherInfo: null
     property var pendingFileManagerActivation: null
 
+    property bool isDraggingTask: false
+    property bool reorderAnimActive: false
+    property Item draggedTaskWrapper: null
+    property real dragStageX: 0
+    property real dragAnchorOffsetX: 0
+    property bool dragMovedAny: false
+
     readonly property int baseIconSize: Math.max(32, Math.min(64, Plasmoid.configuration.iconSize))
     readonly property int desiredPillHeight: baseIconSize + 16
     readonly property int effectiveIconSize: {
@@ -160,6 +167,7 @@ PlasmoidItem {
         separateLaunchers: true
         launchInPlace: true
         hideActivatedLaunchers: true
+        taskReorderingEnabled: true
         filterByActivity: true
         activity: activityInfo.currentActivity
         filterByVirtualDesktop: Plasmoid.configuration.onlyCurrentDesktop
@@ -233,6 +241,13 @@ PlasmoidItem {
     }
 
     Timer {
+        id: reorderAnimCooldownTimer
+        interval: 220
+        repeat: false
+        onTriggered: root.reorderAnimActive = false
+    }
+
+    Timer {
         id: publishGeomTimer
         interval: 450
         repeat: false
@@ -247,7 +262,8 @@ PlasmoidItem {
         if (!fullRepresentationItem || !fullRepresentationItem.taskRepeaterRef) {
             return;
         }
-        if ((fullRepresentationItem.stageHoverRef && fullRepresentationItem.stageHoverRef.hovered)
+        if (root.isDraggingTask
+                || (fullRepresentationItem.stageHoverRef && fullRepresentationItem.stageHoverRef.hovered)
                 || (fullRepresentationItem.dockRowRef && fullRepresentationItem.dockRowRef.effectivePointerActive)) {
             publishGeomTimer.restart();
             return;
@@ -649,7 +665,7 @@ PlasmoidItem {
     }
 
     function onItemHovered(item, title, subtitle, groupInfo) {
-        if (dockMenu.visible) {
+        if (dockMenu.visible || root.isDraggingTask) {
             return;
         }
         hoveredDockItem = item;
@@ -708,6 +724,132 @@ PlasmoidItem {
     function hideTooltipNow() {
         tooltipShowTimer.stop();
         tooltipShown = false;
+    }
+
+    function isRowPinned(row) {
+        if (row < 0 || row >= tasksModel.count) {
+            return false;
+        }
+        const idx = tasksModel.makeModelIndex(row);
+        return tasksModel.data(idx, TaskManager.AbstractTasksModel.HasLauncher) === true
+            || tasksModel.data(idx, TaskManager.AbstractTasksModel.IsLauncher) === true;
+    }
+
+    function reorderRangeForRow(row) {
+        const cnt = tasksModel.count;
+        if (row < 0 || row >= cnt) {
+            return { min: 0, max: -1 };
+        }
+        const pinned = isRowPinned(row);
+        let minIdx = row;
+        while (minIdx > 0 && isRowPinned(minIdx - 1) === pinned) {
+            minIdx -= 1;
+        }
+        let maxIdx = row;
+        while (maxIdx + 1 < cnt && isRowPinned(maxIdx + 1) === pinned) {
+            maxIdx += 1;
+        }
+        return { min: minIdx, max: maxIdx };
+    }
+
+    function taskRestCenterInStage(row) {
+        if (!fullRepresentationItem || !fullRepresentationItem.dockStageRef) {
+            return 0;
+        }
+        const dockStageItem = fullRepresentationItem.dockStageRef;
+        return ((dockStageItem.width - fullRepresentationItem.restTotalWidth) / 2.0)
+            + fullRepresentationItem.taskRestCenterX(row);
+    }
+
+    function startTaskDrag(wrapper, sceneX) {
+        if (!wrapper || !fullRepresentationItem || !fullRepresentationItem.dockStageRef) {
+            return;
+        }
+        const dockStageItem = fullRepresentationItem.dockStageRef;
+        const sx = dockStageItem.mapFromItem(null, sceneX, 0).x;
+        if (!isFinite(sx)) {
+            return;
+        }
+        hideTooltipNow();
+        dockMenu.closeMenu();
+        dockSwitcher.closeSwitcher();
+        cancelSwitcherHover();
+        reorderAnimCooldownTimer.stop();
+        draggedTaskWrapper = wrapper;
+        dragStageX = sx;
+        const rawAnchor = sx - wrapper.liveCenterInStage;
+        const maxAnchor = root.effectiveIconSize * 0.45;
+        dragAnchorOffsetX = Math.max(-maxAnchor, Math.min(maxAnchor, rawAnchor));
+        isDraggingTask = true;
+        reorderAnimActive = true;
+        dragMovedAny = false;
+    }
+
+    function updateTaskDrag(wrapper, sceneX) {
+        if (!isDraggingTask || draggedTaskWrapper !== wrapper || !fullRepresentationItem || !fullRepresentationItem.dockStageRef) {
+            return;
+        }
+        const dockStageItem = fullRepresentationItem.dockStageRef;
+        const sx = dockStageItem.mapFromItem(null, sceneX, 0).x;
+        if (!isFinite(sx)) {
+            return;
+        }
+        const curIdx = wrapper.index;
+        const range = reorderRangeForRow(curIdx);
+        if (range.max < range.min) {
+            dragStageX = sx;
+            return;
+        }
+        const minStageX = taskRestCenterInStage(range.min) + dragAnchorOffsetX - 18;
+        const maxStageX = taskRestCenterInStage(range.max) + dragAnchorOffsetX + 18;
+        dragStageX = Math.max(minStageX, Math.min(maxStageX, sx));
+
+        const stageOffset = (dockStageItem.width - fullRepresentationItem.restTotalWidth) / 2.0;
+        const desiredCenterRestX = (dragStageX - dragAnchorOffsetX) - stageOffset;
+
+        let targetIdx = curIdx;
+        while (targetIdx < range.max) {
+            const midRight = (fullRepresentationItem.taskRestCenterX(targetIdx)
+                + fullRepresentationItem.taskRestCenterX(targetIdx + 1)) / 2.0;
+            if (desiredCenterRestX > midRight + 5) {
+                targetIdx += 1;
+            } else {
+                break;
+            }
+        }
+        if (targetIdx === curIdx) {
+            while (targetIdx > range.min) {
+                const midLeft = (fullRepresentationItem.taskRestCenterX(targetIdx)
+                    + fullRepresentationItem.taskRestCenterX(targetIdx - 1)) / 2.0;
+                if (desiredCenterRestX < midLeft - 5) {
+                    targetIdx -= 1;
+                } else {
+                    break;
+                }
+            }
+        }
+        if (targetIdx !== curIdx) {
+            if (tasksModel.move(curIdx, targetIdx)) {
+                dragMovedAny = true;
+            }
+        }
+    }
+
+    function endTaskDrag(wrapper) {
+        if (!isDraggingTask || (wrapper && draggedTaskWrapper && draggedTaskWrapper !== wrapper)) {
+            return;
+        }
+        const didMove = dragMovedAny;
+        isDraggingTask = false;
+        draggedTaskWrapper = null;
+        dragAnchorOffsetX = 0;
+        dragMovedAny = false;
+        if (didMove) {
+            tasksModel.syncLaunchers();
+            Qt.callLater(root.recomputeFirstUnpinned);
+            root.schedulePublishGeometries();
+        }
+        reorderAnimCooldownTimer.restart();
     }
 
     DockTooltip {
@@ -777,8 +919,15 @@ PlasmoidItem {
             }
         }
         onMoveTaskRequested: function(row, targetRow) {
-            if (targetRow >= 0 && targetRow < tasksModel.count) {
-                tasksModel.move(row, targetRow);
+            const range = root.reorderRangeForRow(row);
+            if (targetRow >= range.min && targetRow <= range.max && targetRow !== row) {
+                root.reorderAnimActive = true;
+                if (tasksModel.move(row, targetRow)) {
+                    tasksModel.syncLaunchers();
+                    Qt.callLater(root.recomputeFirstUnpinned);
+                    root.schedulePublishGeometries();
+                }
+                reorderAnimCooldownTimer.restart();
             }
         }
         onCloseTaskRequested: function(row) {
@@ -809,6 +958,7 @@ PlasmoidItem {
         property alias taskRepeaterRef: taskRepeater
         property alias stageHoverRef: stageHover
         property alias dockRowRef: dockRow
+        property alias dockStageRef: dockStage
 
         readonly property int previewPadX: root.inPanel ? 0 : 28
         readonly property int previewMinW: root.inPanel ? 0 : 540
@@ -1031,6 +1181,15 @@ PlasmoidItem {
                 height: dockStage.height
                 spacing: root.iconGap
 
+                move: Transition {
+                    enabled: root.reorderAnimActive
+                    NumberAnimation {
+                        properties: "x"
+                        duration: 160
+                        easing.type: Easing.OutCubic
+                    }
+                }
+
                 property bool pointerActive: false
                 property real stagePointerX: 0
 
@@ -1067,7 +1226,7 @@ PlasmoidItem {
                     }
                 }
 
-                readonly property bool effectivePointerActive: pointerActive && !dockMenu.visible
+                readonly property bool effectivePointerActive: pointerActive && !dockMenu.visible && !root.isDraggingTask
                 readonly property real pointerX: stagePointerX - ((dockStage.width - dockRoot.restTotalWidth) / 2.0)
 
                 // 1. Optional Launchpad / Overview button
@@ -1076,6 +1235,7 @@ PlasmoidItem {
                     visible: Plasmoid.configuration.showLaunchpad
                     height: dockRow.height
                     isUtility: false
+                    suppressHoverEffects: root.isDraggingTask
                     iconSource: "view-app-grid"
                     fallbackIcon: "dev.xarbit.appgrid"
                     labelText: i18n("AppGrid")
@@ -1140,13 +1300,24 @@ PlasmoidItem {
                         readonly property bool showLeadingDivider: Plasmoid.configuration.showSeparators
                             && root.firstUnpinnedIndex > 0
                             && index === root.firstUnpinnedIndex
+                        readonly property bool isBeingDragged: root.isDraggingTask && root.draggedTaskWrapper === taskWrapper
+                        readonly property real liveCenterInStage: dockRow.x
+                            + taskWrapper.x
+                            + (taskWrapper.showLeadingDivider ? (root.dividerSlotW + root.iconGap) : 0)
+                            + (taskItem.width / 2.0)
 
                         width: taskRowLayout.implicitWidth
                         height: dockRow.height
+                        z: isBeingDragged ? 100 : 0
 
                         onDelegateHasLauncherChanged: Qt.callLater(root.recomputeFirstUnpinned)
                         onDelegateIsWindowChanged: Qt.callLater(root.recomputeFirstUnpinned)
                         Component.onCompleted: Qt.callLater(root.recomputeFirstUnpinned)
+                        Component.onDestruction: {
+                            if (root.draggedTaskWrapper === taskWrapper) {
+                                root.endTaskDrag(taskWrapper);
+                            }
+                        }
 
                         function publishGeometry() {
                             if (!taskItem.Window.window || !delegateIsWindow) {
@@ -1195,6 +1366,15 @@ PlasmoidItem {
                                 hoverBounceEnabled: Plasmoid.configuration.enableHoverBounce
                                 glassIntensity: Plasmoid.configuration.glassIntensity
                                 tintMode: Plasmoid.configuration.glassTintMode
+                                reorderEnabled: tasksModel.count > 1 && Plasmoid.immutability !== PlasmaCore.Types.SystemImmutable
+                                isBeingDragged: taskWrapper.isBeingDragged
+                                suppressHoverEffects: root.isDraggingTask
+                                dragOffsetX: taskWrapper.isBeingDragged
+                                    ? ((root.dragStageX - root.dragAnchorOffsetX) - taskWrapper.liveCenterInStage)
+                                    : 0
+                                onReorderDragStarted: function(sceneX) { root.startTaskDrag(taskWrapper, sceneX); }
+                                onReorderDragMoved: function(sceneX) { root.updateTaskDrag(taskWrapper, sceneX); }
+                                onReorderDragEnded: root.endTaskDrag(taskWrapper)
                                 isRunning: taskWrapper.delegateIsWindow
                                 isActive: model.IsActive === true
                                 isMinimized: model.IsMinimized === true
@@ -1344,6 +1524,7 @@ PlasmoidItem {
                     hoverBounceEnabled: Plasmoid.configuration.enableHoverBounce
                     glassIntensity: Plasmoid.configuration.glassIntensity
                     tintMode: Plasmoid.configuration.glassTintMode
+                    suppressHoverEffects: root.isDraggingTask
                     showDot: false
                     targetScale: DockMath.computeScale(
                         dockRoot.rightUtilRestCenterX(0),
@@ -1387,6 +1568,7 @@ PlasmoidItem {
                     hoverBounceEnabled: Plasmoid.configuration.enableHoverBounce
                     glassIntensity: Plasmoid.configuration.glassIntensity
                     tintMode: Plasmoid.configuration.glassTintMode
+                    suppressHoverEffects: root.isDraggingTask
                     showDot: false
                     targetScale: DockMath.computeScale(
                         dockRoot.rightUtilRestCenterX(Plasmoid.configuration.showDownloads ? 1 : 0),

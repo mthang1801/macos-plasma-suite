@@ -24,6 +24,18 @@ Item {
     property bool showDot: true
     property bool isUtility: false
     property bool hoverBounceEnabled: true
+    property bool reorderEnabled: false
+    property bool isBeingDragged: false
+    property bool suppressHoverEffects: false
+    property real dragOffsetX: 0
+    property real dragLiftOffset: isBeingDragged ? 8 : 0
+
+    Behavior on dragLiftOffset {
+        NumberAnimation {
+            duration: 120
+            easing.type: Easing.OutCubic
+        }
+    }
 
     signal activated()
     signal middleClicked()
@@ -32,6 +44,9 @@ Item {
     signal enteredItem()
     signal exitedItem()
     signal pointerMoved(real localX)
+    signal reorderDragStarted(real sceneX)
+    signal reorderDragMoved(real sceneX)
+    signal reorderDragEnded()
 
     property real bounceOffset: 0
     property real hoverBounceOffset: 0
@@ -147,9 +162,21 @@ Item {
         height: Math.round(itemRoot.visualSide)
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: dotSlot.top
-        anchors.bottomMargin: Math.round(2 + itemRoot.totalVerticalOffset)
-        scale: mouseArea.pressed ? 0.90 : 1.0
-        opacity: itemRoot.isMinimized ? 0.78 : 1.0
+        anchors.bottomMargin: Math.round(2 + itemRoot.totalVerticalOffset + itemRoot.dragLiftOffset)
+        scale: itemRoot.isBeingDragged ? 1.10 : (mouseArea.pressed ? 0.90 : 1.0)
+        opacity: itemRoot.isBeingDragged ? 0.94 : (itemRoot.isMinimized ? 0.78 : 1.0)
+
+        transform: Translate {
+            x: itemRoot.dragOffsetX
+
+            Behavior on x {
+                enabled: !itemRoot.isBeingDragged
+                NumberAnimation {
+                    duration: 140
+                    easing.type: Easing.OutCubic
+                }
+            }
+        }
 
         Behavior on scale {
             NumberAnimation {
@@ -197,6 +224,19 @@ Item {
         anchors.bottomMargin: 1
         width: 16
         height: 4
+        opacity: itemRoot.isBeingDragged ? 0.5 : 1.0
+
+        transform: Translate {
+            x: itemRoot.dragOffsetX
+
+            Behavior on x {
+                enabled: !itemRoot.isBeingDragged
+                NumberAnimation {
+                    duration: 140
+                    easing.type: Easing.OutCubic
+                }
+            }
+        }
 
         Rectangle {
             id: statusDot
@@ -232,19 +272,76 @@ Item {
         acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
         hoverEnabled: true
         preventStealing: true
-        cursorShape: Qt.PointingHandCursor
+        cursorShape: itemRoot.isBeingDragged ? Qt.ClosedHandCursor : Qt.PointingHandCursor
+
+        property bool pressTracking: false
+        property bool dragActive: false
+        property bool suppressNextClick: false
+        property real pressSceneX: 0
 
         onEntered: {
+            if (itemRoot.suppressHoverEffects || dragActive) {
+                return;
+            }
             itemRoot.pointerMoved(mouseX);
             itemRoot.enteredItem();
             if (itemRoot.hoverBounceEnabled) {
                 itemRoot.playHoverBounce();
             }
         }
-        onPositionChanged: function(mouse) {
-            itemRoot.pointerMoved(mouse.x);
+        onPressed: function(mouse) {
+            suppressNextClick = false;
+            if (mouse.button === Qt.LeftButton && itemRoot.reorderEnabled) {
+                pressTracking = true;
+                dragActive = false;
+                pressSceneX = itemRoot.mapToItem(null, mouse.x, 0).x;
+            } else {
+                pressTracking = false;
+                dragActive = false;
+            }
         }
-        onExited: itemRoot.exitedItem()
+        onPositionChanged: function(mouse) {
+            if (pressTracking) {
+                const curSceneX = itemRoot.mapToItem(null, mouse.x, 0).x;
+                if (!dragActive && Math.abs(curSceneX - pressSceneX) >= 8) {
+                    dragActive = true;
+                    suppressNextClick = true;
+                    itemRoot.reorderDragStarted(curSceneX);
+                }
+                if (dragActive) {
+                    itemRoot.reorderDragMoved(curSceneX);
+                    return;
+                }
+            }
+            if (!itemRoot.suppressHoverEffects) {
+                itemRoot.pointerMoved(mouse.x);
+            }
+        }
+        onReleased: function(mouse) {
+            if (dragActive) {
+                dragActive = false;
+                pressTracking = false;
+                itemRoot.reorderDragEnded();
+                return;
+            }
+            pressTracking = false;
+        }
+        onCanceled: {
+            if (dragActive) {
+                dragActive = false;
+                pressTracking = false;
+                suppressNextClick = false;
+                itemRoot.reorderDragEnded();
+            } else {
+                pressTracking = false;
+                suppressNextClick = false;
+            }
+        }
+        onExited: {
+            if (!dragActive) {
+                itemRoot.exitedItem();
+            }
+        }
         onWheel: function(wheel) {
             if (Math.abs(wheel.angleDelta.y) >= 15) {
                 itemRoot.wheelCycled(wheel.angleDelta.y > 0 ? -1 : 1);
@@ -252,6 +349,10 @@ Item {
             }
         }
         onClicked: function(mouse) {
+            if (suppressNextClick) {
+                suppressNextClick = false;
+                return;
+            }
             if (mouse.button === Qt.MiddleButton) {
                 itemRoot.middleClicked();
             } else if (mouse.button === Qt.RightButton) {
