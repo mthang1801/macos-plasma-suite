@@ -28,6 +28,7 @@ Item {
     signal appHovered(var pill)
     signal menuClicked(var menuEntry, var pill)
     signal menuHovered(var menuEntry, var pill)
+    signal anchorDestroyed(var pill)
 
     implicitWidth: pillRow.implicitWidth
     implicitHeight: Math.max(26, pillRow.implicitHeight)
@@ -128,6 +129,7 @@ Item {
                         trackedHover = false;
                         compactRoot.hoveredMenuCount = Math.max(0, compactRoot.hoveredMenuCount - 1);
                     }
+                    compactRoot.anchorDestroyed(menuPill);
                 }
 
                 onClicked: {

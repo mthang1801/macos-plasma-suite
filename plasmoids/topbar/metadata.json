@@ -12,7 +12,7 @@
         "Id": "com.macosglass.topbar",
         "License": "MIT",
         "Name": "macOS Liquid Glass Top Bar",
-        "Version": "0.2.0",
+        "Version": "0.2.1",
         "Website": "https://github.com/mthang1801/macos-plasma-suite"
     },
     "KPackageStructure": "Plasma/Applet",

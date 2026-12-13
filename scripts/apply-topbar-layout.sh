@@ -7,6 +7,8 @@ SCREEN_FILTER="all"
 SPACING=0
 ENSURE_TOPBAR=0
 REPLACE_APPMENU=0
+REMOVE_TITLEBAR=0
+REMOVE_DARWINMENU=0
 KEEP_OPACITY=0
 DRY_RUN=0
 DO_RESTORE=0
@@ -29,6 +31,9 @@ Options:
   --spacing <px>               Fixed pixel spacer between Right-zone widgets (default: 0)
   --ensure-topbar              Add com.macosglass.topbar to Left zone if missing
   --replace-appmenu            Remove duplicate org.kde.plasma.appmenu on panels with com.macosglass.topbar
+  --remove-titlebar            Remove window-title/traffic-light widgets on panels with com.macosglass.topbar
+  --clean-macos                Clean macOS left bar preset (--replace-appmenu + --remove-titlebar
+                               + remove duplicate org.latgardi.darwinmenu on panels with com.macosglass.topbar)
   --keep-opacity               Do not alter panel lengthMode (fill) or opacity (translucent)
   --dry-run                    Preview planned Left/Middle/Right layout with zero changes
   --restore [backup-dir]       Restore configs from backup-dir (or latest backup)
@@ -39,7 +44,8 @@ Examples:
   $0 --dry-run
   $0 --mode 3zone --middle weather --restart
   $0 --mode 3zone --middle clock --restart
-  $0 --mode 2zone --restart
+  $0 --mode 2zone --clean-macos --dry-run
+  $0 --mode 2zone --clean-macos --restart
   $0 --restore --restart
 EOF
 }
@@ -68,6 +74,16 @@ while [[ $# -gt 0 ]]; do
             ;;
         --replace-appmenu)
             REPLACE_APPMENU=1
+            shift
+            ;;
+        --remove-titlebar)
+            REMOVE_TITLEBAR=1
+            shift
+            ;;
+        --clean-macos)
+            REPLACE_APPMENU=1
+            REMOVE_TITLEBAR=1
+            REMOVE_DARWINMENU=1
             shift
             ;;
         --keep-opacity)
@@ -199,6 +215,8 @@ const SCREEN_FILTER = "$SCREEN_FILTER";
 const SPACING_PX = $SPACING;
 const ENSURE_TOPBAR = $([[ "$ENSURE_TOPBAR" -eq 1 ]] && echo "true" || echo "false");
 const REPLACE_APPMENU = $([[ "$REPLACE_APPMENU" -eq 1 ]] && echo "true" || echo "false");
+const REMOVE_TITLEBAR = $([[ "$REMOVE_TITLEBAR" -eq 1 ]] && echo "true" || echo "false");
+const REMOVE_DARWINMENU = $([[ "$REMOVE_DARWINMENU" -eq 1 ]] && echo "true" || echo "false");
 const KEEP_OPACITY = $([[ "$KEEP_OPACITY" -eq 1 ]] && echo "true" || echo "false");
 const DRY_RUN = $([[ "$DRY_RUN" -eq 1 ]] && echo "true" || echo "false");
 EOF
@@ -360,11 +378,17 @@ for (let pIdx = 0; pIdx < allPanels.length; ++pIdx) {
         }
     }
 
-    if (REPLACE_APPMENU && (hasTopbar || ENSURE_TOPBAR)) {
+    const removedNames = [];
+    if (hasTopbar || ENSURE_TOPBAR) {
         for (let i = contentWidgets.length - 1; i >= 0; --i) {
-            if (contentWidgets[i].type === "org.kde.plasma.appmenu") {
+            const w = contentWidgets[i];
+            const shouldRemove = (REPLACE_APPMENU && w.type === "org.kde.plasma.appmenu")
+                || (REMOVE_TITLEBAR && isTitle(w.type))
+                || (REMOVE_DARWINMENU && w.type === "org.latgardi.darwinmenu");
+            if (shouldRemove) {
+                removedNames.unshift(w.type + "#" + w.id);
                 if (!DRY_RUN) {
-                    contentWidgets[i].remove();
+                    w.remove();
                 }
                 contentWidgets.splice(i, 1);
             }
@@ -398,6 +422,9 @@ for (let pIdx = 0; pIdx < allPanels.length; ++pIdx) {
 
     log("=== Panel " + panel.id + " (screen " + panel.screen + ", " + (DRY_RUN ? "DRY-RUN" : "APPLY") + ", " + effectiveMode + ") ===");
     log("  Current AppletOrder: " + (orderRaw.length > 0 ? orderRaw : "(auto)") + " (existing spacers: " + existingSpacers.length + ")");
+    if (removedNames.length > 0) {
+        log("  Removing redundant widgets: " + removedNames.join(", "));
+    }
     log("  Left:   " + formatNames(leftItems) + ((DRY_RUN && ENSURE_TOPBAR && !hasTopbar) ? " (+ com.macosglass.topbar)" : ""));
     if (effectiveMode === "3zone") {
         log("  Middle: " + formatNames(middleItems));

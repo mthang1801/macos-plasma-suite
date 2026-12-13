@@ -18,6 +18,7 @@ PlasmoidItem {
     property bool previewPopupOpen: true
     property bool compactHovered: false
     property Item activeAnchorPill: null
+    property Item compactInstance: null
 
     readonly property string resolvedLogoIcon: {
         const custom = String(Plasmoid.configuration.customLogoIcon || "").trim();
@@ -37,8 +38,7 @@ PlasmoidItem {
 
     onExpandedChanged: function() {
         if (!root.expanded) {
-            menuController.clearActiveMenu();
-            root.activeAnchorPill = null;
+            appMenuController.clearActiveMenu();
         }
     }
 
@@ -75,12 +75,12 @@ PlasmoidItem {
     }
 
     function openOrToggleMode(targetMode, pill) {
-        root.activeAnchorPill = pill || null;
+        root.activeAnchorPill = pill || root.compactInstance;
         if (root.inPanel) {
             if (root.expanded && root.menuMode === targetMode) {
                 root.expanded = false;
             } else {
-                menuController.clearActiveMenu();
+                appMenuController.clearActiveMenu();
                 root.menuMode = targetMode;
                 root.expanded = true;
             }
@@ -90,7 +90,7 @@ PlasmoidItem {
         if (root.previewPopupOpen && root.menuMode === targetMode) {
             root.previewPopupOpen = false;
         } else {
-            menuController.clearActiveMenu();
+            appMenuController.clearActiveMenu();
             root.menuMode = targetMode;
             root.previewPopupOpen = true;
         }
@@ -99,54 +99,54 @@ PlasmoidItem {
     function hoverSwitchMode(targetMode, pill) {
         if (root.inPanel) {
             if (root.expanded && root.menuMode !== targetMode) {
-                menuController.clearActiveMenu();
-                root.activeAnchorPill = pill || null;
+                appMenuController.clearActiveMenu();
+                root.activeAnchorPill = pill || root.compactInstance;
                 root.menuMode = targetMode;
             }
             return;
         }
         if (root.previewPopupOpen && root.menuMode !== targetMode) {
-            menuController.clearActiveMenu();
-            root.activeAnchorPill = pill || null;
+            appMenuController.clearActiveMenu();
+            root.activeAnchorPill = pill || root.compactInstance;
             root.menuMode = targetMode;
         }
     }
 
     function openOrToggleAppMenu(entry, pill) {
-        root.activeAnchorPill = pill || null;
+        root.activeAnchorPill = pill || root.compactInstance;
         if (root.inPanel) {
-            if (root.expanded && root.menuMode === "appmenu" && menuController.activeMenuKey === entry.key) {
+            if (root.expanded && root.menuMode === "appmenu" && appMenuController.activeMenuKey === entry.key) {
                 root.expanded = false;
             } else {
                 root.menuMode = "appmenu";
-                menuController.openTopMenu(entry);
+                appMenuController.openTopMenu(entry);
                 root.expanded = true;
             }
             return;
         }
 
-        if (root.previewPopupOpen && root.menuMode === "appmenu" && menuController.activeMenuKey === entry.key) {
+        if (root.previewPopupOpen && root.menuMode === "appmenu" && appMenuController.activeMenuKey === entry.key) {
             root.previewPopupOpen = false;
         } else {
             root.menuMode = "appmenu";
-            menuController.openTopMenu(entry);
+            appMenuController.openTopMenu(entry);
             root.previewPopupOpen = true;
         }
     }
 
     function hoverSwitchAppMenu(entry, pill) {
         if (root.inPanel) {
-            if (root.expanded && (root.menuMode !== "appmenu" || menuController.activeMenuKey !== entry.key)) {
-                root.activeAnchorPill = pill || null;
+            if (root.expanded && (root.menuMode !== "appmenu" || appMenuController.activeMenuKey !== entry.key)) {
+                root.activeAnchorPill = pill || root.compactInstance;
                 root.menuMode = "appmenu";
-                menuController.openTopMenu(entry);
+                appMenuController.openTopMenu(entry);
             }
             return;
         }
-        if (root.previewPopupOpen && (root.menuMode !== "appmenu" || menuController.activeMenuKey !== entry.key)) {
-            root.activeAnchorPill = pill || null;
+        if (root.previewPopupOpen && (root.menuMode !== "appmenu" || appMenuController.activeMenuKey !== entry.key)) {
+            root.activeAnchorPill = pill || root.compactInstance;
             root.menuMode = "appmenu";
-            menuController.openTopMenu(entry);
+            appMenuController.openTopMenu(entry);
         }
     }
 
@@ -157,7 +157,7 @@ PlasmoidItem {
     }
 
     AppMenuController {
-        id: menuController
+        id: appMenuController
         tracker: windowTracker
         enabled: Plasmoid.configuration.showAppMenuBar
         fallbackEnabled: Plasmoid.configuration.showFallbackMenu
@@ -178,9 +178,16 @@ PlasmoidItem {
         menuMode: root.menuMode
         hoverSwitchMenus: Plasmoid.configuration.hoverSwitchMenus
         glassIntensity: Plasmoid.configuration.glassIntensity
-        topMenus: menuController.topMenus
-        activeMenuKey: menuController.activeMenuKey
+        topMenus: appMenuController.topMenus
+        activeMenuKey: appMenuController.activeMenuKey
         showAppMenuBar: Plasmoid.configuration.showAppMenuBar
+
+        Component.onCompleted: root.compactInstance = compactBar
+        Component.onDestruction: {
+            if (root.compactInstance === compactBar) {
+                root.compactInstance = null;
+            }
+        }
 
         onAnyHoveredChanged: root.compactHovered = anyHovered
         onLogoClicked: function(pill) { root.openOrToggleMode("system", pill); }
@@ -189,6 +196,11 @@ PlasmoidItem {
         onAppHovered: function(pill) { root.hoverSwitchMode("app", pill); }
         onMenuClicked: function(entry, pill) { root.openOrToggleAppMenu(entry, pill); }
         onMenuHovered: function(entry, pill) { root.hoverSwitchAppMenu(entry, pill); }
+        onAnchorDestroyed: function(pill) {
+            if (root.activeAnchorPill === pill) {
+                root.activeAnchorPill = root.compactInstance;
+            }
+        }
 
         Glass.PanelGlassBackdrop {
             anchorItem: compactBar
@@ -216,6 +228,8 @@ PlasmoidItem {
         Layout.preferredHeight: bodyHeight
         Layout.minimumWidth: bodyWidth
         Layout.minimumHeight: bodyHeight
+        Layout.maximumWidth: bodyWidth
+        Layout.maximumHeight: bodyHeight
 
         // Tier 1 plasmawindowed preview backdrop so CSS-opacity glass shines over color
         Rectangle {
@@ -295,8 +309,8 @@ PlasmoidItem {
                             menuMode: root.menuMode
                             hoverSwitchMenus: Plasmoid.configuration.hoverSwitchMenus
                             glassIntensity: Plasmoid.configuration.glassIntensity
-                            topMenus: menuController.topMenus
-                            activeMenuKey: menuController.activeMenuKey
+                            topMenus: appMenuController.topMenus
+                            activeMenuKey: appMenuController.activeMenuKey
                             showAppMenuBar: Plasmoid.configuration.showAppMenuBar
 
                             onLogoClicked: function(pill) { root.openOrToggleMode("system", pill); }
@@ -314,10 +328,13 @@ PlasmoidItem {
                 id: popupCard
                 visible: root.inPanel || root.previewPopupOpen
                 Layout.alignment: Qt.AlignLeft | Qt.AlignTop
+                Layout.preferredWidth: popupCard.implicitWidth
+                Layout.preferredHeight: popupCard.implicitHeight
                 menuMode: root.menuMode
                 tracker: windowTracker
-                menuController: menuController
+                menuController: appMenuController
                 anchorPill: root.activeAnchorPill
+                fallbackAnchor: root.inPanel ? root.compactInstance : null
                 sandboxMode: root.sandboxMode
                 glassIntensity: Plasmoid.configuration.glassIntensity
                 menuOpacity: Plasmoid.configuration.menuOpacity / 100.0
