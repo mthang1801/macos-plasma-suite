@@ -33,7 +33,7 @@ done
 
 if [[ "$ready" -eq 1 && ! -f "$SANDBOX_ROOT/.layout_initialized" ]]; then
     LAYOUT_JS=$(cat <<'EOF'
-for (const p of panels()) {
+for (const p of panels().slice()) {
     p.remove();
 }
 
@@ -49,6 +49,15 @@ topPanel.addWidget("org.kde.plasma.panelspacer");
 topPanel.addWidget("org.kde.plasma.systemtray");
 topPanel.addWidget("com.macosglass.controlcenter");
 topPanel.addWidget("org.kde.plasma.digitalclock");
+
+const bottomPanel = new Panel("org.kde.panel");
+bottomPanel.location = "bottom";
+bottomPanel.height = 66;
+try { bottomPanel.floating = true; } catch (e) {}
+try { bottomPanel.hiding = "none"; } catch (e) {}
+try { bottomPanel.lengthMode = "fit"; } catch (e) {}
+try { bottomPanel.opacity = "translucent"; } catch (e) {}
+bottomPanel.addWidget("com.macosglass.dock");
 EOF
 )
     if qdbus org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell.evaluateScript "$LAYOUT_JS" >/dev/null 2>&1; then

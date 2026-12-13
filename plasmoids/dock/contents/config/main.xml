@@ -1,0 +1,105 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<kcfg xmlns="http://www.kde.org/standards/kcfg/1.0"
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:schemaLocation="http://www.kde.org/standards/kcfg/1.0
+      http://www.kde.org/standards/kcfg/1.0/kcfg.xsd">
+  <kcfgfile name=""/>
+
+  <group name="General">
+    <entry name="launchers" type="StringList">
+      <label>Pinned application launcher URLs (applications:*.desktop).</label>
+      <default></default>
+    </entry>
+
+    <entry name="backdropMode" type="Int">
+      <label>Dock backdrop style (0 = Real KWin Blur Pill, 1 = Pop-Out Glass Capsule).</label>
+      <default>0</default>
+    </entry>
+
+    <entry name="glassTintMode" type="Int">
+      <label>Glass tint mode (0 = Auto, 1 = Clear Neutral, 2 = Dark Smoked, 3 = Light Frosted).</label>
+      <default>0</default>
+    </entry>
+
+    <entry name="glassOpacity" type="Int">
+      <label>Dock Liquid Glass fill opacity percentage (0-70%).</label>
+      <default>26</default>
+    </entry>
+
+    <entry name="glassIntensity" type="Int">
+      <label>Liquid Glass specular and glow intensity (0 = Subtle, 1 = Balanced, 2 = Vivid).</label>
+      <default>1</default>
+    </entry>
+
+    <entry name="iconSize" type="Int">
+      <label>Base dock icon size in pixels (32-64).</label>
+      <default>46</default>
+    </entry>
+
+    <entry name="iconSpacing" type="Int">
+      <label>Spacing between dock icons in pixels (2-14).</label>
+      <default>6</default>
+    </entry>
+
+    <entry name="enableMagnification" type="Bool">
+      <label>Enable smooth macOS-style parabolic magnification on hover.</label>
+      <default>true</default>
+    </entry>
+
+    <entry name="magnificationScale" type="Int">
+      <label>Maximum hover zoom percentage (110-160%).</label>
+      <default>134</default>
+    </entry>
+
+    <entry name="cornerRadius" type="Int">
+      <label>Dock pill corner radius in pixels (12-28).</label>
+      <default>20</default>
+    </entry>
+
+    <entry name="showLaunchpad" type="Bool">
+      <label>Show Launchpad / Overview button at the left end of the dock.</label>
+      <default>true</default>
+    </entry>
+
+    <entry name="launchpadCommand" type="String">
+      <label>Shell command executed when clicking the Launchpad / Overview dock button.</label>
+      <default>qdbus org.kde.kglobalaccel /component/kwin invokeShortcut Overview</default>
+    </entry>
+
+    <entry name="showDownloads" type="Bool">
+      <label>Show Downloads folder shortcut at the right end of the dock.</label>
+      <default>true</default>
+    </entry>
+
+    <entry name="showTrash" type="Bool">
+      <label>Show live Trash utility icon at the right end of the dock.</label>
+      <default>true</default>
+    </entry>
+
+    <entry name="showSeparators" type="Bool">
+      <label>Show vertical hairline dividers between pinned apps, running apps, and utilities.</label>
+      <default>true</default>
+    </entry>
+
+    <entry name="showTooltips" type="Bool">
+      <label>Show floating Liquid Glass tooltips above dock icons on hover.</label>
+      <default>true</default>
+    </entry>
+
+    <entry name="onlyCurrentScreen" type="Bool">
+      <label>Show running windows only from the screen containing this dock.</label>
+      <default>false</default>
+    </entry>
+
+    <entry name="onlyCurrentDesktop" type="Bool">
+      <label>Show running windows only from the current virtual desktop.</label>
+      <default>false</default>
+    </entry>
+
+    <entry name="clickGroupedAction" type="Int">
+      <label>Action when clicking an app with multiple open windows (0 = Show Window Menu, 1 = Activate / Cycle).</label>
+      <default>0</default>
+    </entry>
+  </group>
+</kcfg>
+

@@ -8,14 +8,15 @@ Bộ widget (Plasmoid) phong cách **Liquid Glass-inspired** cho **KDE Plasma 6 
 macos-plasma-suite/
 ├── shared/                      # Design tokens & Liquid Glass QML components dùng chung
 ├── plasmoids/
-│   ├── topbar/                  # [A] com.macosglass.topbar — Logo Menu + Active App Bar (Đã hoàn thiện)
-│   ├── controlcenter/           # [B] Control Center popup (Giai đoạn 2)
-│   └── dock/                    # [C] Floating Dock (Giai đoạn 3)
+│   ├── topbar/                  # [A] com.macosglass.topbar — Logo Menu + Active App + Global Menu (v0.3.0)
+│   ├── controlcenter/           # [B] com.macosglass.controlcenter — Tahoe Control Center + System Services (v0.1.0)
+│   └── dock/                    # [C] com.macosglass.dock — Liquid Glass Floating Dock (v0.1.0)
 ├── scripts/
 │   ├── sync-shared.sh           # Đồng bộ shared/ vào từng widget
 │   ├── preview.sh               # Sandbox Cấp 1 (plasmawindowed cô lập)
 │   ├── sandbox-desktop.sh       # Sandbox Cấp 2 (nested kwin_wayland + plasmashell)
 │   ├── apply-topbar-layout.sh   # Đồng bộ bố cục Top Panel Left / Middle / Right
+│   ├── apply-dock-layout.sh     # Cấu hình Bottom Floating Dock và chuyển launchers
 │   ├── install.sh               # Cài widget vào ~/.local/share/plasma/plasmoids
 │   └── uninstall.sh             # Gỡ widget khỏi ~/.local/share/plasma/plasmoids
 └── docs/specs/                  # Tài liệu thiết kế
@@ -88,4 +89,19 @@ Hoặc chạy script đồng bộ bố cục tự động (tự động backup t
 
 # Khôi phục lại cấu hình trước đó nếu cần
 ./scripts/apply-topbar-layout.sh --restore --restart
+```
+
+### Bố trí Control Center & Floating Dock gợi ý
+
+```bash
+# Cài cả 3 widget
+./scripts/install.sh all
+
+# Thêm Control Center vào cụm phải của Top Panel
+./scripts/apply-topbar-layout.sh --mode 2zone --ensure-controlcenter --replace-controlhub --dry-run
+
+# Kiểm tra kế hoạch chuyển Bottom Dock (giữ appgrid & import launchers đang ghim)
+./scripts/apply-dock-layout.sh --dry-run
+# Áp dụng:
+./scripts/apply-dock-layout.sh --restart
 ```

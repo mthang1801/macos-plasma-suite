@@ -11,6 +11,8 @@ Item {
     property int intensity: 1
     property real glassOpacity: 0.18
     property int tintMode: 0
+    property int customRadius: -1
+    property bool hidePanelBlurCompletely: false
 
     property Item panelRoot: null
     property Item containmentParent: null
@@ -33,13 +35,15 @@ Item {
             z: -100
             isPanelBar: true
             enablePointerSheen: false
-            visible: hook.active
+            visible: hook.active && !hook.hidePanelBlurCompletely
             intensity: hook.intensity
             fillOpacity: hook.glassOpacity
             tintMode: hook.tintMode
-            radius: (hook.panelRoot && hook.panelRoot.floatingness !== undefined && hook.panelRoot.floatingness > 0.01)
-                ? 12
-                : 0
+            radius: hook.customRadius >= 0
+                ? hook.customRadius
+                : ((hook.panelRoot && hook.panelRoot.floatingness !== undefined && hook.panelRoot.floatingness > 0.01)
+                    ? 12
+                    : 0)
         }
     }
 
@@ -56,6 +60,14 @@ Item {
                 property: "opacity"
                 value: 0
                 when: hook.active && hook.backdropInstance !== null
+                restoreMode: Binding.RestoreBindingOrValue
+            }
+
+            Binding {
+                target: modelData
+                property: "visible"
+                value: false
+                when: hook.active && hook.hidePanelBlurCompletely
                 restoreMode: Binding.RestoreBindingOrValue
             }
         }

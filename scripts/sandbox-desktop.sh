@@ -73,15 +73,20 @@ EOF
 if [[ "$LIGHT_MODE" -eq 1 ]]; then
     COLOR_SCHEME="BreezeLight"
     PLASMA_THEME="breeze-light"
+    ICON_THEME="breeze"
 else
     COLOR_SCHEME="BreezeDark"
     PLASMA_THEME="breeze-dark"
+    ICON_THEME="breeze-dark"
 fi
 
 if [[ ! -f "$SANDBOX/config/kdeglobals" || "$RESET" -eq 1 || "$LIGHT_MODE" -eq 1 ]]; then
     cat > "$SANDBOX/config/kdeglobals" <<EOF
 [General]
 ColorScheme=$COLOR_SCHEME
+
+[Icons]
+Theme=$ICON_THEME
 EOF
 fi
 
