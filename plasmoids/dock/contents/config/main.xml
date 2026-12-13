@@ -67,8 +67,13 @@
     </entry>
 
     <entry name="launchpadCommand" type="String">
-      <label>Shell command executed when clicking the Launchpad / Overview dock button.</label>
-      <default>qdbus org.kde.kglobalaccel /component/kwin invokeShortcut Overview</default>
+      <label>Shell command executed when clicking the built-in AppGrid / Launchpad dock button.</label>
+      <default>qdbus org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell.activateLauncherMenu</default>
+    </entry>
+
+    <entry name="showLeadingSeparator" type="Bool">
+      <label>Show a leading vertical separator on the left edge of the dock (used when an external AppGrid launcher sits immediately to the left).</label>
+      <default>false</default>
     </entry>
 
     <entry name="showDownloads" type="Bool">

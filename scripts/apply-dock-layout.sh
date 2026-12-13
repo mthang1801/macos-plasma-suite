@@ -5,6 +5,8 @@ SCREEN_ARG="0"
 HEIGHT=""
 STANDALONE_DOCK=0
 BACKDROP="blur"
+APPGRID_ICON="view-app-grid"
+BIND_META=1
 DRY_RUN=0
 DO_RESTORE=0
 RESTORE_DIR=""
@@ -14,15 +16,19 @@ usage() {
     cat <<EOF
 Usage: $0 [options]
 Configure a floating macOS Liquid Glass Dock bottom panel (com.macosglass.dock)
-while importing existing pinned launchers cleanly and backing up Plasma configs.
+with AppGrid Launcher Center (dev.xarbit.appgrid) on the left end like macOS,
+importing existing pinned launchers, backing up Plasma configs, and binding Meta.
 
 Options:
-  --dry-run                    Preview planned Dock layout and launcher migration without changing files
+  --dry-run                    Preview planned Dock layout and Meta binding without changing files
   --screen <N>                 Target screen index (default: 0)
   --all-screens                Apply to existing bottom panels on all screens
   --height <N>                 Bottom panel thickness in px (default: 68 for blur, 92 for popout)
-  --standalone-dock            Remove dev.xarbit.appgrid if present and enable Launchpad inside Dock
-  --keep-appgrid               Preserve dev.xarbit.appgrid if present and avoid duplicate Launchpad (default)
+  --keep-appgrid, --appgrid    Place dev.xarbit.appgrid on the left of Dock and avoid duplicate Launchpad (default)
+  --standalone-dock            Remove dev.xarbit.appgrid if present and use built-in Dock launcher button
+  --appgrid-icon <name|keep>   Icon name for AppGrid Launcher Center (default: view-app-grid)
+  --bind-meta                  Bind Meta (Windows) + Alt+F1 to open AppGrid Launcher Center (default)
+  --no-bind-meta               Do not modify Meta / global launcher shortcut bindings
   --backdrop <blur|popout>     Dock backdrop style (default: blur)
   --restore [backup-dir]       Restore configs from backup-dir (or latest backup)
   --restart                    Restart user plasmashell after apply/restore
@@ -30,7 +36,7 @@ Options:
 
 Examples:
   $0 --dry-run
-  $0 --screen 0 --keep-appgrid --backdrop blur --restart
+  $0 --screen 0 --backdrop blur --restart
   $0 --standalone-dock --backdrop popout --restart
   $0 --restore --restart
 EOF
@@ -58,8 +64,20 @@ while [[ $# -gt 0 ]]; do
             STANDALONE_DOCK=1
             shift
             ;;
-        --keep-appgrid)
+        --keep-appgrid|--appgrid)
             STANDALONE_DOCK=0
+            shift
+            ;;
+        --appgrid-icon)
+            APPGRID_ICON="${2:?Missing value for --appgrid-icon}"
+            shift 2
+            ;;
+        --bind-meta)
+            BIND_META=1
+            shift
+            ;;
+        --no-bind-meta)
+            BIND_META=0
             shift
             ;;
         --backdrop)
@@ -145,12 +163,16 @@ if [[ "$DO_RESTORE" -eq 1 ]]; then
     fi
 
     restored_any=0
+    restored_kwinrc=0
     mkdir -p "$CONFIG_DIR"
-    for fname in plasma-org.kde.plasma.desktop-appletsrc plasmashellrc; do
+    for fname in plasma-org.kde.plasma.desktop-appletsrc plasmashellrc kglobalshortcutsrc kwinrc; do
         if [[ -f "$RESTORE_DIR/$fname" ]]; then
             cp -a "$RESTORE_DIR/$fname" "$CONFIG_DIR/$fname"
             echo "Restored $CONFIG_DIR/$fname from $RESTORE_DIR/$fname"
             restored_any=1
+            if [[ "$fname" == "kwinrc" ]]; then
+                restored_kwinrc=1
+            fi
         fi
     done
 
@@ -159,8 +181,20 @@ if [[ "$DO_RESTORE" -eq 1 ]]; then
         exit 1
     fi
 
+    if [[ "$restored_kwinrc" -eq 1 && "$DO_RESTART" -eq 1 ]] && command -v qdbus >/dev/null 2>&1; then
+        qdbus org.kde.KWin /KWin reconfigure >/dev/null 2>&1 || true
+    fi
+
     restart_plasmashell_if_requested
     exit 0
+fi
+
+APPGRID_INSTALLED=false
+if [[ -f /usr/lib64/qt6/plugins/plasma/applets/dev.xarbit.appgrid.so ]] \
+    || [[ -f /usr/lib/qt6/plugins/plasma/applets/dev.xarbit.appgrid.so ]] \
+    || [[ -d "$DATA_DIR/plasma/plasmoids/dev.xarbit.appgrid" ]] \
+    || [[ -d /usr/share/plasma/plasmoids/dev.xarbit.appgrid ]]; then
+    APPGRID_INSTALLED=true
 fi
 
 if ! command -v qdbus >/dev/null 2>&1; then
@@ -176,7 +210,7 @@ fi
 if [[ "$DRY_RUN" -eq 0 ]]; then
     BACKUP_DIR="$BACKUP_BASE/$(date +%Y%m%d-%H%M%S)"
     mkdir -p "$BACKUP_DIR"
-    for fname in plasma-org.kde.plasma.desktop-appletsrc plasmashellrc; do
+    for fname in plasma-org.kde.plasma.desktop-appletsrc plasmashellrc kglobalshortcutsrc kwinrc; do
         if [[ -f "$CONFIG_DIR/$fname" ]]; then
             cp -a "$CONFIG_DIR/$fname" "$BACKUP_DIR/$fname"
         fi
@@ -189,6 +223,9 @@ PHASE1_JS="$(cat <<EOF
 const SCREEN_FILTER = "$SCREEN_ARG";
 const DOCK_HEIGHT = $HEIGHT;
 const STANDALONE_DOCK = $([[ "$STANDALONE_DOCK" -eq 1 ]] && echo "true" || echo "false");
+const APPGRID_INSTALLED = $APPGRID_INSTALLED;
+const APPGRID_ICON = "${APPGRID_ICON//\"/}";
+const LAUNCHER_CMD = "qdbus org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell.activateLauncherMenu";
 const BACKDROP_MODE = $BACKDROP_MODE;
 const BACKDROP_NAME = "$BACKDROP";
 const DRY_RUN = $([[ "$DRY_RUN" -eq 1 ]] && echo "true" || echo "false");
@@ -267,7 +304,7 @@ for (let i = 0; i < allPanels.length; ++i) {
 if (targetPanels.length === 0) {
     if (DRY_RUN) {
         log("No existing bottom panel found on screen filter '" + SCREEN_FILTER + "'.");
-        log("Apply mode would create a floating FitContent bottom panel (height=" + DOCK_HEIGHT + ", backdrop=" + BACKDROP_NAME + ") with com.macosglass.dock.");
+        log("Apply mode would create a floating FitContent bottom panel (height=" + DOCK_HEIGHT + ", backdrop=" + BACKDROP_NAME + ") with " + ((!STANDALONE_DOCK && APPGRID_INSTALLED) ? "dev.xarbit.appgrid + com.macosglass.dock." : "com.macosglass.dock."));
         print(outLines.join("\n"));
     } else {
         const screenNum = SCREEN_FILTER === "all" ? 0 : Number(SCREEN_FILTER);
@@ -279,14 +316,32 @@ if (targetPanels.length === 0) {
         try { created.lengthMode = "fit"; } catch (e) {}
         try { created.opacity = "translucent"; } catch (e) {}
         try { created.hiding = "none"; } catch (e) {}
+
+        let appgridW = null;
+        if (!STANDALONE_DOCK && APPGRID_INSTALLED) {
+            appgridW = created.addWidget("dev.xarbit.appgrid");
+            if (appgridW) {
+                appgridW.currentConfigGroup = ["General"];
+                if (APPGRID_ICON !== "keep" && APPGRID_ICON.length > 0) {
+                    appgridW.writeConfig("icon", APPGRID_ICON);
+                    appgridW.writeConfig("useCustomButtonImage", false);
+                }
+                try { appgridW.reloadConfig(); } catch (e) {}
+            }
+        }
+
         const dockW = created.addWidget("com.macosglass.dock");
         if (dockW) {
+            const useExtAppGrid = appgridW !== null;
             dockW.currentConfigGroup = ["General"];
             dockW.writeConfig("backdropMode", BACKDROP_MODE);
-            dockW.writeConfig("showLaunchpad", true);
+            dockW.writeConfig("showLaunchpad", !useExtAppGrid);
+            dockW.writeConfig("showLeadingSeparator", useExtAppGrid);
+            dockW.writeConfig("launchpadCommand", LAUNCHER_CMD);
             try { dockW.reloadConfig(); } catch (e) {}
+            const orderIds = useExtAppGrid ? (appgridW.id + ";" + dockW.id) : String(dockW.id);
             log("=== Created Bottom Panel " + created.id + " (screen " + created.screen + ") ===");
-            log("__APPLY_PANEL__|" + created.id + "|" + dockW.id);
+            log("__APPLY_PANEL__|" + created.id + "|" + orderIds);
         }
         print(outLines.join("\n"));
     }
@@ -298,9 +353,9 @@ if (targetPanels.length === 0) {
 
         let importedLaunchers = [];
         let dockWidget = null;
-        let hasAppGrid = false;
+        let appgridWidget = null;
         const removeList = [];
-        const keepList = [];
+        const otherKeepList = [];
 
         for (let i = 0; i < widgets.length; ++i) {
             const w = widgets[i];
@@ -312,7 +367,6 @@ if (targetPanels.length === 0) {
                         w.currentConfigGroup = ["General"];
                         importedLaunchers = parseLaunchers(w.readConfig("launchers", ""));
                     }
-                    keepList.push(w);
                 } else {
                     removeList.push(w);
                 }
@@ -326,31 +380,47 @@ if (targetPanels.length === 0) {
             } else if (t === "dev.xarbit.appgrid") {
                 if (STANDALONE_DOCK) {
                     removeList.push(w);
+                } else if (!appgridWidget) {
+                    appgridWidget = w;
                 } else {
-                    hasAppGrid = true;
-                    keepList.push(w);
+                    removeList.push(w);
                 }
             } else {
-                keepList.push(w);
+                otherKeepList.push(w);
             }
         }
 
-        const wantLaunchpad = STANDALONE_DOCK || !hasAppGrid;
+        const willUseAppGrid = !STANDALONE_DOCK && (appgridWidget !== null || APPGRID_INSTALLED);
+        const wantLaunchpad = !willUseAppGrid;
+        const wantLeadingSeparator = willUseAppGrid;
+        const previewWidgets = [];
+        if (willUseAppGrid) {
+            previewWidgets.push(appgridWidget ? (appgridWidget.type + "#" + appgridWidget.id) : "(+ dev.xarbit.appgrid)");
+        }
+        previewWidgets.push(dockWidget ? (dockWidget.type + "#" + dockWidget.id) : "(+ com.macosglass.dock)");
+        for (let k = 0; k < otherKeepList.length; ++k) {
+            previewWidgets.push(otherKeepList[k].type + "#" + otherKeepList[k].id);
+        }
+
         const previewSample = importedLaunchers.slice(0, 5).map(function(u) {
             return String(u).replace(/^applications:/, "").replace(/\.desktop$/, "");
         });
 
         log("=== Bottom Panel " + panel.id + " (screen " + panel.screen + ", " + (DRY_RUN ? "DRY-RUN" : "APPLY") + ") ===");
         log("  Current AppletOrder: " + (info.orderStr.length > 0 ? info.orderStr : "(auto)"));
-        log("  Preserved widgets: " + (keepList.length > 0 ? keepList.map(function(w) { return w.type + "#" + w.id; }).join(", ") : "(none)") + (dockWidget ? "" : " (+ com.macosglass.dock)"));
+        log("  Planned Dock Order (left->right): " + previewWidgets.join(", "));
         if (removeList.length > 0) {
             log("  Replacing/removing: " + removeList.map(function(w) { return w.type + "#" + w.id; }).join(", "));
         }
         log("  Imported pinned launchers (" + importedLaunchers.length + "): " + (importedLaunchers.length > 0 ? previewSample.join(", ") + (importedLaunchers.length > 5 ? ", ..." : "") : "(use default app detection)"));
-        log("  Dock settings: backdrop=" + BACKDROP_NAME + " (backdropMode=" + BACKDROP_MODE + "), height=" + DOCK_HEIGHT + "px, floating=true, lengthMode=fit, showLaunchpad=" + wantLaunchpad);
+        log("  Dock settings: backdrop=" + BACKDROP_NAME + " (backdropMode=" + BACKDROP_MODE + "), height=" + DOCK_HEIGHT + "px, floating=true, lengthMode=fit, showLaunchpad=" + wantLaunchpad + ", showLeadingSeparator=" + wantLeadingSeparator + (willUseAppGrid ? (", appgridIcon=" + APPGRID_ICON) : ""));
 
         if (DRY_RUN) {
             continue;
+        }
+
+        if (willUseAppGrid && !appgridWidget) {
+            appgridWidget = panel.addWidget("dev.xarbit.appgrid");
         }
 
         if (!dockWidget) {
@@ -359,12 +429,23 @@ if (targetPanels.length === 0) {
                 log("  ERROR: failed to add com.macosglass.dock (did you run ./scripts/install.sh dock?)");
                 continue;
             }
-            keepList.push(dockWidget);
+        }
+
+        const activeAppGrid = willUseAppGrid && appgridWidget !== null;
+        if (activeAppGrid) {
+            appgridWidget.currentConfigGroup = ["General"];
+            if (APPGRID_ICON !== "keep" && APPGRID_ICON.length > 0) {
+                appgridWidget.writeConfig("icon", APPGRID_ICON);
+                appgridWidget.writeConfig("useCustomButtonImage", false);
+            }
+            try { appgridWidget.reloadConfig(); } catch (e) {}
         }
 
         dockWidget.currentConfigGroup = ["General"];
         dockWidget.writeConfig("backdropMode", BACKDROP_MODE);
-        dockWidget.writeConfig("showLaunchpad", wantLaunchpad);
+        dockWidget.writeConfig("showLaunchpad", !activeAppGrid);
+        dockWidget.writeConfig("showLeadingSeparator", activeAppGrid);
+        dockWidget.writeConfig("launchpadCommand", LAUNCHER_CMD);
         if (importedLaunchers.length > 0) {
             dockWidget.writeConfig("launchers", importedLaunchers);
         }
@@ -380,7 +461,15 @@ if (targetPanels.length === 0) {
         try { panel.opacity = "translucent"; } catch (e) {}
         try { panel.hiding = "none"; } catch (e) {}
 
-        const orderedIds = keepList.map(function(w) { return w.id; }).join(";");
+        const orderedWidgets = [];
+        if (activeAppGrid) {
+            orderedWidgets.push(appgridWidget);
+        }
+        orderedWidgets.push(dockWidget);
+        for (let k = 0; k < otherKeepList.length; ++k) {
+            orderedWidgets.push(otherKeepList[k]);
+        }
+        const orderedIds = orderedWidgets.map(function(w) { return w.id; }).join(";");
         log("  Planned AppletOrder: " + orderedIds);
         log("__APPLY_PANEL__|" + panel.id + "|" + orderedIds);
     }
@@ -440,7 +529,52 @@ EOF
             kwriteconfig6 --file "$CONFIG_DIR/plasmashellrc" --group PlasmaViews --group "Panel $pid" --group Defaults --key thickness "$HEIGHT"
         done
     fi
+fi
 
+bind_meta_launcher_shortcut() {
+    if [[ "$BIND_META" -ne 1 ]]; then
+        return 0
+    fi
+
+    if [[ "$DRY_RUN" -eq 1 ]]; then
+        echo "  Shortcut binding: Meta (Windows) + Alt+F1 -> activate application launcher (AppGrid Launcher Center)"
+        return 0
+    fi
+
+    if command -v kreadconfig6 >/dev/null 2>&1 && command -v kwriteconfig6 >/dev/null 2>&1; then
+        local existing_mod_meta
+        existing_mod_meta="$(kreadconfig6 --file "$CONFIG_DIR/kwinrc" --group ModifierOnlyShortcuts --key Meta --default __UNSET__ 2>/dev/null || echo __UNSET__)"
+        if [[ "$existing_mod_meta" != "__UNSET__" ]]; then
+            kwriteconfig6 --file "$CONFIG_DIR/kwinrc" --group ModifierOnlyShortcuts --key Meta --delete
+            if command -v qdbus >/dev/null 2>&1; then
+                qdbus org.kde.KWin /KWin reconfigure >/dev/null 2>&1 || true
+            fi
+        fi
+    fi
+
+    local bound_live=0
+    if command -v gdbus >/dev/null 2>&1; then
+        if gdbus call --session \
+            --dest org.kde.kglobalaccel \
+            --object-path /kglobalaccel \
+            --method org.kde.KGlobalAccel.setForeignShortcutKeys \
+            "['plasmashell', 'activate application launcher', 'plasmashell', 'Activate Application Launcher']" \
+            "[([16777250, 0, 0, 0],), ([150994992, 0, 0, 0],)]" >/dev/null 2>&1; then
+            bound_live=1
+        fi
+    fi
+
+    if [[ "$bound_live" -eq 0 ]] && command -v kwriteconfig6 >/dev/null 2>&1; then
+        kwriteconfig6 --file "$CONFIG_DIR/kglobalshortcutsrc" --group plasmashell \
+            --key "activate application launcher" $'Meta\tAlt+F1,Meta\tAlt+F1,Activate Application Launcher'
+    fi
+
+    echo "Bound Meta (Windows) + Alt+F1 -> activate application launcher (AppGrid Launcher Center)"
+}
+
+bind_meta_launcher_shortcut
+
+if [[ "$DRY_RUN" -eq 0 && "${#APPLY_PAIRS[@]}" -gt 0 ]]; then
     restart_plasmashell_if_requested
 fi
 

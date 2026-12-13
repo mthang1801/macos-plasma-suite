@@ -31,15 +31,15 @@ KCM.SimpleKCM {
         CheckBox {
             id: showLaunchpadCheckBox
             Kirigami.FormData.label: i18n("Left utility:")
-            text: i18n("Show Launchpad / Mission Control button")
+            text: i18n("Show built-in AppGrid / Launchpad button")
         }
 
         TextField {
             id: launchpadCmdField
-            Kirigami.FormData.label: i18n("Launchpad command:")
+            Kirigami.FormData.label: i18n("Launcher command:")
             enabled: showLaunchpadCheckBox.checked
             Layout.fillWidth: true
-            placeholderText: "qdbus org.kde.kglobalaccel /component/kwin invokeShortcut Overview"
+            placeholderText: "qdbus org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell.activateLauncherMenu"
         }
 
         CheckBox {

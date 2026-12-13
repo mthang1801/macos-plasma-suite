@@ -571,12 +571,15 @@ PlasmoidItem {
         onHeightChanged: root.schedulePublishGeometries()
 
         // Deterministic rest-layout dimensions so hover magnification never resizes the Wayland panel
-        readonly property real launchpadSectionWidth: Plasmoid.configuration.showLaunchpad
-            ? (root.slotRestWidth + root.iconGap
-                + ((Plasmoid.configuration.showSeparators && (tasksModel.count > 0 || root.hasRightUtility))
-                    ? (root.dividerSlotW + root.iconGap)
-                    : 0))
-            : 0
+        readonly property bool showLeadingDivider: (Plasmoid.configuration.showLaunchpad
+            || Plasmoid.configuration.showLeadingSeparator)
+            && Plasmoid.configuration.showSeparators
+            && (tasksModel.count > 0 || root.hasRightUtility)
+
+        readonly property real launchpadSectionWidth: (Plasmoid.configuration.showLaunchpad
+                ? (root.slotRestWidth + root.iconGap)
+                : 0)
+            + (showLeadingDivider ? (root.dividerSlotW + root.iconGap) : 0)
 
         readonly property real restTotalWidth: {
             const slots = [];
@@ -584,9 +587,9 @@ PlasmoidItem {
             const sep = Plasmoid.configuration.showSeparators;
             if (Plasmoid.configuration.showLaunchpad) {
                 slots.push(root.slotRestWidth);
-                if (sep && (hasTasks || root.hasRightUtility)) {
-                    slots.push(root.dividerSlotW);
-                }
+            }
+            if (dockRoot.showLeadingDivider) {
+                slots.push(root.dividerSlotW);
             }
             for (let i = 0; i < tasksModel.count; ++i) {
                 const extra = (sep && root.firstUnpinnedIndex > 0 && i === root.firstUnpinnedIndex)
@@ -787,9 +790,9 @@ PlasmoidItem {
                     height: dockRow.height
                     isUtility: false
                     iconSource: "view-app-grid"
-                    fallbackIcon: "view-app-grid-symbolic"
-                    labelText: i18n("Launchpad")
-                    subtitleText: i18n("Mission Control")
+                    fallbackIcon: "dev.xarbit.appgrid"
+                    labelText: i18n("AppGrid")
+                    subtitleText: i18n("Applications (Meta)")
                     baseSize: root.effectiveIconSize
                     maxZoomCap: root.maxZoomFactor
                     popOutMode: root.popOutMode
@@ -817,11 +820,9 @@ PlasmoidItem {
                     onExitedItem: root.onItemExited(launchpadItem)
                 }
 
-                // Hairline divider after Launchpad
+                // Hairline divider after AppGrid / Launchpad (or leading divider for external AppGrid)
                 Item {
-                    visible: Plasmoid.configuration.showLaunchpad
-                        && Plasmoid.configuration.showSeparators
-                        && (tasksModel.count > 0 || root.hasRightUtility)
+                    visible: dockRoot.showLeadingDivider
                     width: root.dividerSlotW
                     height: dockRoot.shelfHeight
                     anchors.bottom: parent.bottom
