@@ -47,6 +47,7 @@ try { topPanel.opacity = "translucent"; } catch (e) {}
 topPanel.addWidget("com.macosglass.topbar");
 topPanel.addWidget("org.kde.plasma.panelspacer");
 topPanel.addWidget("org.kde.plasma.systemtray");
+topPanel.addWidget("com.macosglass.controlcenter");
 topPanel.addWidget("org.kde.plasma.digitalclock");
 EOF
 )

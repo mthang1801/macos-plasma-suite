@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<kcfg xmlns="http://www.kde.org/standards/kcfg/1.0"
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:schemaLocation="http://www.kde.org/standards/kcfg/1.0
+      http://www.kde.org/standards/kcfg/1.0/kcfg.xsd">
+  <kcfgfile name=""/>
+
+  <group name="General">
+    <entry name="backdropMode" type="Int">
+      <label>Popup backdrop style (0 = Tahoe Floating Bubbles, 1 = Frosted Blur Sheet).</label>
+      <default>0</default>
+    </entry>
+
+    <entry name="glassTintMode" type="Int">
+      <label>Glass tint mode (0 = Auto, 1 = Clear Neutral, 2 = Dark Smoked, 3 = Light Frosted).</label>
+      <default>0</default>
+    </entry>
+
+    <entry name="tileOpacity" type="Int">
+      <label>Tile and pill glass opacity percentage (10-80%).</label>
+      <default>32</default>
+    </entry>
+
+    <entry name="sheetOpacity" type="Int">
+      <label>Outer sheet glass opacity percentage in Frosted Blur Sheet mode (0-60%).</label>
+      <default>14</default>
+    </entry>
+
+    <entry name="glassIntensity" type="Int">
+      <label>Liquid Glass specular and glow intensity (0 = Subtle, 1 = Balanced, 2 = Vivid).</label>
+      <default>1</default>
+    </entry>
+
+    <entry name="popupWidth" type="Int">
+      <label>Control Center popup width in pixels (316-420).</label>
+      <default>352</default>
+    </entry>
+
+    <entry name="showPrivacyDot" type="Bool">
+      <label>Show live privacy indicator dot on the panel icon (Camera/Mic/Screen/Location).</label>
+      <default>true</default>
+    </entry>
+
+    <entry name="alwaysShowServicesPill" type="Bool">
+      <label>Always show the top System Services pill inside the Control Center.</label>
+      <default>true</default>
+    </entry>
+
+    <entry name="backgroundPollSeconds" type="Int">
+      <label>Background poll interval in seconds for the panel privacy dot (0 = popup open only).</label>
+      <default>5</default>
+    </entry>
+
+    <entry name="showNowPlaying" type="Bool">
+      <label>Show the 2x2 Now Playing media card alongside Focus and Wi-Fi hero pills.</label>
+      <default>true</default>
+    </entry>
+
+    <entry name="showDisplaySlider" type="Bool">
+      <label>Show the Display brightness capsule slider.</label>
+      <default>true</default>
+    </entry>
+
+    <entry name="showSoundSlider" type="Bool">
+      <label>Show the Sound volume capsule slider and audio output picker.</label>
+      <default>true</default>
+    </entry>
+
+    <entry name="controlsJson" type="String">
+      <label>Serialized JSON array of customizable grid controls managed via Edit Controls.</label>
+      <default></default>
+    </entry>
+  </group>
+</kcfg>
+

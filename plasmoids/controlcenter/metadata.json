@@ -1,0 +1,22 @@
+{
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "mthang1801"
+            }
+        ],
+        "Category": "System Information",
+        "Description": "macOS 26 Tahoe-inspired Liquid Glass Control Center with System Services privacy monitor and customizable controls for KDE Plasma 6",
+        "EnabledByDefault": true,
+        "Icon": "preferences-system-symbolic",
+        "Id": "com.macosglass.controlcenter",
+        "License": "MIT",
+        "Name": "macOS Liquid Glass Control Center",
+        "Version": "0.1.0",
+        "Website": "https://github.com/mthang1801/macos-plasma-suite"
+    },
+    "KPackageStructure": "Plasma/Applet",
+    "X-Plasma-API-Minimum-Version": "6.0",
+    "X-Plasma-MainScript": "ui/main.qml"
+}
+

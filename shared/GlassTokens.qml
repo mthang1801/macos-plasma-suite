@@ -201,4 +201,58 @@ QtObject {
         const alphas = [0.14, 0.20, 0.28];
         return Qt.rgba(1.0, 1.0, 1.0, alphas[lvl]);
     }
+
+    // macOS 26 Tahoe Floating Pill / Circle / Tile Tokens
+    function tahoeTileFill(intensity, opacityOverride, tintMode) {
+        const lvl = clampIntensity(intensity);
+        const defaultAlphas = [0.38, 0.30, 0.22];
+        const baseAlpha = clampOpacity(opacityOverride, defaultAlphas[lvl]);
+        const rgb = resolveGlassRgb(tintMode);
+        return Qt.rgba(rgb.r, rgb.g, rgb.b, Math.min(1.0, baseAlpha * rgb.alphaScale));
+    }
+
+    function tahoeBlueTop(intensity) {
+        const lvl = clampIntensity(intensity);
+        const alphas = [0.76, 0.84, 0.92];
+        return Qt.rgba(0.18, 0.60, 1.0, alphas[lvl]);
+    }
+
+    function tahoeBlueBottom(intensity) {
+        const lvl = clampIntensity(intensity);
+        const alphas = [0.68, 0.78, 0.88];
+        return Qt.rgba(0.04, 0.48, 1.0, alphas[lvl]);
+    }
+
+    function tahoeBlueBorder(intensity) {
+        const lvl = clampIntensity(intensity);
+        const alphas = [0.46, 0.62, 0.78];
+        return Qt.rgba(0.66, 0.86, 1.0, alphas[lvl]);
+    }
+
+    function tahoePillBorder(intensity) {
+        const lvl = clampIntensity(intensity);
+        if (isDark) {
+            const alphas = [0.18, 0.26, 0.34];
+            return Qt.rgba(1.0, 1.0, 1.0, alphas[lvl]);
+        }
+        const alphas = [0.36, 0.48, 0.62];
+        return Qt.rgba(1.0, 1.0, 1.0, alphas[lvl]);
+    }
+
+    function privacyColor(category) {
+        const c = String(category || "").toLowerCase();
+        if (c === "camera") {
+            return "#30D158";
+        }
+        if (c === "microphone") {
+            return "#FF9F0A";
+        }
+        if (c === "screen" || c === "audio_capture") {
+            return "#BF5AF2";
+        }
+        if (c === "location" || c === "inhibition" || c === "nightlight" || c === "service") {
+            return "#0A84FF";
+        }
+        return "transparent";
+    }
 }
