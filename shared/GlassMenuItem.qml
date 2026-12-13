@@ -14,6 +14,7 @@ Item {
     property bool destructive: false
     property bool checkable: false
     property bool checked: false
+    property bool hasSubmenu: false
     property int intensity: 1
 
     signal triggered()
@@ -101,6 +102,15 @@ Item {
             Layout.alignment: Qt.AlignVCenter
             text: root.shortcutText
             font.pixelSize: 11
+            color: GlassTokens.textMuted
+        }
+
+        Label {
+            visible: root.hasSubmenu
+            Layout.alignment: Qt.AlignVCenter
+            text: "›"
+            font.pixelSize: 15
+            font.weight: Font.Medium
             color: GlassTokens.textMuted
         }
     }

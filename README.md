@@ -66,9 +66,8 @@ Trong **Configure macOS Liquid Glass Top Bar → General → Liquid Glass**:
 
 1. Tạo/chỉnh một **Top Panel** (chiều cao ~`30–32px`, Panel Opacity: **Translucent**).
 2. Sắp xếp widget từ trái sang phải:
-   - **macOS Liquid Glass Top Bar** (`com.macosglass.topbar`)
-   - **Application Menu** (`org.kde.plasma.appmenu` — Global Menu có sẵn của KDE)
-   - **Panel Spacer** (`org.kde.plasma.panelspacer`)
+   - **macOS Liquid Glass Top Bar** (`com.macosglass.topbar` — đã tích hợp sẵn Logo + Tên App + Global Menu `File / Edit / View / Window / Help` cho cả app KDE/Qt lẫn app không xuất DBusMenu)
+   - **Panel Spacer** (`org.kde.plasma.panelspacer` — bật `Set Flexible Size`)
    - **System Tray** (`org.kde.plasma.systemtray`)
    - **Digital Clock** (`org.kde.plasma.digitalclock`)
 
@@ -84,8 +83,8 @@ Hoặc chạy script đồng bộ bố cục tự động (tự động backup t
 # Chia 3 vùng Left / Middle (Clock) / Right
 ./scripts/apply-topbar-layout.sh --mode 3zone --middle clock --restart
 
-# Chia 2 vùng chuẩn macOS (Left / Right)
-./scripts/apply-topbar-layout.sh --mode 2zone --restart
+# Chia 2 vùng chuẩn macOS (Left / Right) và gỡ widget org.kde.plasma.appmenu trùng (nếu có)
+./scripts/apply-topbar-layout.sh --mode 2zone --replace-appmenu --restart
 
 # Khôi phục lại cấu hình trước đó nếu cần
 ./scripts/apply-topbar-layout.sh --restore --restart

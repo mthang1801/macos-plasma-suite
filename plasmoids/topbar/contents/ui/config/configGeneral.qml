@@ -13,6 +13,9 @@ KCM.SimpleKCM {
     property alias cfg_maxAppNameWidth: maxWidthSpinBox.value
     property alias cfg_hoverSwitchMenus: hoverSwitchCheckBox.checked
     property alias cfg_showMenuIcons: showIconsCheckBox.checked
+    property alias cfg_showAppMenuBar: showAppMenuBarCheckBox.checked
+    property alias cfg_showFallbackMenu: showFallbackMenuCheckBox.checked
+    property alias cfg_maxTopMenus: maxTopMenusSpinBox.value
     property int cfg_glassIntensity: 1
     property alias cfg_enablePanelGlass: panelGlassCheckBox.checked
     property int cfg_panelOpacity: 18
@@ -93,6 +96,27 @@ KCM.SimpleKCM {
         CheckBox {
             id: showIconsCheckBox
             text: i18n("Show icons in dropdown menu items")
+        }
+
+        CheckBox {
+            id: showAppMenuBarCheckBox
+            Kirigami.FormData.label: i18n("Global App Menu:")
+            text: i18n("Show unified File / Edit / View menus on the top bar")
+        }
+
+        CheckBox {
+            id: showFallbackMenuCheckBox
+            enabled: showAppMenuBarCheckBox.checked
+            text: i18n("Show Smart Fallback (File / Window / Help) for non-DBusMenu apps")
+        }
+
+        SpinBox {
+            id: maxTopMenusSpinBox
+            Kirigami.FormData.label: i18n("Max top-level menus:")
+            enabled: showAppMenuBarCheckBox.checked
+            from: 3
+            to: 14
+            stepSize: 1
         }
 
         Kirigami.Separator {

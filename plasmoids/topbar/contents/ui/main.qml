@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
+import org.kde.kcmutils as KCM
 import org.kde.plasma.core as PlasmaCore
 import org.kde.plasma.plasmoid
 import org.kde.plasma.plasma5support as Plasma5Support
@@ -16,6 +17,7 @@ PlasmoidItem {
     property bool sandboxMode: false
     property bool previewPopupOpen: true
     property bool compactHovered: false
+    property Item activeAnchorPill: null
 
     readonly property string resolvedLogoIcon: {
         const custom = String(Plasmoid.configuration.customLogoIcon || "").trim();
@@ -32,6 +34,13 @@ PlasmoidItem {
     Plasmoid.backgroundHints: PlasmaCore.Types.DefaultBackground
     Plasmoid.status: PlasmaCore.Types.ActiveStatus
     Plasmoid.icon: resolvedLogoIcon
+
+    onExpandedChanged: function() {
+        if (!root.expanded) {
+            menuController.clearActiveMenu();
+            root.activeAnchorPill = null;
+        }
+    }
 
     Plasma5Support.DataSource {
         id: execEngine
@@ -57,11 +66,21 @@ PlasmoidItem {
         }
     }
 
-    function openOrToggleMode(targetMode) {
+    function closeMenuPopup() {
+        if (root.inPanel) {
+            root.expanded = false;
+        } else {
+            root.previewPopupOpen = false;
+        }
+    }
+
+    function openOrToggleMode(targetMode, pill) {
+        root.activeAnchorPill = pill || null;
         if (root.inPanel) {
             if (root.expanded && root.menuMode === targetMode) {
                 root.expanded = false;
             } else {
+                menuController.clearActiveMenu();
                 root.menuMode = targetMode;
                 root.expanded = true;
             }
@@ -71,20 +90,63 @@ PlasmoidItem {
         if (root.previewPopupOpen && root.menuMode === targetMode) {
             root.previewPopupOpen = false;
         } else {
+            menuController.clearActiveMenu();
             root.menuMode = targetMode;
             root.previewPopupOpen = true;
         }
     }
 
-    function hoverSwitchMode(targetMode) {
+    function hoverSwitchMode(targetMode, pill) {
         if (root.inPanel) {
             if (root.expanded && root.menuMode !== targetMode) {
+                menuController.clearActiveMenu();
+                root.activeAnchorPill = pill || null;
                 root.menuMode = targetMode;
             }
             return;
         }
         if (root.previewPopupOpen && root.menuMode !== targetMode) {
+            menuController.clearActiveMenu();
+            root.activeAnchorPill = pill || null;
             root.menuMode = targetMode;
+        }
+    }
+
+    function openOrToggleAppMenu(entry, pill) {
+        root.activeAnchorPill = pill || null;
+        if (root.inPanel) {
+            if (root.expanded && root.menuMode === "appmenu" && menuController.activeMenuKey === entry.key) {
+                root.expanded = false;
+            } else {
+                root.menuMode = "appmenu";
+                menuController.openTopMenu(entry);
+                root.expanded = true;
+            }
+            return;
+        }
+
+        if (root.previewPopupOpen && root.menuMode === "appmenu" && menuController.activeMenuKey === entry.key) {
+            root.previewPopupOpen = false;
+        } else {
+            root.menuMode = "appmenu";
+            menuController.openTopMenu(entry);
+            root.previewPopupOpen = true;
+        }
+    }
+
+    function hoverSwitchAppMenu(entry, pill) {
+        if (root.inPanel) {
+            if (root.expanded && (root.menuMode !== "appmenu" || menuController.activeMenuKey !== entry.key)) {
+                root.activeAnchorPill = pill || null;
+                root.menuMode = "appmenu";
+                menuController.openTopMenu(entry);
+            }
+            return;
+        }
+        if (root.previewPopupOpen && (root.menuMode !== "appmenu" || menuController.activeMenuKey !== entry.key)) {
+            root.activeAnchorPill = pill || null;
+            root.menuMode = "appmenu";
+            menuController.openTopMenu(entry);
         }
     }
 
@@ -92,6 +154,18 @@ PlasmoidItem {
         id: windowTracker
         freezeUpdates: root.inPanel ? (root.expanded || root.compactHovered) : false
         fallbackLabel: String(Plasmoid.configuration.desktopFallbackLabel || "Desktop")
+    }
+
+    AppMenuController {
+        id: menuController
+        tracker: windowTracker
+        enabled: Plasmoid.configuration.showAppMenuBar
+        fallbackEnabled: Plasmoid.configuration.showFallbackMenu
+        maxTopMenus: Plasmoid.configuration.maxTopMenus
+
+        onCloseRequested: root.closeMenuPopup()
+        onRunCommandRequested: function(cmd) { root.runCommand(cmd); }
+        onOpenAboutRequested: KCM.KCMLauncher.openInfoCenter("kcm_about-distro")
     }
 
     compactRepresentation: TopBarCompact {
@@ -104,12 +178,17 @@ PlasmoidItem {
         menuMode: root.menuMode
         hoverSwitchMenus: Plasmoid.configuration.hoverSwitchMenus
         glassIntensity: Plasmoid.configuration.glassIntensity
+        topMenus: menuController.topMenus
+        activeMenuKey: menuController.activeMenuKey
+        showAppMenuBar: Plasmoid.configuration.showAppMenuBar
 
         onAnyHoveredChanged: root.compactHovered = anyHovered
-        onLogoClicked: root.openOrToggleMode("system")
-        onAppClicked: root.openOrToggleMode("app")
-        onLogoHovered: root.hoverSwitchMode("system")
-        onAppHovered: root.hoverSwitchMode("app")
+        onLogoClicked: function(pill) { root.openOrToggleMode("system", pill); }
+        onAppClicked: function(pill) { root.openOrToggleMode("app", pill); }
+        onLogoHovered: function(pill) { root.hoverSwitchMode("system", pill); }
+        onAppHovered: function(pill) { root.hoverSwitchMode("app", pill); }
+        onMenuClicked: function(entry, pill) { root.openOrToggleAppMenu(entry, pill); }
+        onMenuHovered: function(entry, pill) { root.hoverSwitchAppMenu(entry, pill); }
 
         Glass.PanelGlassBackdrop {
             anchorItem: compactBar
@@ -126,7 +205,7 @@ PlasmoidItem {
         readonly property int previewMargin: root.inPanel ? 0 : 14
         readonly property int bodyWidth: root.inPanel
             ? popupCard.implicitWidth
-            : (Math.max(300, popupCard.implicitWidth) + previewMargin * 2)
+            : (Math.max(320, previewStrip.implicitWidth, popupCard.implicitWidth) + previewMargin * 2)
         readonly property int bodyHeight: root.inPanel
             ? popupCard.implicitHeight
             : (previewStrip.implicitHeight + (root.previewPopupOpen ? popupCard.implicitHeight + 8 : 0) + previewMargin * 2)
@@ -197,7 +276,7 @@ PlasmoidItem {
                 tintMode: Plasmoid.configuration.glassTintMode
                 radius: 10
                 Layout.fillWidth: true
-                implicitWidth: Math.max(300, (previewBarLoader.item ? previewBarLoader.item.implicitWidth : 180) + 16)
+                implicitWidth: Math.max(320, (previewBarLoader.item ? previewBarLoader.item.implicitWidth : 180) + 16)
                 implicitHeight: 34
 
                 Loader {
@@ -216,11 +295,16 @@ PlasmoidItem {
                             menuMode: root.menuMode
                             hoverSwitchMenus: Plasmoid.configuration.hoverSwitchMenus
                             glassIntensity: Plasmoid.configuration.glassIntensity
+                            topMenus: menuController.topMenus
+                            activeMenuKey: menuController.activeMenuKey
+                            showAppMenuBar: Plasmoid.configuration.showAppMenuBar
 
-                            onLogoClicked: root.openOrToggleMode("system")
-                            onAppClicked: root.openOrToggleMode("app")
-                            onLogoHovered: root.hoverSwitchMode("system")
-                            onAppHovered: root.hoverSwitchMode("app")
+                            onLogoClicked: function(pill) { root.openOrToggleMode("system", pill); }
+                            onAppClicked: function(pill) { root.openOrToggleMode("app", pill); }
+                            onLogoHovered: function(pill) { root.hoverSwitchMode("system", pill); }
+                            onAppHovered: function(pill) { root.hoverSwitchMode("app", pill); }
+                            onMenuClicked: function(entry, pill) { root.openOrToggleAppMenu(entry, pill); }
+                            onMenuHovered: function(entry, pill) { root.hoverSwitchAppMenu(entry, pill); }
                         }
                     }
                 }
@@ -232,6 +316,8 @@ PlasmoidItem {
                 Layout.alignment: Qt.AlignLeft | Qt.AlignTop
                 menuMode: root.menuMode
                 tracker: windowTracker
+                menuController: menuController
+                anchorPill: root.activeAnchorPill
                 sandboxMode: root.sandboxMode
                 glassIntensity: Plasmoid.configuration.glassIntensity
                 menuOpacity: Plasmoid.configuration.menuOpacity / 100.0
@@ -239,13 +325,7 @@ PlasmoidItem {
                 attachWindowGlass: root.inPanel
                 showMenuIcons: Plasmoid.configuration.showMenuIcons
 
-                onCloseRequested: {
-                    if (root.inPanel) {
-                        root.expanded = false;
-                    } else {
-                        root.previewPopupOpen = false;
-                    }
-                }
+                onCloseRequested: root.closeMenuPopup()
                 onRunCommandRequested: function(cmd) {
                     root.runCommand(cmd);
                 }
@@ -253,4 +333,3 @@ PlasmoidItem {
         }
     }
 }
-

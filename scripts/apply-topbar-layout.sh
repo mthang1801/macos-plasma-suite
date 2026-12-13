@@ -6,6 +6,7 @@ MIDDLE="weather"
 SCREEN_FILTER="all"
 SPACING=0
 ENSURE_TOPBAR=0
+REPLACE_APPMENU=0
 KEEP_OPACITY=0
 DRY_RUN=0
 DO_RESTORE=0
@@ -27,6 +28,7 @@ Options:
   --screen <all|N>             Apply to all top panels or only screen N (default: all)
   --spacing <px>               Fixed pixel spacer between Right-zone widgets (default: 0)
   --ensure-topbar              Add com.macosglass.topbar to Left zone if missing
+  --replace-appmenu            Remove duplicate org.kde.plasma.appmenu on panels with com.macosglass.topbar
   --keep-opacity               Do not alter panel lengthMode (fill) or opacity (translucent)
   --dry-run                    Preview planned Left/Middle/Right layout with zero changes
   --restore [backup-dir]       Restore configs from backup-dir (or latest backup)
@@ -62,6 +64,10 @@ while [[ $# -gt 0 ]]; do
             ;;
         --ensure-topbar)
             ENSURE_TOPBAR=1
+            shift
+            ;;
+        --replace-appmenu)
+            REPLACE_APPMENU=1
             shift
             ;;
         --keep-opacity)
@@ -192,6 +198,7 @@ const MIDDLE_TARGET = "$MIDDLE";
 const SCREEN_FILTER = "$SCREEN_FILTER";
 const SPACING_PX = $SPACING;
 const ENSURE_TOPBAR = $([[ "$ENSURE_TOPBAR" -eq 1 ]] && echo "true" || echo "false");
+const REPLACE_APPMENU = $([[ "$REPLACE_APPMENU" -eq 1 ]] && echo "true" || echo "false");
 const KEEP_OPACITY = $([[ "$KEEP_OPACITY" -eq 1 ]] && echo "true" || echo "false");
 const DRY_RUN = $([[ "$DRY_RUN" -eq 1 ]] && echo "true" || echo "false");
 EOF
@@ -350,6 +357,17 @@ for (let pIdx = 0; pIdx < allPanels.length; ++pIdx) {
         if (addedTopbar) {
             contentWidgets.push(addedTopbar);
             hasTopbar = true;
+        }
+    }
+
+    if (REPLACE_APPMENU && (hasTopbar || ENSURE_TOPBAR)) {
+        for (let i = contentWidgets.length - 1; i >= 0; --i) {
+            if (contentWidgets[i].type === "org.kde.plasma.appmenu") {
+                if (!DRY_RUN) {
+                    contentWidgets[i].remove();
+                }
+                contentWidgets.splice(i, 1);
+            }
         }
     }
 

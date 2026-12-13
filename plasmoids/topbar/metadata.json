@@ -6,13 +6,13 @@
             }
         ],
         "Category": "Application Launchers",
-        "Description": "macOS-inspired Liquid Glass system menu and active application bar for KDE Plasma 6",
+        "Description": "macOS-inspired Liquid Glass system menu, active application bar, and hybrid Global Menu for KDE Plasma 6",
         "EnabledByDefault": true,
         "Icon": "start-here-kde-symbolic",
         "Id": "com.macosglass.topbar",
         "License": "MIT",
         "Name": "macOS Liquid Glass Top Bar",
-        "Version": "0.1.0",
+        "Version": "0.2.0",
         "Website": "https://github.com/mthang1801/macos-plasma-suite"
     },
     "KPackageStructure": "Plasma/Applet",

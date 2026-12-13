@@ -15,13 +15,19 @@ Item {
     property string menuMode: "system"
     property bool hoverSwitchMenus: true
     property int glassIntensity: 1
+    property var topMenus: []
+    property string activeMenuKey: ""
+    property bool showAppMenuBar: true
+    property int hoveredMenuCount: 0
 
-    readonly property bool anyHovered: logoPill.hovered || appPill.hovered
+    readonly property bool anyHovered: logoPill.hovered || appPill.hovered || hoveredMenuCount > 0
 
-    signal logoClicked()
-    signal appClicked()
-    signal logoHovered()
-    signal appHovered()
+    signal logoClicked(var pill)
+    signal appClicked(var pill)
+    signal logoHovered(var pill)
+    signal appHovered(var pill)
+    signal menuClicked(var menuEntry, var pill)
+    signal menuHovered(var menuEntry, var pill)
 
     implicitWidth: pillRow.implicitWidth
     implicitHeight: Math.max(26, pillRow.implicitHeight)
@@ -45,10 +51,10 @@ Item {
             accessibleName: i18n("System menu")
             Layout.alignment: Qt.AlignVCenter
 
-            onClicked: compactRoot.logoClicked()
+            onClicked: compactRoot.logoClicked(logoPill)
             onEntered: {
                 if (compactRoot.expanded && compactRoot.hoverSwitchMenus) {
-                    compactRoot.logoHovered();
+                    compactRoot.logoHovered(logoPill);
                 }
             }
 
@@ -71,10 +77,10 @@ Item {
             accessibleName: compactRoot.appName
             Layout.alignment: Qt.AlignVCenter
 
-            onClicked: compactRoot.appClicked()
+            onClicked: compactRoot.appClicked(appPill)
             onEntered: {
                 if (compactRoot.expanded && compactRoot.hoverSwitchMenus) {
-                    compactRoot.appHovered();
+                    compactRoot.appHovered(appPill);
                 }
             }
 
@@ -88,6 +94,62 @@ Item {
                 Layout.alignment: Qt.AlignVCenter
             }
         }
+
+        Repeater {
+            model: (compactRoot.showAppMenuBar && compactRoot.topMenus) ? compactRoot.topMenus : []
+
+            Glass.GlassPill {
+                id: menuPill
+                required property var modelData
+                property bool trackedHover: false
+
+                intensity: compactRoot.glassIntensity
+                active: compactRoot.expanded
+                    && compactRoot.menuMode === "appmenu"
+                    && compactRoot.activeMenuKey === modelData.key
+                horizontalPadding: 8
+                verticalPadding: 3
+                accessibleName: modelData.label
+                opacity: modelData.enabled !== false ? 1.0 : 0.45
+                Layout.alignment: Qt.AlignVCenter
+
+                onHoveredChanged: {
+                    if (hovered && !trackedHover) {
+                        trackedHover = true;
+                        compactRoot.hoveredMenuCount += 1;
+                    } else if (!hovered && trackedHover) {
+                        trackedHover = false;
+                        compactRoot.hoveredMenuCount = Math.max(0, compactRoot.hoveredMenuCount - 1);
+                    }
+                }
+
+                Component.onDestruction: {
+                    if (trackedHover) {
+                        trackedHover = false;
+                        compactRoot.hoveredMenuCount = Math.max(0, compactRoot.hoveredMenuCount - 1);
+                    }
+                }
+
+                onClicked: {
+                    if (modelData.enabled !== false) {
+                        compactRoot.menuClicked(modelData, menuPill);
+                    }
+                }
+
+                onEntered: {
+                    if (compactRoot.expanded && compactRoot.hoverSwitchMenus && modelData.enabled !== false) {
+                        compactRoot.menuHovered(modelData, menuPill);
+                    }
+                }
+
+                Label {
+                    text: menuPill.modelData.label
+                    font.pixelSize: 13
+                    font.weight: Font.Normal
+                    color: Glass.GlassTokens.textPrimary
+                    Layout.alignment: Qt.AlignVCenter
+                }
+            }
+        }
     }
 }
-

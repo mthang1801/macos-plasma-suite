@@ -12,6 +12,8 @@ Glass.GlassSurface {
 
     property string menuMode: "system"
     required property var tracker
+    required property var menuController
+    property Item anchorPill: null
     property bool sandboxMode: false
     property int glassIntensity: 1
     property real menuOpacity: 0.34
@@ -43,6 +45,15 @@ Glass.GlassSurface {
         property: "opacity"
         value: 0
         when: popupRoot.popupHookAttached && popupRoot.attachWindowGlass
+        restoreMode: Binding.RestoreBindingOrValue
+    }
+
+    // Anchor Plasma popup directly beneath the active top-bar pill (Logo, App Name, File, Edit...)
+    Binding {
+        target: popupRoot.hostWindow
+        property: "visualParent"
+        value: popupRoot.anchorPill
+        when: popupRoot.attachWindowGlass && popupRoot.hostWindow !== null && popupRoot.anchorPill !== null
         restoreMode: Binding.RestoreBindingOrValue
     }
 
@@ -476,6 +487,194 @@ Glass.GlassSurface {
                         popupRoot.closeRequested();
                     }
                 }
+            }
+        }
+
+        // === Mode 3: Unified Global App Menu (Native DBusMenu + Smart Fallback) ===
+        ColumnLayout {
+            visible: popupRoot.menuMode === "appmenu"
+            Layout.fillWidth: true
+            spacing: 2
+
+            Component {
+                id: separatorDelegate
+
+                Glass.GlassDivider {
+                    property var entryData: ({})
+                    intensity: popupRoot.glassIntensity
+                }
+            }
+
+            Component {
+                id: headerDelegate
+
+                Item {
+                    id: headerItem
+                    property var entryData: ({})
+
+                    Layout.fillWidth: true
+                    implicitWidth: headerRow.implicitWidth + 16
+                    implicitHeight: headerRow.implicitHeight + 8
+
+                    RowLayout {
+                        id: headerRow
+                        anchors.fill: parent
+                        anchors.leftMargin: 8
+                        anchors.rightMargin: 8
+                        anchors.topMargin: 4
+                        anchors.bottomMargin: 4
+                        spacing: 8
+
+                        Kirigami.Icon {
+                            implicitWidth: 20
+                            implicitHeight: 20
+                            source: popupRoot.tracker.hasActiveWindow
+                                ? popupRoot.tracker.appIcon
+                                : "user-desktop"
+                            Layout.alignment: Qt.AlignVCenter
+                        }
+
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 1
+
+                            Label {
+                                Layout.fillWidth: true
+                                text: String(headerItem.entryData.title || popupRoot.tracker.appName)
+                                font.pixelSize: 13
+                                font.weight: Font.DemiBold
+                                color: Glass.GlassTokens.textPrimary
+                                elide: Text.ElideRight
+                            }
+
+                            Label {
+                                visible: String(headerItem.entryData.subtitle || "").length > 0
+                                Layout.fillWidth: true
+                                text: String(headerItem.entryData.subtitle || "")
+                                font.pixelSize: 11
+                                color: Glass.GlassTokens.textMuted
+                                elide: Text.ElideRight
+                            }
+                        }
+                    }
+                }
+            }
+
+            Component {
+                id: menuItemDelegate
+
+                Glass.GlassMenuItem {
+                    id: itemRow
+                    property var entryData: ({})
+
+                    text: String(entryData.label || "")
+                    iconName: String(entryData.iconName || "")
+                    shortcutText: String(entryData.shortcut || "")
+                    showIcon: popupRoot.showMenuIcons
+                    destructive: entryData.destructive === true
+                    checkable: entryData.checkable === true
+                    checked: entryData.checked === true
+                    hasSubmenu: entryData.hasSubmenu === true
+                    enabled: entryData.enabled !== false
+                    intensity: popupRoot.glassIntensity
+                    onTriggered: popupRoot.menuController.triggerItem(entryData)
+                }
+            }
+
+            // Submenu breadcrumb back row
+            Glass.GlassMenuItem {
+                visible: popupRoot.menuController ? popupRoot.menuController.submenuStack.length > 0 : false
+                text: "← " + (popupRoot.menuController ? popupRoot.menuController.currentMenuTitle : "")
+                showIcon: false
+                intensity: popupRoot.glassIntensity
+                onTriggered: {
+                    if (popupRoot.menuController) {
+                        popupRoot.menuController.goBackSubmenu();
+                    }
+                }
+            }
+
+            Glass.GlassDivider {
+                visible: popupRoot.menuController ? popupRoot.menuController.submenuStack.length > 0 : false
+                intensity: popupRoot.glassIntensity
+            }
+
+            Label {
+                visible: popupRoot.menuController ? popupRoot.menuController.loadingMenu : false
+                Layout.fillWidth: true
+                Layout.margins: 10
+                text: i18n("Loading menu…")
+                font.pixelSize: 12
+                color: Glass.GlassTokens.textMuted
+            }
+
+            Flickable {
+                id: menuFlickable
+                visible: Boolean(popupRoot.menuController
+                    && !popupRoot.menuController.loadingMenu
+                    && popupRoot.menuController.currentMenuItems.length > 0)
+                Layout.fillWidth: true
+                Layout.preferredHeight: Math.min(menuItemsCol.implicitHeight, 440)
+                implicitHeight: Math.min(menuItemsCol.implicitHeight, 440)
+                contentWidth: width
+                contentHeight: menuItemsCol.implicitHeight
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+
+                ScrollBar.vertical: ScrollBar {
+                    policy: ScrollBar.AsNeeded
+                }
+
+                ColumnLayout {
+                    id: menuItemsCol
+                    width: menuFlickable.width
+                    spacing: 2
+
+                    Repeater {
+                        model: popupRoot.menuController ? popupRoot.menuController.currentMenuItems : []
+                        delegate: Loader {
+                            id: rowLoader
+                            required property var modelData
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: item ? item.implicitHeight : 0
+
+                            sourceComponent: {
+                                if (!modelData) {
+                                    return null;
+                                }
+                                if (modelData.type === "separator") {
+                                    return separatorDelegate;
+                                }
+                                if (modelData.type === "header") {
+                                    return headerDelegate;
+                                }
+                                return menuItemDelegate;
+                            }
+
+                            onLoaded: {
+                                if (item && item.entryData !== undefined) {
+                                    item.entryData = modelData;
+                                }
+                            }
+                            onModelDataChanged: {
+                                if (item && item.entryData !== undefined) {
+                                    item.entryData = modelData;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Label {
+                visible: Boolean(popupRoot.menuController
+                    && !popupRoot.menuController.loadingMenu
+                    && popupRoot.menuController.currentMenuItems.length === 0)
+                Layout.fillWidth: true
+                Layout.margins: 10
+                text: i18n("No menu items available")
+                font.pixelSize: 12
+                color: Glass.GlassTokens.textMuted
             }
         }
     }

@@ -21,6 +21,14 @@ Item {
     property bool isMaximizable: false
     property bool isMinimizable: false
     property bool canLaunchNewInstance: false
+    property string menuServiceName: ""
+    property string menuObjectPath: ""
+    readonly property bool hasNativeAppMenu: hasActiveWindow && menuServiceName.length > 0 && menuObjectPath.length > 0
+    property string launcherUrl: ""
+    property bool isFullScreen: false
+    property bool isFullScreenable: false
+    property bool isOnAllVirtualDesktops: false
+    property bool isVirtualDesktopsChangeable: false
 
     property var targetIndex: null
     property var targetWinIdList: null
@@ -199,6 +207,15 @@ Item {
         isMaximizable = tasksModel.data(idx, TaskManager.AbstractTasksModel.IsMaximizable) === true;
         isMinimizable = tasksModel.data(idx, TaskManager.AbstractTasksModel.IsMinimizable) === true;
         canLaunchNewInstance = tasksModel.data(idx, TaskManager.AbstractTasksModel.CanLaunchNewInstance) === true;
+        menuServiceName = String(tasksModel.data(idx, TaskManager.AbstractTasksModel.ApplicationMenuServiceName) || "");
+        menuObjectPath = String(tasksModel.data(idx, TaskManager.AbstractTasksModel.ApplicationMenuObjectPath) || "");
+        const rawLauncherNoIcon = tasksModel.data(idx, TaskManager.AbstractTasksModel.LauncherUrlWithoutIcon);
+        const rawLauncher = tasksModel.data(idx, TaskManager.AbstractTasksModel.LauncherUrl);
+        launcherUrl = String(rawLauncherNoIcon || rawLauncher || "");
+        isFullScreen = tasksModel.data(idx, TaskManager.AbstractTasksModel.IsFullScreen) === true;
+        isFullScreenable = tasksModel.data(idx, TaskManager.AbstractTasksModel.IsFullScreenable) === true;
+        isOnAllVirtualDesktops = tasksModel.data(idx, TaskManager.AbstractTasksModel.IsOnAllVirtualDesktops) === true;
+        isVirtualDesktopsChangeable = tasksModel.data(idx, TaskManager.AbstractTasksModel.IsVirtualDesktopsChangeable) === true;
     }
 
     function clearActiveWindow() {
@@ -216,6 +233,13 @@ Item {
         isMaximizable = false;
         isMinimizable = false;
         canLaunchNewInstance = false;
+        menuServiceName = "";
+        menuObjectPath = "";
+        launcherUrl = "";
+        isFullScreen = false;
+        isFullScreenable = false;
+        isOnAllVirtualDesktops = false;
+        isVirtualDesktopsChangeable = false;
     }
 
     function refresh(force) {
@@ -275,6 +299,37 @@ Item {
         const idx = resolveTargetIndex();
         if (idx && idx.valid) {
             tasksModel.requestClose(idx);
+        }
+    }
+
+    function toggleFullScreen() {
+        const idx = resolveTargetIndex();
+        if (idx && idx.valid) {
+            tasksModel.requestToggleFullScreen(idx);
+        }
+    }
+
+    function toggleOnAllDesktops() {
+        const idx = resolveTargetIndex();
+        if (idx && idx.valid) {
+            tasksModel.requestVirtualDesktops(
+                idx,
+                isOnAllVirtualDesktops ? [virtualDesktopInfo.currentDesktop] : []
+            );
+        }
+    }
+
+    function startMove() {
+        const idx = resolveTargetIndex();
+        if (idx && idx.valid) {
+            tasksModel.requestMove(idx);
+        }
+    }
+
+    function startResize() {
+        const idx = resolveTargetIndex();
+        if (idx && idx.valid) {
+            tasksModel.requestResize(idx);
         }
     }
 }

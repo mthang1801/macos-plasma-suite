@@ -45,7 +45,6 @@ try { topPanel.hiding = "none"; } catch (e) {}
 try { topPanel.opacity = "translucent"; } catch (e) {}
 
 topPanel.addWidget("com.macosglass.topbar");
-topPanel.addWidget("org.kde.plasma.appmenu");
 topPanel.addWidget("org.kde.plasma.panelspacer");
 topPanel.addWidget("org.kde.plasma.systemtray");
 topPanel.addWidget("org.kde.plasma.digitalclock");

@@ -1,5 +1,7 @@
 .sandbox/
 plasmoids/*/contents/ui/shared/
+__pycache__/
+*.pyc
 *.qmlc
 *.jsc
 .DS_Store

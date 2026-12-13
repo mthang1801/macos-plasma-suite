@@ -36,6 +36,21 @@
       <default>true</default>
     </entry>
 
+    <entry name="showAppMenuBar" type="Bool">
+      <label>Show unified Global Application Menu (File, Edit, View...) next to the active app pill.</label>
+      <default>true</default>
+    </entry>
+
+    <entry name="showFallbackMenu" type="Bool">
+      <label>Show Smart Fallback menu (File, Window, Help) for apps that do not export DBusMenu.</label>
+      <default>true</default>
+    </entry>
+
+    <entry name="maxTopMenus" type="Int">
+      <label>Maximum number of top-level application menu items displayed on the bar.</label>
+      <default>8</default>
+    </entry>
+
     <entry name="glassIntensity" type="Int">
       <label>Liquid Glass specular and highlight intensity (0 = Subtle, 1 = Balanced, 2 = Vivid).</label>
       <default>1</default>
