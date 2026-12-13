@@ -82,10 +82,11 @@ KCM.SimpleKCM {
             id: groupedClickCombo
             Kirigami.FormData.label: i18n("Click grouped app:")
             model: [
-                i18n("Show window list menu"),
-                i18n("Activate / focus most recent window")
+                i18n("Show macOS Window Switcher (when already focused)"),
+                i18n("Open App Exposé / Present Windows (when already focused)"),
+                i18n("Cycle through open windows")
             ]
-            currentIndex: Math.max(0, Math.min(1, configRoot.cfg_clickGroupedAction))
+            currentIndex: Math.max(0, Math.min(2, configRoot.cfg_clickGroupedAction))
             onActivated: function(index) {
                 configRoot.cfg_clickGroupedAction = index;
             }

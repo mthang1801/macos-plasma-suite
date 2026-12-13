@@ -33,7 +33,7 @@
 
     <entry name="iconSize" type="Int">
       <label>Base dock icon size in pixels (32-64).</label>
-      <default>46</default>
+      <default>44</default>
     </entry>
 
     <entry name="iconSpacing" type="Int">
@@ -97,7 +97,7 @@
     </entry>
 
     <entry name="clickGroupedAction" type="Int">
-      <label>Action when clicking an app with multiple open windows (0 = Show Window Menu, 1 = Activate / Cycle).</label>
+      <label>Action when clicking an already-focused multi-window app (0 = macOS Window Switcher Strip, 1 = App Exposé / ExposeClass, 2 = Cycle Windows).</label>
       <default>0</default>
     </entry>
   </group>

@@ -39,7 +39,7 @@ Item {
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.top: parent.top
-            height: Math.round(parent.height * 0.55)
+            height: parent ? Math.round(parent.height * 0.55) : 0
             gradient: Gradient {
                 GradientStop {
                     position: 0.0
@@ -99,8 +99,8 @@ Item {
 
                 Rectangle {
                     anchors.centerIn: parent
-                    width: parent.width * 0.55
-                    height: parent.height * 0.55
+                    width: parent ? parent.width * 0.55 : 0
+                    height: parent ? parent.height * 0.55 : 0
                     radius: width / 2
                     color: GlassTokens.sheenColor(root.intensity)
                     opacity: 0.55

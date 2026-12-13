@@ -19,6 +19,7 @@ PlasmoidItem {
     property bool syncingLaunchers: false
     property bool defaultsApplied: false
     property int firstUnpinnedIndex: -1
+    property var lastGroupCycleByRow: ({})
 
     property Item hoveredDockItem: null
     property string hoveredTitle: ""
@@ -26,15 +27,18 @@ PlasmoidItem {
     property bool tooltipShown: false
 
     readonly property int baseIconSize: Math.max(32, Math.min(64, Plasmoid.configuration.iconSize))
+    readonly property int effectiveIconSize: (root.inPanel && !root.popOutMode && fullRepresentationItem)
+        ? Math.min(baseIconSize, Math.max(28, Math.floor(fullRepresentationItem.panelOrPreviewHeight - 16)))
+        : baseIconSize
     readonly property int iconGap: Math.max(2, Math.min(14, Plasmoid.configuration.iconSpacing))
     readonly property int dividerSlotW: 10
-    readonly property int slotRestWidth: baseIconSize + 4
+    readonly property int slotRestWidth: effectiveIconSize + 4
     readonly property bool popOutMode: !inPanel || Plasmoid.configuration.backdropMode === 1
     readonly property real maxZoomFactor: Plasmoid.configuration.enableMagnification
         ? (Math.max(110, Math.min(160, Plasmoid.configuration.magnificationScale)) / 100.0)
         : 1.0
     readonly property bool hasRightUtility: Plasmoid.configuration.showDownloads || Plasmoid.configuration.showTrash
-    readonly property int preferredShelfHeight: baseIconSize + 18
+    readonly property int preferredShelfHeight: effectiveIconSize + 18
 
     Plasmoid.backgroundHints: PlasmaCore.Types.NoBackground
     Plasmoid.status: PlasmaCore.Types.ActiveStatus
@@ -101,11 +105,67 @@ PlasmoidItem {
         screenGeometry: root.screenGeometry
 
         onLauncherListChanged: root.persistLaunchersFromModel()
-        onCountChanged: Qt.callLater(root.recomputeFirstUnpinned)
-        onRowsInserted: Qt.callLater(root.recomputeFirstUnpinned)
-        onRowsRemoved: Qt.callLater(root.recomputeFirstUnpinned)
-        onRowsMoved: Qt.callLater(root.recomputeFirstUnpinned)
-        onModelReset: Qt.callLater(root.recomputeFirstUnpinned)
+        onCountChanged: {
+            Qt.callLater(root.recomputeFirstUnpinned);
+            root.schedulePublishGeometries();
+        }
+        onRowsInserted: {
+            Qt.callLater(root.recomputeFirstUnpinned);
+            root.schedulePublishGeometries();
+        }
+        onRowsRemoved: {
+            Qt.callLater(root.recomputeFirstUnpinned);
+            root.schedulePublishGeometries();
+        }
+        onRowsMoved: {
+            Qt.callLater(root.recomputeFirstUnpinned);
+            root.schedulePublishGeometries();
+        }
+        onModelReset: {
+            Qt.callLater(root.recomputeFirstUnpinned);
+            root.schedulePublishGeometries();
+        }
+    }
+
+    Timer {
+        id: publishGeomTimer
+        interval: 450
+        repeat: false
+        onTriggered: root.publishAllTaskGeometries()
+    }
+
+    function schedulePublishGeometries() {
+        publishGeomTimer.restart();
+    }
+
+    function publishAllTaskGeometries() {
+        if (!fullRepresentationItem || !fullRepresentationItem.taskRepeaterRef) {
+            return;
+        }
+        if (fullRepresentationItem.stageHoverRef && fullRepresentationItem.stageHoverRef.hovered) {
+            publishGeomTimer.restart();
+            return;
+        }
+        const rep = fullRepresentationItem.taskRepeaterRef;
+        for (let i = 0; i < rep.count; ++i) {
+            const wrapper = rep.itemAt(i);
+            if (wrapper && wrapper.publishGeometry) {
+                wrapper.publishGeometry();
+            }
+        }
+    }
+
+    function cycleGroupWindow(row, childCount, delta) {
+        if (childCount <= 0) {
+            return;
+        }
+        const key = String(row);
+        const prev = lastGroupCycleByRow[key] !== undefined ? Number(lastGroupCycleByRow[key]) : -1;
+        const nextChild = (prev < 0) ? 0 : ((prev + delta + childCount) % childCount);
+        const nextMap = Object.assign({}, lastGroupCycleByRow);
+        nextMap[key] = nextChild;
+        lastGroupCycleByRow = nextMap;
+        tasksModel.requestActivate(tasksModel.makeModelIndex(row, nextChild));
     }
 
     function syncLaunchersFromConfig() {
@@ -212,14 +272,14 @@ PlasmoidItem {
         interval: 90
         repeat: false
         onTriggered: {
-            if (root.hoveredDockItem && Plasmoid.configuration.showTooltips && !dockMenu.visible) {
+            if (root.hoveredDockItem && Plasmoid.configuration.showTooltips && !dockMenu.visible && !dockSwitcher.visible) {
                 root.tooltipShown = true;
             }
         }
     }
 
     function onItemHovered(item, title, subtitle) {
-        if (dockMenu.visible) {
+        if (dockMenu.visible || dockSwitcher.visible) {
             return;
         }
         hoveredDockItem = item;
@@ -254,9 +314,30 @@ PlasmoidItem {
         anchorItem: root.hoveredDockItem
         titleText: root.hoveredTitle
         subtitleText: root.hoveredSubtitle
-        shown: root.tooltipShown && Plasmoid.configuration.showTooltips && !dockMenu.visible
+        shown: root.tooltipShown && Plasmoid.configuration.showTooltips && !dockMenu.visible && !dockSwitcher.visible
         glassIntensity: Plasmoid.configuration.glassIntensity
         tintMode: Plasmoid.configuration.glassTintMode
+    }
+
+    DockWindowSwitcher {
+        id: dockSwitcher
+        tasksModel: tasksModel
+        glassIntensity: Plasmoid.configuration.glassIntensity
+        tintMode: Plasmoid.configuration.glassTintMode
+        menuOpacity: Math.max(0.28, Plasmoid.configuration.glassOpacity / 100.0)
+
+        onActivateChildRequested: function(row, childRow) {
+            tasksModel.requestActivate(tasksModel.makeModelIndex(row, childRow));
+        }
+        onCloseChildRequested: function(row, childRow) {
+            tasksModel.requestClose(tasksModel.makeModelIndex(row, childRow));
+        }
+        onNewInstanceRequested: function(row) {
+            tasksModel.requestNewInstance(tasksModel.makeModelIndex(row));
+        }
+        onExposeAppRequested: {
+            root.runCommand("qdbus org.kde.kglobalaccel /component/kwin invokeShortcut ExposeClass");
+        }
     }
 
     DockMenu {
@@ -268,13 +349,10 @@ PlasmoidItem {
         sandboxMode: root.sandboxMode
 
         onLaunchNewRequested: function(row) {
-            const idx = tasksModel.makeModelIndex(row);
-            const wasLauncher = tasksModel.launcherPosition(dockMenu.launcherUrl) >= 0 && !dockMenu.isWindow;
-            if (wasLauncher) {
-                tasksModel.requestActivate(idx);
-            } else {
-                tasksModel.requestNewInstance(idx);
-            }
+            tasksModel.requestNewInstance(tasksModel.makeModelIndex(row));
+        }
+        onExposeAppRequested: {
+            root.runCommand("qdbus org.kde.kglobalaccel /component/kwin invokeShortcut ExposeClass");
         }
         onToggleMinimizeRequested: function(row) {
             tasksModel.requestToggleMinimized(tasksModel.makeModelIndex(row));
@@ -317,6 +395,7 @@ PlasmoidItem {
         id: dockRoot
 
         property alias taskRepeaterRef: taskRepeater
+        property alias stageHoverRef: stageHover
 
         readonly property int previewPadX: root.inPanel ? 0 : 28
         readonly property int previewMinW: root.inPanel ? 0 : 540
@@ -326,11 +405,56 @@ PlasmoidItem {
             ? Math.min(root.preferredShelfHeight, Math.max(40, Math.round(panelOrPreviewHeight * 0.80)))
             : panelOrPreviewHeight
 
-        // Deterministic rest-center positions so hover magnification never loops
+        onHeightChanged: root.schedulePublishGeometries()
+
+        // Deterministic rest-layout dimensions so hover magnification never resizes the Wayland panel
         readonly property real launchpadSectionWidth: Plasmoid.configuration.showLaunchpad
             ? (root.slotRestWidth + root.iconGap
-                + (Plasmoid.configuration.showSeparators ? (root.dividerSlotW + root.iconGap) : 0))
+                + ((Plasmoid.configuration.showSeparators && (tasksModel.count > 0 || root.hasRightUtility))
+                    ? (root.dividerSlotW + root.iconGap)
+                    : 0))
             : 0
+
+        readonly property real restTotalWidth: {
+            const slots = [];
+            const hasTasks = tasksModel.count > 0;
+            const sep = Plasmoid.configuration.showSeparators;
+            if (Plasmoid.configuration.showLaunchpad) {
+                slots.push(root.slotRestWidth);
+                if (sep && (hasTasks || root.hasRightUtility)) {
+                    slots.push(root.dividerSlotW);
+                }
+            }
+            for (let i = 0; i < tasksModel.count; ++i) {
+                const extra = (sep && root.firstUnpinnedIndex > 0 && i === root.firstUnpinnedIndex)
+                    ? (root.dividerSlotW + root.iconGap)
+                    : 0;
+                slots.push(root.slotRestWidth + extra);
+            }
+            if (root.hasRightUtility && sep && (Plasmoid.configuration.showLaunchpad || hasTasks)) {
+                slots.push(root.dividerSlotW);
+            }
+            if (Plasmoid.configuration.showDownloads) {
+                slots.push(root.slotRestWidth);
+            }
+            if (Plasmoid.configuration.showTrash) {
+                slots.push(root.slotRestWidth);
+            }
+            if (slots.length === 0) {
+                return 0;
+            }
+            let sum = (slots.length - 1) * root.iconGap;
+            for (let j = 0; j < slots.length; ++j) {
+                sum += slots[j];
+            }
+            return sum;
+        }
+
+        readonly property int waveBuffer: DockMath.maxWaveExtraWidth(
+            root.effectiveIconSize,
+            root.maxZoomFactor,
+            Plasmoid.configuration.enableMagnification
+        )
 
         function taskRestCenterX(idx) {
             const sepBefore = (Plasmoid.configuration.showSeparators
@@ -388,24 +512,29 @@ PlasmoidItem {
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.bottom: parent.bottom
             anchors.bottomMargin: root.inPanel ? 0 : 14
-            width: Math.max(64, dockRow.implicitWidth + (dockRoot.shelfPadX * 2))
+            width: Math.max(64, dockRoot.restTotalWidth + dockRoot.waveBuffer + (dockRoot.shelfPadX * 2))
             height: dockRoot.panelOrPreviewHeight
             implicitWidth: width
             implicitHeight: root.popOutMode
                 ? (root.preferredShelfHeight + 24)
                 : root.preferredShelfHeight
 
+            HoverHandler {
+                id: stageHover
+                acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+            }
+
             // Inner Liquid Glass shelf (used in Mode 1 Pop-Out Capsule and Tier 1 Preview)
             Glass.GlassSurface {
                 id: popOutShelf
                 visible: root.popOutMode
-                anchors.left: parent.left
-                anchors.right: parent.right
+                anchors.horizontalCenter: parent.horizontalCenter
                 anchors.bottom: parent.bottom
+                width: Math.min(dockStage.width, Math.max(64, dockRow.implicitWidth + (dockRoot.shelfPadX * 2)))
                 height: dockRoot.shelfHeight
                 radius: Math.max(12, Math.min(28, Plasmoid.configuration.cornerRadius))
                 intensity: Plasmoid.configuration.glassIntensity
-                fillOpacity: Plasmoid.configuration.glassOpacity / 100.0
+                fillOpacity: Math.max(0.26, Plasmoid.configuration.glassOpacity / 100.0)
                 tintMode: Plasmoid.configuration.glassTintMode
                 enablePointerSheen: false
                 showChrome: true
@@ -418,24 +547,21 @@ PlasmoidItem {
                 height: dockStage.height
                 spacing: root.iconGap
 
-                readonly property bool pointerActive: rowHover.hovered && !dockMenu.visible
-                readonly property real pointerX: rowHover.point.position.x
-
-                HoverHandler {
-                    id: rowHover
-                    acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-                }
+                readonly property bool pointerActive: stageHover.hovered && !dockMenu.visible && !dockSwitcher.visible
+                readonly property real pointerX: stageHover.point.position.x - ((dockStage.width - dockRoot.restTotalWidth) / 2.0)
 
                 // 1. Optional Launchpad / Overview button
                 DockItem {
                     id: launchpadItem
                     visible: Plasmoid.configuration.showLaunchpad
                     height: dockRow.height
-                    isUtility: true
-                    iconSource: "view-app-grid-symbolic"
+                    isUtility: false
+                    iconSource: "view-app-grid"
+                    fallbackIcon: "view-app-grid-symbolic"
                     labelText: i18n("Launchpad")
                     subtitleText: i18n("Mission Control")
-                    baseSize: root.baseIconSize
+                    baseSize: root.effectiveIconSize
+                    maxZoomCap: root.maxZoomFactor
                     popOutMode: root.popOutMode
                     glassIntensity: Plasmoid.configuration.glassIntensity
                     tintMode: Plasmoid.configuration.glassTintMode
@@ -444,11 +570,14 @@ PlasmoidItem {
                         root.slotRestWidth / 2,
                         dockRow.pointerX,
                         dockRow.pointerActive,
-                        root.baseIconSize,
+                        root.effectiveIconSize,
                         root.maxZoomFactor,
                         Plasmoid.configuration.enableMagnification
                     )
                     onActivated: {
+                        root.hideTooltipNow();
+                        dockMenu.closeMenu();
+                        dockSwitcher.closeSwitcher();
                         launchpadItem.playBounce();
                         root.runCommand(Plasmoid.configuration.launchpadCommand);
                     }
@@ -468,7 +597,7 @@ PlasmoidItem {
                     Rectangle {
                         anchors.centerIn: parent
                         width: 1
-                        height: Math.round(root.baseIconSize * 0.62)
+                        height: Math.round(root.effectiveIconSize * 0.62)
                         radius: 0.5
                         color: Glass.GlassTokens.dividerColor(Plasmoid.configuration.glassIntensity)
                     }
@@ -526,7 +655,7 @@ PlasmoidItem {
                                 Rectangle {
                                     anchors.centerIn: parent
                                     width: 1
-                                    height: Math.round(root.baseIconSize * 0.62)
+                                    height: Math.round(root.effectiveIconSize * 0.62)
                                     radius: 0.5
                                     color: Glass.GlassTokens.dividerColor(Plasmoid.configuration.glassIntensity)
                                 }
@@ -540,7 +669,8 @@ PlasmoidItem {
                                 subtitleText: (model.IsGroupParent === true && Number(model.ChildCount || 0) > 1)
                                     ? i18n("%1 windows", Number(model.ChildCount || 0))
                                     : (model.IsMinimized === true ? i18n("Minimized") : "")
-                                baseSize: root.baseIconSize
+                                baseSize: root.effectiveIconSize
+                                maxZoomCap: root.maxZoomFactor
                                 popOutMode: root.popOutMode
                                 glassIntensity: Plasmoid.configuration.glassIntensity
                                 tintMode: Plasmoid.configuration.glassTintMode
@@ -555,60 +685,72 @@ PlasmoidItem {
                                     dockRoot.taskRestCenterX(taskWrapper.index),
                                     dockRow.pointerX,
                                     dockRow.pointerActive,
-                                    root.baseIconSize,
+                                    root.effectiveIconSize,
                                     root.maxZoomFactor,
                                     Plasmoid.configuration.enableMagnification
                                 )
 
-                                onXChanged: taskWrapper.publishGeometry()
-                                onYChanged: taskWrapper.publishGeometry()
-                                onWidthChanged: taskWrapper.publishGeometry()
-
                                 onActivated: {
                                     root.hideTooltipNow();
+                                    dockMenu.closeMenu();
                                     const modelIdx = tasksModel.makeModelIndex(taskWrapper.index);
-                                    if (model.IsGroupParent === true && Number(model.ChildCount || 0) > 1) {
-                                        if (Plasmoid.configuration.clickGroupedAction === 0) {
-                                            dockMenu.openTaskMenu(taskItem, {
+                                    const childCnt = Number(model.ChildCount || 0);
+                                    if (model.IsGroupParent === true && childCnt > 1) {
+                                        if (dockSwitcher.visible && dockSwitcher.taskRow === taskWrapper.index) {
+                                            dockSwitcher.closeSwitcher();
+                                            return;
+                                        }
+                                        if (model.IsActive !== true) {
+                                            dockSwitcher.closeSwitcher();
+                                            tasksModel.requestActivate(tasksModel.makeModelIndex(taskWrapper.index, 0));
+                                            return;
+                                        }
+                                        const actionMode = Plasmoid.configuration.clickGroupedAction;
+                                        if (actionMode === 1) {
+                                            dockSwitcher.closeSwitcher();
+                                            root.runCommand("qdbus org.kde.kglobalaccel /component/kwin invokeShortcut ExposeClass");
+                                        } else if (actionMode === 2) {
+                                            dockSwitcher.closeSwitcher();
+                                            root.cycleGroupWindow(taskWrapper.index, childCnt, 1);
+                                        } else {
+                                            dockSwitcher.openForTask(taskItem, {
                                                 row: taskWrapper.index,
-                                                totalRows: tasksModel.count,
                                                 appName: taskItem.labelText,
                                                 appIcon: taskItem.iconSource,
-                                                launcherUrl: model.LauncherUrlWithoutIcon,
-                                                isWindow: taskWrapper.delegateIsWindow,
-                                                isLauncher: taskWrapper.delegateIsLauncher,
-                                                hasLauncher: taskWrapper.delegateHasLauncher,
-                                                isGroupParent: true,
-                                                childCount: Number(model.ChildCount || 0),
-                                                canLaunchNew: model.CanLaunchNewInstance === true,
-                                                isClosable: model.IsClosable === true,
-                                                isMinimizable: model.IsMinimizable === true,
-                                                isMinimized: model.IsMinimized === true
+                                                childCount: childCnt,
+                                                canLaunchNew: model.CanLaunchNewInstance === true
                                             });
-                                        } else {
-                                            tasksModel.requestActivate(modelIdx);
                                         }
+                                        return;
+                                    }
+
+                                    dockSwitcher.closeSwitcher();
+                                    if (taskWrapper.delegateIsLauncher && !taskWrapper.delegateIsWindow) {
+                                        taskItem.playBounce();
+                                        tasksModel.requestNewInstance(modelIdx);
                                     } else {
-                                        if (taskWrapper.delegateIsLauncher && !taskWrapper.delegateIsWindow) {
-                                            taskItem.playBounce();
-                                        }
                                         tasksModel.requestActivate(modelIdx);
                                     }
                                 }
 
                                 onMiddleClicked: {
                                     root.hideTooltipNow();
-                                    const modelIdx = tasksModel.makeModelIndex(taskWrapper.index);
+                                    dockMenu.closeMenu();
+                                    dockSwitcher.closeSwitcher();
                                     taskItem.playBounce();
-                                    if (taskWrapper.delegateIsLauncher && !taskWrapper.delegateIsWindow) {
-                                        tasksModel.requestActivate(modelIdx);
-                                    } else {
-                                        tasksModel.requestNewInstance(modelIdx);
+                                    tasksModel.requestNewInstance(tasksModel.makeModelIndex(taskWrapper.index));
+                                }
+
+                                onWheelCycled: function(delta) {
+                                    const childCnt = Number(model.ChildCount || 0);
+                                    if (model.IsGroupParent === true && childCnt > 1) {
+                                        root.cycleGroupWindow(taskWrapper.index, childCnt, delta);
                                     }
                                 }
 
                                 onContextRequested: {
                                     root.hideTooltipNow();
+                                    dockSwitcher.closeSwitcher();
                                     dockMenu.openTaskMenu(taskItem, {
                                         row: taskWrapper.index,
                                         totalRows: tasksModel.count,
@@ -646,7 +788,7 @@ PlasmoidItem {
                     Rectangle {
                         anchors.centerIn: parent
                         width: 1
-                        height: Math.round(root.baseIconSize * 0.62)
+                        height: Math.round(root.effectiveIconSize * 0.62)
                         radius: 0.5
                         color: Glass.GlassTokens.dividerColor(Plasmoid.configuration.glassIntensity)
                     }
@@ -659,7 +801,8 @@ PlasmoidItem {
                     height: dockRow.height
                     iconSource: "folder-downloads"
                     labelText: i18n("Downloads")
-                    baseSize: root.baseIconSize
+                    baseSize: root.effectiveIconSize
+                    maxZoomCap: root.maxZoomFactor
                     popOutMode: root.popOutMode
                     glassIntensity: Plasmoid.configuration.glassIntensity
                     tintMode: Plasmoid.configuration.glassTintMode
@@ -668,16 +811,20 @@ PlasmoidItem {
                         dockRoot.rightUtilRestCenterX(0),
                         dockRow.pointerX,
                         dockRow.pointerActive,
-                        root.baseIconSize,
+                        root.effectiveIconSize,
                         root.maxZoomFactor,
                         Plasmoid.configuration.enableMagnification
                     )
                     onActivated: {
+                        root.hideTooltipNow();
+                        dockMenu.closeMenu();
+                        dockSwitcher.closeSwitcher();
                         downloadsItem.playBounce();
                         trashCtrl.openFolder("downloads");
                     }
                     onContextRequested: {
                         root.hideTooltipNow();
+                        dockSwitcher.closeSwitcher();
                         dockMenu.openDownloadsMenu(downloadsItem);
                     }
                     onEnteredItem: root.onItemHovered(downloadsItem, labelText, "")
@@ -694,7 +841,8 @@ PlasmoidItem {
                     subtitleText: trashCtrl.isEmpty
                         ? i18n("Empty")
                         : i18n("%1 items", trashCtrl.itemCount)
-                    baseSize: root.baseIconSize
+                    baseSize: root.effectiveIconSize
+                    maxZoomCap: root.maxZoomFactor
                     popOutMode: root.popOutMode
                     glassIntensity: Plasmoid.configuration.glassIntensity
                     tintMode: Plasmoid.configuration.glassTintMode
@@ -703,16 +851,20 @@ PlasmoidItem {
                         dockRoot.rightUtilRestCenterX(Plasmoid.configuration.showDownloads ? 1 : 0),
                         dockRow.pointerX,
                         dockRow.pointerActive,
-                        root.baseIconSize,
+                        root.effectiveIconSize,
                         root.maxZoomFactor,
                         Plasmoid.configuration.enableMagnification
                     )
                     onActivated: {
+                        root.hideTooltipNow();
+                        dockMenu.closeMenu();
+                        dockSwitcher.closeSwitcher();
                         trashItem.playBounce();
                         trashCtrl.openTrash();
                     }
                     onContextRequested: {
                         root.hideTooltipNow();
+                        dockSwitcher.closeSwitcher();
                         dockMenu.openTrashMenu(trashItem, trashCtrl.itemCount, trashCtrl.isEmpty);
                     }
                     onEnteredItem: root.onItemHovered(trashItem, labelText, subtitleText)

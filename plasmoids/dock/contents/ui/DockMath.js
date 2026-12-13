@@ -4,7 +4,7 @@ function computeScale(itemCenterX, pointerX, pointerActive, baseSize, maxZoom, e
     if (!enabled || !pointerActive || baseSize <= 0 || maxZoom <= 1.0) {
         return 1.0;
     }
-    var effectRadius = baseSize * 2.35;
+    var effectRadius = baseSize * 2.25;
     var dist = Math.abs(itemCenterX - pointerX);
     if (dist >= effectRadius) {
         return 1.0;
@@ -13,12 +13,23 @@ function computeScale(itemCenterX, pointerX, pointerActive, baseSize, maxZoom, e
     return 1.0 + (maxZoom - 1.0) * (t * t);
 }
 
-function computeLift(scale, baseSize, popOutMode) {
+function computeLift(scale, baseSize, popOutMode, availableHeadroom) {
     if (scale <= 1.0 || baseSize <= 0) {
         return 0.0;
     }
-    var factor = popOutMode ? 0.65 : 0.28;
-    return (scale - 1.0) * baseSize * factor;
+    var factor = popOutMode ? 0.58 : 0.22;
+    var rawLift = (scale - 1.0) * baseSize * factor;
+    if (availableHeadroom === undefined || availableHeadroom === null) {
+        return rawLift;
+    }
+    return Math.max(0.0, Math.min(availableHeadroom, rawLift));
+}
+
+function maxWaveExtraWidth(baseSize, maxZoom, enabled) {
+    if (!enabled || baseSize <= 0 || maxZoom <= 1.0) {
+        return 0;
+    }
+    return Math.ceil(baseSize * (maxZoom - 1.0) * 2.15);
 }
 
 function normalizeLauncherUrl(rawUrl) {

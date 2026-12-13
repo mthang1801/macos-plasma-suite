@@ -20,7 +20,7 @@ Options:
   --dry-run                    Preview planned Dock layout and launcher migration without changing files
   --screen <N>                 Target screen index (default: 0)
   --all-screens                Apply to existing bottom panels on all screens
-  --height <N>                 Bottom panel thickness in px (default: 66 for blur, 84 for popout)
+  --height <N>                 Bottom panel thickness in px (default: 76 for blur, 92 for popout)
   --standalone-dock            Remove dev.xarbit.appgrid if present and enable Launchpad inside Dock
   --keep-appgrid               Preserve dev.xarbit.appgrid if present and avoid duplicate Launchpad (default)
   --backdrop <blur|popout>     Dock backdrop style (default: blur)
@@ -94,11 +94,11 @@ done
 case "$BACKDROP" in
     blur)
         BACKDROP_MODE=0
-        HEIGHT="${HEIGHT:-66}"
+        HEIGHT="${HEIGHT:-76}"
         ;;
     popout)
         BACKDROP_MODE=1
-        HEIGHT="${HEIGHT:-84}"
+        HEIGHT="${HEIGHT:-92}"
         ;;
     *)
         echo "Error: --backdrop must be 'blur' or 'popout' (got '$BACKDROP')" >&2

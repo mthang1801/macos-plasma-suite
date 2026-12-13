@@ -7,9 +7,11 @@ Item {
     id: itemRoot
 
     property var iconSource: ""
+    property string fallbackIcon: "application-x-executable"
     property string labelText: ""
     property string subtitleText: ""
-    property int baseSize: 46
+    property int baseSize: 44
+    property real maxZoomCap: 1.35
     property real targetScale: 1.0
     property bool popOutMode: false
     property bool isRunning: false
@@ -25,6 +27,7 @@ Item {
     signal activated()
     signal middleClicked()
     signal contextRequested()
+    signal wheelCycled(int delta)
     signal enteredItem()
     signal exitedItem()
 
@@ -32,18 +35,22 @@ Item {
     property real animatedScale: targetScale
 
     Behavior on animatedScale {
-        NumberAnimation {
-            duration: 95
-            easing.type: Easing.OutCubic
+        SmoothedAnimation {
+            velocity: 8.0
+            duration: 70
+            reversingMode: SmoothedAnimation.Immediate
         }
     }
 
-    readonly property real liftAmount: DockMath.computeLift(animatedScale, baseSize, popOutMode)
-    readonly property int maxSafeSide: Math.max(24, Math.floor(height - 13 - liftAmount))
-    readonly property int drawSide: Math.min(Math.round(baseSize * animatedScale), maxSafeSide)
-    readonly property int slotSide: Math.max(baseSize + 4, Math.round(baseSize * animatedScale) + 4)
+    readonly property int renderPixelSize: Math.max(64, Math.ceil(baseSize * maxZoomCap))
+    readonly property int dotReserve: 8
+    readonly property int maxVisualSide: Math.max(baseSize, Math.floor(height - dotReserve - 2))
+    readonly property real visualSide: Math.min(baseSize * animatedScale, maxVisualSide)
+    readonly property real remainingHeadroom: Math.max(0, height - dotReserve - visualSide - 2)
+    readonly property real liftAmount: DockMath.computeLift(animatedScale, baseSize, popOutMode, remainingHeadroom)
+    readonly property real slotWidth: Math.max(baseSize + 4, visualSide + 4)
 
-    implicitWidth: slotSide
+    implicitWidth: Math.round(slotWidth)
     implicitHeight: parent ? parent.height : (baseSize + 18)
 
     function playBounce() {
@@ -85,11 +92,11 @@ Item {
     Accessible.role: Accessible.Button
     Accessible.name: labelText
 
-    // Subtle press scale feedback on icon wrapper
+    // Subtle press scale feedback on icon wrapper (pure GPU transform for icon texture)
     Item {
         id: iconHolder
-        width: itemRoot.drawSide
-        height: itemRoot.drawSide
+        width: Math.round(itemRoot.visualSide)
+        height: Math.round(itemRoot.visualSide)
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: dotSlot.top
         anchors.bottomMargin: Math.round(2 + itemRoot.liftAmount + itemRoot.bounceOffset)
@@ -105,7 +112,7 @@ Item {
 
         // Utility circular frosted backing badge for symbolic dock buttons if desired
         Rectangle {
-            visible: itemRoot.isUtility && String(itemRoot.iconSource).endsWith("-symbolic")
+            visible: itemRoot.isUtility && iconView.isSymbolicSource
             anchors.fill: parent
             anchors.margins: Math.round(parent.width * 0.08)
             radius: Math.round(width * 0.24)
@@ -117,15 +124,20 @@ Item {
         }
 
         Kirigami.Icon {
+            id: iconView
+            readonly property bool isSymbolicSource: String(itemRoot.iconSource).endsWith("-symbolic")
             anchors.centerIn: parent
-            width: (itemRoot.isUtility && String(itemRoot.iconSource).endsWith("-symbolic"))
-                ? Math.round(parent.width * 0.56)
-                : parent.width
-            height: width
-            source: itemRoot.iconSource || "application-x-executable"
+            width: itemRoot.renderPixelSize
+            height: itemRoot.renderPixelSize
+            roundToIconSize: false
+            source: itemRoot.iconSource || itemRoot.fallbackIcon
+            fallback: itemRoot.fallbackIcon
             smooth: true
-            isMask: String(itemRoot.iconSource).endsWith("-symbolic")
+            isMask: isSymbolicSource
             color: Glass.GlassTokens.textPrimary
+            scale: (itemRoot.isUtility && isSymbolicSource)
+                ? ((itemRoot.visualSide * 0.56) / itemRoot.renderPixelSize)
+                : (itemRoot.visualSide / itemRoot.renderPixelSize)
         }
     }
 
@@ -134,9 +146,9 @@ Item {
         id: dotSlot
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
-        anchors.bottomMargin: 3
+        anchors.bottomMargin: 2
         width: 16
-        height: 5
+        height: 4
 
         Rectangle {
             id: statusDot
@@ -171,10 +183,17 @@ Item {
         anchors.fill: parent
         acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
         hoverEnabled: true
+        preventStealing: true
         cursorShape: Qt.PointingHandCursor
 
         onEntered: itemRoot.enteredItem()
         onExited: itemRoot.exitedItem()
+        onWheel: function(wheel) {
+            if (Math.abs(wheel.angleDelta.y) >= 15) {
+                itemRoot.wheelCycled(wheel.angleDelta.y > 0 ? -1 : 1);
+                wheel.accepted = true;
+            }
+        }
         onClicked: function(mouse) {
             if (mouse.button === Qt.MiddleButton) {
                 itemRoot.middleClicked();

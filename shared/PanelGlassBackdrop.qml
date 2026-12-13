@@ -1,4 +1,5 @@
 import QtQuick
+import org.kde.plasma.core as PlasmaCore
 import "."
 
 Item {
@@ -17,8 +18,12 @@ Item {
     property Item panelRoot: null
     property Item containmentParent: null
     property var panelBgItems: []
+    property Item primaryBgItem: null
     property Item backdropInstance: null
     property int retryCount: 0
+    readonly property var panelContainmentPlasmoid: (panelRoot && panelRoot.containment && panelRoot.containment.plasmoid)
+        ? panelRoot.containment.plasmoid
+        : null
 
     Timer {
         id: retryTimer
@@ -31,7 +36,17 @@ Item {
         id: backdropComponent
 
         GlassSurface {
+            readonly property bool useBgInset: hook.panelRoot !== null
+                && hook.panelRoot.floatingness !== undefined
+                && hook.panelRoot.floatingness > 0.01
+                && hook.primaryBgItem !== null
+                && hook.primaryBgItem.inset !== undefined
+
             anchors.fill: parent
+            anchors.leftMargin: useBgInset ? Math.round(hook.primaryBgItem.inset.left) : 0
+            anchors.rightMargin: useBgInset ? Math.round(hook.primaryBgItem.inset.right) : 0
+            anchors.topMargin: useBgInset ? Math.round(hook.primaryBgItem.inset.top) : 0
+            anchors.bottomMargin: useBgInset ? Math.round(hook.primaryBgItem.inset.bottom) : 0
             z: -100
             isPanelBar: true
             enablePointerSheen: false
@@ -45,6 +60,15 @@ Item {
                     ? 12
                     : 0)
         }
+    }
+
+    // Hide Plasma Panel blur/contrast/background cleanly in Pop-Out mode
+    Binding {
+        target: hook.panelContainmentPlasmoid
+        property: "backgroundHints"
+        value: PlasmaCore.Types.NoBackground
+        when: hook.active && hook.hidePanelBlurCompletely && hook.panelContainmentPlasmoid !== null
+        restoreMode: Binding.RestoreBindingOrValue
     }
 
     // Bind opacity=0 without toggling visible=false so Panel.qml keeps KWin Blur mask active
@@ -107,6 +131,7 @@ Item {
             backdropInstance = null;
         }
         panelBgItems = [];
+        primaryBgItem = null;
         panelRoot = null;
         containmentParent = null;
     }
@@ -130,6 +155,7 @@ Item {
                 for (let i = 0; i < kids.length; ++i) {
                     const child = kids[i];
                     if (child && child.imagePath !== undefined
+                            && child.width > 0 && child.height > 0
                             && String(child.imagePath).indexOf("panel-background") !== -1) {
                         candidates.push(child);
                     }
@@ -157,6 +183,14 @@ Item {
         panelRoot = foundRoot;
         containmentParent = foundContainmentParent;
         panelBgItems = matched;
+        let chosenBg = matched.length > 0 ? matched[0] : null;
+        for (let i = 0; i < matched.length; ++i) {
+            if (matched[i].visible) {
+                chosenBg = matched[i];
+                break;
+            }
+        }
+        primaryBgItem = chosenBg;
 
         if (!backdropInstance || backdropInstance.parent !== containmentParent) {
             if (backdropInstance) {

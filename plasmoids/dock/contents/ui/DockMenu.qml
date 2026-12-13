@@ -49,6 +49,7 @@ PlasmaCore.Dialog {
     signal closeTaskRequested(int row)
     signal activateChildRequested(int row, int childRow)
     signal closeChildRequested(int row, int childRow)
+    signal exposeAppRequested()
     signal openTrashRequested()
     signal emptyTrashRequested()
     signal openFolderRequested(string folderKind)
@@ -270,6 +271,7 @@ PlasmaCore.Dialog {
                     implicitWidth: 18
                     implicitHeight: 18
                     source: menuDlg.appIcon || "application-x-executable"
+                    roundToIconSize: false
                 }
 
                 Label {
@@ -323,6 +325,17 @@ PlasmaCore.Dialog {
                             color: Glass.GlassTokens.textPrimary
                         }
                     }
+                }
+            }
+
+            Glass.GlassMenuItem {
+                visible: menuDlg.menuKind === "task" && menuDlg.isGroupParent && menuDlg.childCount > 1
+                text: i18n("Show All Windows (App Exposé)")
+                iconName: "virtual-desktops-symbolic"
+                intensity: menuDlg.glassIntensity
+                onTriggered: {
+                    menuDlg.closeMenu();
+                    menuDlg.exposeAppRequested();
                 }
             }
 
