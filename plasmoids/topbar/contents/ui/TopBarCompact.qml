@@ -20,6 +20,7 @@ Item {
     property string menuMode: "system"
     property bool hoverSwitchMenus: true
     property int glassIntensity: 1
+    property bool enableTextShadow: true
     property var topMenus: []
     property string activeMenuKey: ""
     property bool showAppMenuBar: true
@@ -38,6 +39,26 @@ Item {
     signal menuClicked(var menuEntry, var pill)
     signal menuHovered(var menuEntry, var pill)
     signal anchorDestroyed(var pill)
+
+    readonly property color pillTextShadowColor: Glass.GlassTokens.isDark
+        ? Qt.rgba(0.0, 0.0, 0.0, 0.45)
+        : Qt.rgba(1.0, 1.0, 1.0, 0.45)
+
+    function pillForTarget(targetMode, menuKey) {
+        if (targetMode === "system") {
+            return logoPill;
+        }
+        if (targetMode === "app") {
+            return appPill;
+        }
+        for (let i = 0; i < menuRepeater.count; ++i) {
+            const it = menuRepeater.itemAt(i);
+            if (it && it.modelData && it.modelData.key === menuKey) {
+                return it;
+            }
+        }
+        return logoPill;
+    }
 
     implicitWidth: pillRow.implicitWidth
     implicitHeight: Math.max(26, pillRow.implicitHeight)
@@ -127,6 +148,8 @@ Item {
                     font.weight: Font.DemiBold
                     font.pixelSize: compactRoot.resolvedFontSize
                     color: Glass.GlassTokens.textPrimary
+                    style: compactRoot.enableTextShadow ? Text.Raised : Text.Normal
+                    styleColor: compactRoot.pillTextShadowColor
                     elide: Text.ElideRight
                     Layout.maximumWidth: compactRoot.maxAppNameWidth
                     Layout.alignment: Qt.AlignVCenter
@@ -135,6 +158,7 @@ Item {
         }
 
         Repeater {
+            id: menuRepeater
             model: (compactRoot.showAppMenuBar && compactRoot.topMenus) ? compactRoot.topMenus : []
 
             Glass.GlassPill {
@@ -194,6 +218,8 @@ Item {
                     font.pixelSize: compactRoot.resolvedFontSize
                     font.weight: Font.Normal
                     color: Glass.GlassTokens.textPrimary
+                    style: compactRoot.enableTextShadow ? Text.Raised : Text.Normal
+                    styleColor: compactRoot.pillTextShadowColor
                     Layout.alignment: Qt.AlignVCenter
                 }
             }

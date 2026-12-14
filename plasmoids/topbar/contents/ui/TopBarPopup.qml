@@ -25,6 +25,31 @@ Glass.GlassSurface {
     property bool showPowerActions: true
     property string sandboxNotice: ""
 
+    readonly property int clampedPopupWidth: Math.max(200, Math.min(380, popupWidth))
+    readonly property int cascadingPaneWidth: Math.max(220, Math.min(340, clampedPopupWidth - 12))
+    readonly property bool showCascading: Boolean(menuController && menuController.cascadingOpen)
+    readonly property bool isHelpSearchVisible: Boolean(
+        menuMode === "appmenu" && menuController && menuController.isHelpMenuActive
+    )
+    readonly property bool isSearchActive: Boolean(
+        isHelpSearchVisible && menuController && menuController.searchQuery.trim().length > 0
+    )
+    readonly property var displayedPrimaryItems: {
+        if (!menuController) {
+            return [];
+        }
+        return isSearchActive ? menuController.searchResults : menuController.currentMenuItems;
+    }
+    readonly property bool primaryMenuHasIcons: hasVisibleIconsInModel(displayedPrimaryItems)
+    readonly property bool cascadingMenuHasIcons: menuController
+        ? hasVisibleIconsInModel(menuController.cascadingItems)
+        : false
+
+    property int primaryNavIdx: -1
+    property int cascadingNavIdx: -1
+    property bool navInCascading: false
+    property var hoveredSubmenuMeta: null
+
     property Item dialogBgItem: null
     property Item dialogGlassBackdrop: null
     readonly property bool popupHookAttached: dialogBgItem !== null && dialogGlassBackdrop !== null
@@ -35,12 +60,13 @@ Glass.GlassSurface {
 
     signal closeRequested()
     signal runCommandRequested(string command)
+    signal switchPillRequested(int delta)
 
     intensity: glassIntensity
     fillOpacity: menuOpacity
     showChrome: !popupHookAttached
-    implicitWidth: Math.max(200, Math.min(380, popupWidth))
-    implicitHeight: contentColumn.implicitHeight + (Glass.GlassTokens.paddingMenu * 2)
+    implicitWidth: mainRow.implicitWidth + (Glass.GlassTokens.paddingMenu * 2)
+    implicitHeight: mainRow.implicitHeight + (Glass.GlassTokens.paddingMenu * 2)
 
     Sessions.SessionManagement {
         id: sessionManagement
@@ -131,6 +157,12 @@ Glass.GlassSurface {
     onVisibleChanged: {
         if (visible) {
             Qt.callLater(tryAttachDialogGlass);
+            resetNavigationState();
+            Qt.callLater(function() { keyboardScope.forceActiveFocus(); });
+        } else {
+            hoverSubmenuTimer.stop();
+            hoverCloseCascadingTimer.stop();
+            hoveredSubmenuMeta = null;
         }
     }
     onHostWindowChanged: Qt.callLater(tryAttachDialogGlass)
@@ -144,7 +176,339 @@ Glass.GlassSurface {
     Component.onCompleted: Qt.callLater(tryAttachDialogGlass)
     Component.onDestruction: detachDialogGlass()
 
-    onMenuModeChanged: sandboxNotice = ""
+    onMenuModeChanged: {
+        sandboxNotice = "";
+        resetNavigationState();
+    }
+
+    function hasVisibleIconsInModel(items) {
+        if (!items || items.length === 0) {
+            return false;
+        }
+        for (let i = 0; i < items.length; ++i) {
+            const it = items[i];
+            if (!it || it.type === "separator" || it.type === "header") {
+                continue;
+            }
+            if (it.checkable === true) {
+                return true;
+            }
+            if (showMenuIcons && String(it.iconName || "").length > 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    function resetNavigationState() {
+        primaryNavIdx = -1;
+        cascadingNavIdx = -1;
+        navInCascading = false;
+        hoveredSubmenuMeta = null;
+        hoverSubmenuTimer.stop();
+        hoverCloseCascadingTimer.stop();
+    }
+
+    function currentStaticContainer() {
+        if (menuMode === "system") {
+            return systemColumn;
+        }
+        if (menuMode === "app") {
+            return tracker.hasActiveWindow ? appActiveColumn : appDesktopColumn;
+        }
+        return null;
+    }
+
+    function currentStaticItems() {
+        const container = currentStaticContainer();
+        if (!container) {
+            return [];
+        }
+        const out = [];
+        const kids = container.children;
+        for (let i = 0; i < kids.length; ++i) {
+            const c = kids[i];
+            if (c && c.visible && c.enabled && typeof c.triggered === "function") {
+                out.push(c);
+            }
+        }
+        return out;
+    }
+
+    function syncStaticKeyHighlights() {
+        const container = currentStaticContainer();
+        if (!container) {
+            return;
+        }
+        const kids = container.children;
+        let navIdx = 0;
+        for (let i = 0; i < kids.length; ++i) {
+            const c = kids[i];
+            if (!c || typeof c.triggered !== "function" || c.keyboardHighlighted === undefined) {
+                continue;
+            }
+            if (c.visible && c.enabled) {
+                const isNav = !navInCascading && (navIdx === primaryNavIdx);
+                const isCascadeRec = (c === sysRecentItem) && showCascading
+                    && menuController && menuController.cascadingParentKey === "recent-items";
+                const isCascadeWin = (c === appWindowsItem) && showCascading
+                    && menuController && menuController.cascadingParentKey === "same-app-windows";
+                c.keyboardHighlighted = isNav || isCascadeRec || isCascadeWin;
+                navIdx += 1;
+            } else {
+                c.keyboardHighlighted = false;
+            }
+        }
+    }
+
+    function ensureRowVisible(flick, col, rowIdx) {
+        if (!flick || !col || rowIdx < 0 || rowIdx >= col.children.length) {
+            return;
+        }
+        const row = col.children[rowIdx];
+        if (!row) {
+            return;
+        }
+        const top = row.y;
+        const bottom = row.y + row.height;
+        if (top < flick.contentY) {
+            flick.contentY = top;
+        } else if (bottom > flick.contentY + flick.height) {
+            flick.contentY = Math.max(0, bottom - flick.height);
+        }
+    }
+
+    onPrimaryNavIdxChanged: {
+        syncStaticKeyHighlights();
+        if (menuMode === "appmenu") {
+            ensureRowVisible(menuFlickable, menuItemsCol, primaryNavIdx);
+        }
+    }
+    onCascadingNavIdxChanged: ensureRowVisible(cascadingFlickable, cascadingCol, cascadingNavIdx)
+    onNavInCascadingChanged: syncStaticKeyHighlights()
+    onShowCascadingChanged: syncStaticKeyHighlights()
+
+    function stepModelIndex(items, curIdx, delta) {
+        if (!items || items.length === 0) {
+            return -1;
+        }
+        const n = items.length;
+        let idx = curIdx < 0 || curIdx >= n ? (delta > 0 ? -1 : 0) : curIdx;
+        for (let step = 0; step < n; ++step) {
+            idx = (idx + delta + n) % n;
+            const it = items[idx];
+            if (it && it.type !== "separator" && it.type !== "header" && it.enabled !== false) {
+                return idx;
+            }
+        }
+        return -1;
+    }
+
+    function scheduleHoverSubmenu(meta) {
+        hoveredSubmenuMeta = meta;
+        hoverCloseCascadingTimer.stop();
+        hoverSubmenuTimer.restart();
+    }
+
+    function handleNonSubmenuHover() {
+        hoveredSubmenuMeta = null;
+        hoverSubmenuTimer.stop();
+        if (menuController && menuController.cascadingOpen && !cascadingAreaHover.hovered) {
+            hoverCloseCascadingTimer.restart();
+        }
+    }
+
+    function handleStaticKeyboardRight(itemObj) {
+        if (itemObj === sysRecentItem) {
+            menuController.openCascadingSubmenu({ kind: "recent-items", hasSubmenu: true, label: i18n("Recent Items") });
+            navInCascading = true;
+            cascadingNavIdx = stepModelIndex(menuController.cascadingItems, -1, 1);
+            return;
+        }
+        if (itemObj === appWindowsItem) {
+            menuController.openCascadingSubmenu({ kind: "same-app-windows", hasSubmenu: true, label: appWindowsItem.text });
+            navInCascading = true;
+            cascadingNavIdx = stepModelIndex(menuController.cascadingItems, -1, 1);
+            return;
+        }
+        switchPillRequested(1);
+    }
+
+    function handleKeyNavigation(event) {
+        const key = event.key;
+        if (key === Qt.Key_Escape) {
+            if (navInCascading) {
+                navInCascading = false;
+                cascadingNavIdx = -1;
+                menuController.closeCascading();
+            } else if (isSearchActive) {
+                helpSearchField.text = "";
+                menuController.setSearchQuery("");
+            } else if (menuMode === "appmenu" && menuController && menuController.submenuStack.length > 0) {
+                menuController.goBackSubmenu();
+            } else {
+                closeRequested();
+            }
+            event.accepted = true;
+            return;
+        }
+
+        if (key === Qt.Key_Up || key === Qt.Key_Down) {
+            const delta = key === Qt.Key_Down ? 1 : -1;
+            if (navInCascading && showCascading) {
+                cascadingNavIdx = stepModelIndex(menuController.cascadingItems, cascadingNavIdx, delta);
+            } else if (menuMode === "appmenu") {
+                primaryNavIdx = stepModelIndex(displayedPrimaryItems, primaryNavIdx, delta);
+            } else {
+                const items = currentStaticItems();
+                if (items.length > 0) {
+                    const base = primaryNavIdx < 0 || primaryNavIdx >= items.length ? (delta > 0 ? -1 : 0) : primaryNavIdx;
+                    primaryNavIdx = (base + delta + items.length) % items.length;
+                }
+            }
+            event.accepted = true;
+            return;
+        }
+
+        if (key === Qt.Key_Left) {
+            if (navInCascading && showCascading) {
+                if (menuController.cascadingStack.length > 0) {
+                    menuController.goBackCascading();
+                    cascadingNavIdx = stepModelIndex(menuController.cascadingItems, -1, 1);
+                } else {
+                    navInCascading = false;
+                    cascadingNavIdx = -1;
+                    menuController.closeCascading();
+                }
+            } else {
+                resetNavigationState();
+                switchPillRequested(-1);
+            }
+            event.accepted = true;
+            return;
+        }
+
+        if (key === Qt.Key_Right) {
+            if (navInCascading && showCascading) {
+                const cItems = menuController.cascadingItems;
+                if (cascadingNavIdx >= 0 && cascadingNavIdx < cItems.length) {
+                    const ci = cItems[cascadingNavIdx];
+                    if (ci && ci.hasSubmenu) {
+                        menuController.enterCascadingDeeper(ci);
+                        return;
+                    }
+                }
+                resetNavigationState();
+                switchPillRequested(1);
+                return;
+            }
+
+            if (menuMode === "appmenu" && primaryNavIdx >= 0 && primaryNavIdx < displayedPrimaryItems.length) {
+                const pi = displayedPrimaryItems[primaryNavIdx];
+                if (pi && pi.hasSubmenu) {
+                    menuController.openCascadingSubmenu(pi);
+                    navInCascading = true;
+                    cascadingNavIdx = stepModelIndex(menuController.cascadingItems, -1, 1);
+                    event.accepted = true;
+                    return;
+                }
+            } else if (menuMode !== "appmenu" && primaryNavIdx >= 0) {
+                const sItems = currentStaticItems();
+                if (primaryNavIdx < sItems.length) {
+                    handleStaticKeyboardRight(sItems[primaryNavIdx]);
+                    event.accepted = true;
+                    return;
+                }
+            }
+            resetNavigationState();
+            switchPillRequested(1);
+            event.accepted = true;
+            return;
+        }
+
+        if (key === Qt.Key_Return || key === Qt.Key_Enter) {
+            if (navInCascading && showCascading) {
+                const cItems = menuController.cascadingItems;
+                if (cascadingNavIdx >= 0 && cascadingNavIdx < cItems.length) {
+                    menuController.triggerItem(cItems[cascadingNavIdx], true);
+                }
+            } else if (menuMode === "appmenu") {
+                if (primaryNavIdx >= 0 && primaryNavIdx < displayedPrimaryItems.length) {
+                    menuController.triggerItem(displayedPrimaryItems[primaryNavIdx], false);
+                } else if (isSearchActive && displayedPrimaryItems.length > 0) {
+                    const firstValid = stepModelIndex(displayedPrimaryItems, -1, 1);
+                    if (firstValid >= 0) {
+                        menuController.triggerItem(displayedPrimaryItems[firstValid], false);
+                    }
+                }
+            } else {
+                const sItems = currentStaticItems();
+                if (primaryNavIdx >= 0 && primaryNavIdx < sItems.length) {
+                    sItems[primaryNavIdx].triggered();
+                }
+            }
+            event.accepted = true;
+            return;
+        }
+
+        // Quick-type straight into Help Search box when Help menu is open
+        if (isHelpSearchVisible && !helpSearchField.activeFocus && event.text && event.text.trim().length > 0
+                && !(event.modifiers & Qt.ControlModifier) && !(event.modifiers & Qt.AltModifier)) {
+            helpSearchField.forceActiveFocus();
+            helpSearchField.text = helpSearchField.text + event.text;
+            menuController.setSearchQuery(helpSearchField.text);
+            event.accepted = true;
+        }
+    }
+
+    Timer {
+        id: hoverSubmenuTimer
+        interval: 140
+        repeat: false
+        onTriggered: {
+            if (popupRoot.hoveredSubmenuMeta && popupRoot.menuController) {
+                popupRoot.menuController.openCascadingSubmenu(popupRoot.hoveredSubmenuMeta);
+            }
+        }
+    }
+
+    Timer {
+        id: hoverCloseCascadingTimer
+        interval: 220
+        repeat: false
+        onTriggered: {
+            if (popupRoot.menuController && !cascadingAreaHover.hovered && !popupRoot.navInCascading) {
+                popupRoot.menuController.closeCascading();
+            }
+        }
+    }
+
+    Connections {
+        target: popupRoot.menuController
+        function onActiveMenuKeyChanged() {
+            popupRoot.primaryNavIdx = -1;
+            popupRoot.cascadingNavIdx = -1;
+            popupRoot.navInCascading = false;
+            popupRoot.hoveredSubmenuMeta = null;
+            hoverSubmenuTimer.stop();
+            hoverCloseCascadingTimer.stop();
+            if (!popupRoot.menuController.isHelpMenuActive && helpSearchField.text.length > 0) {
+                helpSearchField.text = "";
+            }
+        }
+        function onCurrentMenuItemsChanged() {
+            menuFlickable.contentY = 0;
+            popupRoot.primaryNavIdx = -1;
+        }
+        function onCascadingItemsChanged() {
+            cascadingFlickable.contentY = 0;
+            if (popupRoot.navInCascading) {
+                popupRoot.cascadingNavIdx = popupRoot.stepModelIndex(popupRoot.menuController.cascadingItems, -1, 1);
+            } else {
+                popupRoot.cascadingNavIdx = -1;
+            }
+        }
+    }
 
     function runSessionAction(actionLabel, callback) {
         if (popupRoot.sandboxMode) {
@@ -156,13 +520,29 @@ Glass.GlassSurface {
         callback();
     }
 
-    ColumnLayout {
-        id: contentColumn
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.top: parent.top
-        anchors.margins: Glass.GlassTokens.paddingMenu
-        spacing: 2
+    FocusScope {
+        id: keyboardScope
+        anchors.fill: parent
+        focus: true
+
+        Keys.onPressed: function(event) {
+            popupRoot.handleKeyNavigation(event);
+        }
+
+        RowLayout {
+            id: mainRow
+            anchors.left: parent.left
+            anchors.top: parent.top
+            anchors.margins: Glass.GlassTokens.paddingMenu
+            spacing: 0
+
+            ColumnLayout {
+                id: contentColumn
+                Layout.preferredWidth: popupRoot.clampedPopupWidth
+                Layout.minimumWidth: popupRoot.clampedPopupWidth
+                Layout.maximumWidth: popupRoot.clampedPopupWidth
+                Layout.alignment: Qt.AlignTop
+                spacing: 2
 
         // Sandbox safety indicator (only shown when MACOS_GLASS_SANDBOX=1 or dry-run triggered)
         Rectangle {
@@ -206,6 +586,7 @@ Glass.GlassSurface {
 
         // === Mode 1: System Menu (Logo Pill) ===
         ColumnLayout {
+            id: systemColumn
             visible: popupRoot.menuMode === "system"
             Layout.fillWidth: true
             spacing: 2
@@ -214,18 +595,26 @@ Glass.GlassSurface {
                 text: i18n("About This System")
                 iconName: "help-about-symbolic"
                 showIcon: popupRoot.showMenuIcons
+                reserveIconSpace: popupRoot.showMenuIcons
                 intensity: popupRoot.glassIntensity
+                onHoveredChangedItem: function(hov) { if (hov) popupRoot.handleNonSubmenuHover(); }
                 onTriggered: {
                     KCM.KCMLauncher.openInfoCenter("kcm_about-distro");
                     popupRoot.closeRequested();
                 }
             }
 
+            Glass.GlassDivider {
+                intensity: popupRoot.glassIntensity
+            }
+
             Glass.GlassMenuItem {
                 text: i18n("System Settings…")
                 iconName: "settings-configure-symbolic"
                 showIcon: popupRoot.showMenuIcons
+                reserveIconSpace: popupRoot.showMenuIcons
                 intensity: popupRoot.glassIntensity
+                onHoveredChangedItem: function(hov) { if (hov) popupRoot.handleNonSubmenuHover(); }
                 onTriggered: {
                     KCM.KCMLauncher.openSystemSettings("");
                     popupRoot.closeRequested();
@@ -236,11 +625,37 @@ Glass.GlassSurface {
                 text: i18n("App Store (Discover)")
                 iconName: "plasmadiscover"
                 showIcon: popupRoot.showMenuIcons
+                reserveIconSpace: popupRoot.showMenuIcons
                 intensity: popupRoot.glassIntensity
+                onHoveredChangedItem: function(hov) { if (hov) popupRoot.handleNonSubmenuHover(); }
                 onTriggered: {
                     popupRoot.runCommandRequested("kstart plasma-discover");
                     popupRoot.closeRequested();
                 }
+            }
+
+            Glass.GlassMenuItem {
+                id: sysRecentItem
+                text: i18n("Recent Items")
+                iconName: "document-open-recent-symbolic"
+                showIcon: popupRoot.showMenuIcons
+                reserveIconSpace: popupRoot.showMenuIcons
+                hasSubmenu: true
+                intensity: popupRoot.glassIntensity
+                onHoveredChangedItem: function(hov) {
+                    if (hov) {
+                        popupRoot.scheduleHoverSubmenu({
+                            kind: "recent-items",
+                            hasSubmenu: true,
+                            label: i18n("Recent Items")
+                        });
+                    }
+                }
+                onTriggered: popupRoot.menuController.openCascadingSubmenu({
+                    kind: "recent-items",
+                    hasSubmenu: true,
+                    label: i18n("Recent Items")
+                })
             }
 
             Glass.GlassDivider {
@@ -251,7 +666,9 @@ Glass.GlassSurface {
                 text: i18n("Force Quit / System Monitor…")
                 iconName: "utilities-system-monitor"
                 showIcon: popupRoot.showMenuIcons
+                reserveIconSpace: popupRoot.showMenuIcons
                 intensity: popupRoot.glassIntensity
+                onHoveredChangedItem: function(hov) { if (hov) popupRoot.handleNonSubmenuHover(); }
                 onTriggered: {
                     popupRoot.runCommandRequested("kstart plasma-systemmonitor");
                     popupRoot.closeRequested();
@@ -268,8 +685,10 @@ Glass.GlassSurface {
                 text: i18n("Sleep")
                 iconName: "system-suspend-symbolic"
                 showIcon: popupRoot.showMenuIcons
+                reserveIconSpace: popupRoot.showMenuIcons
                 intensity: popupRoot.glassIntensity
                 enabled: sessionManagement.canSuspend || popupRoot.sandboxMode
+                onHoveredChangedItem: function(hov) { if (hov) popupRoot.handleNonSubmenuHover(); }
                 onTriggered: popupRoot.runSessionAction("Sleep", function() {
                     sessionManagement.suspend();
                 })
@@ -280,9 +699,10 @@ Glass.GlassSurface {
                 text: i18n("Restart…")
                 iconName: "system-reboot-symbolic"
                 showIcon: popupRoot.showMenuIcons
-                destructive: true
+                reserveIconSpace: popupRoot.showMenuIcons
                 intensity: popupRoot.glassIntensity
                 enabled: sessionManagement.canReboot || popupRoot.sandboxMode
+                onHoveredChangedItem: function(hov) { if (hov) popupRoot.handleNonSubmenuHover(); }
                 onTriggered: popupRoot.runSessionAction("Restart", function() {
                     sessionManagement.requestReboot();
                 })
@@ -293,9 +713,10 @@ Glass.GlassSurface {
                 text: i18n("Shut Down…")
                 iconName: "system-shutdown-symbolic"
                 showIcon: popupRoot.showMenuIcons
-                destructive: true
+                reserveIconSpace: popupRoot.showMenuIcons
                 intensity: popupRoot.glassIntensity
                 enabled: sessionManagement.canShutdown || popupRoot.sandboxMode
+                onHoveredChangedItem: function(hov) { if (hov) popupRoot.handleNonSubmenuHover(); }
                 onTriggered: popupRoot.runSessionAction("Shut Down", function() {
                     sessionManagement.requestShutdown();
                 })
@@ -308,10 +729,14 @@ Glass.GlassSurface {
             Glass.GlassMenuItem {
                 text: i18n("Lock Screen")
                 iconName: "system-lock-screen-symbolic"
-                shortcutText: popupRoot.showMenuShortcuts ? "Meta+L" : ""
+                shortcutText: (popupRoot.showMenuShortcuts && popupRoot.menuController)
+                    ? popupRoot.menuController.formatDisplayShortcut("Meta+L")
+                    : ""
                 showIcon: popupRoot.showMenuIcons
+                reserveIconSpace: popupRoot.showMenuIcons
                 intensity: popupRoot.glassIntensity
                 enabled: sessionManagement.canLock || popupRoot.sandboxMode
+                onHoveredChangedItem: function(hov) { if (hov) popupRoot.handleNonSubmenuHover(); }
                 onTriggered: popupRoot.runSessionAction("Lock Screen", function() {
                     sessionManagement.lock();
                 })
@@ -321,8 +746,10 @@ Glass.GlassSurface {
                 text: i18n("Log Out…")
                 iconName: "system-log-out-symbolic"
                 showIcon: popupRoot.showMenuIcons
+                reserveIconSpace: popupRoot.showMenuIcons
                 intensity: popupRoot.glassIntensity
                 enabled: sessionManagement.canLogout || popupRoot.sandboxMode
+                onHoveredChangedItem: function(hov) { if (hov) popupRoot.handleNonSubmenuHover(); }
                 onTriggered: popupRoot.runSessionAction("Log Out", function() {
                     sessionManagement.requestLogout();
                 })
@@ -372,7 +799,7 @@ Glass.GlassSurface {
                             ? (popupRoot.tracker.windowTitle.length > 0
                                 ? popupRoot.tracker.windowTitle
                                 : popupRoot.tracker.appId)
-                            : i18n("No active application window")
+                            : i18n("Finder-style Desktop space")
                         font.pixelSize: 11
                         color: Glass.GlassTokens.textMuted
                         elide: Text.ElideRight
@@ -386,16 +813,42 @@ Glass.GlassSurface {
 
             // Active window actions
             ColumnLayout {
+                id: appActiveColumn
                 visible: popupRoot.tracker.hasActiveWindow
                 Layout.fillWidth: true
                 spacing: 2
 
                 Glass.GlassMenuItem {
+                    visible: Boolean(popupRoot.menuController && popupRoot.menuController.nativeSettingsItem)
+                    text: (popupRoot.menuController && popupRoot.menuController.nativeSettingsItem)
+                        ? String(popupRoot.menuController.nativeSettingsItem.label || i18n("Settings…"))
+                        : i18n("Settings…")
+                    iconName: "settings-configure-symbolic"
+                    shortcutText: (popupRoot.showMenuShortcuts
+                            && popupRoot.menuController
+                            && popupRoot.menuController.nativeSettingsItem)
+                        ? popupRoot.menuController.formatDisplayShortcut(popupRoot.menuController.nativeSettingsItem.shortcut)
+                        : ""
+                    showIcon: popupRoot.showMenuIcons
+                    reserveIconSpace: true
+                    intensity: popupRoot.glassIntensity
+                    onHoveredChangedItem: function(hov) { if (hov) popupRoot.handleNonSubmenuHover(); }
+                    onTriggered: popupRoot.menuController.triggerNativeSettings()
+                }
+
+                Glass.GlassDivider {
+                    visible: Boolean(popupRoot.menuController && popupRoot.menuController.nativeSettingsItem)
+                    intensity: popupRoot.glassIntensity
+                }
+
+                Glass.GlassMenuItem {
                     text: i18n("New Window")
                     iconName: "window-new-symbolic"
                     showIcon: popupRoot.showMenuIcons
+                    reserveIconSpace: true
                     intensity: popupRoot.glassIntensity
                     enabled: popupRoot.tracker.canLaunchNewInstance
+                    onHoveredChangedItem: function(hov) { if (hov) popupRoot.handleNonSubmenuHover(); }
                     onTriggered: {
                         popupRoot.tracker.newWindow();
                         popupRoot.closeRequested();
@@ -407,11 +860,84 @@ Glass.GlassSurface {
                 }
 
                 Glass.GlassMenuItem {
+                    text: i18n("Hide %1", popupRoot.tracker.appName)
+                    iconName: ""
+                    showIcon: popupRoot.showMenuIcons
+                    reserveIconSpace: true
+                    intensity: popupRoot.glassIntensity
+                    enabled: popupRoot.tracker.isMinimizable
+                    onHoveredChangedItem: function(hov) { if (hov) popupRoot.handleNonSubmenuHover(); }
+                    onTriggered: {
+                        popupRoot.tracker.hideCurrentApp();
+                        popupRoot.closeRequested();
+                    }
+                }
+
+                Glass.GlassMenuItem {
+                    text: i18n("Hide Others")
+                    iconName: ""
+                    showIcon: popupRoot.showMenuIcons
+                    reserveIconSpace: true
+                    intensity: popupRoot.glassIntensity
+                    enabled: popupRoot.tracker.hasOtherVisibleWindows
+                    onHoveredChangedItem: function(hov) { if (hov) popupRoot.handleNonSubmenuHover(); }
+                    onTriggered: {
+                        popupRoot.tracker.hideOtherApps();
+                        popupRoot.closeRequested();
+                    }
+                }
+
+                Glass.GlassMenuItem {
+                    text: i18n("Show All")
+                    iconName: ""
+                    showIcon: popupRoot.showMenuIcons
+                    reserveIconSpace: true
+                    intensity: popupRoot.glassIntensity
+                    enabled: popupRoot.tracker.hasMinimizedWindows
+                    onHoveredChangedItem: function(hov) { if (hov) popupRoot.handleNonSubmenuHover(); }
+                    onTriggered: {
+                        popupRoot.tracker.showAllApps();
+                        popupRoot.closeRequested();
+                    }
+                }
+
+                Glass.GlassDivider {
+                    intensity: popupRoot.glassIntensity
+                }
+
+                Glass.GlassMenuItem {
+                    id: appWindowsItem
+                    visible: popupRoot.tracker.sameAppWindows.length >= 2
+                    text: i18n("Windows (%1)", popupRoot.tracker.sameAppWindows.length)
+                    iconName: "window-duplicate-symbolic"
+                    showIcon: popupRoot.showMenuIcons
+                    reserveIconSpace: true
+                    hasSubmenu: true
+                    intensity: popupRoot.glassIntensity
+                    onHoveredChangedItem: function(hov) {
+                        if (hov) {
+                            popupRoot.scheduleHoverSubmenu({
+                                kind: "same-app-windows",
+                                hasSubmenu: true,
+                                label: appWindowsItem.text
+                            });
+                        }
+                    }
+                    onTriggered: popupRoot.menuController.openCascadingSubmenu({
+                        kind: "same-app-windows",
+                        hasSubmenu: true,
+                        label: appWindowsItem.text
+                    })
+                }
+
+                Glass.GlassMenuItem {
                     text: i18n("Minimize")
                     iconName: "window-minimize-symbolic"
                     showIcon: popupRoot.showMenuIcons
+                    reserveIconSpace: true
                     intensity: popupRoot.glassIntensity
                     enabled: popupRoot.tracker.isMinimizable
+                    onHoveredChangedItem: function(hov) { if (hov) popupRoot.handleNonSubmenuHover(); }
                     onTriggered: {
                         popupRoot.tracker.minimize();
                         popupRoot.closeRequested();
@@ -422,8 +948,10 @@ Glass.GlassSurface {
                     text: popupRoot.tracker.isMaximized ? i18n("Restore") : i18n("Maximize")
                     iconName: "window-maximize-symbolic"
                     showIcon: popupRoot.showMenuIcons
+                    reserveIconSpace: true
                     intensity: popupRoot.glassIntensity
                     enabled: popupRoot.tracker.isMaximizable
+                    onHoveredChangedItem: function(hov) { if (hov) popupRoot.handleNonSubmenuHover(); }
                     onTriggered: {
                         popupRoot.tracker.toggleMaximize();
                         popupRoot.closeRequested();
@@ -435,7 +963,9 @@ Glass.GlassSurface {
                     checkable: true
                     checked: popupRoot.tracker.isKeepAbove
                     showIcon: popupRoot.showMenuIcons
+                    reserveIconSpace: true
                     intensity: popupRoot.glassIntensity
+                    onHoveredChangedItem: function(hov) { if (hov) popupRoot.handleNonSubmenuHover(); }
                     onTriggered: {
                         popupRoot.tracker.toggleKeepAbove();
                         popupRoot.closeRequested();
@@ -450,9 +980,11 @@ Glass.GlassSurface {
                     text: i18n("Quit %1", popupRoot.tracker.appName)
                     iconName: "application-exit-symbolic"
                     showIcon: popupRoot.showMenuIcons
+                    reserveIconSpace: true
                     destructive: true
                     intensity: popupRoot.glassIntensity
                     enabled: popupRoot.tracker.isClosable
+                    onHoveredChangedItem: function(hov) { if (hov) popupRoot.handleNonSubmenuHover(); }
                     onTriggered: {
                         popupRoot.tracker.closeWindow();
                         popupRoot.closeRequested();
@@ -462,6 +994,7 @@ Glass.GlassSurface {
 
             // Desktop fallback actions when no active window
             ColumnLayout {
+                id: appDesktopColumn
                 visible: !popupRoot.tracker.hasActiveWindow
                 Layout.fillWidth: true
                 spacing: 2
@@ -470,9 +1003,24 @@ Glass.GlassSurface {
                     text: i18n("Open File Manager")
                     iconName: "system-file-manager-symbolic"
                     showIcon: popupRoot.showMenuIcons
+                    reserveIconSpace: true
                     intensity: popupRoot.glassIntensity
+                    onHoveredChangedItem: function(hov) { if (hov) popupRoot.handleNonSubmenuHover(); }
                     onTriggered: {
                         popupRoot.runCommandRequested("kstart dolphin");
+                        popupRoot.closeRequested();
+                    }
+                }
+
+                Glass.GlassMenuItem {
+                    text: i18n("Open Terminal")
+                    iconName: "utilities-terminal-symbolic"
+                    showIcon: popupRoot.showMenuIcons
+                    reserveIconSpace: true
+                    intensity: popupRoot.glassIntensity
+                    onHoveredChangedItem: function(hov) { if (hov) popupRoot.handleNonSubmenuHover(); }
+                    onTriggered: {
+                        popupRoot.runCommandRequested("kstart konsole");
                         popupRoot.closeRequested();
                     }
                 }
@@ -481,7 +1029,9 @@ Glass.GlassSurface {
                     text: i18n("System Settings…")
                     iconName: "settings-configure-symbolic"
                     showIcon: popupRoot.showMenuIcons
+                    reserveIconSpace: true
                     intensity: popupRoot.glassIntensity
+                    onHoveredChangedItem: function(hov) { if (hov) popupRoot.handleNonSubmenuHover(); }
                     onTriggered: {
                         KCM.KCMLauncher.openSystemSettings("");
                         popupRoot.closeRequested();
@@ -492,7 +1042,9 @@ Glass.GlassSurface {
                     text: i18n("System Monitor")
                     iconName: "utilities-system-monitor"
                     showIcon: popupRoot.showMenuIcons
+                    reserveIconSpace: true
                     intensity: popupRoot.glassIntensity
+                    onHoveredChangedItem: function(hov) { if (hov) popupRoot.handleNonSubmenuHover(); }
                     onTriggered: {
                         popupRoot.runCommandRequested("kstart plasma-systemmonitor");
                         popupRoot.closeRequested();
@@ -501,16 +1053,107 @@ Glass.GlassSurface {
             }
         }
 
-        // === Mode 3: Unified Global App Menu (Native DBusMenu + Smart Fallback) ===
+        // === Mode 3: Unified Global App Menu (Native DBusMenu + Desktop + Smart Fallback) ===
         ColumnLayout {
             id: appMenuSection
             visible: popupRoot.menuMode === "appmenu"
             Layout.fillWidth: true
             spacing: 2
 
-            // Submenu breadcrumb back row
+            // Help menu interactive command search (macOS Help Search)
+            Rectangle {
+                visible: popupRoot.isHelpSearchVisible
+                Layout.fillWidth: true
+                Layout.leftMargin: 4
+                Layout.rightMargin: 4
+                Layout.topMargin: 2
+                Layout.bottomMargin: 4
+                implicitHeight: 30
+                radius: Glass.GlassTokens.radiusItem
+                color: Glass.GlassTokens.isDark
+                    ? Qt.rgba(1.0, 1.0, 1.0, 0.08)
+                    : Qt.rgba(0.0, 0.0, 0.0, 0.06)
+                border.width: 1
+                border.color: helpSearchField.activeFocus
+                    ? Glass.GlassTokens.accentColor
+                    : Glass.GlassTokens.outerBorderColor(popupRoot.glassIntensity)
+
+                RowLayout {
+                    anchors.fill: parent
+                    anchors.leftMargin: 8
+                    anchors.rightMargin: 6
+                    spacing: 6
+
+                    Kirigami.Icon {
+                        implicitWidth: 14
+                        implicitHeight: 14
+                        source: "edit-find-symbolic"
+                        isMask: true
+                        color: Glass.GlassTokens.textMuted
+                        Layout.alignment: Qt.AlignVCenter
+                    }
+
+                    TextInput {
+                        id: helpSearchField
+                        Layout.fillWidth: true
+                        Layout.alignment: Qt.AlignVCenter
+                        color: Glass.GlassTokens.textPrimary
+                        selectionColor: Glass.GlassTokens.accentColor
+                        font.pixelSize: 12
+                        clip: true
+
+                        onTextEdited: {
+                            if (popupRoot.menuController) {
+                                popupRoot.menuController.setSearchQuery(text);
+                            }
+                        }
+
+                        Keys.onPressed: function(event) {
+                            if (event.key === Qt.Key_Down || event.key === Qt.Key_Up) {
+                                keyboardScope.forceActiveFocus();
+                                popupRoot.handleKeyNavigation(event);
+                            } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                                popupRoot.handleKeyNavigation(event);
+                            } else if (event.key === Qt.Key_Escape) {
+                                if (text.length > 0) {
+                                    text = "";
+                                    popupRoot.menuController.setSearchQuery("");
+                                } else {
+                                    popupRoot.closeRequested();
+                                }
+                                event.accepted = true;
+                            }
+                        }
+
+                        Label {
+                            visible: helpSearchField.text.length === 0
+                            anchors.verticalCenter: parent.verticalCenter
+                            anchors.left: parent.left
+                            text: i18n("Search menus…")
+                            font.pixelSize: 12
+                            color: Glass.GlassTokens.textMuted
+                        }
+                    }
+
+                    ToolButton {
+                        visible: helpSearchField.text.length > 0
+                        text: "×"
+                        flat: true
+                        implicitWidth: 18
+                        implicitHeight: 18
+                        onClicked: {
+                            helpSearchField.text = "";
+                            if (popupRoot.menuController) {
+                                popupRoot.menuController.setSearchQuery("");
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Submenu breadcrumb back row (fallback for non-cascading click depth)
             Glass.GlassMenuItem {
-                visible: popupRoot.menuController ? popupRoot.menuController.submenuStack.length > 0 : false
+                visible: !popupRoot.isSearchActive && popupRoot.menuController ? popupRoot.menuController.submenuStack.length > 0 : false
                 text: "← " + (popupRoot.menuController ? popupRoot.menuController.currentMenuTitle : "")
                 showIcon: false
                 intensity: popupRoot.glassIntensity
@@ -522,15 +1165,16 @@ Glass.GlassSurface {
             }
 
             Glass.GlassDivider {
-                visible: popupRoot.menuController ? popupRoot.menuController.submenuStack.length > 0 : false
+                visible: !popupRoot.isSearchActive && popupRoot.menuController ? popupRoot.menuController.submenuStack.length > 0 : false
                 intensity: popupRoot.glassIntensity
             }
 
             Label {
-                visible: popupRoot.menuController ? popupRoot.menuController.loadingMenu : false
+                visible: (popupRoot.isSearchActive && popupRoot.menuController && popupRoot.menuController.searchLoading)
+                    || (!popupRoot.isSearchActive && popupRoot.menuController && popupRoot.menuController.loadingMenu)
                 Layout.fillWidth: true
                 Layout.margins: 10
-                text: i18n("Loading menu…")
+                text: popupRoot.isSearchActive ? i18n("Searching…") : i18n("Loading menu…")
                 font.pixelSize: 12
                 color: Glass.GlassTokens.textMuted
             }
@@ -538,9 +1182,11 @@ Glass.GlassSurface {
             Flickable {
                 id: menuFlickable
                 readonly property int listHeight: Math.min(menuItemsCol.implicitHeight, 440)
-                visible: Boolean(popupRoot.menuController
-                    && !popupRoot.menuController.loadingMenu
-                    && popupRoot.menuController.currentMenuItems.length > 0)
+                readonly property bool showList: Boolean(popupRoot.menuController
+                    && ((popupRoot.isSearchActive && !popupRoot.menuController.searchLoading)
+                        || (!popupRoot.isSearchActive && !popupRoot.menuController.loadingMenu))
+                    && popupRoot.displayedPrimaryItems.length > 0)
+                visible: showList
                 Layout.fillWidth: true
                 Layout.preferredHeight: listHeight
                 Layout.minimumHeight: listHeight
@@ -551,28 +1197,42 @@ Glass.GlassSurface {
                 clip: menuItemsCol.implicitHeight > 440
                 boundsBehavior: Flickable.StopAtBounds
 
-                Connections {
-                    target: popupRoot.menuController
-                    function onActiveMenuKeyChanged() { menuFlickable.contentY = 0; }
-                    function onCurrentMenuItemsChanged() { menuFlickable.contentY = 0; }
-                }
-
                 ScrollBar.vertical: ScrollBar {
+                    id: primaryScrollBar
                     policy: ScrollBar.AsNeeded
+                    implicitWidth: 6
+                    contentItem: Rectangle {
+                        implicitWidth: 4
+                        radius: 2
+                        color: Glass.GlassTokens.isDark
+                            ? Qt.rgba(1.0, 1.0, 1.0, primaryScrollBar.pressed || primaryScrollBar.hovered ? 0.50 : 0.28)
+                            : Qt.rgba(0.0, 0.0, 0.0, primaryScrollBar.pressed || primaryScrollBar.hovered ? 0.44 : 0.24)
+                    }
+                    background: Item {}
                 }
 
                 Column {
                     id: menuItemsCol
-                    width: menuFlickable.width
+                    width: primaryScrollBar.visible
+                        ? Math.max(0, menuFlickable.width - 10)
+                        : menuFlickable.width
                     spacing: 2
 
                     Repeater {
-                        model: popupRoot.menuController ? popupRoot.menuController.currentMenuItems : []
+                        model: popupRoot.displayedPrimaryItems
 
                         Item {
                             id: rowDelegate
                             required property var modelData
+                            required property int index
                             readonly property string entryType: (modelData && modelData.type) ? String(modelData.type) : "item"
+                            readonly property bool isCascadeActive: Boolean(
+                                popupRoot.showCascading
+                                && popupRoot.menuController
+                                && modelData
+                                && modelData.hasSubmenu
+                                && popupRoot.menuController.cascadingParentKey === popupRoot.menuController.cascadingKeyForItem(modelData)
+                            )
 
                             width: menuItemsCol.width
                             implicitHeight: entryType === "separator"
@@ -643,18 +1303,32 @@ Glass.GlassSurface {
                                 width: parent.width
                                 height: implicitHeight
                                 text: String((rowDelegate.modelData && rowDelegate.modelData.label) || "")
+                                subtitleText: String((rowDelegate.modelData && rowDelegate.modelData.subtitle) || "")
                                 iconName: String((rowDelegate.modelData && rowDelegate.modelData.iconName) || "")
                                 shortcutText: popupRoot.showMenuShortcuts
                                     ? String((rowDelegate.modelData && rowDelegate.modelData.shortcut) || "")
                                     : ""
                                 showIcon: popupRoot.showMenuIcons
+                                reserveIconSpace: popupRoot.primaryMenuHasIcons
+                                keyboardHighlighted: (!popupRoot.navInCascading && popupRoot.primaryNavIdx === rowDelegate.index)
+                                    || rowDelegate.isCascadeActive
                                 destructive: Boolean(rowDelegate.modelData && rowDelegate.modelData.destructive === true)
                                 checkable: Boolean(rowDelegate.modelData && rowDelegate.modelData.checkable === true)
                                 checked: Boolean(rowDelegate.modelData && rowDelegate.modelData.checked === true)
                                 hasSubmenu: Boolean(rowDelegate.modelData && rowDelegate.modelData.hasSubmenu === true)
                                 enabled: !rowDelegate.modelData || rowDelegate.modelData.enabled !== false
                                 intensity: popupRoot.glassIntensity
-                                onTriggered: popupRoot.menuController.triggerItem(rowDelegate.modelData)
+                                onHoveredChangedItem: function(hov) {
+                                    if (!hov) {
+                                        return;
+                                    }
+                                    if (rowDelegate.modelData && rowDelegate.modelData.hasSubmenu) {
+                                        popupRoot.scheduleHoverSubmenu(rowDelegate.modelData);
+                                    } else {
+                                        popupRoot.handleNonSubmenuHover();
+                                    }
+                                }
+                                onTriggered: popupRoot.menuController.triggerItem(rowDelegate.modelData, false)
                             }
                         }
                     }
@@ -663,13 +1337,190 @@ Glass.GlassSurface {
 
             Label {
                 visible: !popupRoot.menuController
-                    || (!popupRoot.menuController.loadingMenu
-                        && popupRoot.menuController.currentMenuItems.length === 0)
+                    || (popupRoot.isSearchActive && !popupRoot.menuController.searchLoading && popupRoot.displayedPrimaryItems.length === 0)
+                    || (!popupRoot.isSearchActive && !popupRoot.menuController.loadingMenu && popupRoot.displayedPrimaryItems.length === 0)
                 Layout.fillWidth: true
                 Layout.margins: 10
-                text: i18n("No menu items available")
+                text: popupRoot.isSearchActive ? i18n("No matching menu items") : i18n("No menu items available")
                 font.pixelSize: 12
                 color: Glass.GlassTokens.textMuted
+            }
+        }
+            }
+
+            // Vertical divider before cascading side panel
+            Rectangle {
+                visible: popupRoot.showCascading
+                Layout.fillHeight: true
+                Layout.preferredWidth: 1
+                Layout.topMargin: 4
+                Layout.bottomMargin: 4
+                Layout.leftMargin: 5
+                Layout.rightMargin: 5
+                color: Glass.GlassTokens.dividerColor(popupRoot.glassIntensity)
+            }
+
+            // === Cascading Side-by-Side Submenu Panel ===
+            ColumnLayout {
+                id: cascadingPane
+                visible: popupRoot.showCascading
+                Layout.preferredWidth: popupRoot.cascadingPaneWidth
+                Layout.minimumWidth: popupRoot.cascadingPaneWidth
+                Layout.maximumWidth: popupRoot.cascadingPaneWidth
+                Layout.alignment: Qt.AlignTop
+                spacing: 2
+
+                HoverHandler {
+                    id: cascadingAreaHover
+                    onHoveredChanged: {
+                        if (hovered) {
+                            hoverCloseCascadingTimer.stop();
+                        }
+                    }
+                }
+
+                // Submenu title header or deeper-level back button
+                RowLayout {
+                    Layout.fillWidth: true
+                    Layout.leftMargin: 6
+                    Layout.rightMargin: 6
+                    Layout.topMargin: 2
+                    Layout.bottomMargin: 2
+                    spacing: 4
+
+                    Glass.GlassMenuItem {
+                        visible: popupRoot.menuController ? popupRoot.menuController.cascadingStack.length > 0 : false
+                        text: "← " + (popupRoot.menuController ? popupRoot.menuController.cascadingTitle : "")
+                        showIcon: false
+                        intensity: popupRoot.glassIntensity
+                        onTriggered: {
+                            if (popupRoot.menuController) {
+                                popupRoot.menuController.goBackCascading();
+                            }
+                        }
+                    }
+
+                    Label {
+                        visible: popupRoot.menuController ? popupRoot.menuController.cascadingStack.length === 0 : false
+                        Layout.fillWidth: true
+                        Layout.leftMargin: 4
+                        Layout.topMargin: 2
+                        Layout.bottomMargin: 2
+                        text: popupRoot.menuController ? popupRoot.menuController.cascadingTitle : ""
+                        font.pixelSize: 11
+                        font.weight: Font.DemiBold
+                        color: Glass.GlassTokens.textMuted
+                        elide: Text.ElideRight
+                    }
+                }
+
+                Glass.GlassDivider {
+                    intensity: popupRoot.glassIntensity
+                }
+
+                Label {
+                    visible: popupRoot.menuController ? popupRoot.menuController.cascadingLoading : false
+                    Layout.fillWidth: true
+                    Layout.margins: 10
+                    text: i18n("Loading submenu…")
+                    font.pixelSize: 12
+                    color: Glass.GlassTokens.textMuted
+                }
+
+                Flickable {
+                    id: cascadingFlickable
+                    readonly property int listHeight: Math.min(cascadingCol.implicitHeight, 440)
+                    visible: Boolean(popupRoot.menuController
+                        && !popupRoot.menuController.cascadingLoading
+                        && popupRoot.menuController.cascadingItems.length > 0)
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: listHeight
+                    Layout.minimumHeight: listHeight
+                    Layout.maximumHeight: listHeight
+                    implicitHeight: listHeight
+                    contentWidth: width
+                    contentHeight: cascadingCol.implicitHeight
+                    clip: cascadingCol.implicitHeight > 440
+                    boundsBehavior: Flickable.StopAtBounds
+
+                    ScrollBar.vertical: ScrollBar {
+                        id: cascadingScrollBar
+                        policy: ScrollBar.AsNeeded
+                        implicitWidth: 6
+                        contentItem: Rectangle {
+                            implicitWidth: 4
+                            radius: 2
+                            color: Glass.GlassTokens.isDark
+                                ? Qt.rgba(1.0, 1.0, 1.0, cascadingScrollBar.pressed || cascadingScrollBar.hovered ? 0.50 : 0.28)
+                                : Qt.rgba(0.0, 0.0, 0.0, cascadingScrollBar.pressed || cascadingScrollBar.hovered ? 0.44 : 0.24)
+                        }
+                        background: Item {}
+                    }
+
+                    Column {
+                        id: cascadingCol
+                        width: cascadingScrollBar.visible
+                            ? Math.max(0, cascadingFlickable.width - 10)
+                            : cascadingFlickable.width
+                        spacing: 2
+
+                        Repeater {
+                            model: popupRoot.menuController ? popupRoot.menuController.cascadingItems : []
+
+                            Item {
+                                id: cascadeRow
+                                required property var modelData
+                                required property int index
+                                readonly property string entryType: (modelData && modelData.type) ? String(modelData.type) : "item"
+
+                                width: cascadingCol.width
+                                implicitHeight: entryType === "separator" ? cascadeSep.implicitHeight : cascadeAction.implicitHeight
+                                height: implicitHeight
+
+                                Glass.GlassDivider {
+                                    id: cascadeSep
+                                    visible: cascadeRow.entryType === "separator"
+                                    width: parent.width
+                                    intensity: popupRoot.glassIntensity
+                                }
+
+                                Glass.GlassMenuItem {
+                                    id: cascadeAction
+                                    visible: cascadeRow.entryType !== "separator"
+                                    width: parent.width
+                                    height: implicitHeight
+                                    text: String((cascadeRow.modelData && cascadeRow.modelData.label) || "")
+                                    subtitleText: String((cascadeRow.modelData && cascadeRow.modelData.subtitle) || "")
+                                    iconName: String((cascadeRow.modelData && cascadeRow.modelData.iconName) || "")
+                                    shortcutText: popupRoot.showMenuShortcuts
+                                        ? String((cascadeRow.modelData && cascadeRow.modelData.shortcut) || "")
+                                        : ""
+                                    showIcon: popupRoot.showMenuIcons
+                                    reserveIconSpace: popupRoot.cascadingMenuHasIcons
+                                    keyboardHighlighted: popupRoot.navInCascading && popupRoot.cascadingNavIdx === cascadeRow.index
+                                    destructive: Boolean(cascadeRow.modelData && cascadeRow.modelData.destructive === true)
+                                    checkable: Boolean(cascadeRow.modelData && cascadeRow.modelData.checkable === true)
+                                    checked: Boolean(cascadeRow.modelData && cascadeRow.modelData.checked === true)
+                                    hasSubmenu: Boolean(cascadeRow.modelData && cascadeRow.modelData.hasSubmenu === true)
+                                    enabled: !cascadeRow.modelData || cascadeRow.modelData.enabled !== false
+                                    intensity: popupRoot.glassIntensity
+                                    onTriggered: popupRoot.menuController.triggerItem(cascadeRow.modelData, true)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Label {
+                    visible: !popupRoot.menuController
+                        || (!popupRoot.menuController.cascadingLoading
+                            && popupRoot.menuController.cascadingItems.length === 0)
+                    Layout.fillWidth: true
+                    Layout.margins: 10
+                    text: i18n("Empty")
+                    font.pixelSize: 12
+                    color: Glass.GlassTokens.textMuted
+                }
             }
         }
     }

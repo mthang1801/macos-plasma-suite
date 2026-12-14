@@ -17,6 +17,7 @@ KCM.SimpleKCM {
     property alias cfg_showAppMenuBar: showAppMenuBarCheckBox.checked
     property alias cfg_showFallbackMenu: showFallbackMenuCheckBox.checked
     property alias cfg_showFallbackNotice: showFallbackNoticeCheckBox.checked
+    property alias cfg_enableDesktopMenu: enableDesktopMenuCheckBox.checked
     property alias cfg_maxTopMenus: maxTopMenusSpinBox.value
     property alias cfg_showPowerActions: showPowerActionsCheckBox.checked
 
@@ -138,6 +139,12 @@ KCM.SimpleKCM {
             id: showFallbackNoticeCheckBox
             enabled: showAppMenuBarCheckBox.checked && showFallbackMenuCheckBox.checked
             text: i18n("Show Smart Fallback info notice in Help menu")
+        }
+
+        CheckBox {
+            id: enableDesktopMenuCheckBox
+            enabled: showAppMenuBarCheckBox.checked
+            text: i18n("Show Finder-style File / Go / Window / Help when Desktop is focused")
         }
 
         SpinBox {

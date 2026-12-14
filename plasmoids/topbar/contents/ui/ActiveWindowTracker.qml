@@ -33,6 +33,9 @@ Item {
     property bool isFullScreenable: false
     property bool isOnAllVirtualDesktops: false
     property bool isVirtualDesktopsChangeable: false
+    property var sameAppWindows: []
+    property bool hasOtherVisibleWindows: false
+    property bool hasMinimizedWindows: false
 
     property var targetIndex: null
     property var targetWinIdList: null
@@ -278,6 +281,85 @@ Item {
         isFullScreenable = tasksModel.data(idx, TaskManager.AbstractTasksModel.IsFullScreenable) === true;
         isOnAllVirtualDesktops = tasksModel.data(idx, TaskManager.AbstractTasksModel.IsOnAllVirtualDesktops) === true;
         isVirtualDesktopsChangeable = tasksModel.data(idx, TaskManager.AbstractTasksModel.IsVirtualDesktopsChangeable) === true;
+        refreshWindowOverview();
+    }
+
+    function sameWindowGroup(idx, currentAppId, currentWinIds) {
+        if (currentAppId && currentAppId.length > 0) {
+            const rowId = String(tasksModel.data(idx, TaskManager.AbstractTasksModel.AppId) || "");
+            if (rowId.length > 0) {
+                return rowId === currentAppId;
+            }
+        }
+        const rowWinIds = tasksModel.data(idx, TaskManager.AbstractTasksModel.WinIdList);
+        return winIdListsMatch(currentWinIds, rowWinIds);
+    }
+
+    function firstWinIdKey(idx) {
+        const list = tasksModel.data(idx, TaskManager.AbstractTasksModel.WinIdList);
+        return (list && list.length > 0) ? String(list[0]) : "";
+    }
+
+    function findRowByWinIdKey(winIdKey) {
+        if (!winIdKey) {
+            return null;
+        }
+        const target = String(winIdKey);
+        const count = tasksModel.rowCount();
+        for (let r = 0; r < count; ++r) {
+            const idx = tasksModel.makeModelIndex(r);
+            if (!isIndexValidWindow(idx)) {
+                continue;
+            }
+            const list = tasksModel.data(idx, TaskManager.AbstractTasksModel.WinIdList);
+            if (list) {
+                for (let i = 0; i < list.length; ++i) {
+                    if (String(list[i]) === target) {
+                        return idx;
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    function refreshWindowOverview() {
+        const count = tasksModel.rowCount();
+        const appWindows = [];
+        let otherVisible = false;
+        let anyMinimized = false;
+
+        for (let r = 0; r < count; ++r) {
+            const idx = tasksModel.makeModelIndex(r);
+            if (!isIndexValidWindow(idx)) {
+                continue;
+            }
+            if (tasksModel.data(idx, TaskManager.AbstractTasksModel.SkipTaskbar) === true) {
+                continue;
+            }
+            const isMin = tasksModel.data(idx, TaskManager.AbstractTasksModel.IsMinimized) === true;
+            if (isMin) {
+                anyMinimized = true;
+            }
+            if (hasActiveWindow && sameWindowGroup(idx, appId, targetWinIdList)) {
+                const key = firstWinIdKey(idx);
+                if (key.length > 0) {
+                    const disp = String(tasksModel.data(idx, roleDisplay) || "").trim();
+                    appWindows.push({
+                        winIdKey: key,
+                        title: disp.length > 0 ? disp : appName,
+                        isActive: tasksModel.data(idx, TaskManager.AbstractTasksModel.IsActive) === true,
+                        isMinimized: isMin
+                    });
+                }
+            } else if (!isMin) {
+                otherVisible = true;
+            }
+        }
+
+        sameAppWindows = appWindows;
+        hasOtherVisibleWindows = otherVisible;
+        hasMinimizedWindows = anyMinimized;
     }
 
     function clearActiveWindow() {
@@ -304,6 +386,9 @@ Item {
         isFullScreenable = false;
         isOnAllVirtualDesktops = false;
         isVirtualDesktopsChangeable = false;
+        sameAppWindows = [];
+        hasOtherVisibleWindows = false;
+        refreshWindowOverview();
     }
 
     function refresh(force) {
@@ -414,6 +499,71 @@ Item {
         const idx = resolveTargetIndex();
         if (idx && idx.valid) {
             tasksModel.requestResize(idx);
+        }
+    }
+
+    function collectWindowKeys(filterFn) {
+        const keys = [];
+        const count = tasksModel.rowCount();
+        for (let r = 0; r < count; ++r) {
+            const idx = tasksModel.makeModelIndex(r);
+            if (!isIndexValidWindow(idx)) {
+                continue;
+            }
+            if (tasksModel.data(idx, TaskManager.AbstractTasksModel.SkipTaskbar) === true) {
+                continue;
+            }
+            const isMin = tasksModel.data(idx, TaskManager.AbstractTasksModel.IsMinimized) === true;
+            if (filterFn(idx, isMin)) {
+                const k = firstWinIdKey(idx);
+                if (k.length > 0) {
+                    keys.push(k);
+                }
+            }
+        }
+        return keys;
+    }
+
+    function setWindowsMinimizedByKeys(keys, wantMinimized) {
+        for (let i = 0; i < keys.length; ++i) {
+            const targetIdx = findRowByWinIdKey(keys[i]);
+            if (targetIdx && targetIdx.valid) {
+                const isMin = tasksModel.data(targetIdx, TaskManager.AbstractTasksModel.IsMinimized) === true;
+                if (isMin !== wantMinimized) {
+                    tasksModel.requestToggleMinimized(targetIdx);
+                }
+            }
+        }
+    }
+
+    function hideCurrentApp() {
+        if (!hasActiveWindow) {
+            return;
+        }
+        const keys = collectWindowKeys(function(idx, isMin) {
+            return !isMin && sameWindowGroup(idx, appId, targetWinIdList);
+        });
+        setWindowsMinimizedByKeys(keys, true);
+    }
+
+    function hideOtherApps() {
+        const keys = collectWindowKeys(function(idx, isMin) {
+            return !isMin && (!hasActiveWindow || !sameWindowGroup(idx, appId, targetWinIdList));
+        });
+        setWindowsMinimizedByKeys(keys, true);
+    }
+
+    function showAllApps() {
+        const keys = collectWindowKeys(function(_idx, isMin) {
+            return isMin;
+        });
+        setWindowsMinimizedByKeys(keys, false);
+    }
+
+    function activateWindowByKey(winIdKey) {
+        const targetIdx = findRowByWinIdKey(winIdKey);
+        if (targetIdx && targetIdx.valid) {
+            tasksModel.requestActivate(targetIdx);
         }
     }
 }

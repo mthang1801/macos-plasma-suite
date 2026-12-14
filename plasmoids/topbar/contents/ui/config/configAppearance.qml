@@ -14,6 +14,8 @@ KCM.SimpleKCM {
     property alias cfg_popupWidth: popupWidthSpinBox.value
     property alias cfg_showMenuIcons: showIconsCheckBox.checked
     property alias cfg_showMenuShortcuts: showShortcutsCheckBox.checked
+    property alias cfg_enableTextShadow: textShadowCheckBox.checked
+    property int cfg_shortcutStyle: 0
     property alias cfg_enablePanelGlass: panelGlassCheckBox.checked
     property int cfg_glassTintMode: 0
     property int cfg_panelOpacity: 18
@@ -68,6 +70,12 @@ KCM.SimpleKCM {
             }
         }
 
+        CheckBox {
+            id: textShadowCheckBox
+            Kirigami.FormData.label: i18n("Label readability:")
+            text: i18n("Subtle contrast shadow behind top bar labels")
+        }
+
         Kirigami.Separator {
             Kirigami.FormData.isSection: true
             Kirigami.FormData.label: i18n("Dropdown Menus")
@@ -93,6 +101,20 @@ KCM.SimpleKCM {
         CheckBox {
             id: showShortcutsCheckBox
             text: i18n("Show keyboard shortcut hints in dropdown menus")
+        }
+
+        ComboBox {
+            id: shortcutStyleCombo
+            Kirigami.FormData.label: i18n("Shortcut format:")
+            enabled: showShortcutsCheckBox.checked
+            model: [
+                i18n("Standard (Ctrl+Shift+T)"),
+                i18n("macOS Symbols (⌃⇧T)")
+            ]
+            currentIndex: Math.max(0, Math.min(1, configRoot.cfg_shortcutStyle))
+            onActivated: function(index) {
+                configRoot.cfg_shortcutStyle = index;
+            }
         }
 
         Kirigami.Separator {

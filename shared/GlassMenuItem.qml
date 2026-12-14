@@ -15,16 +15,21 @@ Item {
     property bool checkable: false
     property bool checked: false
     property bool hasSubmenu: false
+    property bool reserveIconSpace: false
+    property bool keyboardHighlighted: false
+    property string subtitleText: ""
     property int intensity: 1
+    readonly property bool pointerHovered: itemHover.hovered
 
     signal triggered()
+    signal hoveredChangedItem(bool hovered)
 
     Layout.fillWidth: true
     implicitWidth: row.implicitWidth + 20
-    implicitHeight: 30
+    implicitHeight: root.subtitleText.length > 0 ? 40 : 30
     opacity: root.enabled ? 1.0 : 0.42
 
-    readonly property bool isHighlighted: itemHover.hovered && root.enabled
+    readonly property bool isHighlighted: (itemHover.hovered || root.keyboardHighlighted) && root.enabled
 
     Accessible.role: Accessible.MenuItem
     Accessible.name: root.text
@@ -70,7 +75,7 @@ Item {
 
         Item {
             id: iconSlot
-            visible: root.checkable || (root.showIcon && root.iconName.length > 0)
+            visible: root.reserveIconSpace || root.checkable || (root.showIcon && root.iconName.length > 0)
             Layout.preferredWidth: 16
             Layout.preferredHeight: 16
             Layout.alignment: Qt.AlignVCenter
@@ -86,14 +91,28 @@ Item {
             }
         }
 
-        Label {
-            id: labelText
+        ColumnLayout {
             Layout.fillWidth: true
             Layout.alignment: Qt.AlignVCenter
-            text: root.text
-            font.pixelSize: 13
-            color: root.destructive ? GlassTokens.destructiveColor : GlassTokens.textPrimary
-            elide: Text.ElideRight
+            spacing: 1
+
+            Label {
+                id: labelText
+                Layout.fillWidth: true
+                text: root.text
+                font.pixelSize: 13
+                color: root.destructive ? GlassTokens.destructiveColor : GlassTokens.textPrimary
+                elide: Text.ElideRight
+            }
+
+            Label {
+                visible: root.subtitleText.length > 0
+                Layout.fillWidth: true
+                text: root.subtitleText
+                font.pixelSize: 11
+                color: GlassTokens.textMuted
+                elide: Text.ElideRight
+            }
         }
 
         Label {
@@ -117,6 +136,7 @@ Item {
 
     HoverHandler {
         id: itemHover
+        onHoveredChanged: root.hoveredChangedItem(hovered)
     }
 
     MouseArea {

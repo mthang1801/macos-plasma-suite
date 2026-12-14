@@ -150,6 +150,47 @@ PlasmoidItem {
         }
     }
 
+    function stepMenuPill(delta) {
+        const stops = [
+            { mode: "system", key: "", entry: null },
+            { mode: "app", key: "", entry: null }
+        ];
+        if (Plasmoid.configuration.showAppMenuBar && appMenuController.topMenus) {
+            for (let i = 0; i < appMenuController.topMenus.length; ++i) {
+                const entry = appMenuController.topMenus[i];
+                if (entry && entry.enabled !== false) {
+                    stops.push({ mode: "appmenu", key: entry.key, entry: entry });
+                }
+            }
+        }
+        if (stops.length === 0) {
+            return;
+        }
+        let curIdx = 0;
+        for (let i = 0; i < stops.length; ++i) {
+            const st = stops[i];
+            if (st.mode === root.menuMode && (st.mode !== "appmenu" || st.key === appMenuController.activeMenuKey)) {
+                curIdx = i;
+                break;
+            }
+        }
+        const nextIdx = (curIdx + delta + stops.length) % stops.length;
+        const target = stops[nextIdx];
+        const barRef = root.inPanel ? root.compactInstance : previewBarLoader.item;
+        const pill = (barRef && typeof barRef.pillForTarget === "function")
+            ? barRef.pillForTarget(target.mode, target.key)
+            : root.compactInstance;
+
+        root.activeAnchorPill = pill || root.compactInstance;
+        if (target.mode === "appmenu") {
+            root.menuMode = "appmenu";
+            appMenuController.openTopMenu(target.entry);
+        } else {
+            appMenuController.clearActiveMenu();
+            root.menuMode = target.mode;
+        }
+    }
+
     ActiveWindowTracker {
         id: windowTracker
         freezeUpdates: root.inPanel ? (root.expanded || root.compactHovered) : false
@@ -166,11 +207,14 @@ PlasmoidItem {
         registerAppMenuView: root.inPanel
         fallbackEnabled: Plasmoid.configuration.showFallbackMenu
         showFallbackNotice: Plasmoid.configuration.showFallbackNotice
+        enableDesktopMenu: Plasmoid.configuration.enableDesktopMenu
         maxTopMenus: Plasmoid.configuration.maxTopMenus
+        shortcutStyle: Plasmoid.configuration.shortcutStyle
 
         onCloseRequested: root.closeMenuPopup()
         onRunCommandRequested: function(cmd) { root.runCommand(cmd); }
         onOpenAboutRequested: KCM.KCMLauncher.openInfoCenter("kcm_about-distro")
+        onOpenSettingsRequested: KCM.KCMLauncher.openSystemSettings("")
     }
 
     compactRepresentation: TopBarCompact {
@@ -192,6 +236,7 @@ PlasmoidItem {
         menuMode: root.menuMode
         hoverSwitchMenus: Plasmoid.configuration.hoverSwitchMenus
         glassIntensity: Plasmoid.configuration.glassIntensity
+        enableTextShadow: Plasmoid.configuration.enableTextShadow
         topMenus: appMenuController.topMenus
         activeMenuKey: appMenuController.activeMenuKey
         showAppMenuBar: Plasmoid.configuration.showAppMenuBar
@@ -328,6 +373,7 @@ PlasmoidItem {
                             menuMode: root.menuMode
                             hoverSwitchMenus: Plasmoid.configuration.hoverSwitchMenus
                             glassIntensity: Plasmoid.configuration.glassIntensity
+                            enableTextShadow: Plasmoid.configuration.enableTextShadow
                             topMenus: appMenuController.topMenus
                             activeMenuKey: appMenuController.activeMenuKey
                             showAppMenuBar: Plasmoid.configuration.showAppMenuBar
@@ -367,6 +413,9 @@ PlasmoidItem {
                 onCloseRequested: root.closeMenuPopup()
                 onRunCommandRequested: function(cmd) {
                     root.runCommand(cmd);
+                }
+                onSwitchPillRequested: function(delta) {
+                    root.stepMenuPill(delta);
                 }
             }
         }

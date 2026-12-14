@@ -101,6 +101,21 @@
       <default>true</default>
     </entry>
 
+    <entry name="enableDesktopMenu" type="Bool">
+      <label>Show Finder-style File / Go / Window / Help menus when Desktop is focused.</label>
+      <default>true</default>
+    </entry>
+
+    <entry name="enableTextShadow" type="Bool">
+      <label>Add a subtle contrast shadow behind Top Bar labels on transparent panels.</label>
+      <default>true</default>
+    </entry>
+
+    <entry name="shortcutStyle" type="Int">
+      <label>Shortcut display format in dropdown menus (0 = Standard Ctrl+Shift+T, 1 = macOS Symbols).</label>
+      <default>0</default>
+    </entry>
+
     <entry name="glassIntensity" type="Int">
       <label>Liquid Glass specular and highlight intensity (0 = Subtle, 1 = Balanced, 2 = Vivid).</label>
       <default>1</default>
