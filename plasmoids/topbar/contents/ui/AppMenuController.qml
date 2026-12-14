@@ -20,6 +20,10 @@ Item {
     property var topMenus: []
     property var overflowMenus: []
     property string activeMenuKey: ""
+    property string pendingMenuKey: ""
+    property string pendingMenuTitle: ""
+    property bool fetchingPrimaryMenu: false
+    readonly property string highlightedMenuKey: pendingMenuKey.length > 0 ? pendingMenuKey : activeMenuKey
     property string currentMenuTitle: ""
     property var currentMenuItems: []
     property var submenuStack: []
@@ -72,6 +76,7 @@ Item {
     signal runCommandRequested(string command)
     signal openAboutRequested()
     signal openSettingsRequested()
+    signal primaryMenuReady(string menuKey)
 
     readonly property string bridgePath: decodeURIComponent(
         Qt.resolvedUrl("../code/appmenu_bridge.py").toString().replace(/^file:\/\//, "")
@@ -149,9 +154,16 @@ Item {
 
     Timer {
         id: loadingDelayTimer
-        interval: 120
+        interval: 110
         repeat: false
-        onTriggered: controller.loadingMenu = true
+        onTriggered: {
+            if (controller.pendingMenuKey.length > 0) {
+                controller.activeMenuKey = controller.pendingMenuKey;
+                controller.currentMenuTitle = controller.pendingMenuTitle;
+                controller.currentMenuItems = [];
+            }
+            controller.loadingMenu = true;
+        }
     }
 
     Timer {
@@ -546,8 +558,18 @@ Item {
                 return;
             }
             loadingDelayTimer.stop();
+            fetchingPrimaryMenu = false;
             loadingMenu = false;
+            if (meta.menuKey !== undefined) {
+                activeMenuKey = String(meta.menuKey);
+            }
+            if (meta.menuTitle !== undefined) {
+                currentMenuTitle = String(meta.menuTitle);
+            }
+            pendingMenuKey = "";
+            pendingMenuTitle = "";
             currentMenuItems = items;
+            primaryMenuReady(activeMenuKey);
             return;
         }
 
@@ -1087,20 +1109,23 @@ Item {
         }
     }
 
-    function openTopMenu(entry) {
+    function openTopMenu(entry, keepPreviousWhileFetching) {
         if (!entry) {
             return;
         }
         closeCascading();
         clearSearchState();
-        activeMenuKey = entry.key;
-        currentMenuTitle = entry.label;
         submenuStack = [];
 
         if (entry.kind === "overflow") {
+            pendingMenuKey = "";
+            pendingMenuTitle = "";
+            fetchingPrimaryMenu = false;
             activeSubmenuSeq = 0;
             loadingDelayTimer.stop();
             loadingMenu = false;
+            activeMenuKey = entry.key;
+            currentMenuTitle = entry.label;
             const list = [];
             for (let i = 0; i < overflowMenus.length; ++i) {
                 const it = overflowMenus[i];
@@ -1120,11 +1145,20 @@ Item {
                 });
             }
             currentMenuItems = list;
+            primaryMenuReady(activeMenuKey);
             return;
         }
 
         if (entry.kind === "native") {
-            currentMenuItems = [];
+            const keepPrev = keepPreviousWhileFetching === true && currentMenuItems.length > 0;
+            pendingMenuKey = entry.key;
+            pendingMenuTitle = entry.label;
+            fetchingPrimaryMenu = true;
+            if (!keepPrev) {
+                activeMenuKey = entry.key;
+                currentMenuTitle = entry.label;
+                currentMenuItems = [];
+            }
             loadingMenu = false;
             loadingDelayTimer.restart();
             const svc = tracker.menuServiceName;
@@ -1132,14 +1166,20 @@ Item {
             activeSubmenuSeq = callDaemon(
                 "submenu",
                 { service: svc, path: path, parentId: entry.id },
-                { kind: "submenu", target: "primary", parentId: entry.id },
+                { kind: "submenu", target: "primary", parentId: entry.id, menuKey: entry.key, menuTitle: entry.label },
                 ["submenu", svc, path, String(entry.id)]
             );
         } else {
+            pendingMenuKey = "";
+            pendingMenuTitle = "";
+            fetchingPrimaryMenu = false;
             activeSubmenuSeq = 0;
             loadingDelayTimer.stop();
             loadingMenu = false;
+            activeMenuKey = entry.key;
+            currentMenuTitle = entry.label;
             rebuildFallbackMenu(entry.key);
+            primaryMenuReady(activeMenuKey);
         }
     }
 
@@ -1153,6 +1193,9 @@ Item {
             items: currentMenuItems
         });
         submenuStack = nextStack;
+        pendingMenuKey = "";
+        pendingMenuTitle = "";
+        fetchingPrimaryMenu = true;
         currentMenuTitle = item.label;
         currentMenuItems = [];
         loadingMenu = false;
@@ -1162,7 +1205,7 @@ Item {
         activeSubmenuSeq = callDaemon(
             "submenu",
             { service: svc, path: path, parentId: item.id },
-            { kind: "submenu", target: "primary", parentId: item.id },
+            { kind: "submenu", target: "primary", parentId: item.id, menuKey: activeMenuKey, menuTitle: item.label },
             ["submenu", svc, path, String(item.id)]
         );
     }
@@ -1173,6 +1216,9 @@ Item {
         }
         activeSubmenuSeq = 0;
         loadingDelayTimer.stop();
+        fetchingPrimaryMenu = false;
+        pendingMenuKey = "";
+        pendingMenuTitle = "";
         const nextStack = submenuStack.slice();
         const prev = nextStack.pop();
         submenuStack = nextStack;
@@ -1431,6 +1477,9 @@ Item {
     function clearActiveMenu() {
         activeSubmenuSeq = 0;
         loadingDelayTimer.stop();
+        fetchingPrimaryMenu = false;
+        pendingMenuKey = "";
+        pendingMenuTitle = "";
         activeMenuKey = "";
         currentMenuTitle = "";
         currentMenuItems = [];

@@ -19,6 +19,9 @@ PlasmoidItem {
     property bool compactHovered: false
     property Item activeAnchorPill: null
     property Item compactInstance: null
+    property string pendingMenuCommitKey: ""
+    property bool pendingExpandAfterReady: false
+    property Item pendingAnchorPill: null
 
     readonly property string resolvedLogoIcon: {
         const custom = String(Plasmoid.configuration.customLogoIcon || "").trim();
@@ -38,7 +41,41 @@ PlasmoidItem {
 
     onExpandedChanged: function() {
         if (!root.expanded) {
+            cancelPendingMenuCommit();
             appMenuController.clearActiveMenu();
+        }
+    }
+
+    function cancelPendingMenuCommit() {
+        pendingExpandTimer.stop();
+        pendingMenuCommitKey = "";
+        pendingExpandAfterReady = false;
+        pendingAnchorPill = null;
+    }
+
+    Timer {
+        id: pendingExpandTimer
+        interval: 130
+        repeat: false
+        onTriggered: {
+            if (root.pendingMenuCommitKey.length === 0) {
+                return;
+            }
+            const shouldExpand = root.pendingExpandAfterReady;
+            const targetPill = root.pendingAnchorPill;
+            root.pendingMenuCommitKey = "";
+            root.pendingExpandAfterReady = false;
+            root.pendingAnchorPill = null;
+            if (targetPill) {
+                root.activeAnchorPill = targetPill;
+            }
+            root.menuMode = "appmenu";
+            if (appMenuController.fetchingPrimaryMenu) {
+                appMenuController.loadingMenu = true;
+            }
+            if (shouldExpand && root.inPanel) {
+                root.expanded = true;
+            }
         }
     }
 
@@ -67,6 +104,7 @@ PlasmoidItem {
     }
 
     function closeMenuPopup() {
+        cancelPendingMenuCommit();
         if (root.inPanel) {
             root.expanded = false;
         } else {
@@ -75,6 +113,7 @@ PlasmoidItem {
     }
 
     function openOrToggleMode(targetMode, pill) {
+        cancelPendingMenuCommit();
         root.activeAnchorPill = pill || root.compactInstance;
         if (root.inPanel) {
             if (root.expanded && root.menuMode === targetMode) {
@@ -98,14 +137,16 @@ PlasmoidItem {
 
     function hoverSwitchMode(targetMode, pill) {
         if (root.inPanel) {
-            if (root.expanded && root.menuMode !== targetMode) {
+            if (root.expanded && (root.menuMode !== targetMode || root.pendingMenuCommitKey.length > 0)) {
+                cancelPendingMenuCommit();
                 appMenuController.clearActiveMenu();
                 root.activeAnchorPill = pill || root.compactInstance;
                 root.menuMode = targetMode;
             }
             return;
         }
-        if (root.previewPopupOpen && root.menuMode !== targetMode) {
+        if (root.previewPopupOpen && (root.menuMode !== targetMode || root.pendingMenuCommitKey.length > 0)) {
+            cancelPendingMenuCommit();
             appMenuController.clearActiveMenu();
             root.activeAnchorPill = pill || root.compactInstance;
             root.menuMode = targetMode;
@@ -113,40 +154,74 @@ PlasmoidItem {
     }
 
     function openOrToggleAppMenu(entry, pill) {
-        root.activeAnchorPill = pill || root.compactInstance;
+        if (!entry) {
+            return;
+        }
         if (root.inPanel) {
-            if (root.expanded && root.menuMode === "appmenu" && appMenuController.activeMenuKey === entry.key) {
+            const effectiveMode = root.pendingMenuCommitKey.length > 0 ? "appmenu" : root.menuMode;
+            if ((root.expanded || root.pendingMenuCommitKey.length > 0)
+                    && effectiveMode === "appmenu"
+                    && appMenuController.highlightedMenuKey === entry.key) {
+                cancelPendingMenuCommit();
                 root.expanded = false;
+                appMenuController.clearActiveMenu();
+            } else if (entry.kind === "native") {
+                cancelPendingMenuCommit();
+                root.pendingMenuCommitKey = entry.key;
+                root.pendingAnchorPill = pill || root.compactInstance;
+                root.pendingExpandAfterReady = !root.expanded;
+                if (!root.expanded) {
+                    root.activeAnchorPill = root.pendingAnchorPill;
+                    root.menuMode = "appmenu";
+                }
+                appMenuController.openTopMenu(entry, root.expanded && root.menuMode === "appmenu");
+                pendingExpandTimer.restart();
             } else {
+                cancelPendingMenuCommit();
+                root.activeAnchorPill = pill || root.compactInstance;
                 root.menuMode = "appmenu";
-                appMenuController.openTopMenu(entry);
+                appMenuController.openTopMenu(entry, false);
                 root.expanded = true;
             }
             return;
         }
 
-        if (root.previewPopupOpen && root.menuMode === "appmenu" && appMenuController.activeMenuKey === entry.key) {
+        root.activeAnchorPill = pill || root.compactInstance;
+        if (root.previewPopupOpen && root.menuMode === "appmenu" && appMenuController.highlightedMenuKey === entry.key) {
             root.previewPopupOpen = false;
         } else {
             root.menuMode = "appmenu";
-            appMenuController.openTopMenu(entry);
+            appMenuController.openTopMenu(entry, root.previewPopupOpen && entry.kind === "native");
             root.previewPopupOpen = true;
         }
     }
 
     function hoverSwitchAppMenu(entry, pill) {
+        if (!entry) {
+            return;
+        }
         if (root.inPanel) {
-            if (root.expanded && (root.menuMode !== "appmenu" || appMenuController.activeMenuKey !== entry.key)) {
-                root.activeAnchorPill = pill || root.compactInstance;
-                root.menuMode = "appmenu";
-                appMenuController.openTopMenu(entry);
+            const effectiveMode = root.pendingMenuCommitKey.length > 0 ? "appmenu" : root.menuMode;
+            if (root.expanded && (effectiveMode !== "appmenu" || appMenuController.highlightedMenuKey !== entry.key)) {
+                cancelPendingMenuCommit();
+                if (entry.kind === "native") {
+                    root.pendingMenuCommitKey = entry.key;
+                    root.pendingAnchorPill = pill || root.compactInstance;
+                    root.pendingExpandAfterReady = false;
+                    appMenuController.openTopMenu(entry, root.menuMode === "appmenu");
+                    pendingExpandTimer.restart();
+                } else {
+                    root.activeAnchorPill = pill || root.compactInstance;
+                    root.menuMode = "appmenu";
+                    appMenuController.openTopMenu(entry, false);
+                }
             }
             return;
         }
-        if (root.previewPopupOpen && (root.menuMode !== "appmenu" || appMenuController.activeMenuKey !== entry.key)) {
+        if (root.previewPopupOpen && (root.menuMode !== "appmenu" || appMenuController.highlightedMenuKey !== entry.key)) {
             root.activeAnchorPill = pill || root.compactInstance;
             root.menuMode = "appmenu";
-            appMenuController.openTopMenu(entry);
+            appMenuController.openTopMenu(entry, entry.kind === "native");
         }
     }
 
@@ -167,9 +242,11 @@ PlasmoidItem {
             return;
         }
         let curIdx = 0;
+        const activeMode = root.pendingMenuCommitKey.length > 0 ? "appmenu" : root.menuMode;
+        const activeKey = appMenuController.highlightedMenuKey;
         for (let i = 0; i < stops.length; ++i) {
             const st = stops[i];
-            if (st.mode === root.menuMode && (st.mode !== "appmenu" || st.key === appMenuController.activeMenuKey)) {
+            if (st.mode === activeMode && (st.mode !== "appmenu" || st.key === activeKey)) {
                 curIdx = i;
                 break;
             }
@@ -181,11 +258,21 @@ PlasmoidItem {
             ? barRef.pillForTarget(target.mode, target.key)
             : root.compactInstance;
 
-        root.activeAnchorPill = pill || root.compactInstance;
+        cancelPendingMenuCommit();
         if (target.mode === "appmenu") {
-            root.menuMode = "appmenu";
-            appMenuController.openTopMenu(target.entry);
+            if (target.entry.kind === "native" && root.inPanel) {
+                root.pendingMenuCommitKey = target.entry.key;
+                root.pendingAnchorPill = pill || root.compactInstance;
+                root.pendingExpandAfterReady = false;
+                appMenuController.openTopMenu(target.entry, root.menuMode === "appmenu");
+                pendingExpandTimer.restart();
+            } else {
+                root.activeAnchorPill = pill || root.compactInstance;
+                root.menuMode = "appmenu";
+                appMenuController.openTopMenu(target.entry, target.entry.kind === "native");
+            }
         } else {
+            root.activeAnchorPill = pill || root.compactInstance;
             appMenuController.clearActiveMenu();
             root.menuMode = target.mode;
         }
@@ -193,7 +280,7 @@ PlasmoidItem {
 
     ActiveWindowTracker {
         id: windowTracker
-        freezeUpdates: root.inPanel ? (root.expanded || root.compactHovered) : false
+        freezeUpdates: root.inPanel ? (root.expanded || root.compactHovered || root.pendingMenuCommitKey.length > 0) : false
         fallbackLabel: String(Plasmoid.configuration.desktopFallbackLabel || "Desktop")
         filterByScreen: root.inPanel && Plasmoid.configuration.filterByScreen
         screenGeometry: root.screenGeometry
@@ -215,6 +302,23 @@ PlasmoidItem {
         onRunCommandRequested: function(cmd) { root.runCommand(cmd); }
         onOpenAboutRequested: KCM.KCMLauncher.openInfoCenter("kcm_about-distro")
         onOpenSettingsRequested: KCM.KCMLauncher.openSystemSettings("")
+        onPrimaryMenuReady: function(menuKey) {
+            if (root.pendingMenuCommitKey.length > 0 && menuKey === root.pendingMenuCommitKey) {
+                pendingExpandTimer.stop();
+                const shouldExpand = root.pendingExpandAfterReady;
+                const targetPill = root.pendingAnchorPill;
+                root.pendingMenuCommitKey = "";
+                root.pendingExpandAfterReady = false;
+                root.pendingAnchorPill = null;
+                if (targetPill) {
+                    root.activeAnchorPill = targetPill;
+                }
+                root.menuMode = "appmenu";
+                if (shouldExpand && root.inPanel) {
+                    root.expanded = true;
+                }
+            }
+        }
     }
 
     compactRepresentation: TopBarCompact {
@@ -238,7 +342,7 @@ PlasmoidItem {
         glassIntensity: Plasmoid.configuration.glassIntensity
         enableTextShadow: Plasmoid.configuration.enableTextShadow
         topMenus: appMenuController.topMenus
-        activeMenuKey: appMenuController.activeMenuKey
+        activeMenuKey: appMenuController.highlightedMenuKey
         showAppMenuBar: Plasmoid.configuration.showAppMenuBar
 
         Component.onCompleted: root.compactInstance = compactBar
@@ -285,10 +389,34 @@ PlasmoidItem {
         implicitHeight: bodyHeight
         Layout.preferredWidth: bodyWidth
         Layout.preferredHeight: bodyHeight
-        Layout.minimumWidth: bodyWidth
-        Layout.minimumHeight: bodyHeight
-        Layout.maximumWidth: bodyWidth
-        Layout.maximumHeight: bodyHeight
+        Layout.minimumWidth: 1
+        Layout.minimumHeight: 1
+        Layout.maximumWidth: 2000
+        Layout.maximumHeight: 2000
+
+        function syncLayoutBounds() {
+            const w = Math.max(1, Math.round(bodyWidth));
+            const h = Math.max(1, Math.round(bodyHeight));
+            if (w > Layout.maximumWidth) {
+                Layout.maximumWidth = w;
+                Layout.minimumWidth = w;
+            } else {
+                Layout.minimumWidth = w;
+                Layout.maximumWidth = w;
+            }
+            if (h > Layout.maximumHeight) {
+                Layout.maximumHeight = h;
+                Layout.minimumHeight = h;
+            } else {
+                Layout.minimumHeight = h;
+                Layout.maximumHeight = h;
+            }
+            popupCard.scheduleWindowSizeSync();
+        }
+
+        onBodyWidthChanged: syncLayoutBounds()
+        onBodyHeightChanged: syncLayoutBounds()
+        Component.onCompleted: syncLayoutBounds()
 
         // Tier 1 plasmawindowed preview backdrop so CSS-opacity glass shines over color
         Rectangle {
@@ -375,7 +503,7 @@ PlasmoidItem {
                             glassIntensity: Plasmoid.configuration.glassIntensity
                             enableTextShadow: Plasmoid.configuration.enableTextShadow
                             topMenus: appMenuController.topMenus
-                            activeMenuKey: appMenuController.activeMenuKey
+                            activeMenuKey: appMenuController.highlightedMenuKey
                             showAppMenuBar: Plasmoid.configuration.showAppMenuBar
 
                             onLogoClicked: function(pill) { root.openOrToggleMode("system", pill); }

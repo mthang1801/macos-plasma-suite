@@ -54,6 +54,9 @@ Glass.GlassSurface {
     property Item dialogGlassBackdrop: null
     readonly property bool popupHookAttached: dialogBgItem !== null && dialogGlassBackdrop !== null
     readonly property var hostWindow: popupRoot.Window.window
+    property int windowSizeSyncRetries: 0
+    property int lastSyncedTargetW: 0
+    property int lastSyncedTargetH: 0
     readonly property Item effectiveVisualParent: (anchorPill && anchorPill.Window.window)
         ? anchorPill
         : ((fallbackAnchor && fallbackAnchor.Window.window) ? fallbackAnchor : null)
@@ -154,6 +157,84 @@ Glass.GlassSurface {
         }
     }
 
+    function desiredWindowSize() {
+        const w = hostWindow;
+        if (!w || !attachWindowGlass || !w.visible) {
+            return null;
+        }
+        const minW = Math.round(w.minimumWidth || 0);
+        const maxW = Math.round(w.maximumWidth || 0);
+        const minH = Math.round(w.minimumHeight || 0);
+        const maxH = Math.round(w.maximumHeight || 0);
+        if (minW <= 0 || minH <= 0) {
+            return null;
+        }
+        const targetW = (maxW > 0 && maxW < minW) ? maxW : minW;
+        const targetH = (maxH > 0 && maxH < minH) ? maxH : minH;
+        return { w: targetW, h: targetH };
+    }
+
+    function scheduleWindowSizeSync() {
+        const target = desiredWindowSize();
+        const w = hostWindow;
+        if (!target || !w) {
+            windowSizeSyncTimer.stop();
+            windowSizeSyncRetries = 0;
+            return;
+        }
+        if (target.w !== lastSyncedTargetW || target.h !== lastSyncedTargetH) {
+            lastSyncedTargetW = target.w;
+            lastSyncedTargetH = target.h;
+            windowSizeSyncRetries = 0;
+        }
+        if (Math.abs(w.width - target.w) > 1 || Math.abs(w.height - target.h) > 1) {
+            if (windowSizeSyncRetries < 4) {
+                windowSizeSyncTimer.restart();
+            }
+        } else {
+            windowSizeSyncTimer.stop();
+            windowSizeSyncRetries = 0;
+        }
+    }
+
+    Timer {
+        id: windowSizeSyncTimer
+        interval: 20
+        repeat: false
+        onTriggered: {
+            const target = popupRoot.desiredWindowSize();
+            const w = popupRoot.hostWindow;
+            if (!target || !w || popupRoot.windowSizeSyncRetries >= 4) {
+                return;
+            }
+            if (Math.abs(w.width - target.w) > 1 || Math.abs(w.height - target.h) > 1) {
+                popupRoot.windowSizeSyncRetries += 1;
+                w.width = target.w;
+                w.height = target.h;
+            }
+        }
+    }
+
+    Connections {
+        target: popupRoot.hostWindow
+        function onWidthChanged() {
+            popupRoot.scheduleWindowSizeSync();
+        }
+        function onHeightChanged() {
+            popupRoot.scheduleWindowSizeSync();
+        }
+        function onVisibleChanged() {
+            if (popupRoot.hostWindow && popupRoot.hostWindow.visible) {
+                popupRoot.windowSizeSyncRetries = 0;
+                popupRoot.lastSyncedTargetW = 0;
+                popupRoot.lastSyncedTargetH = 0;
+                popupRoot.scheduleWindowSizeSync();
+            } else {
+                windowSizeSyncTimer.stop();
+            }
+        }
+    }
+
     onVisibleChanged: {
         if (visible) {
             Qt.callLater(tryAttachDialogGlass);
@@ -162,6 +243,10 @@ Glass.GlassSurface {
         } else {
             hoverSubmenuTimer.stop();
             hoverCloseCascadingTimer.stop();
+            windowSizeSyncTimer.stop();
+            windowSizeSyncRetries = 0;
+            lastSyncedTargetW = 0;
+            lastSyncedTargetH = 0;
             hoveredSubmenuMeta = null;
         }
     }
@@ -174,7 +259,10 @@ Glass.GlassSurface {
         }
     }
     Component.onCompleted: Qt.callLater(tryAttachDialogGlass)
-    Component.onDestruction: detachDialogGlass()
+    Component.onDestruction: {
+        windowSizeSyncTimer.stop();
+        detachDialogGlass();
+    }
 
     onMenuModeChanged: {
         sandboxNotice = "";
@@ -1068,6 +1156,9 @@ Glass.GlassSurface {
                 Layout.rightMargin: 4
                 Layout.topMargin: 2
                 Layout.bottomMargin: 4
+                Layout.preferredHeight: 30
+                Layout.minimumHeight: 30
+                Layout.maximumHeight: 30
                 implicitHeight: 30
                 radius: Glass.GlassTokens.radiusItem
                 color: Glass.GlassTokens.isDark
@@ -1338,7 +1429,7 @@ Glass.GlassSurface {
             Label {
                 visible: !popupRoot.menuController
                     || (popupRoot.isSearchActive && !popupRoot.menuController.searchLoading && popupRoot.displayedPrimaryItems.length === 0)
-                    || (!popupRoot.isSearchActive && !popupRoot.menuController.loadingMenu && popupRoot.displayedPrimaryItems.length === 0)
+                    || (!popupRoot.isSearchActive && !popupRoot.menuController.loadingMenu && !popupRoot.menuController.fetchingPrimaryMenu && popupRoot.displayedPrimaryItems.length === 0)
                 Layout.fillWidth: true
                 Layout.margins: 10
                 text: popupRoot.isSearchActive ? i18n("No matching menu items") : i18n("No menu items available")
