@@ -76,6 +76,97 @@ Freeze-frame Liquid Glass screen region overlay (`Shift+Meta+Space` or Top Bar l
 
 ![Visual Intelligence Screen OCR and QR Overlay Demo](docs/media/demo-visualintelligence.webp)
 
+---
+
+## Phone Continuity (iOS & Android Sync)
+
+Seamlessly bridge your **iPhone** and **Android** devices directly into **KDE Plasma 6 Dynamic Island** — 100% local in user-space (`macos-continuity.service`) with **zero cloud relay** and **zero third-party iOS apps required**.
+
+![Phone Continuity Live Sync Demo — Messages, Voice Call, FaceTime Video Call and 2-Way Clipboard](docs/media/demo-continuity.webp)
+
+<details>
+<summary>View High-Resolution Static Overview (iPhone 16 Pro BLE ANCS + Android Pixel 9 KDE Connect)</summary>
+
+![Phone Continuity Overview — iPhone BLE ANCS and Android KDE Connect](docs/media/preview-continuity.png)
+
+</details>
+
+### Capability Matrix: iPhone vs. Android
+
+| Feature | iPhone (BLE ANCS + Shortcuts/Web) | Android (KDE Connect D-Bus) |
+| --- | --- | --- |
+| **3rd-Party Phone App Required?** | **No** (built-in iOS Bluetooth + Safari / Shortcuts) | **KDE Connect** (Play Store / F-Droid; or zero-app Chrome `/setup`) |
+| **Messages & App Notifications** | Real-time background push via **Bluetooth LE ANCS** | Real-time push via **KDE Connect D-Bus** |
+| **Smart 1-Tap OTP Extraction** | Auto-detects 4–8 digit OTP codes with green **1-click copy** pill | Auto-detects 4–8 digit OTP codes with green **1-click copy** pill |
+| **Incoming Voice & Video Calls** | Live Dynamic Island banner + **`Accept`** / **`Decline`** (Voice & FaceTime Video) | Live Dynamic Island banner + **`Mute`** |
+| **Inline Quick Reply & Remote Dismiss** | Remote **Dismiss** (`×`) synced back to iPhone | **Inline Quick Reply** (`Reply`) + Remote **Dismiss** (`×`) |
+| **2-Way Universal Clipboard** | Instant `/setup` Web Clipboard or **Back Tap** (`×2` Send / `×3` Paste) via Apple Shortcuts | **100% Automatic** 2-way sync + instant push on **`Send`** |
+| **Battery, Charging & Find Phone** | Live iPhone battery badge via BLE GATT | Live battery + **`⚡` charging badge** + **`Ring`** (Find My Phone) |
+| **Auto-Reconnect** | Automatic over **Bluetooth alone** (notifications, calls & battery) | Automatic over **same Wi-Fi / LAN** |
+
+### Step-by-Step Pairing Guide
+
+#### Step 1 — Enable & Verify the Continuity Service on KDE Linux (1-Time Setup)
+
+If you installed the suite with `./scripts/install-suite.sh --restart`, `macos-continuity.service` is already enabled and starts automatically on login. To install, print the pairing QR, or inspect status standalone:
+
+```bash
+# Install & enable the user-space systemd daemon (prints pairing QR)
+./scripts/setup-continuity.sh --install
+
+# Show the QR code again anytime (or click "QR Pair" inside Dynamic Island -> Live tab)
+./scripts/setup-continuity.sh --qr
+
+# Check live connection status for both iPhone (ANCS) and Android (KDE Connect)
+./scripts/setup-continuity.sh --status
+```
+
+#### Step 2 — Pair iPhone (Messages, OTP, Voice & FaceTime Video Calls — Bluetooth Only)
+
+1. On your **iPhone**, open **Settings → Bluetooth** and pair with your Linux PC (`<hostname>`, e.g. `fedora`).
+2. Tap the **`ⓘ`** info button next to your PC's name and enable **Share System Notifications** (*Chia sẻ thông báo hệ thống*).
+3. **Done!** Incoming messages (SMS, Zalo, Telegram, WhatsApp, Banking OTPs), **Voice Calls**, **FaceTime Video Calls**, and **battery level** now appear live in Dynamic Island — and automatically reconnect over Bluetooth whenever your iPhone is nearby.
+
+#### Step 3 — Enable 2-Way Clipboard on iPhone (Zero 3rd-Party Apps)
+
+> Because iOS does not expose a public Bluetooth Clipboard profile to non-Apple hosts, 2-way clipboard uses your local LAN / Tailscale HTTP bridge (`http://<hostname>.local:8765`).
+
+1. Make sure your iPhone and KDE PC are on the **same Wi-Fi** (or **Tailscale**).
+2. Scan the QR code from `./scripts/setup-continuity.sh --qr` (or click **`QR Pair`** inside Dynamic Island → **Live** tab) with your iPhone Camera to open the local **`/setup`** page.
+3. Choose either workflow (or use both):
+
+- **Option A — Instant Browser Clipboard (0 Shortcut setup):**
+  - On the `/setup` page in Safari, paste or type any text/link into the input box and tap **Send to KDE** (`Ctrl+V` is immediately ready on Linux), or tap **Pull from KDE** → **Copy to iPhone**.
+  - *Tip:* Tap Safari **Share → Add to Home Screen** to pin it as a 1-tap web clipboard app.
+
+- **Option B — Ultra-Fast Back Tap (`Double Tap` = Send, `Triple Tap` = Paste) with Apple Shortcuts:**
+  1. On the `/setup` page, tap **Copy Shortcut URL** (copies your ready-to-use mDNS link `http://<host>.local:8765/api/v1/clipboard?token=...` — **no HTTP Headers required**, and mDNS keeps working even if your LAN IP changes).
+  2. **Create `Send to KDE` (1 action — avoids Shortcuts auto-linking Clipboard into the URL slot):**
+     - Open Apple **Shortcuts** (*Phím tắt*) → tap **`+`** → name it **`Send to KDE`**.
+     - Add **1 action**: **`Get Contents of URL`** (*Lấy nội dung của URL*) → tap `URL` and paste the **Shortcut URL** you copied.
+     - Tap the expand arrow **`>`** → set **Method** (*Phương thức*) = **`POST`** → **Request Body** (*Yêu cầu nội dung*) = **`File`** (*Tệp*) → tap **`File`** and choose the built-in **`Clipboard`** (*Bảng ghi nhớ*) variable. Leave **Headers** empty.
+     - *(Optional)* Add **`Vibrate Device`** (*Rung thiết bị*) at the end for subtle haptic confirmation without popping up JSON output.
+  3. **Create `Paste from KDE` (2 actions):**
+     - Tap **`+`** → name it **`Paste from KDE`**.
+     - Add **`Get Contents of URL`** (*Lấy nội dung của URL*) → paste the same **Shortcut URL** (keep **Method: `GET`**).
+     - Add **`Copy to Clipboard`** (*Sao chép vào bảng nhớ tạm*) → *(optional)* add **`Vibrate Device`**.
+  4. **Assign to Back Tap:** Go to **Settings → Accessibility → Touch → Back Tap** (*Cài đặt → Trợ năng → Cảm ứng → Chạm mặt sau*) → scroll to the **Shortcuts** section at the bottom → assign **Double Tap** = `Send to KDE` and **Triple Tap** = `Paste from KDE`.
+
+#### Step 4 — Pair Android (100% Automatic via KDE Connect)
+
+1. Install **KDE Connect** from Google Play or F-Droid on your Android device and connect to the same Wi-Fi as your KDE PC.
+2. Click **`Pair`** inside **Dynamic Island → Live tab** (or open `kdeconnect-app` / System Settings → KDE Connect) and accept the pairing request on both devices.
+3. Ensure **Clipboard**, **Notification Sync**, **Telephony**, and **Find My Phone** plugins are enabled — Android notifications (with 1-tap **OTP** + inline **Reply** + remote **Dismiss**), incoming call **Mute**, battery/charging **`⚡%`**, **Ring**, and automatic 2-way clipboard sync immediately in Dynamic Island!
+   *(Android devices without KDE Connect can also open the `/setup` page in Chrome to use the instant Web Clipboard.)*
+
+#### Security & Privacy Architecture
+
+- **100% Local Network Only:** The LAN API (`0.0.0.0:8765`) enforces an explicit IP allowlist accepting only loopback, RFC1918 private LAN (`192.168.0.0/16`, `10.0.0.0/8`, `172.16.0.0/12`), link-local, and Tailscale CGNAT (`100.64.0.0/10`).
+- **256-Bit Secret Token:** Stored with `0600` permissions in `~/.config/macos-plasma-suite/continuity.json` and validated using constant-time `hmac.compare_digest` (supports `?token=`, `Authorization: Bearer ...`, and `X-Continuity-Token`).
+- **Loopback-Only Widget Bridge:** Dynamic Island communicates exclusively over `127.0.0.1:18765` via lightweight long-polling — zero cloud servers, zero external relays, and zero background subprocess polling.
+
+---
+
 ## Quick Installation (1 Command — Recommended)
 
 [`scripts/install-suite.sh`](scripts/install-suite.sh) automatically creates a timestamped full backup, provisions the macOS **Theme & Style** in user-space via [`scripts/setup-macos-theme.sh`](scripts/setup-macos-theme.sh) (**Colors `MacSequoia`**, **Application Style `Darkly`/`Kvantum`**, **Plasma Style**, **Aurorae Window Decorations**, **Icons `MacTahoe`**, **Pointers**, **SF Pro Display Fonts**, and **Plasma-Tahoe Wallpaper**), installs all 6 Plasmoids + `dock-pin-bridge`, configures the 3-zone Top Panel + Floating Dock, synchronizes Liquid Glass settings, enables the **Phone Continuity** user service (`macos-continuity.service`), and binds default shortcuts:

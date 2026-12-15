@@ -76,6 +76,97 @@ Lớp phủ Liquid Glass đóng băng màn hình toàn cảnh khi nhấn `Shift+
 
 ![Visual Intelligence Screen OCR & QR Overlay](docs/media/demo-visualintelligence.webp)
 
+---
+
+## Đồng bộ điện thoại (iOS & Android Continuity)
+
+Kết nối đồng bộ trực tiếp **iPhone** và **Android** lên **Dynamic Island của KDE Plasma 6** — chạy 100% cục bộ ở user-space (`macos-continuity.service`), **không qua máy chủ trung gian (cloud)** và **không cần cài thêm app thứ 3 trên iPhone**.
+
+![Demo trực tiếp Phone Continuity — Tin nhắn OTP, Cuộc gọi thoại, Video Call FaceTime và Copy/Paste 2 chiều](docs/media/demo-continuity.webp)
+
+<details>
+<summary>Xem ảnh tổng quan độ phân giải cao (iPhone 16 Pro BLE ANCS + Android Pixel 9 KDE Connect)</summary>
+
+![Tổng quan Phone Continuity — iPhone BLE ANCS và Android KDE Connect](docs/media/preview-continuity.png)
+
+</details>
+
+### Bảng so sánh tính năng: iPhone vs. Android
+
+| Tính năng | iPhone (BLE ANCS + Shortcuts/Web) | Android (KDE Connect D-Bus) |
+| --- | --- | --- |
+| **Cần cài app thứ 3 trên điện thoại?** | **Không** (dùng Bluetooth + Safari / Phím tắt có sẵn của iOS) | **KDE Connect** (Google Play / F-Droid; hoặc dùng ngay Chrome `/setup`) |
+| **Tin nhắn & Thông báo ứng dụng** | Tự chạy ngầm tức thì qua **Bluetooth LE ANCS** | Tức thì qua **KDE Connect D-Bus** |
+| **Tự động tách mã OTP 1 chạm** | Tự nhận mã OTP 4–8 số + nút xanh **Copy OTP 1 chạm** | Tự nhận mã OTP 4–8 số + nút xanh **Copy OTP 1 chạm** |
+| **Cuộc gọi thoại & Video Call đến** | Hiện banner Dynamic Island + nút **`Accept`** / **`Decline`** (Voice & FaceTime Video) | Hiện banner Dynamic Island + nút **`Mute`** (tắt chuông) |
+| **Trả lời nhanh & Xoá thông báo từ xa** | **Xoá (`×`)** đồng bộ trực tiếp trên iPhone | **Trả lời nhanh (`Reply`)** ngay trên thẻ + **Xoá (`×`)** từ xa |
+| **Clipboard 2 chiều (Copy / Paste)** | Trình duyệt `/setup` hoặc **Chạm mặt sau** (`×2` Gửi / `×3` Dán) qua Apple Shortcuts | **Tự động 100% cả 2 chiều** + đẩy ngay khi bấm **`Send`** |
+| **Pin, Sạc & Tìm điện thoại** | Hiển thị mức pin iPhone qua BLE GATT | Hiển thị pin + biểu tượng **sạc `⚡%`** + nút **`Ring`** (đổ chuông tìm máy) |
+| **Tự động kết nối lại** | Tự nối lại **chỉ cần Bluetooth** (thông báo, cuộc gọi & pin) | Tự nối lại khi **cùng mạng Wi-Fi / LAN** |
+
+### Hướng dẫn ghép nối chi tiết từng bước
+
+#### Bước 1 — Bật & kiểm tra dịch vụ Continuity trên KDE Linux (chỉ làm 1 lần duy nhất)
+
+Nếu bạn đã cài đặt trọn bộ bằng `./scripts/install-suite.sh --restart`, dịch vụ `macos-continuity.service` đã được bật sẵn và tự chạy mỗi khi khởi động máy. Hoặc cài/kiểm tra độc lập bằng các lệnh sau:
+
+```bash
+# Cài đặt & bật dịch vụ user-space systemd (tự in mã QR ghép nối)
+./scripts/setup-continuity.sh --install
+
+# Hiện lại mã QR bất cứ lúc nào (hoặc bấm nút "QR Pair" trong Dynamic Island -> tab Live)
+./scripts/setup-continuity.sh --qr
+
+# Kiểm tra trạng thái kết nối thực tế của cả iPhone (ANCS) và Android (KDE Connect)
+./scripts/setup-continuity.sh --status
+```
+
+#### Bước 2 — Ghép nối iPhone cho Tin nhắn, OTP, Cuộc gọi thoại & Video Call (chỉ cần Bluetooth)
+
+1. Trên **iPhone**, vào **Cài đặt → Bluetooth** và ghép đôi với máy tính Linux của bạn (`<hostname>`, ví dụ `fedora`).
+2. Chạm vào biểu tượng **`ⓘ`** bên cạnh tên máy tính → bật mục **Chia sẻ thông báo hệ thống** (*Share System Notifications*).
+3. **Hoàn tất!** Toàn bộ tin nhắn (SMS, Zalo, Telegram, Messenger, OTP ngân hàng), **Cuộc gọi thoại**, **Video Call FaceTime** và **mức pin** sẽ hiện tức thì trên Dynamic Island — các lần sau chỉ cần ở gần máy là tự kết nối lại qua Bluetooth mà không cần thao tác gì thêm.
+
+#### Bước 3 — Bật Copy / Paste (Clipboard 2 chiều) cho iPhone (không cần app thứ 3)
+
+> Do iOS giới hạn không mở giao thức Bluetooth chia sẻ Clipboard cho thiết bị ngoài Apple, Clipboard 2 chiều hoạt động qua cầu nối mạng LAN / Tailscale cục bộ (`http://<hostname>.local:8765`).
+
+1. Đảm bảo iPhone và máy tính KDE dùng **cùng mạng Wi-Fi** (hoặc **Tailscale**).
+2. Mở Camera iPhone quét mã QR từ lệnh `./scripts/setup-continuity.sh --qr` (hoặc bấm **`QR Pair`** trong Dynamic Island → tab **Live**) để mở trang **`/setup`** trên Safari.
+3. Chọn 1 trong 2 cách (hoặc dùng song song cả 2):
+
+- **Cách A — Gửi / Nhận ngay trên trình duyệt (không cần tạo Shortcut):**
+  - Dán hoặc gõ văn bản, đường link, mã code vào ô nhập ngay mục 1 trên trang `/setup` → bấm **Gửi lên KDE** (trên Linux bấm `Ctrl+V` là dán được ngay), hoặc bấm **Lấy từ KDE** → **Copy về iPhone**.
+  - *Mẹo:* Bấm nút **Chia sẻ (Share)** của Safari → **Thêm vào MH chính** để mở nhanh như ứng dụng riêng.
+
+- **Cách B — Gõ mặt lưng siêu nhanh (`Chạm 2 lần` = Gửi, `Chạm 3 lần` = Dán) bằng Apple Shortcuts:**
+  1. Trên trang `/setup`, bấm nút **Copy URL Phím tắt** (sao chép sẵn đường link mDNS `http://<host>.local:8765/api/v1/clipboard?token=...` — **không cần nhập phần Tiêu đề / Headers**, và đổi mạng Wi-Fi/đổi IP LAN vẫn tự tìm thấy máy).
+  2. **Tạo phím tắt `Send to KDE` (gọn chỉ 1 tác vụ — tránh Shortcuts tự nối nhầm biến Bảng ghi nhớ vào ô URL):**
+     - Mở app **Phím tắt** (*Shortcuts*) → bấm **`+`** → đặt tên là **`Send to KDE`**.
+     - Chỉ cần thêm **1 tác vụ**: **`Lấy nội dung của URL`** (*Get Contents of URL*) → chạm vào chữ `URL` và dán **URL Phím tắt** vừa copy ở trên.
+     - Bấm mũi tên mở rộng **`>`** → chọn **Phương thức** (*Method*) = **`POST`** → **Yêu cầu nội dung** (*Request Body*) = **`Tệp`** (*File*) → chạm ô **`Tệp`** chọn biến hệ thống **`Bảng ghi nhớ`** (*Clipboard*). Để trống phần **Tiêu đề**.
+     - *(Tuỳ chọn)* Thêm tác vụ **`Rung thiết bị`** (*Vibrate Device*) ở cuối để iPhone rung nhẹ báo gửi thành công mà không bật hộp thoại JSON.
+  3. **Tạo phím tắt `Paste from KDE` (2 tác vụ):**
+     - Bấm **`+`** → đặt tên là **`Paste from KDE`**.
+     - Thêm tác vụ **`Lấy nội dung của URL`** → dán cùng **URL Phím tắt** (giữ nguyên **Phương thức: `GET`**).
+     - Thêm tác vụ **`Sao chép vào bảng nhớ tạm`** (*Copy to Clipboard*) → *(tuỳ chọn)* thêm **`Rung thiết bị`**.
+  4. **Gán vào Chạm mặt sau (Back Tap):** Vào **Cài đặt → Trợ năng → Cảm ứng → Chạm mặt sau** → cuộn xuống cuối trang (nhóm **Phím tắt**) → gán **Chạm 2 lần** = `Send to KDE` và **Chạm 3 lần** = `Paste from KDE`.
+
+#### Bước 4 — Ghép nối Android (Tự động 100% qua KDE Connect)
+
+1. Trên điện thoại **Android**, cài ứng dụng **KDE Connect** (Google Play / F-Droid) và kết nối cùng Wi-Fi với máy tính KDE.
+2. Bấm nút **`Pair`** ngay trong **Dynamic Island → tab Live** (hoặc mở `kdeconnect-app` / System Settings → KDE Connect) rồi chấp nhận ghép đôi trên cả 2 thiết bị.
+3. Bật các plugin **Clipboard**, **Notification Sync**, **Telephony** và **Find My Phone** — toàn bộ thông báo Android (kèm tách mã **OTP 1 chạm**, **Trả lời nhanh inline**, **Xoá từ xa**), cuộc gọi đến (**Mute**), pin/sạc **`⚡%`**, **Ring tìm máy** và Clipboard 2 chiều sẽ tự động đồng bộ lên Dynamic Island!
+   *(Điện thoại Android không cài KDE Connect vẫn mở được trang `/setup` bằng Chrome để dùng Web Clipboard ngay lập tức.)*
+
+#### Kiến trúc Bảo mật & Quyền riêng tư
+
+- **Chỉ hoạt động trong mạng cục bộ:** Cổng LAN API (`0.0.0.0:8765`) áp dụng tường lửa IP chỉ cho phép loopback, mạng LAN riêng RFC1918 (`192.168.0.0/16`, `10.0.0.0/8`, `172.16.0.0/12`), link-local và Tailscale (`100.64.0.0/10`).
+- **Khoá bí mật 256-bit:** Lưu với quyền `0600` tại `~/.config/macos-plasma-suite/continuity.json`, đối chiếu an toàn bằng `hmac.compare_digest` (hỗ trợ `?token=`, `Authorization: Bearer ...`, và `X-Continuity-Token`).
+- **Bridge QML chỉ mở trên loopback:** Dynamic Island chỉ giao tiếp nội bộ qua `127.0.0.1:18765` bằng long-polling siêu nhẹ — hoàn toàn không có server cloud hay dịch vụ trung gian bên ngoài.
+
+---
+
 ## Cài đặt nhanh toàn bộ Suite (1 lệnh — khuyến nghị)
 
 Script [`scripts/install-suite.sh`](scripts/install-suite.sh) tự động backup cấu hình hiện tại (cả theme lẫn panel), chạy [`scripts/setup-macos-theme.sh`](scripts/setup-macos-theme.sh) ở user-space để thiết lập **Colors (`MacSequoia`)**, **Application Style (`Darkly`/`Kvantum`)**, **Plasma Style**, **Aurorae Window Decorations**, **Icons (`MacTahoe`)**, **Pointers**, **Fonts (`SF Pro Display`)** & **Wallpaper (`Plasma-Tahoe`)**, sau đó cài cả 6 widget + `dock-pin-bridge`, cấu hình Top Panel 3 vùng + Floating Dock, đồng bộ Liquid Glass, bật dịch vụ **Phone Continuity** (`macos-continuity.service`) và gán phím tắt mặc định:
