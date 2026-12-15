@@ -32,6 +32,10 @@ Glass.GlassSurface {
     property bool showNowPlaying: true
     property bool showDisplaySlider: true
     property bool showSoundSlider: true
+    property bool showGlassSlider: true
+    property int suiteGlassLevel: 30
+    property int pendingGlassLevel: 30
+    property int pendingGlassTint: -1
     property string controlsJson: ""
     property string sandboxNotice: ""
 
@@ -147,6 +151,7 @@ Glass.GlassSurface {
     signal closeRequested()
     signal runCommandRequested(string command)
     signal controlsJsonUpdated(string nextJson)
+    signal suiteGlassUpdated(int level, int tintMode, bool commitToSuite)
 
     intensity: glassIntensity
     fillOpacity: sheetOpacity
@@ -550,6 +555,15 @@ Glass.GlassSurface {
         interval: 60
         repeat: false
         onTriggered: popupRoot.flushPendingBrightness()
+    }
+
+    Timer {
+        id: glassSyncDebounceTimer
+        interval: 140
+        repeat: false
+        onTriggered: {
+            popupRoot.suiteGlassUpdated(popupRoot.pendingGlassLevel, popupRoot.pendingGlassTint, true);
+        }
     }
 
     function isEntryActive(entry) {
@@ -1167,6 +1181,53 @@ Glass.GlassSurface {
                             popupRoot.audioCtrl.refresh();
                         }
                         popupRoot.activeView = "audio";
+                    }
+                }
+
+                // Row 4b: macOS 27 Suite-Wide Liquid Glass Appearance Slider
+                Glass.GlassSlider {
+                    visible: popupRoot.showGlassSlider
+                    Layout.fillWidth: true
+                    title: {
+                        const lvl = popupRoot.suiteGlassLevel;
+                        const tierLabel = lvl < 35 ? i18n("Clear") : (lvl < 75 ? i18n("Balanced") : i18n("Frosted"));
+                        const tintNames = [i18n("Auto"), i18n("Clear"), i18n("Dark"), i18n("Light")];
+                        const tintLabel = tintNames[Math.max(0, Math.min(3, popupRoot.glassTintMode))];
+                        return i18n("Liquid Glass · %1 (%2%) · %3", tierLabel, lvl, tintLabel);
+                    }
+                    titleClickable: true
+                    titleTooltip: i18n("Click to cycle Glass tint across all 4 macOS widgets")
+                    sliderEnabled: true
+                    value: popupRoot.suiteGlassLevel
+                    from: 0
+                    to: 100
+                    stepSize: 1
+                    leftIcon: "view-preview-symbolic"
+                    rightIcon: "blur-symbolic"
+                    accessoryIcon: "color-management-symbolic"
+                    accessoryActive: popupRoot.glassTintMode !== 0
+                    accessoryTooltip: i18n("Cycle Tint: Auto / Clear / Dark / Light")
+                    intensity: popupRoot.glassIntensity
+                    fillOpacity: popupRoot.tileOpacity
+                    tintMode: popupRoot.glassTintMode
+                    onTitleClicked: {
+                        const nextTint = (popupRoot.glassTintMode + 1) % 4;
+                        popupRoot.suiteGlassUpdated(popupRoot.suiteGlassLevel, nextTint, true);
+                    }
+                    onAccessoryClicked: {
+                        const nextTint = (popupRoot.glassTintMode + 1) % 4;
+                        popupRoot.suiteGlassUpdated(popupRoot.suiteGlassLevel, nextTint, true);
+                    }
+                    onMoved: function(newVal) {
+                        const v = Math.round(newVal);
+                        popupRoot.pendingGlassLevel = v;
+                        popupRoot.pendingGlassTint = popupRoot.glassTintMode;
+                        popupRoot.suiteGlassUpdated(v, -1, false);
+                        glassSyncDebounceTimer.restart();
+                    }
+                    onInteractionFinished: function(finalVal) {
+                        glassSyncDebounceTimer.stop();
+                        popupRoot.suiteGlassUpdated(Math.round(finalVal), popupRoot.glassTintMode, true);
                     }
                 }
 

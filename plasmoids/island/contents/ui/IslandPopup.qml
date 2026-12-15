@@ -9,6 +9,7 @@ Glass.GlassSurface {
     id: popupRoot
 
     required property var mediaCtrl
+    required property var liveCtrl
     required property var privacyCtrl
     required property var timerCtrl
     required property var shelfCtrl
@@ -18,9 +19,10 @@ Glass.GlassSurface {
     property bool attachWindowGlass: false
     property int glassIntensity: 1
     property real popupOpacity: 0.36
-    property int popupWidth: 348
+    property int popupWidth: 368
 
     property bool enableMedia: true
+    property bool enableLive: true
     property bool enablePrivacy: true
     property bool enableTimer: true
     property bool enableShelf: true
@@ -38,7 +40,8 @@ Glass.GlassSurface {
 
     readonly property var tabSpecs: {
         const tabs = [];
-        if (enableMedia) tabs.push({ id: "media", label: i18n("Playing"), icon: "multimedia-player-symbolic" });
+        if (enableMedia) tabs.push({ id: "media", label: i18n("Play"), icon: "multimedia-player-symbolic" });
+        if (enableLive) tabs.push({ id: "live", label: i18n("Live"), icon: "folder-sync-symbolic" });
         if (enablePrivacy) tabs.push({ id: "privacy", label: i18n("Privacy"), icon: "security-high-symbolic" });
         if (enableTimer) tabs.push({ id: "timer", label: i18n("Timer"), icon: "chronometer-symbolic" });
         if (enableShelf) tabs.push({ id: "shelf", label: i18n("Shelf"), icon: "folder-download-symbolic" });
@@ -289,11 +292,11 @@ Glass.GlassSurface {
 
                         RowLayout {
                             anchors.centerIn: parent
-                            spacing: 5
+                            spacing: 3
 
                             Kirigami.Icon {
-                                implicitWidth: 13
-                                implicitHeight: 13
+                                implicitWidth: 12
+                                implicitHeight: 12
                                 source: tabBtn.modelData.icon
                                 isMask: true
                                 color: tabBtn.isSelected ? "#FFFFFF" : Glass.GlassTokens.textSecondary
@@ -301,7 +304,7 @@ Glass.GlassSurface {
 
                             Label {
                                 text: tabBtn.modelData.label
-                                font.pixelSize: 11
+                                font.pixelSize: 10
                                 font.weight: tabBtn.isSelected ? Font.DemiBold : Font.Medium
                                 color: tabBtn.isSelected ? "#FFFFFF" : Glass.GlassTokens.textPrimary
                             }
@@ -311,6 +314,7 @@ Glass.GlassSurface {
                                 visible: {
                                     const id = tabBtn.modelData.id;
                                     if (id === "media") return Boolean(popupRoot.mediaCtrl && popupRoot.mediaCtrl.isPlaying);
+                                    if (id === "live") return Boolean(popupRoot.liveCtrl && (popupRoot.liveCtrl.hasActiveJobs || popupRoot.liveCtrl.connectedDeviceCount > 0));
                                     if (id === "privacy") return Boolean(popupRoot.privacyCtrl && popupRoot.privacyCtrl.activeCount > 0);
                                     if (id === "timer") return Boolean(popupRoot.timerCtrl && popupRoot.timerCtrl.hasActiveTimer);
                                     return false;
@@ -321,6 +325,7 @@ Glass.GlassSurface {
                                 color: {
                                     const id = tabBtn.modelData.id;
                                     if (tabBtn.isSelected) return "#FFFFFF";
+                                    if (id === "live") return (popupRoot.liveCtrl && popupRoot.liveCtrl.hasActiveJobs) ? "#64D2FF" : "#0A84FF";
                                     if (id === "privacy" && popupRoot.privacyCtrl) return popupRoot.privacyCtrl.primaryColor;
                                     if (id === "timer" && popupRoot.timerCtrl && popupRoot.timerCtrl.completed) return "#FF9F0A";
                                     return "#30D158";
@@ -356,6 +361,15 @@ Glass.GlassSurface {
                 Layout.preferredWidth: popupRoot.clampedPopupWidth
                 Layout.fillWidth: true
                 mediaCtrl: popupRoot.mediaCtrl
+                glassIntensity: popupRoot.glassIntensity
+                tintMode: popupRoot.tintMode
+            }
+
+            LiveActivityModule {
+                visible: popupRoot.enableLive && popupRoot.resolvedTab === "live"
+                Layout.preferredWidth: popupRoot.clampedPopupWidth
+                Layout.fillWidth: true
+                liveCtrl: popupRoot.liveCtrl
                 glassIntensity: popupRoot.glassIntensity
                 tintMode: popupRoot.tintMode
             }

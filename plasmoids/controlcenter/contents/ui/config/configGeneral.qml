@@ -13,6 +13,7 @@ KCM.SimpleKCM {
     property alias cfg_showNowPlaying: showNowPlayingCheckBox.checked
     property alias cfg_showDisplaySlider: showDisplayCheckBox.checked
     property alias cfg_showSoundSlider: showSoundCheckBox.checked
+    property alias cfg_showGlassSlider: showGlassCheckBox.checked
     property string cfg_controlsJson: ""
 
     Kirigami.FormLayout {
@@ -67,6 +68,11 @@ KCM.SimpleKCM {
         CheckBox {
             id: showSoundCheckBox
             text: i18n("Show Sound volume capsule slider & output selector")
+        }
+
+        CheckBox {
+            id: showGlassCheckBox
+            text: i18n("Show macOS 27 Liquid Glass suite sync slider")
         }
 
         Kirigami.Separator {

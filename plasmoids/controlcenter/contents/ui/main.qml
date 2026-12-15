@@ -53,6 +53,35 @@ PlasmoidItem {
         }
     }
 
+    readonly property string suiteSyncPath: decodeURIComponent(
+        Qt.resolvedUrl("../code/suite_glass_sync.py").toString().replace(/^file:\/\//, "")
+    )
+
+    function syncSuiteGlass(level, tintMode) {
+        if (suiteSyncPath.length === 0) {
+            return;
+        }
+        const safePath = "'" + suiteSyncPath.replace(/'/g, "'\\''") + "'";
+        const lvl = Math.max(0, Math.min(100, Math.round(Number(level || 0))));
+        const t = (tintMode !== undefined && tintMode !== null) ? Math.round(Number(tintMode)) : -1;
+        execEngine.connectSource("python3 -B " + safePath + " apply " + lvl + " " + t);
+    }
+
+    function handleSuiteGlassUpdate(level, tintMode, commitToSuite) {
+        const lvl = Math.max(0, Math.min(100, Math.round(Number(level || 0))));
+        const intensity = lvl < 35 ? 2 : (lvl < 75 ? 1 : 0);
+        Plasmoid.configuration.suiteGlassLevel = lvl;
+        Plasmoid.configuration.tileOpacity = Math.round(18 + lvl * 0.50);
+        Plasmoid.configuration.sheetOpacity = Math.round(6 + lvl * 0.36);
+        Plasmoid.configuration.glassIntensity = intensity;
+        if (tintMode >= 0 && tintMode <= 3) {
+            Plasmoid.configuration.glassTintMode = tintMode;
+        }
+        if (commitToSuite === true) {
+            syncSuiteGlass(lvl, tintMode);
+        }
+    }
+
     function togglePopup() {
         if (root.inPanel) {
             if (!root.dialogOpen && (Date.now() - root.lastDialogHideTime) < 220) {
@@ -154,10 +183,15 @@ PlasmoidItem {
             showNowPlaying: Plasmoid.configuration.showNowPlaying
             showDisplaySlider: Plasmoid.configuration.showDisplaySlider
             showSoundSlider: Plasmoid.configuration.showSoundSlider
+            showGlassSlider: Plasmoid.configuration.showGlassSlider
+            suiteGlassLevel: Plasmoid.configuration.suiteGlassLevel
             controlsJson: Plasmoid.configuration.controlsJson
 
             onCloseRequested: root.closePopup()
             onRunCommandRequested: function(cmd) { root.runCommand(cmd); }
+            onSuiteGlassUpdated: function(level, tintMode, commitToSuite) {
+                root.handleSuiteGlassUpdate(level, tintMode, commitToSuite);
+            }
             onControlsJsonUpdated: function(nextJson) {
                 Plasmoid.configuration.controlsJson = nextJson;
             }
@@ -275,10 +309,15 @@ PlasmoidItem {
                 showNowPlaying: Plasmoid.configuration.showNowPlaying
                 showDisplaySlider: Plasmoid.configuration.showDisplaySlider
                 showSoundSlider: Plasmoid.configuration.showSoundSlider
+                showGlassSlider: Plasmoid.configuration.showGlassSlider
+                suiteGlassLevel: Plasmoid.configuration.suiteGlassLevel
                 controlsJson: Plasmoid.configuration.controlsJson
 
                 onCloseRequested: root.closePopup()
                 onRunCommandRequested: function(cmd) { root.runCommand(cmd); }
+                onSuiteGlassUpdated: function(level, tintMode, commitToSuite) {
+                    root.handleSuiteGlassUpdate(level, tintMode, commitToSuite);
+                }
                 onControlsJsonUpdated: function(nextJson) {
                     Plasmoid.configuration.controlsJson = nextJson;
                 }

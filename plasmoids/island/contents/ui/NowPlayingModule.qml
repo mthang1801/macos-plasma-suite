@@ -13,6 +13,150 @@ ColumnLayout {
 
     spacing: 10
 
+    component InlineVolumeBar: Rectangle {
+        id: volRoot
+        required property var ctrl
+        property int intensity: 1
+
+        readonly property real fillRatio: {
+            if (!ctrl) return 0.5;
+            if (ctrl.volumeMuted) return 0.0;
+            return Math.max(0.0, Math.min(1.0, Number(ctrl.volumePercent || 0) / 100.0));
+        }
+
+        implicitHeight: 28
+        radius: 14
+        color: Glass.GlassTokens.isDark
+            ? Qt.rgba(1.0, 1.0, 1.0, 0.07)
+            : Qt.rgba(0.05, 0.08, 0.14, 0.06)
+        border.width: 1
+        border.color: Glass.GlassTokens.outerBorderColor(volRoot.intensity)
+
+        RowLayout {
+            anchors.fill: parent
+            anchors.leftMargin: 8
+            anchors.rightMargin: 10
+            spacing: 8
+
+            Item {
+                implicitWidth: 20
+                implicitHeight: 20
+                Layout.alignment: Qt.AlignVCenter
+
+                Kirigami.Icon {
+                    anchors.centerIn: parent
+                    width: 14
+                    height: 14
+                    source: volRoot.ctrl ? volRoot.ctrl.volumeIcon : "audio-volume-medium-symbolic"
+                    isMask: true
+                    color: (volRoot.ctrl && volRoot.ctrl.volumeMuted)
+                        ? Glass.GlassTokens.textMuted
+                        : Glass.GlassTokens.textPrimary
+                }
+
+                MouseArea {
+                    anchors.fill: parent
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: {
+                        if (volRoot.ctrl) {
+                            volRoot.ctrl.toggleMute();
+                        }
+                    }
+                }
+            }
+
+            Item {
+                id: volTrack
+                Layout.fillWidth: true
+                implicitHeight: 18
+                Layout.alignment: Qt.AlignVCenter
+
+                Rectangle {
+                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    height: volMouse.containsMouse || volMouse.pressed ? 6 : 4
+                    radius: height / 2
+                    color: Glass.GlassTokens.isDark
+                        ? Qt.rgba(1.0, 1.0, 1.0, 0.16)
+                        : Qt.rgba(0.05, 0.08, 0.14, 0.14)
+
+                    Behavior on height {
+                        NumberAnimation { duration: 100 }
+                    }
+
+                    Rectangle {
+                        anchors.left: parent.left
+                        anchors.top: parent.top
+                        anchors.bottom: parent.bottom
+                        width: Math.max(0, Math.min(parent.width, parent.width * volRoot.fillRatio))
+                        radius: height / 2
+                        color: (volRoot.ctrl && volRoot.ctrl.volumeMuted)
+                            ? Glass.GlassTokens.textMuted
+                            : Glass.GlassTokens.accentColor
+                    }
+                }
+
+                Rectangle {
+                    visible: volMouse.containsMouse || volMouse.pressed
+                    width: 12
+                    height: 12
+                    radius: 6
+                    y: (parent.height - height) / 2
+                    x: Math.max(0, Math.min(parent.width - width, (parent.width * volRoot.fillRatio) - (width / 2)))
+                    color: "#FFFFFF"
+                    border.width: 1
+                    border.color: Qt.rgba(0, 0, 0, 0.25)
+                }
+
+                MouseArea {
+                    id: volMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+
+                    function applyX(px) {
+                        if (!volRoot.ctrl || volTrack.width <= 0) {
+                            return;
+                        }
+                        const ratio = Math.max(0.0, Math.min(1.0, px / volTrack.width));
+                        volRoot.ctrl.setVolume(Math.round(ratio * 100));
+                    }
+
+                    onPressed: function(mouse) { applyX(mouse.x); }
+                    onPositionChanged: function(mouse) {
+                        if (pressed) {
+                            applyX(mouse.x);
+                        }
+                    }
+                    onWheel: function(wheel) {
+                        if (volRoot.ctrl) {
+                            volRoot.ctrl.adjustVolume(wheel.angleDelta.y > 0 ? 5 : -5);
+                        }
+                        wheel.accepted = true;
+                    }
+                }
+            }
+
+            Label {
+                Layout.preferredWidth: 36
+                Layout.minimumWidth: 32
+                horizontalAlignment: Text.AlignRight
+                text: {
+                    if (!volRoot.ctrl) return "50%";
+                    if (volRoot.ctrl.volumeMuted) return i18n("Muted");
+                    return volRoot.ctrl.volumePercent + "%";
+                }
+                font.pixelSize: 10
+                font.weight: Font.DemiBold
+                color: (volRoot.ctrl && volRoot.ctrl.volumeMuted)
+                    ? Glass.GlassTokens.textMuted
+                    : Glass.GlassTokens.textSecondary
+                Layout.alignment: Qt.AlignVCenter
+            }
+        }
+    }
+
     // Empty state when no player is registered on MPRIS2
     Glass.GlassTile {
         visible: !mediaCtrl || !mediaCtrl.hasPlayer
@@ -51,6 +195,13 @@ ColumnLayout {
                 Layout.alignment: Qt.AlignHCenter
             }
         }
+    }
+
+    InlineVolumeBar {
+        visible: !mediaCtrl || !mediaCtrl.hasPlayer
+        Layout.fillWidth: true
+        ctrl: mediaView.mediaCtrl
+        intensity: mediaView.glassIntensity
     }
 
     // Active Player Card
@@ -346,6 +497,12 @@ ColumnLayout {
                         color: Glass.GlassTokens.textPrimary
                     }
                 }
+            }
+
+            InlineVolumeBar {
+                Layout.fillWidth: true
+                ctrl: mediaView.mediaCtrl
+                intensity: mediaView.glassIntensity
             }
         }
     }

@@ -9,6 +9,7 @@ Item {
     id: compactRoot
 
     required property var mediaCtrl
+    required property var liveCtrl
     required property var privacyCtrl
     required property var timerCtrl
     required property var shelfCtrl
@@ -19,6 +20,7 @@ Item {
     property int pillStyle: 0
     property bool animateVisualizer: true
     property bool enableMedia: true
+    property bool enableLive: true
     property bool enablePrivacy: true
     property bool enableTimer: true
     property bool enableShelf: true
@@ -43,8 +45,14 @@ Item {
         if (isDropActive) {
             list.push("drop");
         }
+        if (enableLive && liveCtrl && liveCtrl.hasBanner) {
+            list.push("banner");
+        }
         if (enablePrivacy && privacyCtrl && privacyCtrl.activeCount > 0) {
             list.push("privacy");
+        }
+        if (enableLive && liveCtrl && liveCtrl.hasActiveJobs) {
+            list.push("jobs");
         }
         if (enableTimer && timerCtrl && timerCtrl.hasActiveTimer) {
             list.push("timer");
@@ -59,7 +67,7 @@ Item {
     }
 
     readonly property string primaryKind: activeActivities.length > 0 ? activeActivities[0] : "idle"
-    readonly property string secondaryKind: (activeActivities.length > 1 && primaryKind !== "drop")
+    readonly property string secondaryKind: (activeActivities.length > 1 && primaryKind !== "drop" && primaryKind !== "banner")
         ? activeActivities[1]
         : ""
     readonly property bool hasSplitPill: secondaryKind.length > 0
@@ -67,10 +75,12 @@ Item {
 
     readonly property string defaultTargetTab: {
         if (primaryKind === "drop" || primaryKind === "shelf") return "shelf";
+        if (primaryKind === "banner" || primaryKind === "jobs") return "live";
         if (primaryKind === "privacy") return "privacy";
         if (primaryKind === "timer") return "timer";
         if (primaryKind === "media") return "media";
         if (enableMedia) return "media";
+        if (enableLive) return "live";
         if (enablePrivacy) return "privacy";
         if (enableTimer) return "timer";
         if (enableShelf) return "shelf";
@@ -79,6 +89,7 @@ Item {
 
     readonly property string secondaryTargetTab: {
         if (secondaryKind === "privacy") return "privacy";
+        if (secondaryKind === "jobs") return "live";
         if (secondaryKind === "timer") return "timer";
         if (secondaryKind === "media") return "media";
         if (secondaryKind === "shelf") return "shelf";
@@ -243,6 +254,40 @@ Item {
                     }
                 }
 
+                // === Activity 1b: Transient Live Banner (Bluetooth / AC / Battery) ===
+                RowLayout {
+                    visible: compactRoot.primaryKind === "banner"
+                    spacing: 6
+
+                    Kirigami.Icon {
+                        implicitWidth: 14
+                        implicitHeight: 14
+                        source: compactRoot.liveCtrl ? compactRoot.liveCtrl.bannerIcon : "bluetooth-active-symbolic"
+                        isMask: true
+                        color: compactRoot.liveCtrl ? compactRoot.liveCtrl.bannerAccent : "#0A84FF"
+                        Layout.alignment: Qt.AlignVCenter
+                    }
+
+                    Label {
+                        text: compactRoot.liveCtrl ? compactRoot.liveCtrl.bannerTitle : ""
+                        font.pixelSize: 12
+                        font.weight: Font.DemiBold
+                        color: compactRoot.fgPrimary
+                        elide: Text.ElideRight
+                        Layout.maximumWidth: 132
+                        Layout.alignment: Qt.AlignVCenter
+                    }
+
+                    Label {
+                        visible: Boolean(compactRoot.liveCtrl && compactRoot.liveCtrl.bannerPercent >= 0)
+                        text: compactRoot.liveCtrl ? (compactRoot.liveCtrl.bannerPercent + "%") : ""
+                        font.pixelSize: 11
+                        font.weight: Font.Bold
+                        color: "#30D158"
+                        Layout.alignment: Qt.AlignVCenter
+                    }
+                }
+
                 // === Activity 2: Privacy Live Badge ===
                 RowLayout {
                     visible: compactRoot.primaryKind === "privacy"
@@ -292,6 +337,33 @@ Item {
                         color: compactRoot.fgPrimary
                         elide: Text.ElideRight
                         Layout.maximumWidth: 112
+                        Layout.alignment: Qt.AlignVCenter
+                    }
+                }
+
+                // === Activity 2b: Active Transfer / Background Jobs ===
+                RowLayout {
+                    visible: compactRoot.primaryKind === "jobs"
+                    spacing: 6
+
+                    Kirigami.Icon {
+                        implicitWidth: 13
+                        implicitHeight: 13
+                        source: "folder-sync-symbolic"
+                        isMask: true
+                        color: "#64D2FF"
+                        Layout.alignment: Qt.AlignVCenter
+                    }
+
+                    Label {
+                        text: compactRoot.liveCtrl
+                            ? (compactRoot.liveCtrl.activeJobsCount > 1
+                                ? i18n("%1 jobs · %2%", compactRoot.liveCtrl.activeJobsCount, compactRoot.liveCtrl.jobsPercentage)
+                                : i18n("Transfer · %1%", compactRoot.liveCtrl.jobsPercentage))
+                            : ""
+                        font.pixelSize: 12
+                        font.weight: Font.DemiBold
+                        color: compactRoot.fgPrimary
                         Layout.alignment: Qt.AlignVCenter
                     }
                 }
@@ -492,6 +564,12 @@ Item {
                     }
                     compactRoot.pillClicked(compactRoot.defaultTargetTab);
                 }
+                onWheel: function(wheel) {
+                    if (compactRoot.primaryKind === "media" && compactRoot.mediaCtrl) {
+                        compactRoot.mediaCtrl.adjustVolume(wheel.angleDelta.y > 0 ? 5 : -5);
+                        wheel.accepted = true;
+                    }
+                }
             }
         }
 
@@ -554,6 +632,29 @@ Item {
                     isMask: true
                     color: "#64D2FF"
                     Layout.alignment: Qt.AlignVCenter
+                }
+
+                // Jobs badge in secondary pill
+                RowLayout {
+                    visible: compactRoot.secondaryKind === "jobs"
+                    spacing: 2
+
+                    Kirigami.Icon {
+                        implicitWidth: 11
+                        implicitHeight: 11
+                        source: "folder-sync-symbolic"
+                        isMask: true
+                        color: "#64D2FF"
+                        Layout.alignment: Qt.AlignVCenter
+                    }
+
+                    Label {
+                        text: compactRoot.liveCtrl ? (compactRoot.liveCtrl.jobsPercentage + "%") : "0%"
+                        font.pixelSize: 10
+                        font.weight: Font.Bold
+                        color: compactRoot.fgPrimary
+                        Layout.alignment: Qt.AlignVCenter
+                    }
                 }
 
                 // Media badge in secondary pill

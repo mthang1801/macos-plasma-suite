@@ -40,11 +40,13 @@ PlasmoidItem {
 
     toolTipMainText: i18n("macOS 27 Dynamic Island")
     toolTipSubText: {
+        if (liveActivityController.hasBanner) return liveActivityController.bannerTitle;
         if (privacyController.activeCount > 0) return privacyController.summary;
+        if (liveActivityController.hasActiveJobs) return i18np("1 active transfer (%1%)", "%1 active transfers (%2%)", liveActivityController.activeJobsCount, liveActivityController.jobsPercentage);
         if (timerController.hasActiveTimer) return timerController.sessionLabel + " · " + timerController.formattedRemaining;
         if (mediaController.showInIsland) return mediaController.trackTitle;
         if (shelfController.count > 0) return i18np("1 staged file", "%1 staged files", shelfController.count);
-        return i18n("Now Playing · Privacy · Timer · Drop Shelf");
+        return i18n("Now Playing · Live Activities · Privacy · Timer · Drop Shelf");
     }
 
     onExpandedChanged: {
@@ -130,6 +132,7 @@ PlasmoidItem {
 
     function isTabEnabled(tabId) {
         if (tabId === "media") return Plasmoid.configuration.enableMediaModule;
+        if (tabId === "live") return Plasmoid.configuration.enableLiveActivityModule;
         if (tabId === "privacy") return Plasmoid.configuration.enablePrivacyModule;
         if (tabId === "timer") return Plasmoid.configuration.enableTimerModule;
         if (tabId === "shelf") return Plasmoid.configuration.enableShelfModule;
@@ -214,6 +217,11 @@ PlasmoidItem {
         popupOpen: (root.inPanel && root.expanded) || (!root.inPanel && root.previewPopupOpen) || morphOverlay.morphActive
     }
 
+    LiveActivityController {
+        id: liveActivityController
+        showBanners: Plasmoid.configuration.enableLiveActivityModule && Plasmoid.configuration.showLiveBanners
+    }
+
     PrivacyController {
         id: privacyController
         pollEnabled: Plasmoid.configuration.enablePrivacyModule
@@ -246,11 +254,13 @@ PlasmoidItem {
         id: morphOverlay
 
         mediaCtrl: mediaController
+        liveCtrl: liveActivityController
         privacyCtrl: privacyController
         timerCtrl: timerController
         shelfCtrl: shelfController
         activeTab: root.activeTab
         enableMedia: Plasmoid.configuration.enableMediaModule
+        enableLive: Plasmoid.configuration.enableLiveActivityModule
         enablePrivacy: Plasmoid.configuration.enablePrivacyModule
         enableTimer: Plasmoid.configuration.enableTimerModule
         enableShelf: Plasmoid.configuration.enableShelfModule
@@ -268,6 +278,7 @@ PlasmoidItem {
         id: compactPill
 
         mediaCtrl: mediaController
+        liveCtrl: liveActivityController
         privacyCtrl: privacyController
         timerCtrl: timerController
         shelfCtrl: shelfController
@@ -277,6 +288,7 @@ PlasmoidItem {
         pillStyle: Plasmoid.configuration.pillStyle
         animateVisualizer: Plasmoid.configuration.animateVisualizer
         enableMedia: Plasmoid.configuration.enableMediaModule
+        enableLive: Plasmoid.configuration.enableLiveActivityModule
         enablePrivacy: Plasmoid.configuration.enablePrivacyModule
         enableTimer: Plasmoid.configuration.enableTimerModule
         enableShelf: Plasmoid.configuration.enableShelfModule
@@ -387,6 +399,7 @@ PlasmoidItem {
                     sourceComponent: Component {
                         IslandCompact {
                             mediaCtrl: mediaController
+                            liveCtrl: liveActivityController
                             privacyCtrl: privacyController
                             timerCtrl: timerController
                             shelfCtrl: shelfController
@@ -395,6 +408,7 @@ PlasmoidItem {
                             pillStyle: Plasmoid.configuration.pillStyle
                             animateVisualizer: Plasmoid.configuration.animateVisualizer
                             enableMedia: Plasmoid.configuration.enableMediaModule
+                            enableLive: Plasmoid.configuration.enableLiveActivityModule
                             enablePrivacy: Plasmoid.configuration.enablePrivacyModule
                             enableTimer: Plasmoid.configuration.enableTimerModule
                             enableShelf: Plasmoid.configuration.enableShelfModule
@@ -417,6 +431,7 @@ PlasmoidItem {
                 Layout.preferredHeight: popupCard.implicitHeight
 
                 mediaCtrl: mediaController
+                liveCtrl: liveActivityController
                 privacyCtrl: privacyController
                 timerCtrl: timerController
                 shelfCtrl: shelfController
@@ -428,6 +443,7 @@ PlasmoidItem {
                 popupWidth: Plasmoid.configuration.popupWidth
                 tintMode: Plasmoid.configuration.glassTintMode
                 enableMedia: Plasmoid.configuration.enableMediaModule
+                enableLive: Plasmoid.configuration.enableLiveActivityModule
                 enablePrivacy: Plasmoid.configuration.enablePrivacyModule
                 enableTimer: Plasmoid.configuration.enableTimerModule
                 enableShelf: Plasmoid.configuration.enableShelfModule

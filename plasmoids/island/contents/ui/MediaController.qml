@@ -1,5 +1,6 @@
 import QtQuick
 import org.kde.plasma.private.mpris as Mpris
+import org.kde.plasma.plasma5support as Plasma5Support
 
 Item {
     id: mediaCtrl
@@ -11,6 +12,28 @@ Item {
     property bool seeking: false
     property real displayPositionUs: 0
     property int tickCounter: 0
+
+    // System Output Volume state (via PipeWire wpctl)
+    property bool volumeAvailable: false
+    property int volumePercent: 50
+    property bool volumeMuted: false
+    property int pendingVolume: -1
+    property int volumeReqSeq: 0
+    property int latestVolSeq: 0
+    property var pendingVolCmds: ({})
+
+    readonly property string volumeIcon: {
+        if (volumeMuted || volumePercent <= 0) {
+            return "audio-volume-muted-symbolic";
+        }
+        if (volumePercent < 34) {
+            return "audio-volume-low-symbolic";
+        }
+        if (volumePercent < 70) {
+            return "audio-volume-medium-symbolic";
+        }
+        return "audio-volume-high-symbolic";
+    }
 
     readonly property var player: mpris.currentPlayer
     readonly property bool hasPlayer: player !== null && player !== undefined
@@ -175,8 +198,96 @@ Item {
         if (popupOpen) {
             tickCounter = 0;
             syncPositionFromPlayer(true);
+            refreshVolume();
         }
     }
+
+    Plasma5Support.DataSource {
+        id: volumeEngine
+        engine: "executable"
+        connectedSources: []
+
+        onNewData: function(sourceName, data) {
+            const meta = mediaCtrl.pendingVolCmds[sourceName];
+            if (meta) {
+                delete mediaCtrl.pendingVolCmds[sourceName];
+            }
+            disconnectSource(sourceName);
+            if (!meta || meta.seq < mediaCtrl.latestVolSeq) {
+                return;
+            }
+            const stdoutStr = String(data.stdout || "").trim();
+            if (stdoutStr.length === 0) {
+                return;
+            }
+            const m = stdoutStr.match(/Volume:\s*([0-9]+(?:\.[0-9]+)?)/);
+            if (!m) {
+                return;
+            }
+            const pct = Math.max(0, Math.min(100, Math.round(parseFloat(m[1]) * 100)));
+            mediaCtrl.volumeAvailable = true;
+            mediaCtrl.volumePercent = pct;
+            mediaCtrl.volumeMuted = stdoutStr.indexOf("[MUTED]") !== -1;
+        }
+    }
+
+    function runVolumeCmd(shellCmd) {
+        const seq = ++volumeReqSeq;
+        latestVolSeq = seq;
+        const tagged = shellCmd + " #islandVol=" + seq;
+        pendingVolCmds[tagged] = { seq: seq };
+        volumeEngine.connectSource(tagged);
+    }
+
+    function refreshVolume() {
+        runVolumeCmd("wpctl get-volume @DEFAULT_AUDIO_SINK@");
+    }
+
+    Timer {
+        id: volumeThrottleTimer
+        interval: 55
+        repeat: false
+        onTriggered: {
+            if (mediaCtrl.pendingVolume >= 0) {
+                const target = mediaCtrl.pendingVolume;
+                mediaCtrl.pendingVolume = -1;
+                mediaCtrl.runVolumeCmd("wpctl set-volume @DEFAULT_AUDIO_SINK@ " + target + "% && wpctl get-volume @DEFAULT_AUDIO_SINK@");
+            }
+        }
+    }
+
+    function setVolume(pct) {
+        const clamped = Math.max(0, Math.min(100, Math.round(Number(pct || 0))));
+        volumeAvailable = true;
+        volumePercent = clamped;
+        if (clamped > 0 && volumeMuted) {
+            volumeMuted = false;
+        }
+        pendingVolume = clamped;
+        if (!volumeThrottleTimer.running) {
+            volumeThrottleTimer.restart();
+        }
+    }
+
+    function adjustVolume(delta) {
+        setVolume((volumeMuted && delta > 0 ? 0 : volumePercent) + Number(delta || 0));
+    }
+
+    function toggleMute() {
+        volumeAvailable = true;
+        volumeMuted = !volumeMuted;
+        runVolumeCmd("wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle && wpctl get-volume @DEFAULT_AUDIO_SINK@");
+    }
+
+    Timer {
+        id: volumePollTimer
+        interval: 4000
+        repeat: true
+        running: mediaCtrl.popupOpen
+        onTriggered: mediaCtrl.refreshVolume()
+    }
+
+    Component.onCompleted: refreshVolume()
 
     Timer {
         id: positionTickTimer

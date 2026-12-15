@@ -66,6 +66,16 @@
       <default>true</default>
     </entry>
 
+    <entry name="showGlassSlider" type="Bool">
+      <label>Show the macOS 27 Suite-Wide Liquid Glass appearance sync slider.</label>
+      <default>true</default>
+    </entry>
+
+    <entry name="suiteGlassLevel" type="Int">
+      <label>Unified Suite Liquid Glass frost level percentage (0-100).</label>
+      <default>30</default>
+    </entry>
+
     <entry name="controlsJson" type="String">
       <label>Serialized JSON array of customizable grid controls managed via Edit Controls.</label>
       <default></default>

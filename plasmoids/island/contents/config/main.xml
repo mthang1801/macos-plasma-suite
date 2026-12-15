@@ -31,6 +31,16 @@
       <default>true</default>
     </entry>
 
+    <entry name="enableLiveActivityModule" type="Bool">
+      <label>Enable Live Activities v2 (Transfer progress, Bluetooth devices &amp; Power).</label>
+      <default>true</default>
+    </entry>
+
+    <entry name="showLiveBanners" type="Bool">
+      <label>Show brief transient Dynamic Island banners when charger or Bluetooth connects.</label>
+      <default>true</default>
+    </entry>
+
     <entry name="enablePrivacyModule" type="Bool">
       <label>Enable Privacy Live Badge (Microphone, Camera, Screen Recording).</label>
       <default>true</default>
@@ -93,7 +103,7 @@
 
     <entry name="popupWidth" type="Int">
       <label>Expanded Dynamic Island card width in pixels (300-440).</label>
-      <default>348</default>
+      <default>368</default>
     </entry>
 
     <entry name="popupOpacity" type="Int">

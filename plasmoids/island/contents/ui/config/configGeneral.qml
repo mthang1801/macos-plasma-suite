@@ -12,6 +12,8 @@ KCM.SimpleKCM {
     property alias cfg_hoverIntentMs: hoverDelaySpinBox.value
     property alias cfg_showPausedMedia: showPausedMediaCheckBox.checked
     property alias cfg_enableMediaModule: enableMediaCheckBox.checked
+    property alias cfg_enableLiveActivityModule: enableLiveActivityCheckBox.checked
+    property alias cfg_showLiveBanners: showLiveBannersCheckBox.checked
     property alias cfg_enablePrivacyModule: enablePrivacyCheckBox.checked
     property alias cfg_enableTimerModule: enableTimerCheckBox.checked
     property alias cfg_enableShelfModule: enableShelfCheckBox.checked
@@ -73,7 +75,18 @@ KCM.SimpleKCM {
         CheckBox {
             id: enableMediaCheckBox
             Kirigami.FormData.label: i18n("Modules:")
-            text: i18n("Now Playing (MPRIS2 artwork, visualizer, seek & playback)")
+            text: i18n("Now Playing (MPRIS2 artwork, visualizer, seek, playback & volume)")
+        }
+
+        CheckBox {
+            id: enableLiveActivityCheckBox
+            text: i18n("Live Activities (Transfer progress, Bluetooth & Power)")
+        }
+
+        CheckBox {
+            id: showLiveBannersCheckBox
+            enabled: enableLiveActivityCheckBox.checked
+            text: i18n("Pop brief live banner on charger or Bluetooth connect")
         }
 
         CheckBox {

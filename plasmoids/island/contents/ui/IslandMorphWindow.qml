@@ -10,12 +10,14 @@ Window {
     id: morphWin
 
     required property var mediaCtrl
+    required property var liveCtrl
     required property var privacyCtrl
     required property var timerCtrl
     required property var shelfCtrl
 
     property string activeTab: "media"
     property bool enableMedia: true
+    property bool enableLive: true
     property bool enablePrivacy: true
     property bool enableTimer: true
     property bool enableShelf: true
@@ -45,7 +47,8 @@ Window {
 
     readonly property var tabSpecs: {
         const tabs = [];
-        if (enableMedia) tabs.push({ id: "media", label: i18n("Playing"), icon: "multimedia-player-symbolic" });
+        if (enableMedia) tabs.push({ id: "media", label: i18n("Play"), icon: "multimedia-player-symbolic" });
+        if (enableLive) tabs.push({ id: "live", label: i18n("Live"), icon: "folder-sync-symbolic" });
         if (enablePrivacy) tabs.push({ id: "privacy", label: i18n("Privacy"), icon: "security-high-symbolic" });
         if (enableTimer) tabs.push({ id: "timer", label: i18n("Timer"), icon: "chronometer-symbolic" });
         if (enableShelf) tabs.push({ id: "shelf", label: i18n("Shelf"), icon: "folder-download-symbolic" });
@@ -358,11 +361,11 @@ Window {
 
                                 RowLayout {
                                     anchors.centerIn: parent
-                                    spacing: 5
+                                    spacing: 3
 
                                     Kirigami.Icon {
-                                        implicitWidth: 13
-                                        implicitHeight: 13
+                                        implicitWidth: 12
+                                        implicitHeight: 12
                                         source: tabBtn.modelData.icon
                                         isMask: true
                                         color: tabBtn.isSelected ? "#FFFFFF" : Glass.GlassTokens.textSecondary
@@ -370,7 +373,7 @@ Window {
 
                                     Label {
                                         text: tabBtn.modelData.label
-                                        font.pixelSize: 11
+                                        font.pixelSize: 10
                                         font.weight: tabBtn.isSelected ? Font.DemiBold : Font.Medium
                                         color: tabBtn.isSelected ? "#FFFFFF" : Glass.GlassTokens.textPrimary
                                     }
@@ -379,6 +382,7 @@ Window {
                                         visible: {
                                             const id = tabBtn.modelData.id;
                                             if (id === "media") return Boolean(morphWin.mediaCtrl && morphWin.mediaCtrl.isPlaying);
+                                            if (id === "live") return Boolean(morphWin.liveCtrl && (morphWin.liveCtrl.hasActiveJobs || morphWin.liveCtrl.connectedDeviceCount > 0));
                                             if (id === "privacy") return Boolean(morphWin.privacyCtrl && morphWin.privacyCtrl.activeCount > 0);
                                             if (id === "timer") return Boolean(morphWin.timerCtrl && morphWin.timerCtrl.hasActiveTimer);
                                             return false;
@@ -389,6 +393,7 @@ Window {
                                         color: {
                                             const id = tabBtn.modelData.id;
                                             if (tabBtn.isSelected) return "#FFFFFF";
+                                            if (id === "live") return (morphWin.liveCtrl && morphWin.liveCtrl.hasActiveJobs) ? "#64D2FF" : "#0A84FF";
                                             if (id === "privacy" && morphWin.privacyCtrl) return morphWin.privacyCtrl.primaryColor;
                                             if (id === "timer" && morphWin.timerCtrl && morphWin.timerCtrl.completed) return "#FF9F0A";
                                             return "#30D158";
@@ -418,11 +423,19 @@ Window {
                         }
                     }
 
-                    // 4 Core Modules
+                    // 5 Core Modules
                     NowPlayingModule {
                         visible: morphWin.enableMedia && morphWin.resolvedTab === "media"
                         Layout.fillWidth: true
                         mediaCtrl: morphWin.mediaCtrl
+                        glassIntensity: morphWin.glassIntensity
+                        tintMode: morphWin.effectiveObsidian ? 2 : morphWin.tintMode
+                    }
+
+                    LiveActivityModule {
+                        visible: morphWin.enableLive && morphWin.resolvedTab === "live"
+                        Layout.fillWidth: true
+                        liveCtrl: morphWin.liveCtrl
                         glassIntensity: morphWin.glassIntensity
                         tintMode: morphWin.effectiveObsidian ? 2 : morphWin.tintMode
                     }
