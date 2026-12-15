@@ -5,6 +5,14 @@ All notable changes to **macOS Liquid Glass Plasma Suite** are documented in thi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **Unified Phone Continuity Bridge (`continuity/` + Dynamic Island):**
+  - **iPhone Continuity (0 third-party iOS apps):** Pure user-space Python `asyncio` daemon (`macos-continuity.service`) with BlueZ BLE **ANCS** (`SolicitUUIDs` advertising, multi-packet UTF-8 attribute assembly, contextual 1-click **OTP** extraction, incoming call `Accept`/`Decline`, battery reporting) + dual-site `aiohttp` 2-way Clipboard API (`127.0.0.1:18765` QML long-poll & RFC1918/Tailscale LAN `0.0.0.0:8765`), pure-Python ISO QR pairing page (`/setup`) with browser text send/receive box, iOS HTTP-safe copy fallback, and 1-tap Apple Shortcuts `?token=` URLs for Back Tap.
+  - **Android / KDE Connect Bridge (`continuity/kdeconnect_bridge.py`):** Session D-Bus integration (`org.kde.kdeconnect`) unifying Android devices inside Dynamic Island's **Phone Continuity** card alongside iPhone: live battery/charging badge, automatic 2-way clipboard push, Android notifications with 1-click **OTP** extraction, inline **Quick Reply** & remote **Dismiss**, incoming call **Mute**, **Find Phone (Ring)**, and 1-click KDE Connect pairing launcher.
+- **Suite Integration:** Integrated `scripts/setup-continuity.sh` cleanly into `scripts/install-suite.sh` (`--skip-continuity` / `--with-continuity` / `--uninstall`) and refreshed `README.md` and `README.vi.md`.
+
 ## [1.2.0] - 2026-12-15
 
 ### Added

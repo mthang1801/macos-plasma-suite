@@ -120,6 +120,21 @@
       <label>Glass tint mode (0 = Auto, 1 = Clear Neutral, 2 = Dark Smoked, 3 = Light Frosted).</label>
       <default>0</default>
     </entry>
+
+    <entry name="enableContinuityBridge" type="Bool">
+      <label>Connect to local iPhone Continuity daemon for ANCS notifications and 2-way clipboard.</label>
+      <default>true</default>
+    </entry>
+
+    <entry name="continuityLocalPort" type="Int">
+      <label>Loopback HTTP bridge port for the iPhone Continuity daemon (1024-65535).</label>
+      <default>18765</default>
+    </entry>
+
+    <entry name="showContinuityBanners" type="Bool">
+      <label>Pop Dynamic Island compact banners for iPhone notifications, OTP codes, and clipboard sync.</label>
+      <default>true</default>
+    </entry>
   </group>
 </kcfg>
 

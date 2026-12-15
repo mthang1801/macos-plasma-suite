@@ -14,6 +14,7 @@ Window {
     required property var privacyCtrl
     required property var timerCtrl
     required property var shelfCtrl
+    property var continuityCtrl: null
 
     property string activeTab: "media"
     property bool enableMedia: true
@@ -384,7 +385,8 @@ Window {
                                         visible: {
                                             const id = tabBtn.modelData.id;
                                             if (id === "media") return Boolean(morphWin.mediaCtrl && morphWin.mediaCtrl.isPlaying);
-                                            if (id === "live") return Boolean(morphWin.liveCtrl && (morphWin.liveCtrl.hasActiveJobs || morphWin.liveCtrl.connectedDeviceCount > 0));
+                                            if (id === "live") return Boolean((morphWin.liveCtrl && (morphWin.liveCtrl.hasActiveJobs || morphWin.liveCtrl.connectedDeviceCount > 0))
+                                                || (morphWin.continuityCtrl && (morphWin.continuityCtrl.hasIncomingCall || morphWin.continuityCtrl.unreadCount > 0 || morphWin.continuityCtrl.iphoneConnected)));
                                             if (id === "privacy") return Boolean(morphWin.privacyCtrl && morphWin.privacyCtrl.activeCount > 0);
                                             if (id === "timer") return Boolean(morphWin.timerCtrl && morphWin.timerCtrl.hasActiveTimer);
                                             return false;
@@ -395,7 +397,11 @@ Window {
                                         color: {
                                             const id = tabBtn.modelData.id;
                                             if (tabBtn.isSelected) return "#FFFFFF";
-                                            if (id === "live") return (morphWin.liveCtrl && morphWin.liveCtrl.hasActiveJobs) ? "#64D2FF" : "#0A84FF";
+                                            if (id === "live") {
+                                                if (morphWin.continuityCtrl && morphWin.continuityCtrl.hasIncomingCall) return "#30D158";
+                                                if (morphWin.liveCtrl && morphWin.liveCtrl.hasActiveJobs) return "#64D2FF";
+                                                return "#0A84FF";
+                                            }
                                             if (id === "privacy" && morphWin.privacyCtrl) return morphWin.privacyCtrl.primaryColor;
                                             if (id === "timer" && morphWin.timerCtrl && morphWin.timerCtrl.completed) return "#FF9F0A";
                                             return "#30D158";
@@ -438,6 +444,7 @@ Window {
                         visible: morphWin.enableLive && morphWin.resolvedTab === "live"
                         Layout.fillWidth: true
                         liveCtrl: morphWin.liveCtrl
+                        continuityCtrl: morphWin.continuityCtrl
                         glassIntensity: morphWin.glassIntensity
                         tintMode: morphWin.effectiveObsidian ? 2 : morphWin.tintMode
                     }

@@ -13,6 +13,7 @@ Glass.GlassSurface {
     required property var privacyCtrl
     required property var timerCtrl
     required property var shelfCtrl
+    property var continuityCtrl: null
 
     property string activeTab: "media"
     property Item anchorPill: null
@@ -314,7 +315,8 @@ Glass.GlassSurface {
                                 visible: {
                                     const id = tabBtn.modelData.id;
                                     if (id === "media") return Boolean(popupRoot.mediaCtrl && popupRoot.mediaCtrl.isPlaying);
-                                    if (id === "live") return Boolean(popupRoot.liveCtrl && (popupRoot.liveCtrl.hasActiveJobs || popupRoot.liveCtrl.connectedDeviceCount > 0));
+                                    if (id === "live") return Boolean((popupRoot.liveCtrl && (popupRoot.liveCtrl.hasActiveJobs || popupRoot.liveCtrl.connectedDeviceCount > 0))
+                                        || (popupRoot.continuityCtrl && (popupRoot.continuityCtrl.hasIncomingCall || popupRoot.continuityCtrl.unreadCount > 0 || popupRoot.continuityCtrl.iphoneConnected)));
                                     if (id === "privacy") return Boolean(popupRoot.privacyCtrl && popupRoot.privacyCtrl.activeCount > 0);
                                     if (id === "timer") return Boolean(popupRoot.timerCtrl && popupRoot.timerCtrl.hasActiveTimer);
                                     return false;
@@ -325,7 +327,11 @@ Glass.GlassSurface {
                                 color: {
                                     const id = tabBtn.modelData.id;
                                     if (tabBtn.isSelected) return "#FFFFFF";
-                                    if (id === "live") return (popupRoot.liveCtrl && popupRoot.liveCtrl.hasActiveJobs) ? "#64D2FF" : "#0A84FF";
+                                    if (id === "live") {
+                                        if (popupRoot.continuityCtrl && popupRoot.continuityCtrl.hasIncomingCall) return "#30D158";
+                                        if (popupRoot.liveCtrl && popupRoot.liveCtrl.hasActiveJobs) return "#64D2FF";
+                                        return "#0A84FF";
+                                    }
                                     if (id === "privacy" && popupRoot.privacyCtrl) return popupRoot.privacyCtrl.primaryColor;
                                     if (id === "timer" && popupRoot.timerCtrl && popupRoot.timerCtrl.completed) return "#FF9F0A";
                                     return "#30D158";
@@ -370,6 +376,7 @@ Glass.GlassSurface {
                 Layout.preferredWidth: popupRoot.clampedPopupWidth
                 Layout.fillWidth: true
                 liveCtrl: popupRoot.liveCtrl
+                continuityCtrl: popupRoot.continuityCtrl
                 glassIntensity: popupRoot.glassIntensity
                 tintMode: popupRoot.tintMode
             }

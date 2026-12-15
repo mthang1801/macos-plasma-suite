@@ -31,6 +31,7 @@ SKIP_INSTALL=0
 SKIP_TOPBAR=0
 SKIP_DOCK=0
 SKIP_GLASS_SYNC=0
+SKIP_CONTINUITY=0
 FIX_DOLPHIN=0
 DO_RESTART=0
 DO_RESTORE=0
@@ -83,7 +84,7 @@ Usage: $0 [options]
 Install and configure the complete macOS Liquid Glass Plasma Suite in user-space:
 1) macOS Theme & Style (Colors, Application Style, Plasma Style, Window Decorations, Icons, Pointers, Fonts, Tahoe Wallpaper)
 2) All 6 Liquid Glass widgets + dock-pin-bridge
-3) Top Panel 3-zone layout, Floating Dock + Meta App Grid & Suite Liquid Glass sync.
+3) Top Panel 3-zone layout, Floating Dock + Meta App Grid, Suite Liquid Glass sync & Phone Continuity daemon (iPhone ANCS + Android KDE Connect).
 
 Options:
   --dry-run                    Preview every action without modifying files or Plasma
@@ -117,6 +118,8 @@ Options:
   --skip-topbar                Skip Top Panel creation/layout (Widgets A, D, F, B, E)
   --skip-dock                  Skip Bottom Floating Dock layout & Meta binding (Widget C)
   --skip-glass-sync            Skip suite-wide sync-glass.sh synchronization
+  --skip-continuity            Skip installing/enabling macos-continuity.service (iPhone ANCS + Android KDE Connect)
+  --with-continuity            Explicitly enable Phone Continuity bridge setup (enabled by default when deps are present)
   --fix-dolphin                Ensure Dolphin solid background (runs automatically with theme setup)
   --with-theme                 Explicitly enable theme setup (enabled by default; backwards-compatible flag)
   --restart                    Restart plasma-plasmashell once at the end
@@ -256,6 +259,14 @@ while [[ $# -gt 0 ]]; do
             SKIP_GLASS_SYNC=1
             shift
             ;;
+        --skip-continuity)
+            SKIP_CONTINUITY=1
+            shift
+            ;;
+        --with-continuity)
+            SKIP_CONTINUITY=0
+            shift
+            ;;
         --fix-dolphin)
             FIX_DOLPHIN=1
             shift
@@ -381,9 +392,13 @@ restart_plasmashell_if_requested() {
 if [[ "$DO_UNINSTALL" -eq 1 ]]; then
     if [[ "$DRY_RUN" -eq 1 ]]; then
         echo "[DRY-RUN] Would uninstall all macOS Liquid Glass widgets + dock-pin-bridge via scripts/uninstall.sh all"
+        echo "[DRY-RUN] Would uninstall Phone Continuity user service via scripts/setup-continuity.sh --uninstall"
         exit 0
     fi
     "$SCRIPT_DIR/uninstall.sh" all
+    if [[ -x "$SCRIPT_DIR/setup-continuity.sh" ]]; then
+        "$SCRIPT_DIR/setup-continuity.sh" --uninstall || true
+    fi
     echo "If you also want to restore your previous Plasma panel layout & shortcuts:"
     echo "  $0 --restore --restart"
     exit 0
@@ -481,6 +496,7 @@ preflight_checks() {
         grep -q 'libtesseract\.so\.5' <<< "$ld_cache" || warnings+=("libtesseract.so.5 (Visual Intelligence local OCR)")
     fi
     python3 -c 'import PIL' >/dev/null 2>&1 || warnings+=("python3-pillow (Visual Intelligence crop & QR decoder)")
+    python3 -c 'import dbus_next, aiohttp' >/dev/null 2>&1 || warnings+=("python3-dbus-next + python3-aiohttp (Phone Continuity bridge for iPhone ANCS & Android KDE Connect)")
 
     if [[ "${#warnings[@]}" -gt 0 ]]; then
         echo "Optional runtime capabilities not detected:"
@@ -511,7 +527,7 @@ if [[ "$DRY_RUN" -eq 0 ]]; then
     echo
 fi
 
-echo "==> [1/6] macOS Theme & Style (Colors, Style, Icons, Pointers, Wallpaper)"
+echo "==> [1/7] macOS Theme & Style (Colors, Style, Icons, Pointers, Wallpaper)"
 if [[ "$SKIP_THEME" -eq 1 ]]; then
     echo "Skipped (--skip-theme)."
 elif [[ ! -x "$SCRIPT_DIR/setup-macos-theme.sh" ]]; then
@@ -539,7 +555,7 @@ else
 fi
 echo
 
-echo "==> [2/6] Plasmoid Packages"
+echo "==> [2/7] Plasmoid Packages"
 if [[ "$SKIP_INSTALL" -eq 1 ]]; then
     echo "Skipped (--skip-install)."
 elif [[ "$DRY_RUN" -eq 1 ]]; then
@@ -656,7 +672,7 @@ EOF
     fi
 }
 
-echo "==> [3/6] Top Panel Layout (Widgets A, D, F, B, E)"
+echo "==> [3/7] Top Panel Layout (Widgets A, D, F, B, E)"
 if [[ "$SKIP_TOPBAR" -eq 1 ]]; then
     echo "Skipped (--skip-topbar)."
 else
@@ -809,7 +825,7 @@ EOF
     fi
 }
 
-echo "==> [4/6] Bottom Floating Dock & Meta Launcher (Widget C)"
+echo "==> [4/7] Bottom Floating Dock & Meta Launcher (Widget C)"
 if [[ "$SKIP_DOCK" -eq 1 ]]; then
     echo "Skipped (--skip-dock)."
 else
@@ -840,7 +856,7 @@ else
 fi
 echo
 
-echo "==> [5/6] Suite Liquid Glass Synchronization"
+echo "==> [5/7] Suite Liquid Glass Synchronization"
 if [[ "$SKIP_GLASS_SYNC" -eq 1 ]]; then
     echo "Skipped (--skip-glass-sync)."
 else
@@ -854,7 +870,23 @@ else
 fi
 echo
 
-echo "==> [6/6] Additional Fixes"
+echo "==> [6/7] Phone Continuity Bridge (iPhone BLE ANCS + Android KDE Connect)"
+if [[ "$SKIP_CONTINUITY" -eq 1 ]]; then
+    echo "Skipped (--skip-continuity)."
+elif [[ ! -x "$SCRIPT_DIR/setup-continuity.sh" ]]; then
+    echo "Warning: setup-continuity.sh not found at $SCRIPT_DIR/setup-continuity.sh" >&2
+elif ! python3 -c 'import dbus_next, aiohttp' >/dev/null 2>&1; then
+    echo "Skipped (optional python3 modules 'dbus_next' and 'aiohttp' not installed; run './scripts/setup-continuity.sh --install' once available)."
+elif [[ "$DRY_RUN" -eq 1 ]]; then
+    "$SCRIPT_DIR/setup-continuity.sh" --install --dry-run
+elif [[ -z "${XDG_RUNTIME_DIR:-}" ]] || ! systemctl --user show-environment >/dev/null 2>&1; then
+    echo "Skipped (systemd --user bus unavailable in this shell; run './scripts/setup-continuity.sh --install' in a graphical session)."
+else
+    "$SCRIPT_DIR/setup-continuity.sh" --install --no-qr
+fi
+echo
+
+echo "==> [7/7] Additional Fixes"
 if [[ "$FIX_DOLPHIN" -eq 1 && "$SKIP_THEME" -eq 1 ]]; then
     if [[ "$DRY_RUN" -eq 1 ]]; then
         "$SCRIPT_DIR/fix-dolphin-background.sh" --dry-run
@@ -879,6 +911,7 @@ else
     echo "    - Meta / Alt+F1        : App Grid Launcher Center"
     echo "    - Shift+Meta+Space     : Visual Intelligence (OCR / QR / Ask AI)"
     echo "    - Top-Right Clock Pill : Notification & Widgets Center"
+    echo "    - Phone Continuity     : ./scripts/setup-continuity.sh --qr (or 'QR Pair' / 'Pair' inside Dynamic Island -> Live)"
     echo
     restart_plasmashell_if_requested
 fi

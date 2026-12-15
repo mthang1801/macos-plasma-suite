@@ -40,13 +40,16 @@ PlasmoidItem {
 
     toolTipMainText: i18n("macOS 27 Dynamic Island")
     toolTipSubText: {
+        if (continuityController.hasIncomingCall) return i18n("Incoming call: %1", continuityController.incomingCall.caller || i18n("iPhone"));
+        if (continuityController.hasBanner) return continuityController.bannerTitle;
         if (liveActivityController.hasBanner) return liveActivityController.bannerTitle;
         if (privacyController.activeCount > 0) return privacyController.summary;
         if (liveActivityController.hasActiveJobs) return i18np("1 active transfer (%1%)", "%1 active transfers (%2%)", liveActivityController.activeJobsCount, liveActivityController.jobsPercentage);
         if (timerController.hasActiveTimer) return timerController.sessionLabel + " · " + timerController.formattedRemaining;
         if (mediaController.showInIsland) return mediaController.trackTitle;
+        if (continuityController.unreadCount > 0) return i18np("1 iPhone notification", "%1 iPhone notifications", continuityController.unreadCount);
         if (shelfController.count > 0) return i18np("1 staged file", "%1 staged files", shelfController.count);
-        return i18n("Now Playing · Live Activities · Privacy · Timer · Drop Shelf");
+        return i18n("Now Playing · Live Activities · Continuity · Privacy · Timer · Drop Shelf");
     }
 
     onExpandedChanged: {
@@ -231,6 +234,13 @@ PlasmoidItem {
         showBanners: Plasmoid.configuration.enableLiveActivityModule && Plasmoid.configuration.showLiveBanners
     }
 
+    ContinuityController {
+        id: continuityController
+        bridgeEnabled: Plasmoid.configuration.enableContinuityBridge
+        showBanners: Plasmoid.configuration.showContinuityBanners
+        localPort: Plasmoid.configuration.continuityLocalPort
+    }
+
     PrivacyController {
         id: privacyController
         pollEnabled: Plasmoid.configuration.enablePrivacyModule
@@ -264,6 +274,7 @@ PlasmoidItem {
 
         mediaCtrl: mediaController
         liveCtrl: liveActivityController
+        continuityCtrl: continuityController
         privacyCtrl: privacyController
         timerCtrl: timerController
         shelfCtrl: shelfController
@@ -288,6 +299,7 @@ PlasmoidItem {
 
         mediaCtrl: mediaController
         liveCtrl: liveActivityController
+        continuityCtrl: continuityController
         privacyCtrl: privacyController
         timerCtrl: timerController
         shelfCtrl: shelfController
@@ -409,6 +421,7 @@ PlasmoidItem {
                         IslandCompact {
                             mediaCtrl: mediaController
                             liveCtrl: liveActivityController
+                            continuityCtrl: continuityController
                             privacyCtrl: privacyController
                             timerCtrl: timerController
                             shelfCtrl: shelfController
@@ -441,6 +454,7 @@ PlasmoidItem {
 
                 mediaCtrl: mediaController
                 liveCtrl: liveActivityController
+                continuityCtrl: continuityController
                 privacyCtrl: privacyController
                 timerCtrl: timerController
                 shelfCtrl: shelfController

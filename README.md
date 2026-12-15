@@ -7,7 +7,7 @@
 **English** · [Tiếng Việt](README.vi.md)
 
 [![Release](https://img.shields.io/badge/release-v1.2.0-0A84FF?style=for-the-badge)](https://github.com/mthang1801/macos-plasma-suite/releases/tag/v1.2.0)
-[![KDE Plasma](https://img.shields.io/badge/KDE%20Plasma-6%20(Wayland)-1d99f3?style=for-the-badge&logo=kde)](https://kde.org/plasma-desktop/)
+[![KDE Plasma](<https://img.shields.io/badge/KDE%20Plasma-6%20(Wayland)-1d99f3?style=for-the-badge&logo=kde>)](https://kde.org/plasma-desktop/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-30D158?style=for-the-badge)](LICENSE)
 [![Widgets](https://img.shields.io/badge/widgets-6%20Plasmoids-BF5AF2?style=for-the-badge)](#monorepo-structure)
 [![User Space](https://img.shields.io/badge/install-100%25%20User--Space-FF9F0A?style=for-the-badge)](#quick-installation-1-command--recommended)
@@ -18,7 +18,7 @@
 
 ## About
 
-**macOS Liquid Glass Plasma Suite** brings an integrated, cohesive Liquid Glass desktop experience to **KDE Plasma 6 Wayland**: Top Menu Bar with hybrid Global Menu, Tahoe Control Center with System Services & live Dark/Light switching, Floating Dock with parabolic zoom & `Meta` App Grid Launcher, macOS 27 Dynamic Island with Monolithic Morph, right-edge Notification & Widgets Center, and `Shift+Meta+Space` Visual Intelligence screen OCR & QR scanning.
+**macOS Liquid Glass Plasma Suite** brings an integrated, cohesive Liquid Glass desktop experience to **KDE Plasma 6 Wayland**: Top Menu Bar with hybrid Global Menu, Tahoe Control Center with System Services & live Dark/Light switching, Floating Dock with parabolic zoom & `Meta` App Grid Launcher, macOS 27 Dynamic Island with Monolithic Morph & **Phone Continuity (iPhone BLE ANCS + Android KDE Connect)**, right-edge Notification & Widgets Center, and `Shift+Meta+Space` Visual Intelligence screen OCR & QR scanning.
 
 All widgets, helpers, and theme configurations run cleanly in **user-space** (`~/.local/share/`, `~/.config/`) with automatic timestamped backups and one-command rollback.
 
@@ -26,8 +26,8 @@ All widgets, helpers, and theme configurations run cleanly in **user-space** (`~
 
 Supports seamless, **Dock-safe** live toggling between **Dark** and **Light** modes (`MacSequoia-Dark` / `MacSequoia-Light`, KWin Blur surfaces, Aurorae window decorations, GTK 3/4, Dolphin, and all 6 Liquid Glass widgets) directly from Control Center or the CLI without breaking your Floating Dock icons or panel layout.
 
-| Dark Mode (Liquid Glass Dark) | Light Mode (Liquid Glass Frosted Light) |
-|---|---|
+| Dark Mode (Liquid Glass Dark)                                             | Light Mode (Liquid Glass Frosted Light)                                     |
+| ------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
 | ![macOS Liquid Glass Plasma Suite Dark Mode](docs/media/preview-dark.png) | ![macOS Liquid Glass Plasma Suite Light Mode](docs/media/preview-light.png) |
 
 ![Live Dark and Light Theme Switch Demo](docs/media/demo-theme-switch.webp)
@@ -58,9 +58,9 @@ Smooth parabolic cursor magnification, elastic spring hover bounce, floating Liq
 
 ![Liquid Glass App Grid Launcher Center Demo](docs/media/demo-appgrid.webp)
 
-### 4. Dynamic Island (`com.macosglass.island`)
+### 4. Dynamic Island & Phone Continuity (`com.macosglass.island` + `continuity/`)
 
-Transforms the top-center capsule into an interactive **macOS 27 Dynamic Island** with Wayland `LayerShell` Monolithic Morph expansion: **Now Playing** with visualizer, inline volume slider, **click-to-focus app window** (`Raise()` + `TaskManager` activation) & **direct web page link pill** (`xesam:url`), **Live Activities v2** (transfers, Bluetooth battery, AC/charging alerts), **Privacy Live Badge**, **Pomodoro Timer**, and a drag-and-drop **File Drop Shelf**.
+Transforms the top-center capsule into an interactive **macOS 27 Dynamic Island** with Wayland `LayerShell` Monolithic Morph expansion: **Now Playing** with visualizer, inline volume slider, **click-to-focus app window** (`Raise()` + `TaskManager` activation) & **direct web page link pill** (`xesam:url`), **Phone Continuity** unifying **iPhone** (native Bluetooth LE **ANCS** notifications, incoming calls `Accept`/`Decline`, battery, 1-tap **OTP** copy, and zero-app 2-way Clipboard via browser `/setup` or Apple Shortcuts / Back Tap) and **Android** (native **KDE Connect** D-Bus bridge with automatic 2-way clipboard, notifications + 1-tap **OTP**, inline **Quick Reply** / remote Dismiss, incoming call **Mute**, battery/charging & **Find Phone Ring**), **Live Activities v2** (transfers, Bluetooth battery, AC/charging alerts), **Privacy Live Badge**, **Pomodoro Timer**, and a drag-and-drop **File Drop Shelf**.
 
 ![macOS 27 Dynamic Island Monolithic Morph Demo](docs/media/demo-island.webp)
 
@@ -78,14 +78,18 @@ Freeze-frame Liquid Glass screen region overlay (`Shift+Meta+Space` or Top Bar l
 
 ## Quick Installation (1 Command — Recommended)
 
-[`scripts/install-suite.sh`](scripts/install-suite.sh) automatically creates a timestamped full backup, provisions the macOS **Theme & Style** in user-space via [`scripts/setup-macos-theme.sh`](scripts/setup-macos-theme.sh) (**Colors `MacSequoia`**, **Application Style `Darkly`/`Kvantum`**, **Plasma Style**, **Aurorae Window Decorations**, **Icons `MacTahoe`**, **Pointers**, **SF Pro Display Fonts**, and **Plasma-Tahoe Wallpaper**), installs all 6 Plasmoids + `dock-pin-bridge`, configures the 3-zone Top Panel + Floating Dock, synchronizes Liquid Glass settings, and binds default shortcuts:
+[`scripts/install-suite.sh`](scripts/install-suite.sh) automatically creates a timestamped full backup, provisions the macOS **Theme & Style** in user-space via [`scripts/setup-macos-theme.sh`](scripts/setup-macos-theme.sh) (**Colors `MacSequoia`**, **Application Style `Darkly`/`Kvantum`**, **Plasma Style**, **Aurorae Window Decorations**, **Icons `MacTahoe`**, **Pointers**, **SF Pro Display Fonts**, and **Plasma-Tahoe Wallpaper**), installs all 6 Plasmoids + `dock-pin-bridge`, configures the 3-zone Top Panel + Floating Dock, synchronizes Liquid Glass settings, enables the **Phone Continuity** user service (`macos-continuity.service`), and binds default shortcuts:
 
 ```bash
 # 1. Preview all planned changes without modifying any files
 ./scripts/install-suite.sh --dry-run
 
-# 2. Install macOS Theme + full 6-widget Liquid Glass Suite and reload Plasma
+# 2. Install macOS Theme + full 6-widget Liquid Glass Suite + Phone Continuity and reload Plasma
 ./scripts/install-suite.sh --restart
+
+# Optional: print iPhone QR / check Phone Continuity bridge status
+./scripts/setup-continuity.sh --qr
+./scripts/setup-continuity.sh --status
 
 # Optional: apply only the macOS Theme / Colors / Icons / Cursors standalone
 ./scripts/setup-macos-theme.sh --mode dark --style auto
@@ -105,14 +109,15 @@ Common `install-suite.sh` options:
 - `--glass-level 35 --tint auto`: synchronize frost level (`0–100`) and tint (`auto`, `clear`, `dark`, `light`, `keep`) across all 6 widgets.
 - `--all-screens`: configure Top Panels and Floating Docks across every connected monitor.
 - `--dock-backdrop blur|popout`: choose between KWin Blur capsule and popout backdrop on the Dock.
+- `--skip-continuity` / `--with-continuity`: skip or explicitly enable the `macos-continuity.service` Phone Continuity daemon (enabled by default when `dbus_next` & `aiohttp` are available).
 - `--with-packages` / `--with-boot-themes`: opt-in (`sudo`) helpers for missing Fedora RPMs or SDDM/Plymouth boot themes.
 - `--restore --restart` / `--uninstall`: cleanly restore your previous config backup (theme + panels) or uninstall all suite Plasmoids.
 
-| Shortcut / Trigger | Action |
-|---|---|
-| `Meta` (Super) / `Alt+F1` | Open **App Grid Launcher Center** (Dock) |
-| `Shift+Meta+Space` | Launch **Visual Intelligence** (Local OCR / QR / Ask AI) |
-| Click top-right Clock pill | Slide open **Notification & Widgets Center** |
+| Shortcut / Trigger         | Action                                                   |
+| -------------------------- | -------------------------------------------------------- |
+| `Meta` (Super) / `Alt+F1`  | Open **App Grid Launcher Center** (Dock)                 |
+| `Shift+Meta+Space`         | Launch **Visual Intelligence** (Local OCR / QR / Ask AI) |
+| Click top-right Clock pill | Slide open **Notification & Widgets Center**             |
 
 ## Safe Sandbox Testing (Without Touching Your Live Desktop)
 
@@ -158,6 +163,7 @@ macos-plasma-suite/
 ├── LICENSE                         # MIT License
 ├── .github/                        # GitHub Issue Forms (YAML) & Pull Request template
 ├── shared/                         # Shared Design Tokens & Liquid Glass QML components
+├── continuity/                     # User-space Phone Continuity daemon (iPhone BLE ANCS + Android KDE Connect + LAN /setup)
 ├── public/
 │   └── plasma6macos-plasma-theme.zip  # Bundled MacSequoia Color Schemes, Aurorae & Plasma styles
 ├── plasmoids/
@@ -169,7 +175,8 @@ macos-plasma-suite/
 │   ├── visualintelligence/         # [F] com.macosglass.visualintelligence (v1.2.0)
 │   └── dock-pin-bridge/            # Hidden Task Manager pin bridge for AppGrid/Kickoff (v1.2.0)
 ├── scripts/
-│   ├── install-suite.sh            # Unified installer: macOS Theme + 6 widgets + layouts + Glass + shortcuts
+│   ├── install-suite.sh            # Unified installer: macOS Theme + 6 widgets + layouts + Glass + Phone Continuity + shortcuts
+│   ├── setup-continuity.sh         # Install/manage macos-continuity.service (iPhone ANCS + Android KDE Connect) & print QR
 │   ├── setup-macos-theme.sh        # User-space macOS Colors, Style, Icons, Cursors, Fonts & Wallpaper
 │   ├── switch-theme.sh             # Dock-safe live Dark <-> Light theme switcher CLI
 │   ├── install.sh                  # Install/upgrade plasmoids into ~/.local/share/plasma/plasmoids

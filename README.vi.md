@@ -18,7 +18,7 @@
 
 ## Giới thiệu
 
-**macOS Liquid Glass Plasma Suite** mang trải nghiệm màn hình Liquid Glass đồng nhất lên **KDE Plasma 6 Wayland**: Top Menu Bar tích hợp Global Menu lai, Control Center kiểu Tahoe có System Services và nút chuyển Dark/Light trực tiếp, Floating Dock phóng to mượt gắn phím `Meta` mở App Grid Launcher, Dynamic Island nở nguyên khối kiểu macOS 27, Notification & Widgets Center trượt cạnh phải và Visual Intelligence (`Shift+Meta+Space`) OCR/quét QR cục bộ.
+**macOS Liquid Glass Plasma Suite** mang trải nghiệm màn hình Liquid Glass đồng nhất lên **KDE Plasma 6 Wayland**: Top Menu Bar tích hợp Global Menu lai, Control Center kiểu Tahoe có System Services và nút chuyển Dark/Light trực tiếp, Floating Dock phóng to mượt gắn phím `Meta` mở App Grid Launcher, Dynamic Island nở nguyên khối kiểu macOS 27 kèm **Phone Continuity (iPhone BLE ANCS + Android KDE Connect)**, Notification & Widgets Center trượt cạnh phải và Visual Intelligence (`Shift+Meta+Space`) OCR/quét QR cục bộ.
 
 Toàn bộ widget, helper và cấu hình theme chạy ở **user-space** (`~/.local/share/`, `~/.config/`) kèm sao lưu tự động và khôi phục nguyên trạng chỉ với 1 lệnh.
 
@@ -58,9 +58,9 @@ Phóng to parabolic mượt theo con trỏ, hover bounce đàn hồi, tooltip Li
 
 ![Liquid Glass App Grid Launcher Center](docs/media/demo-appgrid.webp)
 
-### 4. Dynamic Island (`com.macosglass.island`)
+### 4. Dynamic Island & Phone Continuity (`com.macosglass.island` + `continuity/`)
 
-Biến cụm giữa Top Bar thành **Dynamic Island** kiểu macOS 27 với hiệu ứng nở nguyên khối (`LayerShell` Monolithic Morph): **Now Playing** kèm equalizer, thanh âm lượng trực tiếp, **bấm vào tên app / tiêu đề / ảnh bìa để focus đúng cửa sổ app đang phát** (`Raise()` + `TaskManager`) và **pill mở nhanh link trang web** (`xesam:url`), **Live Activities v2** (tiến trình copy/tải, thiết bị Bluetooth & pin/sạc), **Privacy Live Badge**, **Pomodoro Timer** và **File Drop Shelf** kéo thả.
+Biến cụm giữa Top Bar thành **Dynamic Island** kiểu macOS 27 với hiệu ứng nở nguyên khối (`LayerShell` Monolithic Morph): **Now Playing** kèm equalizer, thanh âm lượng trực tiếp, **bấm vào tên app / tiêu đề / ảnh bìa để focus đúng cửa sổ app đang phát** (`Raise()` + `TaskManager`) và **pill mở nhanh link trang web** (`xesam:url`), **Phone Continuity** đồng bộ cả **iPhone** (Bluetooth LE **ANCS** chạy ngầm: thông báo Zalo/Telegram/SMS, tách mã **OTP 1 chạm**, cuộc gọi đến `Accept`/`Decline`, pin và Clipboard 2 chiều không cần app thứ 3 qua trang web `/setup` hoặc Apple Shortcuts / Chạm mặt sau) lẫn **Android** (qua D-Bus **KDE Connect**: clipboard 2 chiều tự động 100%, thông báo + tách **OTP**, **Trả lời nhanh / Xoá**, cuộc gọi đến **Mute**, pin/sạc và **Ring tìm máy**), **Live Activities v2** (tiến trình copy/tải, thiết bị Bluetooth & pin/sạc), **Privacy Live Badge**, **Pomodoro Timer** và **File Drop Shelf** kéo thả.
 
 ![macOS 27 Dynamic Island Monolithic Morph](docs/media/demo-island.webp)
 
@@ -78,14 +78,18 @@ Lớp phủ Liquid Glass đóng băng màn hình toàn cảnh khi nhấn `Shift+
 
 ## Cài đặt nhanh toàn bộ Suite (1 lệnh — khuyến nghị)
 
-Script [`scripts/install-suite.sh`](scripts/install-suite.sh) tự động backup cấu hình hiện tại (cả theme lẫn panel), chạy [`scripts/setup-macos-theme.sh`](scripts/setup-macos-theme.sh) ở user-space để thiết lập **Colors (`MacSequoia`)**, **Application Style (`Darkly`/`Kvantum`)**, **Plasma Style**, **Aurorae Window Decorations**, **Icons (`MacTahoe`)**, **Pointers**, **Fonts (`SF Pro Display`)** & **Wallpaper (`Plasma-Tahoe`)**, sau đó cài cả 6 widget + `dock-pin-bridge`, cấu hình Top Panel 3 vùng + Floating Dock, đồng bộ Liquid Glass và gán phím tắt mặc định:
+Script [`scripts/install-suite.sh`](scripts/install-suite.sh) tự động backup cấu hình hiện tại (cả theme lẫn panel), chạy [`scripts/setup-macos-theme.sh`](scripts/setup-macos-theme.sh) ở user-space để thiết lập **Colors (`MacSequoia`)**, **Application Style (`Darkly`/`Kvantum`)**, **Plasma Style**, **Aurorae Window Decorations**, **Icons (`MacTahoe`)**, **Pointers**, **Fonts (`SF Pro Display`)** & **Wallpaper (`Plasma-Tahoe`)**, sau đó cài cả 6 widget + `dock-pin-bridge`, cấu hình Top Panel 3 vùng + Floating Dock, đồng bộ Liquid Glass, bật dịch vụ **Phone Continuity** (`macos-continuity.service`) và gán phím tắt mặc định:
 
 ```bash
 # 1. Xem trước kế hoạch cài đặt (không sửa file nào)
 ./scripts/install-suite.sh --dry-run
 
-# 2. Cài đặt Theme macOS + toàn bộ Suite 6 widget và reload plasmashell
+# 2. Cài đặt Theme macOS + toàn bộ Suite 6 widget + Phone Continuity và reload plasmashell
 ./scripts/install-suite.sh --restart
+
+# Tuỳ chọn: hiện mã QR ghép nối iPhone / kiểm tra trạng thái Phone Continuity
+./scripts/setup-continuity.sh --qr
+./scripts/setup-continuity.sh --status
 
 # Hoặc chỉ cài bộ theme/Colors/Style/Icons/Cursors macOS độc lập:
 ./scripts/setup-macos-theme.sh --mode dark --style auto
@@ -105,6 +109,7 @@ Các tuỳ chọn thường dùng của `install-suite.sh`:
 - `--glass-level 35 --tint auto`: chọn mức độ mờ kính (`0–100`) và sắc thái (`auto`, `clear`, `dark`, `light`, `keep`) đồng bộ cho cả 6 widget.
 - `--all-screens`: áp dụng Top Panel + Floating Dock trên mọi màn hình đang kết nối.
 - `--dock-backdrop blur|popout`: chọn nền Dock KWin Blur hoặc popout.
+- `--skip-continuity` / `--with-continuity`: bỏ qua hoặc bật cài dịch vụ Phone Continuity `macos-continuity.service` (mặc định tự bật khi có sẵn `dbus_next` & `aiohttp`).
 - `--with-packages` / `--with-boot-themes`: tuỳ chọn opt-in (cần `sudo`) cài thêm RPM Fedora còn thiếu hoặc theme SDDM/Plymouth.
 - `--restore --restart` / `--uninstall`: khôi phục bản backup (theme + panel) trước đó hoặc gỡ toàn bộ bộ widget.
 
@@ -158,6 +163,7 @@ macos-plasma-suite/
 ├── LICENSE                         # Giấy phép MIT
 ├── .github/                        # GitHub Issue Forms (YAML) & Pull Request template
 ├── shared/                         # Design tokens & Liquid Glass QML components dùng chung
+├── continuity/                     # Daemon user-space Phone Continuity (iPhone BLE ANCS + Android KDE Connect + trang /setup)
 ├── public/
 │   └── plasma6macos-plasma-theme.zip  # Bộ MacSequoia Color Schemes, Aurorae & Plasma styles đóng gói sẵn
 ├── plasmoids/
@@ -169,7 +175,8 @@ macos-plasma-suite/
 │   ├── visualintelligence/         # [F] com.macosglass.visualintelligence (v1.2.0)
 │   └── dock-pin-bridge/            # Bridge ẩn đồng bộ Pin to Task Manager cho Dock (v1.2.0)
 ├── scripts/
-│   ├── install-suite.sh            # Cài đặt trọn bộ: Theme macOS trước + 6 widget + bố cục + phím tắt + Glass
+│   ├── install-suite.sh            # Cài đặt trọn bộ: Theme macOS trước + 6 widget + bố cục + phím tắt + Glass + Phone Continuity
+│   ├── setup-continuity.sh         # Cài/quản lý dịch vụ macos-continuity.service (iPhone ANCS + Android KDE Connect) & in QR
 │   ├── setup-macos-theme.sh        # Cài Colors, Style, Icons, Cursors, Fonts & Wallpaper macOS (user-space)
 │   ├── switch-theme.sh             # CLI chuyển Dark <-> Light trực tiếp không làm lệch Dock
 │   ├── install.sh                  # Cài/cập nhật từng widget vào ~/.local/share/plasma/plasmoids

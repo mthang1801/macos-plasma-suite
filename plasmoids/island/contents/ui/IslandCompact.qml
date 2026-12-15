@@ -13,6 +13,7 @@ Item {
     required property var privacyCtrl
     required property var timerCtrl
     required property var shelfCtrl
+    property var continuityCtrl: null
 
     property int idleMode: 1
     property bool hoverToExpand: false
@@ -45,6 +46,12 @@ Item {
         if (isDropActive) {
             list.push("drop");
         }
+        if (enableLive && continuityCtrl && continuityCtrl.hasIncomingCall) {
+            list.push("call");
+        }
+        if (enableLive && continuityCtrl && continuityCtrl.hasBanner) {
+            list.push("continuity_banner");
+        }
         if (enableLive && liveCtrl && liveCtrl.hasBanner) {
             list.push("banner");
         }
@@ -67,7 +74,11 @@ Item {
     }
 
     readonly property string primaryKind: activeActivities.length > 0 ? activeActivities[0] : "idle"
-    readonly property string secondaryKind: (activeActivities.length > 1 && primaryKind !== "drop" && primaryKind !== "banner")
+    readonly property string secondaryKind: (activeActivities.length > 1
+            && primaryKind !== "drop"
+            && primaryKind !== "call"
+            && primaryKind !== "continuity_banner"
+            && primaryKind !== "banner")
         ? activeActivities[1]
         : ""
     readonly property bool hasSplitPill: secondaryKind.length > 0
@@ -75,7 +86,7 @@ Item {
 
     readonly property string defaultTargetTab: {
         if (primaryKind === "drop" || primaryKind === "shelf") return "shelf";
-        if (primaryKind === "banner" || primaryKind === "jobs") return "live";
+        if (primaryKind === "call" || primaryKind === "continuity_banner" || primaryKind === "banner" || primaryKind === "jobs") return "live";
         if (primaryKind === "privacy") return "privacy";
         if (primaryKind === "timer") return "timer";
         if (primaryKind === "media") return "media";
@@ -89,7 +100,7 @@ Item {
 
     readonly property string secondaryTargetTab: {
         if (secondaryKind === "privacy") return "privacy";
-        if (secondaryKind === "jobs") return "live";
+        if (secondaryKind === "jobs" || secondaryKind === "call" || secondaryKind === "continuity_banner") return "live";
         if (secondaryKind === "timer") return "timer";
         if (secondaryKind === "media") return "media";
         if (secondaryKind === "shelf") return "shelf";
@@ -254,7 +265,95 @@ Item {
                     }
                 }
 
-                // === Activity 1b: Transient Live Banner (Bluetooth / AC / Battery) ===
+                // === Activity 1a: iPhone Incoming Call (ANCS) ===
+                RowLayout {
+                    visible: compactRoot.primaryKind === "call"
+                    spacing: 6
+
+                    Rectangle {
+                        implicitWidth: 8
+                        implicitHeight: 8
+                        radius: 4
+                        color: "#30D158"
+                        Layout.alignment: Qt.AlignVCenter
+
+                        SequentialAnimation on opacity {
+                            running: compactRoot.visible && compactRoot.primaryKind === "call"
+                            loops: Animation.Infinite
+                            NumberAnimation { from: 1.0; to: 0.35; duration: 550; easing.type: Easing.InOutSine }
+                            NumberAnimation { from: 0.35; to: 1.0; duration: 550; easing.type: Easing.InOutSine }
+                        }
+                    }
+
+                    Kirigami.Icon {
+                        implicitWidth: 13
+                        implicitHeight: 13
+                        source: "call-start-symbolic"
+                        isMask: true
+                        color: "#30D158"
+                        Layout.alignment: Qt.AlignVCenter
+                    }
+
+                    Label {
+                        text: (compactRoot.continuityCtrl && compactRoot.continuityCtrl.incomingCall)
+                            ? String(compactRoot.continuityCtrl.incomingCall.caller || i18n("Phone Call"))
+                            : i18n("Phone Call")
+                        font.pixelSize: 12
+                        font.weight: Font.DemiBold
+                        color: compactRoot.fgPrimary
+                        elide: Text.ElideRight
+                        Layout.maximumWidth: 136
+                        Layout.alignment: Qt.AlignVCenter
+                    }
+                }
+
+                // === Activity 1b: iPhone Continuity Banner (ANCS / OTP / Clipboard) ===
+                RowLayout {
+                    visible: compactRoot.primaryKind === "continuity_banner"
+                    spacing: 6
+
+                    Kirigami.Icon {
+                        implicitWidth: 14
+                        implicitHeight: 14
+                        source: compactRoot.continuityCtrl ? compactRoot.continuityCtrl.bannerIcon : "smartphone-symbolic"
+                        fallback: "phone-symbolic"
+                        isMask: true
+                        color: compactRoot.continuityCtrl ? compactRoot.continuityCtrl.bannerAccent : "#0A84FF"
+                        Layout.alignment: Qt.AlignVCenter
+                    }
+
+                    Label {
+                        text: compactRoot.continuityCtrl ? compactRoot.continuityCtrl.bannerTitle : ""
+                        font.pixelSize: 12
+                        font.weight: Font.DemiBold
+                        color: compactRoot.fgPrimary
+                        elide: Text.ElideRight
+                        Layout.maximumWidth: (compactRoot.continuityCtrl && compactRoot.continuityCtrl.bannerOtp.length > 0) ? 116 : 156
+                        Layout.alignment: Qt.AlignVCenter
+                    }
+
+                    Rectangle {
+                        visible: Boolean(compactRoot.continuityCtrl && compactRoot.continuityCtrl.bannerOtp.length > 0)
+                        implicitWidth: otpPillLbl.implicitWidth + 8
+                        implicitHeight: 16
+                        radius: 8
+                        color: Qt.rgba(0.19, 0.82, 0.35, 0.28)
+                        border.width: 1
+                        border.color: Qt.rgba(0.19, 0.82, 0.35, 0.65)
+                        Layout.alignment: Qt.AlignVCenter
+
+                        Label {
+                            id: otpPillLbl
+                            anchors.centerIn: parent
+                            text: i18n("OTP")
+                            font.pixelSize: 9
+                            font.weight: Font.Bold
+                            color: "#30D158"
+                        }
+                    }
+                }
+
+                // === Activity 1c: Transient Live Banner (Bluetooth / AC / Battery) ===
                 RowLayout {
                     visible: compactRoot.primaryKind === "banner"
                     spacing: 6

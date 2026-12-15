@@ -22,6 +22,9 @@ KCM.SimpleKCM {
     property alias cfg_defaultBreakMinutes: breakMinsSpinBox.value
     property alias cfg_notifyOnTimerFinish: notifyFinishCheckBox.checked
     property alias cfg_persistShelf: persistShelfCheckBox.checked
+    property alias cfg_enableContinuityBridge: enableContinuityCheckBox.checked
+    property alias cfg_continuityLocalPort: continuityPortSpinBox.value
+    property alias cfg_showContinuityBanners: showContinuityBannersCheckBox.checked
 
     Kirigami.FormLayout {
         anchors.left: parent.left
@@ -152,6 +155,32 @@ KCM.SimpleKCM {
             Kirigami.FormData.label: i18n("File Shelf:")
             text: i18n("Remember staged Drop Shelf files across restarts")
             enabled: enableShelfCheckBox.checked
+        }
+
+        Kirigami.Separator {
+            Kirigami.FormData.isSection: true
+            Kirigami.FormData.label: i18n("Phone Continuity (iPhone ANCS & Android KDE Connect)")
+        }
+
+        CheckBox {
+            id: enableContinuityCheckBox
+            Kirigami.FormData.label: i18n("Continuity Bridge:")
+            text: i18n("Sync iPhone (BLE ANCS) & Android (KDE Connect) notifications, calls, and clipboard")
+        }
+
+        CheckBox {
+            id: showContinuityBannersCheckBox
+            enabled: enableContinuityCheckBox.checked
+            text: i18n("Show compact pill banners for incoming calls, OTP codes & clipboard")
+        }
+
+        SpinBox {
+            id: continuityPortSpinBox
+            Kirigami.FormData.label: i18n("Local bridge port:")
+            enabled: enableContinuityCheckBox.checked
+            from: 1024
+            to: 65535
+            stepSize: 1
         }
     }
 }
