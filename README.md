@@ -123,9 +123,12 @@ If you installed the suite with `./scripts/install-suite.sh --restart`, `macos-c
 
 #### Step 2 — Pair iPhone (Messages, OTP, Voice & FaceTime Video Calls — Bluetooth Only)
 
-1. On your **iPhone**, open **Settings → Bluetooth** and pair with your Linux PC (`<hostname>`, e.g. `fedora`).
-2. Tap the **`ⓘ`** info button next to your PC's name and enable **Share System Notifications** (*Chia sẻ thông báo hệ thống*).
-3. **Done!** Incoming messages (SMS, Zalo, Telegram, WhatsApp, Banking OTPs), **Voice Calls**, **FaceTime Video Calls**, and **battery level** now appear live in Dynamic Island — and automatically reconnect over Bluetooth whenever your iPhone is nearby.
+1. Make sure `macos-continuity.service` is running (`./scripts/setup-continuity.sh --status` shows `BLE Adv: True`).
+2. **Initiate pairing from the iPhone side** *(important: do **not** click "Add New Device" from KDE Bluetooth Settings, as that pairs Classic Audio `BR/EDR` only without BLE ANCS)*:
+   - On your **iPhone**, open **Settings → Bluetooth** → look under **Other Devices** (*Thiết bị khác*) and tap your Linux host (`<hostname>`, e.g. `fedora`).
+   - Accept the pairing prompt on both iPhone and KDE, then tap **Allow** when iOS asks to share notifications (or tap **`ⓘ`** next to the device → enable **Share System Notifications** / *Chia sẻ thông báo hệ thống*).
+   - *(If your PC was previously paired via Classic Bluetooth only and does not show up under Other Devices, tap **`ⓘ` → Forget This Device** on iPhone and remove the old device in KDE Bluetooth / `bluetoothctl remove <MAC>`, then pair fresh from iPhone.)*
+3. **Done!** Incoming messages (SMS, Zalo, Telegram, WhatsApp, Banking OTPs), **Voice Calls**, **FaceTime Video Calls**, and **battery level** now appear live in Dynamic Island — and automatically reconnect over BLE whenever your iPhone is nearby.
 
 #### Step 3 — Enable 2-Way Clipboard on iPhone (Zero 3rd-Party Apps)
 

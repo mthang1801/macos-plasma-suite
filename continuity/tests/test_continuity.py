@@ -16,7 +16,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 sys.path.insert(0, str(REPO_ROOT / "plasmoids" / "visualintelligence" / "contents" / "code"))
 
-from continuity import ancs_protocol, kdeconnect_bridge, qr_svg  # noqa: E402
+from continuity import ancs_client, ancs_protocol, kdeconnect_bridge, qr_svg  # noqa: E402
 from continuity.clipboard_sync import ClipboardSync  # noqa: E402
 from continuity.http_bridge import ContinuityState, HttpBridge, is_allowed_lan_ip  # noqa: E402
 import qr_decoder  # noqa: E402
@@ -114,6 +114,25 @@ class AncsProtocolTests(unittest.TestCase):
         self.assertEqual(ancs_protocol.resolve_ios_app("vn.com.vng.zalo"), ("Zalo", "dialog-messages-symbolic"))
         name, _ = ancs_protocol.resolve_ios_app("com.example.AwesomeReader")
         self.assertEqual(name, "AwesomeReader")
+
+    def test_ancs_advertisement_and_error_matching(self) -> None:
+        released = []
+        adv = ancs_client.AncsAdvertisementWithTxPower("Thinkbook KDE", on_released=lambda: released.append(True))
+        self.assertEqual(adv.adv_type, "peripheral")
+        self.assertEqual(adv.solicit_uuids, [ancs_protocol.ANCS_SERVICE_UUID])
+        self.assertTrue(adv.discoverable)
+        self.assertLessEqual(len(adv.local_name.encode("utf-8")), 8)
+        self.assertEqual(adv.tx_power, 0)
+        adv.tx_power = -4
+        self.assertEqual(adv.tx_power, -4)
+        self.assertEqual(adv.includes, [])
+        adv.Release()
+        self.assertEqual(released, [True])
+
+        self.assertTrue(ancs_client.AncsClient._is_in_progress_error(RuntimeError("In Progress")))
+        self.assertTrue(ancs_client.AncsClient._is_in_progress_error(RuntimeError("org.bluez.Error.InProgress")))
+        self.assertTrue(ancs_client.AncsClient._is_already_notifying_error(RuntimeError("Already notifying")))
+        self.assertFalse(ancs_client.AncsClient._is_in_progress_error(RuntimeError("Not Permitted")))
 
 
 class QrEncoderTests(unittest.TestCase):

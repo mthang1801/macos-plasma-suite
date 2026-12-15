@@ -123,9 +123,12 @@ Nếu bạn đã cài đặt trọn bộ bằng `./scripts/install-suite.sh --re
 
 #### Bước 2 — Ghép nối iPhone cho Tin nhắn, OTP, Cuộc gọi thoại & Video Call (chỉ cần Bluetooth)
 
-1. Trên **iPhone**, vào **Cài đặt → Bluetooth** và ghép đôi với máy tính Linux của bạn (`<hostname>`, ví dụ `fedora`).
-2. Chạm vào biểu tượng **`ⓘ`** bên cạnh tên máy tính → bật mục **Chia sẻ thông báo hệ thống** (*Share System Notifications*).
-3. **Hoàn tất!** Toàn bộ tin nhắn (SMS, Zalo, Telegram, Messenger, OTP ngân hàng), **Cuộc gọi thoại**, **Video Call FaceTime** và **mức pin** sẽ hiện tức thì trên Dynamic Island — các lần sau chỉ cần ở gần máy là tự kết nối lại qua Bluetooth mà không cần thao tác gì thêm.
+1. Đảm bảo `macos-continuity.service` đang chạy (`./scripts/setup-continuity.sh --status` hiện `BLE Adv: True`).
+2. **Ghép đôi từ phía iPhone** *(quan trọng: **không** bấm "Add New Device" từ KDE Bluetooth, vì cách đó chỉ ghép Bluetooth Classic âm thanh `BR/EDR` mà không tạo khoá BLE ANCS)*:
+   - Trên **iPhone**, mở **Cài đặt → Bluetooth** → nhìn xuống mục **Thiết bị khác (Other Devices)** và chạm vào tên máy Linux (`<hostname>`, ví dụ `fedora`).
+   - Bấm **Ghép đôi (Pair)** trên cả iPhone & thông báo Bluetooth KDE, rồi bấm **Cho phép (Allow)** khi iOS hỏi chia sẻ thông báo *(hoặc chạm **`ⓘ`** bên cạnh tên máy → bật **Chia sẻ thông báo hệ thống** / Share System Notifications)*.
+   - *(Nếu trước đó bạn từng ghép máy tính theo kiểu Bluetooth Classic nên không thấy hiện ở Thiết bị khác, hãy bấm **`ⓘ` → Quên thiết bị này** trên iPhone và xoá thiết bị cũ trên KDE / `bluetoothctl remove <MAC>`, rồi ghép mới từ iPhone.)*
+3. **Hoàn tất!** Toàn bộ tin nhắn (SMS, Zalo, Telegram, Messenger, OTP ngân hàng), **Cuộc gọi thoại**, **Video Call FaceTime** và **mức pin** sẽ hiện tức thì trên Dynamic Island — các lần sau chỉ cần ở gần máy là tự kết nối lại qua BLE mà không cần thao tác gì thêm.
 
 #### Bước 3 — Bật Copy / Paste (Clipboard 2 chiều) cho iPhone (không cần app thứ 3)
 

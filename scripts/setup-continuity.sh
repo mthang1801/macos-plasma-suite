@@ -139,7 +139,7 @@ kdc = data.get("kdeconnect", {})
 st = data.get("setup", {})
 print("Bridge Online   :", True)
 print("LAN Setup URL   :", st.get("setupUrl", ""))
-print("iPhone (ANCS)   :", iph.get("connected"), "| Name:", iph.get("name") or "-", "| ANCS:", iph.get("ancsReady"), "| Battery:", iph.get("battery", -1))
+print("iPhone (ANCS)   :", iph.get("connected"), "| Name:", iph.get("name") or "-", "| ANCS:", iph.get("ancsReady"), "| BLE Adv:", iph.get("bleAdvertising"), "| Battery:", iph.get("battery", -1))
 print("Android (KDC)   :", kdc.get("connected"), "| Name:", kdc.get("name") or "-", "| Paired:", kdc.get("pairedCount", 0), "| Battery:", kdc.get("battery", -1))
 print("Notifications   :", data.get("unreadCount", 0), "| Incoming Call:", data.get("hasIncomingCall", False))
 PY
