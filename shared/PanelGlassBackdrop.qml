@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Window
 import org.kde.plasma.core as PlasmaCore
 import "."
 
@@ -15,7 +16,9 @@ Item {
     property int customRadius: -1
     property bool hidePanelBlurCompletely: false
     property bool clearGlassRim: false
+    property bool showBorder: true
     property int bottomAlignedHeight: -1
+    property int targetPanelThickness: 0
 
     property Item panelRoot: null
     property Item containmentParent: null
@@ -64,6 +67,7 @@ Item {
             z: -1
             isPanelBar: true
             clearGlassRim: hook.clearGlassRim
+            showBorder: hook.showBorder
             enablePointerSheen: false
             visible: hook.active && !hook.hidePanelBlurCompletely
             intensity: hook.intensity
@@ -188,11 +192,28 @@ Item {
         } else {
             retryCount = 0;
             attachToPanel();
+            Qt.callLater(applyPanelThickness);
         }
     }
 
+    onTargetPanelThicknessChanged: Qt.callLater(applyPanelThickness)
+
     Component.onCompleted: attachToPanel()
     Component.onDestruction: detachBackdrop()
+
+    function applyPanelThickness() {
+        if (!hook.active || hook.targetPanelThickness < 24 || !hook.panelRoot) {
+            return;
+        }
+        const win = hook.panelRoot.Window.window;
+        if (!win || win.thickness === undefined) {
+            return;
+        }
+        const clamped = Math.max(24, Math.min(64, Math.round(hook.targetPanelThickness)));
+        if (Math.round(Number(win.thickness)) !== clamped) {
+            win.thickness = clamped;
+        }
+    }
 
     function recomputeAnchorGeometry() {
         if (!anchorItem || !panelRoot) {
@@ -291,5 +312,6 @@ Item {
 
         recomputeAnchorGeometry();
         Qt.callLater(recomputeAnchorGeometry);
+        Qt.callLater(applyPanelThickness);
     }
 }

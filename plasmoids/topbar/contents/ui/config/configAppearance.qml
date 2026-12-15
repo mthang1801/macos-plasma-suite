@@ -17,10 +17,26 @@ KCM.SimpleKCM {
     property alias cfg_enableTextShadow: textShadowCheckBox.checked
     property int cfg_shortcutStyle: 0
     property alias cfg_enablePanelGlass: panelGlassCheckBox.checked
+    property alias cfg_showPanelBackground: showPanelBackgroundCheckBox.checked
+    property alias cfg_showPanelBorder: showPanelBorderCheckBox.checked
+    property int cfg_panelHeight: 0
+    property int lastCustomPanelHeight: 38
     property int cfg_glassTintMode: 0
     property int cfg_panelOpacity: 18
     property int cfg_menuOpacity: 34
     property int cfg_glassIntensity: 1
+
+    onCfg_panelHeightChanged: {
+        if (cfg_panelHeight >= 24) {
+            lastCustomPanelHeight = cfg_panelHeight;
+        }
+    }
+
+    function applySizePreset(panelPx, fontPx, spacingPx) {
+        configRoot.cfg_panelHeight = panelPx;
+        configRoot.cfg_barFontSize = fontPx;
+        configRoot.cfg_menuItemSpacing = spacingPx;
+    }
 
     Kirigami.FormLayout {
         anchors.left: parent.left
@@ -28,7 +44,68 @@ KCM.SimpleKCM {
 
         Kirigami.Separator {
             Kirigami.FormData.isSection: true
-            Kirigami.FormData.label: i18n("Top Bar Layout & Typography")
+            Kirigami.FormData.label: i18n("Top Bar Size & Typography")
+        }
+
+        Flow {
+            Kirigami.FormData.label: i18n("Size preset:")
+            Layout.fillWidth: true
+            spacing: 6
+
+            Button {
+                text: i18n("Auto")
+                highlighted: configRoot.cfg_panelHeight === 0 && configRoot.cfg_barFontSize === 13 && configRoot.cfg_menuItemSpacing === 2
+                onClicked: configRoot.applySizePreset(0, 13, 2)
+            }
+            Button {
+                text: i18n("Compact 28")
+                highlighted: configRoot.cfg_panelHeight === 28 && configRoot.cfg_barFontSize === 12
+                onClicked: configRoot.applySizePreset(28, 12, 1)
+            }
+            Button {
+                text: i18n("Standard 34")
+                highlighted: configRoot.cfg_panelHeight === 34 && configRoot.cfg_barFontSize === 13
+                onClicked: configRoot.applySizePreset(34, 13, 2)
+            }
+            Button {
+                text: i18n("Large 40")
+                highlighted: configRoot.cfg_panelHeight === 40 && configRoot.cfg_barFontSize === 15
+                onClicked: configRoot.applySizePreset(40, 15, 4)
+            }
+            Button {
+                text: i18n("XL 46")
+                highlighted: configRoot.cfg_panelHeight === 46 && configRoot.cfg_barFontSize === 17
+                onClicked: configRoot.applySizePreset(46, 17, 5)
+            }
+        }
+
+        RowLayout {
+            Kirigami.FormData.label: i18n("Top Panel height:")
+            Layout.fillWidth: true
+            spacing: 8
+
+            CheckBox {
+                id: overrideHeightCheckBox
+                text: i18n("Override Top Panel height")
+                checked: configRoot.cfg_panelHeight >= 24
+                onToggled: configRoot.cfg_panelHeight = checked ? configRoot.lastCustomPanelHeight : 0
+            }
+
+            SpinBox {
+                id: panelHeightSpinBox
+                enabled: configRoot.cfg_panelHeight >= 24
+                from: 24
+                to: 56
+                stepSize: 2
+                value: configRoot.cfg_panelHeight >= 24 ? configRoot.cfg_panelHeight : configRoot.lastCustomPanelHeight
+                textFromValue: function(value) {
+                    return value + " px";
+                }
+                onValueModified: {
+                    configRoot.lastCustomPanelHeight = value;
+                    configRoot.cfg_panelHeight = value;
+                }
+            }
         }
 
         CheckBox {
@@ -41,7 +118,7 @@ KCM.SimpleKCM {
             id: barFontSizeSpinBox
             Kirigami.FormData.label: i18n("Top bar font size:")
             from: 11
-            to: 16
+            to: 22
             stepSize: 1
             textFromValue: function(value) {
                 return value + " px";
@@ -63,7 +140,7 @@ KCM.SimpleKCM {
             id: menuItemSpacingSpinBox
             Kirigami.FormData.label: i18n("Pill spacing:")
             from: 0
-            to: 10
+            to: 14
             stepSize: 1
             textFromValue: function(value) {
                 return value + " px";
@@ -73,7 +150,7 @@ KCM.SimpleKCM {
         CheckBox {
             id: textShadowCheckBox
             Kirigami.FormData.label: i18n("Label readability:")
-            text: i18n("Subtle contrast shadow behind top bar labels")
+            text: i18n("Subtle contrast shadow behind top bar labels and logo")
         }
 
         Kirigami.Separator {
@@ -119,13 +196,25 @@ KCM.SimpleKCM {
 
         Kirigami.Separator {
             Kirigami.FormData.isSection: true
-            Kirigami.FormData.label: i18n("Liquid Glass")
+            Kirigami.FormData.label: i18n("Liquid Glass & Menu Bar Background")
         }
 
         CheckBox {
             id: panelGlassCheckBox
             Kirigami.FormData.label: i18n("Panel background:")
-            text: i18n("Apply Liquid Glass transparency to parent Top Panel")
+            text: i18n("Control parent Top Panel background & transparency")
+        }
+
+        CheckBox {
+            id: showPanelBackgroundCheckBox
+            enabled: panelGlassCheckBox.checked
+            text: i18n("Show menu bar background (uncheck for fully transparent macOS Tahoe style)")
+        }
+
+        CheckBox {
+            id: showPanelBorderCheckBox
+            enabled: panelGlassCheckBox.checked && showPanelBackgroundCheckBox.checked
+            text: i18n("Show 1px bottom border hairline")
         }
 
         ComboBox {
@@ -146,7 +235,7 @@ KCM.SimpleKCM {
         RowLayout {
             Kirigami.FormData.label: i18n("Top Panel opacity:")
             Layout.fillWidth: true
-            enabled: panelGlassCheckBox.checked
+            enabled: panelGlassCheckBox.checked && showPanelBackgroundCheckBox.checked
             spacing: 8
 
             Slider {

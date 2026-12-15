@@ -72,12 +72,12 @@
     </entry>
 
     <entry name="barFontSize" type="Int">
-      <label>Font size in pixels for the top bar app name and menu items (11-16).</label>
+      <label>Font size in pixels for the top bar app name and menu items (11-22).</label>
       <default>13</default>
     </entry>
 
     <entry name="menuItemSpacing" type="Int">
-      <label>Horizontal spacing in pixels between top bar pills (0-10).</label>
+      <label>Horizontal spacing in pixels between top bar pills (0-14).</label>
       <default>2</default>
     </entry>
 
@@ -122,8 +122,23 @@
     </entry>
 
     <entry name="enablePanelGlass" type="Bool">
-      <label>Apply CSS-opacity Liquid Glass backdrop across the parent Top Panel while keeping KWin Blur.</label>
+      <label>Control parent Top Panel background, transparency and blur behavior.</label>
       <default>true</default>
+    </entry>
+
+    <entry name="showPanelBackground" type="Bool">
+      <label>Show translucent Liquid Glass background behind Top Panel (uncheck for fully transparent macOS Tahoe menu bar).</label>
+      <default>false</default>
+    </entry>
+
+    <entry name="showPanelBorder" type="Bool">
+      <label>Show 1px bottom hairline border on the Top Panel when menu bar background is enabled.</label>
+      <default>false</default>
+    </entry>
+
+    <entry name="panelHeight" type="Int">
+      <label>Optional explicit height override in pixels for the parent Top Panel (0 follows Plasma panel height, 24-56 sets custom thickness).</label>
+      <default>0</default>
     </entry>
 
     <entry name="panelOpacity" type="Int">

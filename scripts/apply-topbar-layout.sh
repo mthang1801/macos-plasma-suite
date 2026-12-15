@@ -17,6 +17,10 @@ REMOVE_DARWINMENU=0
 SYNC_TOPBAR_CONFIG=0
 SOURCE_SCREEN="auto"
 KEEP_OPACITY=0
+HEIGHT=0
+FONT_SIZE=0
+PANEL_BG_MODE="keep"
+DOCKED=0
 DRY_RUN=0
 DO_RESTORE=0
 RESTORE_DIR=""
@@ -36,6 +40,11 @@ Options:
                                Which widget group to center in 3zone mode (default: weather)
   --screen <all|N>             Apply to all top panels or only screen N (default: all)
   --spacing <px>               Fixed pixel spacer between Right-zone widgets (default: 0)
+  --height <px>                Top panel height in pixels (24-64) and com.macosglass.topbar panelHeight
+  --font-size <px>             Top bar font size in pixels (11-22) on com.macosglass.topbar
+  --transparent                macOS Tahoe style: fully transparent borderless Top Bar (no panel blur/border)
+  --show-bg                    Show translucent Liquid Glass bar background on Top Bar (borderless by default)
+  --docked                     Disable Plasma floating mode so the Top Bar sits flush against the top edge
   --ensure-topbar              Add com.macosglass.topbar to Left zone if missing
   --ensure-controlcenter       Add com.macosglass.controlcenter to Right zone (before Clock) if missing
   --ensure-island              Add com.macosglass.island to Middle zone (auto-sets --mode 3zone --middle island unless overridden)
@@ -58,7 +67,7 @@ Examples:
   $0 --mode 3zone --middle clock --restart
   $0 --mode 2zone --clean-macos --dry-run
   $0 --mode 2zone --clean-macos --restart
-  $0 --mode 2zone --ensure-topbar --clean-macos --sync-topbar-config --dry-run
+  $0 --height 38 --font-size 15 --transparent --docked --restart
   $0 --mode 2zone --ensure-topbar --clean-macos --sync-topbar-config --restart
   $0 --restore --restart
 EOF
@@ -83,6 +92,26 @@ while [[ $# -gt 0 ]]; do
         --spacing)
             SPACING="${2:?Missing value for --spacing}"
             shift 2
+            ;;
+        --height)
+            HEIGHT="${2:?Missing value for --height}"
+            shift 2
+            ;;
+        --font-size)
+            FONT_SIZE="${2:?Missing value for --font-size}"
+            shift 2
+            ;;
+        --transparent)
+            PANEL_BG_MODE="transparent"
+            shift
+            ;;
+        --show-bg)
+            PANEL_BG_MODE="showbg"
+            shift
+            ;;
+        --docked)
+            DOCKED=1
+            shift
             ;;
         --ensure-topbar)
             ENSURE_TOPBAR=1
@@ -189,6 +218,16 @@ if ! [[ "$SPACING" =~ ^[0-9]+$ ]]; then
     exit 1
 fi
 
+if ! [[ "$HEIGHT" =~ ^[0-9]+$ ]] || { [[ "$HEIGHT" -ne 0 ]] && { [[ "$HEIGHT" -lt 24 ]] || [[ "$HEIGHT" -gt 64 ]]; }; }; then
+    echo "Error: --height must be an integer between 24 and 64 (got '$HEIGHT')" >&2
+    exit 1
+fi
+
+if ! [[ "$FONT_SIZE" =~ ^[0-9]+$ ]] || { [[ "$FONT_SIZE" -ne 0 ]] && { [[ "$FONT_SIZE" -lt 11 ]] || [[ "$FONT_SIZE" -gt 22 ]]; }; }; then
+    echo "Error: --font-size must be an integer between 11 and 22 (got '$FONT_SIZE')" >&2
+    exit 1
+fi
+
 CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}"
 DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}"
 BACKUP_BASE="$DATA_DIR/macos-plasma-suite/backups"
@@ -274,6 +313,10 @@ const REMOVE_DARWINMENU = $([[ "$REMOVE_DARWINMENU" -eq 1 ]] && echo "true" || e
 const SYNC_TOPBAR_CONFIG = $([[ "$SYNC_TOPBAR_CONFIG" -eq 1 ]] && echo "true" || echo "false");
 const SOURCE_SCREEN = "$SOURCE_SCREEN";
 const KEEP_OPACITY = $([[ "$KEEP_OPACITY" -eq 1 ]] && echo "true" || echo "false");
+const TARGET_HEIGHT = $HEIGHT;
+const TARGET_FONT_SIZE = $FONT_SIZE;
+const PANEL_BG_MODE = "$PANEL_BG_MODE";
+const DOCKED = $([[ "$DOCKED" -eq 1 ]] && echo "true" || echo "false");
 const DRY_RUN = $([[ "$DRY_RUN" -eq 1 ]] && echo "true" || echo "false");
 EOF
 )"
@@ -391,10 +434,13 @@ const TOPBAR_CONFIG_KEYS = [
     "hoverSwitchMenus",
     "showMenuIcons",
     "showMenuShortcuts",
+    "shortcutStyle",
     "showAppMenuBar",
     "showFallbackMenu",
     "showFallbackNotice",
     "showPowerActions",
+    "enableDesktopMenu",
+    "enableTextShadow",
     "maxTopMenus",
     "showAppIcon",
     "barFontSize",
@@ -405,6 +451,9 @@ const TOPBAR_CONFIG_KEYS = [
     "dimInactiveScreen",
     "glassIntensity",
     "enablePanelGlass",
+    "showPanelBackground",
+    "showPanelBorder",
+    "panelHeight",
     "panelOpacity",
     "menuOpacity",
     "glassTintMode"
@@ -572,6 +621,58 @@ for (let pIdx = 0; pIdx < allPanels.length; ++pIdx) {
         }
     }
 
+    const overrideNotes = [];
+    if (TARGET_HEIGHT >= 24) {
+        overrideNotes.push("height=" + TARGET_HEIGHT + "px");
+    }
+    if (TARGET_FONT_SIZE >= 11) {
+        overrideNotes.push("fontSize=" + TARGET_FONT_SIZE + "px");
+    }
+    if (PANEL_BG_MODE === "transparent") {
+        overrideNotes.push("backdrop=transparent-borderless");
+    } else if (PANEL_BG_MODE === "showbg") {
+        overrideNotes.push("backdrop=liquid-glass-borderless");
+    }
+    if (DOCKED) {
+        overrideNotes.push("floating=false");
+    }
+
+    if (!DRY_RUN) {
+        if (DOCKED) {
+            try { panel.floating = false; } catch (e) {}
+        }
+        if (TARGET_HEIGHT >= 24) {
+            try { panel.height = TARGET_HEIGHT; } catch (e) {}
+        }
+        for (let tw = 0; tw < topbarWidgets.length; ++tw) {
+            const w = topbarWidgets[tw];
+            let touched = false;
+            w.currentConfigGroup = ["General"];
+            if (TARGET_HEIGHT >= 24) {
+                w.writeConfig("panelHeight", TARGET_HEIGHT);
+                touched = true;
+            }
+            if (TARGET_FONT_SIZE >= 11) {
+                w.writeConfig("barFontSize", TARGET_FONT_SIZE);
+                touched = true;
+            }
+            if (PANEL_BG_MODE === "transparent") {
+                w.writeConfig("enablePanelGlass", true);
+                w.writeConfig("showPanelBackground", false);
+                w.writeConfig("showPanelBorder", false);
+                touched = true;
+            } else if (PANEL_BG_MODE === "showbg") {
+                w.writeConfig("enablePanelGlass", true);
+                w.writeConfig("showPanelBackground", true);
+                w.writeConfig("showPanelBorder", false);
+                touched = true;
+            }
+            if (touched) {
+                try { w.reloadConfig(); } catch (e) {}
+            }
+        }
+    }
+
     const removedNames = [];
     for (let i = contentWidgets.length - 1; i >= 0; --i) {
         const w = contentWidgets[i];
@@ -624,6 +725,9 @@ for (let pIdx = 0; pIdx < allPanels.length; ++pIdx) {
     }
     if (syncSummary.length > 0) {
         log("  Syncing topbar config " + syncSummary);
+    }
+    if (overrideNotes.length > 0) {
+        log("  TopBar overrides: " + overrideNotes.join(", "));
     }
     log("  Left:   " + formatNames(leftItems) + ((DRY_RUN && ENSURE_TOPBAR && !hasTopbar) ? " (+ com.macosglass.topbar)" : ""));
     if (effectiveMode === "3zone") {
@@ -758,6 +862,18 @@ EOF
             pid="${pair%%|*}"
             kwriteconfig6 --file "$CONFIG_DIR/plasmashellrc" --group PlasmaViews --group "Panel $pid" --key panelOpacity 2
             kwriteconfig6 --file "$CONFIG_DIR/plasmashellrc" --group PlasmaViews --group "Panel $pid" --key panelLengthMode 0
+        done
+    fi
+
+    if command -v kwriteconfig6 >/dev/null 2>&1 && { [[ "$DOCKED" -eq 1 ]] || [[ "$HEIGHT" -ge 24 ]]; }; then
+        for pair in "${ORDER_PAIRS[@]}"; do
+            pid="${pair%%|*}"
+            if [[ "$DOCKED" -eq 1 ]]; then
+                kwriteconfig6 --file "$CONFIG_DIR/plasmashellrc" --group PlasmaViews --group "Panel $pid" --key floating 0
+            fi
+            if [[ "$HEIGHT" -ge 24 ]]; then
+                kwriteconfig6 --file "$CONFIG_DIR/plasmashellrc" --group PlasmaViews --group "Panel $pid" --group Defaults --key thickness "$HEIGHT"
+            fi
         done
     fi
 

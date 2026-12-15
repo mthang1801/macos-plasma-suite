@@ -21,14 +21,18 @@ Item {
     property bool hoverSwitchMenus: true
     property int glassIntensity: 1
     property bool enableTextShadow: true
+    property bool transparentBar: false
     property var topMenus: []
     property string activeMenuKey: ""
     property bool showAppMenuBar: true
     property int hoveredMenuCount: 0
 
     readonly property bool anyHovered: logoPill.hovered || appPill.hovered || hoveredMenuCount > 0
-    readonly property int resolvedFontSize: Math.max(11, Math.min(16, barFontSize))
-    readonly property int resolvedSpacing: Math.max(0, Math.min(10, menuItemSpacing))
+    readonly property int resolvedFontSize: Math.max(11, Math.min(22, barFontSize))
+    readonly property int resolvedSpacing: Math.max(0, Math.min(14, menuItemSpacing))
+    readonly property int resolvedLogoSize: Math.max(15, Math.min(28, Math.round(resolvedFontSize * 1.24)))
+    readonly property int resolvedPillPadV: Math.max(3, Math.min(8, Math.round((resolvedFontSize - 9) * 0.65)))
+    readonly property int resolvedPillPadH: Math.max(8, Math.min(15, Math.round(resolvedFontSize * 0.72)))
     readonly property real inactiveAppOpacity: (dimWhenInactive && !expanded && !anyHovered) ? 0.62 : 1.0
     readonly property real inactiveLogoOpacity: (dimWhenInactive && !expanded && !anyHovered) ? 0.80 : 1.0
 
@@ -41,8 +45,8 @@ Item {
     signal anchorDestroyed(var pill)
 
     readonly property color pillTextShadowColor: Glass.GlassTokens.isDark
-        ? Qt.rgba(0.0, 0.0, 0.0, 0.45)
-        : Qt.rgba(1.0, 1.0, 1.0, 0.45)
+        ? Qt.rgba(0.0, 0.0, 0.0, compactRoot.transparentBar ? 0.62 : 0.45)
+        : Qt.rgba(1.0, 1.0, 1.0, compactRoot.transparentBar ? 0.58 : 0.45)
 
     function pillForTarget(targetMode, menuKey) {
         if (targetMode === "system") {
@@ -77,8 +81,8 @@ Item {
             id: logoPill
             intensity: compactRoot.glassIntensity
             active: compactRoot.expanded && compactRoot.menuMode === "system"
-            horizontalPadding: 10
-            verticalPadding: 3
+            horizontalPadding: compactRoot.resolvedPillPadH + 1
+            verticalPadding: compactRoot.resolvedPillPadV
             accessibleName: i18n("System menu")
             Layout.alignment: Qt.AlignVCenter
 
@@ -89,19 +93,35 @@ Item {
                 }
             }
 
-            Kirigami.Icon {
-                source: compactRoot.logoIcon
-                implicitWidth: 16
-                implicitHeight: 16
-                isMask: compactRoot.logoIcon.endsWith("-symbolic")
-                color: Glass.GlassTokens.textPrimary
-                opacity: compactRoot.inactiveLogoOpacity
+            Item {
+                implicitWidth: compactRoot.resolvedLogoSize
+                implicitHeight: compactRoot.resolvedLogoSize
                 Layout.alignment: Qt.AlignVCenter
 
-                Behavior on opacity {
-                    NumberAnimation {
-                        duration: Glass.GlassTokens.animNormal
-                        easing.type: Easing.OutCubic
+                Kirigami.Icon {
+                    visible: compactRoot.enableTextShadow && compactRoot.logoIcon.endsWith("-symbolic")
+                    x: 0
+                    y: 1
+                    width: parent.width
+                    height: parent.height
+                    source: compactRoot.logoIcon
+                    isMask: true
+                    color: compactRoot.pillTextShadowColor
+                    opacity: compactRoot.inactiveLogoOpacity * 0.85
+                }
+
+                Kirigami.Icon {
+                    anchors.fill: parent
+                    source: compactRoot.logoIcon
+                    isMask: compactRoot.logoIcon.endsWith("-symbolic")
+                    color: Glass.GlassTokens.textPrimary
+                    opacity: compactRoot.inactiveLogoOpacity
+
+                    Behavior on opacity {
+                        NumberAnimation {
+                            duration: Glass.GlassTokens.animNormal
+                            easing.type: Easing.OutCubic
+                        }
                     }
                 }
             }
@@ -111,8 +131,8 @@ Item {
             id: appPill
             intensity: compactRoot.glassIntensity
             active: compactRoot.expanded && compactRoot.menuMode === "app"
-            horizontalPadding: 10
-            verticalPadding: 3
+            horizontalPadding: compactRoot.resolvedPillPadH + 1
+            verticalPadding: compactRoot.resolvedPillPadV
             accessibleName: compactRoot.appName
             Layout.alignment: Qt.AlignVCenter
 
@@ -137,7 +157,7 @@ Item {
 
                 Kirigami.Icon {
                     visible: compactRoot.showAppIcon && compactRoot.hasActiveWindow
-                    implicitWidth: Math.max(14, compactRoot.resolvedFontSize + 1)
+                    implicitWidth: Math.max(14, Math.min(24, compactRoot.resolvedFontSize + 2))
                     implicitHeight: implicitWidth
                     source: compactRoot.appIcon
                     Layout.alignment: Qt.AlignVCenter
@@ -170,8 +190,8 @@ Item {
                 active: compactRoot.expanded
                     && compactRoot.menuMode === "appmenu"
                     && compactRoot.activeMenuKey === modelData.key
-                horizontalPadding: 8
-                verticalPadding: 3
+                horizontalPadding: compactRoot.resolvedPillPadH
+                verticalPadding: compactRoot.resolvedPillPadV
                 accessibleName: modelData.label
                 opacity: (modelData.enabled !== false ? 1.0 : 0.45) * compactRoot.inactiveAppOpacity
                 Layout.alignment: Qt.AlignVCenter

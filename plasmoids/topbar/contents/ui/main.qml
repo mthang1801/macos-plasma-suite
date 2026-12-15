@@ -341,6 +341,7 @@ PlasmoidItem {
         hoverSwitchMenus: Plasmoid.configuration.hoverSwitchMenus
         glassIntensity: Plasmoid.configuration.glassIntensity
         enableTextShadow: Plasmoid.configuration.enableTextShadow
+        transparentBar: Plasmoid.configuration.enablePanelGlass && !Plasmoid.configuration.showPanelBackground
         topMenus: appMenuController.topMenus
         activeMenuKey: appMenuController.highlightedMenuKey
         showAppMenuBar: Plasmoid.configuration.showAppMenuBar
@@ -371,6 +372,9 @@ PlasmoidItem {
             intensity: Plasmoid.configuration.glassIntensity
             glassOpacity: Plasmoid.configuration.panelOpacity / 100.0
             tintMode: Plasmoid.configuration.glassTintMode
+            hidePanelBlurCompletely: !Plasmoid.configuration.showPanelBackground
+            showBorder: Plasmoid.configuration.showPanelBorder
+            targetPanelThickness: Plasmoid.configuration.panelHeight
         }
     }
 
@@ -472,13 +476,15 @@ PlasmoidItem {
                 id: previewStrip
                 visible: !root.inPanel
                 isPanelBar: true
+                showChrome: !Plasmoid.configuration.enablePanelGlass || Plasmoid.configuration.showPanelBackground
+                showBorder: Plasmoid.configuration.showPanelBorder
                 intensity: Plasmoid.configuration.glassIntensity
                 fillOpacity: Plasmoid.configuration.panelOpacity / 100.0
                 tintMode: Plasmoid.configuration.glassTintMode
                 radius: 10
                 Layout.fillWidth: true
                 implicitWidth: Math.max(320, (previewBarLoader.item ? previewBarLoader.item.implicitWidth : 180) + 16)
-                implicitHeight: 34
+                implicitHeight: Math.max(34, Plasmoid.configuration.panelHeight >= 24 ? Plasmoid.configuration.panelHeight : 0, (previewBarLoader.item ? previewBarLoader.item.implicitHeight : 26) + 8)
 
                 Loader {
                     id: previewBarLoader
@@ -502,6 +508,7 @@ PlasmoidItem {
                             hoverSwitchMenus: Plasmoid.configuration.hoverSwitchMenus
                             glassIntensity: Plasmoid.configuration.glassIntensity
                             enableTextShadow: Plasmoid.configuration.enableTextShadow
+                            transparentBar: Plasmoid.configuration.enablePanelGlass && !Plasmoid.configuration.showPanelBackground
                             topMenus: appMenuController.topMenus
                             activeMenuKey: appMenuController.highlightedMenuKey
                             showAppMenuBar: Plasmoid.configuration.showAppMenuBar

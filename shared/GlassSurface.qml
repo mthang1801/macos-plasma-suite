@@ -10,6 +10,7 @@ Item {
     property int tintMode: 0
     property bool isPanelBar: false
     property bool showChrome: true
+    property bool showBorder: true
     property bool enablePointerSheen: true
     property bool clearGlassRim: false
     default property alias contentData: contentContainer.data
@@ -118,7 +119,7 @@ Item {
 
         // Crisp bottom specular hairline for docked full-width top bar
         Rectangle {
-            visible: root.flushPanelBar
+            visible: root.flushPanelBar && root.showBorder
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.bottom: parent.bottom
@@ -129,7 +130,7 @@ Item {
 
         // Top specular rim highlight (rounded cards/floating bars)
         Rectangle {
-            visible: !root.flushPanelBar
+            visible: !root.flushPanelBar && root.showBorder
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.top: parent.top
@@ -142,7 +143,7 @@ Item {
 
         // Soft bottom bounce highlight (rounded cards/floating bars)
         Rectangle {
-            visible: !root.flushPanelBar
+            visible: !root.flushPanelBar && root.showBorder
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.bottom: parent.bottom
@@ -156,7 +157,7 @@ Item {
 
     // Inner specular bevel ring (rounded cards/floating bars only)
     Rectangle {
-        visible: root.showChrome && !root.flushPanelBar
+        visible: root.showChrome && !root.flushPanelBar && root.showBorder
         anchors.fill: parent
         anchors.margins: 1
         radius: Math.max(0, root.radius - 1)
@@ -169,7 +170,7 @@ Item {
 
     // Crisp outer hairline edge (rounded cards/floating bars only)
     Rectangle {
-        visible: root.showChrome && !root.flushPanelBar
+        visible: root.showChrome && !root.flushPanelBar && root.showBorder
         anchors.fill: parent
         radius: root.radius
         color: "transparent"
