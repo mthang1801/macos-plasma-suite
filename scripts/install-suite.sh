@@ -19,16 +19,38 @@ BIND_META=1
 KEEP_DOCK_WIDGETS=0
 GLASS_LEVEL=35
 GLASS_TINT="auto"
+SKIP_THEME=0
+THEME_MODE="dark"
+THEME_MODE_SET=0
+THEME_STYLE="auto"
+CURSOR_THEME="auto"
+WITH_PACKAGES=0
+WITH_BOOT_THEMES=0
+VERBOSE=0
 SKIP_INSTALL=0
 SKIP_TOPBAR=0
 SKIP_DOCK=0
 SKIP_GLASS_SYNC=0
 FIX_DOLPHIN=0
-WITH_THEME=0
 DO_RESTART=0
 DO_RESTORE=0
 RESTORE_DIR=""
 DO_UNINSTALL=0
+
+SUITE_BACKUP_FILES=(
+    "plasma-org.kde.plasma.desktop-appletsrc"
+    "plasmashellrc"
+    "kglobalshortcutsrc"
+    "kwinrc"
+    "kdeglobals"
+    "plasmarc"
+    "kcminputrc"
+    "darklyrc"
+    "Kvantum/kvantum.kvconfig"
+    "gtk-3.0/settings.ini"
+    "gtk-4.0/settings.ini"
+    "xsettingsd/xsettingsd.conf"
+)
 
 ALL_PACKAGES=(
     "topbar (com.macosglass.topbar)"
@@ -58,11 +80,22 @@ REDUNDANT_DOCK_WIDGETS_JS='[
 usage() {
     cat <<EOF
 Usage: $0 [options]
-Install and configure the complete macOS Liquid Glass Plasma Suite in user-space
-(all 6 widgets + dock-pin-bridge + Top Panel + Floating Dock + shortcuts + Glass sync).
+Install and configure the complete macOS Liquid Glass Plasma Suite in user-space:
+1) macOS Theme & Style (Colors, Application Style, Plasma Style, Window Decorations, Icons, Pointers, Fonts, Tahoe Wallpaper)
+2) All 6 Liquid Glass widgets + dock-pin-bridge
+3) Top Panel 3-zone layout, Floating Dock + Meta App Grid & Suite Liquid Glass sync.
 
 Options:
   --dry-run                    Preview every action without modifying files or Plasma
+  --verbose                    Show verbose sub-script output instead of clean summary logs
+  --skip-theme                 Skip macOS Theme & Style setup (install widgets & layouts only)
+  --theme-mode <dark|light>    Theme appearance mode (default: dark, or light if --tint light)
+  --theme-style <auto|darkly|kvantum|breeze>
+                               Qt/KDE Application Style (default: auto -> Darkly -> Kvantum -> Breeze)
+  --cursor <auto|mactahoe|whitesur>
+                               Pointer theme for setup-macos-theme.sh (default: auto)
+  --with-packages              Opt-in: install missing Fedora theme RPMs via sudo dnf
+  --with-boot-themes           Opt-in: install SDDM & Plymouth boot themes into /usr/share via sudo
   --screen <all|N>             Target screen for Top Panel (default: all)
   --dock-screen <N>            Target screen for Bottom Floating Dock (default: 0)
   --all-screens                Configure both Top Panel and Floating Dock on all screens
@@ -84,10 +117,10 @@ Options:
   --skip-topbar                Skip Top Panel creation/layout (Widgets A, D, F, B, E)
   --skip-dock                  Skip Bottom Floating Dock layout & Meta binding (Widget C)
   --skip-glass-sync            Skip suite-wide sync-glass.sh synchronization
-  --fix-dolphin                Also apply solid background fix for Dolphin
-  --with-theme                 Opt-in: run setup-macos-theme.sh (Fedora/dnf + sudo required)
+  --fix-dolphin                Ensure Dolphin solid background (runs automatically with theme setup)
+  --with-theme                 Explicitly enable theme setup (enabled by default; backwards-compatible flag)
   --restart                    Restart plasma-plasmashell once at the end
-  --restore [backup-dir]       Restore configs from latest (or given) suite-* backup
+  --restore [backup-dir]       Restore Plasma & theme configs from latest (or given) suite-* backup
   --uninstall                  Uninstall all 6 widgets + dock-pin-bridge
   -h, --help                   Show this help message
 
@@ -99,8 +132,9 @@ Shortcuts configured by default:
 Examples:
   $0 --dry-run
   $0 --restart
-  $0 --topbar-height 34 --glass-level 40 --tint auto --restart
-  $0 --all-screens --fix-dolphin --restart
+  $0 --theme-mode light --glass-level 35 --tint light --restart
+  $0 --skip-theme --topbar-height 34 --glass-level 40 --restart
+  $0 --all-screens --restart
   $0 --restore --restart
   $0 --uninstall
 EOF
@@ -110,6 +144,39 @@ while [[ $# -gt 0 ]]; do
     case "$1" in
         --dry-run)
             DRY_RUN=1
+            shift
+            ;;
+        --verbose)
+            VERBOSE=1
+            shift
+            ;;
+        --skip-theme)
+            SKIP_THEME=1
+            shift
+            ;;
+        --with-theme)
+            SKIP_THEME=0
+            shift
+            ;;
+        --theme-mode)
+            THEME_MODE="${2:?Missing value for --theme-mode}"
+            THEME_MODE_SET=1
+            shift 2
+            ;;
+        --theme-style)
+            THEME_STYLE="${2:?Missing value for --theme-style}"
+            shift 2
+            ;;
+        --cursor)
+            CURSOR_THEME="${2:?Missing value for --cursor}"
+            shift 2
+            ;;
+        --with-packages)
+            WITH_PACKAGES=1
+            shift
+            ;;
+        --with-boot-themes)
+            WITH_BOOT_THEMES=1
             shift
             ;;
         --screen)
@@ -193,10 +260,6 @@ while [[ $# -gt 0 ]]; do
             FIX_DOLPHIN=1
             shift
             ;;
-        --with-theme)
-            WITH_THEME=1
-            shift
-            ;;
         --restart)
             DO_RESTART=1
             shift
@@ -272,6 +335,34 @@ case "${GLASS_TINT,,}" in
         ;;
 esac
 
+if [[ "$THEME_MODE_SET" -eq 0 && "$GLASS_TINT" == "light" ]]; then
+    THEME_MODE="light"
+fi
+
+case "${THEME_MODE,,}" in
+    dark|light) THEME_MODE="${THEME_MODE,,}" ;;
+    *)
+        echo "Error: --theme-mode must be 'dark' or 'light' (got '$THEME_MODE')" >&2
+        exit 1
+        ;;
+esac
+
+case "${THEME_STYLE,,}" in
+    auto|darkly|kvantum|breeze) THEME_STYLE="${THEME_STYLE,,}" ;;
+    *)
+        echo "Error: --theme-style must be auto, darkly, kvantum, or breeze (got '$THEME_STYLE')" >&2
+        exit 1
+        ;;
+esac
+
+case "${CURSOR_THEME,,}" in
+    auto|mactahoe|whitesur) CURSOR_THEME="${CURSOR_THEME,,}" ;;
+    *)
+        echo "Error: --cursor must be auto, mactahoe, or whitesur (got '$CURSOR_THEME')" >&2
+        exit 1
+        ;;
+esac
+
 CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}"
 DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}"
 BACKUP_BASE="$DATA_DIR/macos-plasma-suite/backups"
@@ -322,16 +413,28 @@ if [[ "$DO_RESTORE" -eq 1 ]]; then
 
     restored_any=0
     mkdir -p "$CONFIG_DIR"
-    for fname in plasma-org.kde.plasma.desktop-appletsrc plasmashellrc kglobalshortcutsrc kwinrc; do
-        if [[ -f "$RESTORE_DIR/$fname" ]]; then
-            cp -a "$RESTORE_DIR/$fname" "$CONFIG_DIR/$fname"
-            echo "Restored $CONFIG_DIR/$fname from $RESTORE_DIR/$fname"
+    for rel in "${SUITE_BACKUP_FILES[@]}"; do
+        if [[ -f "$RESTORE_DIR/$rel" ]]; then
+            mkdir -p "$CONFIG_DIR/$(dirname "$rel")"
+            cp -a "$RESTORE_DIR/$rel" "$CONFIG_DIR/$rel"
+            echo "Restored $CONFIG_DIR/$rel"
             restored_any=1
         fi
     done
 
+    if [[ -f "$RESTORE_DIR/.absent_configs" ]]; then
+        while IFS= read -r rel; do
+            [[ -n "$rel" ]] || continue
+            if [[ -f "$CONFIG_DIR/$rel" ]]; then
+                rm -f "$CONFIG_DIR/$rel"
+                echo "Removed newly created $CONFIG_DIR/$rel (was absent before install)"
+                restored_any=1
+            fi
+        done < "$RESTORE_DIR/.absent_configs"
+    fi
+
     if [[ "$restored_any" -eq 0 ]]; then
-        echo "Error: No Plasma config backups found inside $RESTORE_DIR" >&2
+        echo "Error: No Plasma/theme config backups found inside $RESTORE_DIR" >&2
         exit 1
     fi
 
@@ -344,6 +447,13 @@ fi
 
 preflight_checks() {
     local missing=()
+    if [[ "$SKIP_THEME" -eq 0 ]]; then
+        for cmd in unzip kwriteconfig6; do
+            if ! command -v "$cmd" >/dev/null 2>&1; then
+                missing+=("$cmd")
+            fi
+        done
+    fi
     if [[ "$SKIP_INSTALL" -eq 0 ]]; then
         for cmd in kpackagetool6 jq python3; do
             if ! command -v "$cmd" >/dev/null 2>&1; then
@@ -387,9 +497,13 @@ SUITE_BACKUP_DIR=""
 if [[ "$DRY_RUN" -eq 0 ]]; then
     SUITE_BACKUP_DIR="$BACKUP_BASE/suite-$(date +%Y%m%d-%H%M%S)"
     mkdir -p "$SUITE_BACKUP_DIR"
-    for fname in plasma-org.kde.plasma.desktop-appletsrc plasmashellrc kglobalshortcutsrc kwinrc; do
-        if [[ -f "$CONFIG_DIR/$fname" ]]; then
-            cp -a "$CONFIG_DIR/$fname" "$SUITE_BACKUP_DIR/$fname"
+    : > "$SUITE_BACKUP_DIR/.absent_configs"
+    for rel in "${SUITE_BACKUP_FILES[@]}"; do
+        if [[ -f "$CONFIG_DIR/$rel" ]]; then
+            mkdir -p "$SUITE_BACKUP_DIR/$(dirname "$rel")"
+            cp -a "$CONFIG_DIR/$rel" "$SUITE_BACKUP_DIR/$rel"
+        else
+            printf '%s\n' "$rel" >> "$SUITE_BACKUP_DIR/.absent_configs"
         fi
     done
     echo "Suite backup created: $SUITE_BACKUP_DIR"
@@ -397,7 +511,35 @@ if [[ "$DRY_RUN" -eq 0 ]]; then
     echo
 fi
 
-echo "==> [1/5] Plasmoid Packages"
+echo "==> [1/6] macOS Theme & Style (Colors, Style, Icons, Pointers, Wallpaper)"
+if [[ "$SKIP_THEME" -eq 1 ]]; then
+    echo "Skipped (--skip-theme)."
+elif [[ ! -x "$SCRIPT_DIR/setup-macos-theme.sh" ]]; then
+    echo "Warning: setup-macos-theme.sh not found at $SCRIPT_DIR/setup-macos-theme.sh" >&2
+else
+    theme_args=(
+        --mode "$THEME_MODE"
+        --style "$THEME_STYLE"
+        --cursor "$CURSOR_THEME"
+        --no-backup
+    )
+    if [[ "$WITH_PACKAGES" -eq 1 ]]; then
+        theme_args+=(--with-packages)
+    fi
+    if [[ "$WITH_BOOT_THEMES" -eq 1 ]]; then
+        theme_args+=(--with-boot-themes)
+    fi
+    if [[ "$VERBOSE" -eq 1 ]]; then
+        theme_args+=(--verbose)
+    fi
+    if [[ "$DRY_RUN" -eq 1 ]]; then
+        theme_args+=(--dry-run)
+    fi
+    "$SCRIPT_DIR/setup-macos-theme.sh" "${theme_args[@]}"
+fi
+echo
+
+echo "==> [2/6] Plasmoid Packages"
 if [[ "$SKIP_INSTALL" -eq 1 ]]; then
     echo "Skipped (--skip-install)."
 elif [[ "$DRY_RUN" -eq 1 ]]; then
@@ -405,8 +547,10 @@ elif [[ "$DRY_RUN" -eq 1 ]]; then
     for pkg in "${ALL_PACKAGES[@]}"; do
         echo "  - $pkg"
     done
-else
+elif [[ "$VERBOSE" -eq 1 ]]; then
     "$SCRIPT_DIR/install.sh" all
+else
+    "$SCRIPT_DIR/install.sh" all | grep -E '^(Installed |Done!)' || true
 fi
 echo
 
@@ -512,7 +656,7 @@ EOF
     fi
 }
 
-echo "==> [2/5] Top Panel Layout (Widgets A, D, F, B, E)"
+echo "==> [3/6] Top Panel Layout (Widgets A, D, F, B, E)"
 if [[ "$SKIP_TOPBAR" -eq 1 ]]; then
     echo "Skipped (--skip-topbar)."
 else
@@ -665,7 +809,7 @@ EOF
     fi
 }
 
-echo "==> [3/5] Bottom Floating Dock & Meta Launcher (Widget C)"
+echo "==> [4/6] Bottom Floating Dock & Meta Launcher (Widget C)"
 if [[ "$SKIP_DOCK" -eq 1 ]]; then
     echo "Skipped (--skip-dock)."
 else
@@ -696,7 +840,7 @@ else
 fi
 echo
 
-echo "==> [4/5] Suite Liquid Glass Synchronization"
+echo "==> [5/6] Suite Liquid Glass Synchronization"
 if [[ "$SKIP_GLASS_SYNC" -eq 1 ]]; then
     echo "Skipped (--skip-glass-sync)."
 else
@@ -710,24 +854,17 @@ else
 fi
 echo
 
-echo "==> [5/5] Optional Add-ons"
-if [[ "$FIX_DOLPHIN" -eq 1 ]]; then
+echo "==> [6/6] Additional Fixes"
+if [[ "$FIX_DOLPHIN" -eq 1 && "$SKIP_THEME" -eq 1 ]]; then
     if [[ "$DRY_RUN" -eq 1 ]]; then
         "$SCRIPT_DIR/fix-dolphin-background.sh" --dry-run
     else
         "$SCRIPT_DIR/fix-dolphin-background.sh"
     fi
-fi
-if [[ "$WITH_THEME" -eq 1 ]]; then
-    if [[ "$DRY_RUN" -eq 1 ]]; then
-        echo "[DRY-RUN] Would run ./scripts/setup-macos-theme.sh (requires sudo + Fedora dnf)"
-    else
-        echo "Running opt-in theme installer (./scripts/setup-macos-theme.sh)..."
-        "$SCRIPT_DIR/setup-macos-theme.sh"
-    fi
-fi
-if [[ "$FIX_DOLPHIN" -eq 0 && "$WITH_THEME" -eq 0 ]]; then
-    echo "None requested (pass --fix-dolphin or --with-theme if desired)."
+elif [[ "$SKIP_THEME" -eq 0 ]]; then
+    echo "Dolphin solid background fix already applied during theme step."
+else
+    echo "None requested."
 fi
 echo
 

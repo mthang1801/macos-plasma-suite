@@ -56,6 +56,17 @@ PlasmoidItem {
     readonly property string suiteSyncPath: decodeURIComponent(
         Qt.resolvedUrl("../code/suite_glass_sync.py").toString().replace(/^file:\/\//, "")
     )
+    readonly property string themeSwitcherPath: decodeURIComponent(
+        Qt.resolvedUrl("../code/theme_switcher.py").toString().replace(/^file:\/\//, "")
+    )
+
+    function toggleAppearanceMode() {
+        if (themeSwitcherPath.length === 0) {
+            return;
+        }
+        const safePath = "'" + themeSwitcherPath.replace(/'/g, "'\\''") + "'";
+        execEngine.connectSource("python3 -B " + safePath + " toggle");
+    }
 
     function syncSuiteGlass(level, tintMode) {
         if (suiteSyncPath.length === 0) {
@@ -189,6 +200,7 @@ PlasmoidItem {
 
             onCloseRequested: root.closePopup()
             onRunCommandRequested: function(cmd) { root.runCommand(cmd); }
+            onAppearanceToggleRequested: root.toggleAppearanceMode()
             onSuiteGlassUpdated: function(level, tintMode, commitToSuite) {
                 root.handleSuiteGlassUpdate(level, tintMode, commitToSuite);
             }
@@ -315,6 +327,7 @@ PlasmoidItem {
 
                 onCloseRequested: root.closePopup()
                 onRunCommandRequested: function(cmd) { root.runCommand(cmd); }
+                onAppearanceToggleRequested: root.toggleAppearanceMode()
                 onSuiteGlassUpdated: function(level, tintMode, commitToSuite) {
                     root.handleSuiteGlassUpdate(level, tintMode, commitToSuite);
                 }

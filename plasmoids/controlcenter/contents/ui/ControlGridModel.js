@@ -9,10 +9,10 @@ var BUILTIN_CATALOG = [
         defaultSize: "pill"
     },
     {
-        id: "overview",
+        id: "appearance",
         kind: "builtin",
-        label: "Overview",
-        icon: "virtual-desktops-symbolic",
+        label: "Dark / Light",
+        icon: "weather-clear-night-symbolic",
         defaultSize: "circle"
     },
     {
@@ -77,6 +77,13 @@ var BUILTIN_CATALOG = [
         label: "Battery",
         icon: "battery-100-symbolic",
         defaultSize: "circle"
+    },
+    {
+        id: "overview",
+        kind: "builtin",
+        label: "Mission Control",
+        icon: "virtual-desktops-symbolic",
+        defaultSize: "circle"
     }
 ];
 
@@ -104,6 +111,9 @@ function defaultControls() {
     var list = [];
     for (var i = 0; i < BUILTIN_CATALOG.length; ++i) {
         var def = BUILTIN_CATALOG[i];
+        if (def.id === "overview") {
+            continue;
+        }
         list.push({
             id: def.id,
             kind: "builtin",
@@ -136,7 +146,7 @@ function parseControls(jsonStr) {
                 out.push(cloneEntry(item));
             } else {
                 var rawId = String(item.id);
-                var lookupId = (rawId === "darkmode") ? "overview" : rawId;
+                var lookupId = (rawId === "darkmode") ? "appearance" : rawId;
                 var def = findBuiltinDef(lookupId);
                 if (def) {
                     out.push({

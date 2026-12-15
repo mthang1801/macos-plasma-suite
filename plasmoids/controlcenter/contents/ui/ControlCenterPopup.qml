@@ -150,6 +150,7 @@ Glass.GlassSurface {
 
     signal closeRequested()
     signal runCommandRequested(string command)
+    signal appearanceToggleRequested()
     signal controlsJsonUpdated(string nextJson)
     signal suiteGlassUpdated(int level, int tintMode, bool commitToSuite)
 
@@ -572,6 +573,7 @@ Glass.GlassSurface {
         }
         switch (entry.id) {
         case "bluetooth": return btOn;
+        case "appearance": return Glass.GlassTokens.isDark;
         case "nightlight": return nightLightOn;
         case "keepawake": return keepAwakeOn;
         case "micmute": return micMuted;
@@ -600,6 +602,8 @@ Glass.GlassSurface {
             return "applications-system-symbolic";
         }
         switch (entry.id) {
+        case "appearance":
+            return Glass.GlassTokens.isDark ? "weather-clear-night-symbolic" : "weather-clear-symbolic";
         case "micmute":
             return micMuted ? "microphone-sensitivity-muted-symbolic" : "microphone-sensitivity-high-symbolic";
         case "battery": {
@@ -637,6 +641,7 @@ Glass.GlassSurface {
         }
         switch (entry.id) {
         case "bluetooth": return btSubtitle;
+        case "appearance": return Glass.GlassTokens.isDark ? i18n("Dark") : i18n("Light");
         case "overview": return i18n("Mission Control");
         case "nightlight": return nightLightOn ? i18n("On") : i18n("Off");
         case "keepawake": return keepAwakeOn ? i18n("Active") : i18n("Off");
@@ -660,6 +665,9 @@ Glass.GlassSurface {
         switch (entry.id) {
         case "bluetooth":
             toggleBluetooth();
+            break;
+        case "appearance":
+            appearanceToggleRequested();
             break;
         case "overview":
             closeRequested();
@@ -717,6 +725,9 @@ Glass.GlassSurface {
         if (entry.id === "bluetooth") {
             closeRequested();
             KCM.KCMLauncher.openSystemSettings("kcm_bluetooth");
+        } else if (entry.id === "appearance") {
+            closeRequested();
+            KCM.KCMLauncher.openSystemSettings("kcm_colors");
         } else if (entry.id === "nightlight") {
             closeRequested();
             KCM.KCMLauncher.openSystemSettings("kcm_nightlight");
@@ -1102,6 +1113,7 @@ Glass.GlassSurface {
                         Layout.preferredWidth: popupRoot.pillWidth
                         Layout.fillWidth: true
                         implicitHeight: popupRoot.heroCardHeight
+                        onActivated: popupRoot.closeRequested()
                     }
                 }
 

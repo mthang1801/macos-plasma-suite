@@ -4,9 +4,19 @@ Bộ widget (Plasmoid) phong cách **Liquid Glass-inspired** cho **KDE Plasma 6 
 
 ## Demo tính năng
 
-### Tổng quan toàn Suite (Widgets A → F · App Grid)
+### Tổng quan toàn Suite (Dark Mode · Light Mode · Widgets A → F · App Grid)
 
 ![Tổng quan macOS Liquid Glass Plasma Suite](docs/media/demo-overview.webp)
+
+### Chuyển đổi Dark Mode ↔ Light Mode trực tiếp (giữ nguyên Dock & bộ icon macOS)
+
+Bộ Suite tích hợp [`scripts/switch-theme.sh`](scripts/switch-theme.sh) và nút **Appearance** ngay trong **Control Center**, đồng bộ tức thì Color Scheme (`MacSequoiaDark` ↔ `MacSequoiaLight`), Plasma Style (`MacSequoia-Dark` ↔ `MacSequoia-Light`), Aurorae Window Decoration, bộ icon/cursor `MacTahoe`, GTK 3/4, hình nền `Plasma-Tahoe` và sắc thái Liquid Glass trên cả 6 widget **mà không đụng tới bố cục Dock/TopBar hay khởi động lại `plasmashell`**.
+
+| macOS Sequoia / Tahoe Dark Mode | macOS Sequoia / Tahoe Light Mode |
+|---|---|
+| ![macOS Dark Mode Preview](docs/media/preview-dark.png) | ![macOS Light Mode Preview](docs/media/preview-light.png) |
+
+![Chuyển đổi trực tiếp Dark & Light Mode](docs/media/demo-theme-switch.webp)
 
 ### 1. Liquid Glass Top Bar & Global Menu (`com.macosglass.topbar`)
 
@@ -14,9 +24,9 @@ Tích hợp Logo Menu, tên ứng dụng đang focus và Global Menu (`File / Ed
 
 ![Top Bar & Global Menu](docs/media/demo-topbar.webp)
 
-### 2. Tahoe Control Center & System Services (`com.macosglass.controlcenter`)
+### 2. Tahoe Control Center, System Services & Appearance (`com.macosglass.controlcenter`)
 
-Bố cục bong bóng nổi macOS 26 Tahoe với `System Services` (hiển thị tiến trình đang dùng camera/mic/quay màn hình), thanh trượt Display/Audio và các tile điều khiển nhanh.
+Bố cục bong bóng nổi macOS 26 Tahoe với `System Services` (hiển thị tiến trình đang dùng camera/mic/quay màn hình), thanh trượt Display/Audio, thanh đồng bộ độ mờ Liquid Glass toàn Suite và tile **Appearance** chuyển Dark / Light Mode 1 chạm.
 
 ![Tahoe Control Center & System Services](docs/media/demo-controlcenter.webp)
 
@@ -69,9 +79,10 @@ macos-plasma-suite/
 │   ├── apply-dock-layout.sh        # Cấu hình Bottom Floating Dock và chuyển launchers
 │   ├── sync-glass.sh               # Đồng bộ độ mờ/kính Liquid Glass cho cả 6 widget cùng lúc
 │   ├── visual-intelligence.sh      # Launcher & CLI cho Visual Intelligence (Shift+Meta+Space)
-│   ├── setup-macos-theme.sh        # Cài bộ theme/icon/cursor/Kvantum/SDDM macOS cho Plasma
+│   ├── setup-macos-theme.sh        # Cài bộ theme/Colors/Style/Icons/Cursors/Fonts/Wallpaper macOS (user-space)
+│   ├── switch-theme.sh             # Chuyển nhanh Dark ↔ Light Mode trực tiếp (không reset Dock/TopBar)
 │   ├── fix-dolphin-background.sh   # Giữ nền đục cho cửa sổ Dolphin khi dùng theme Darkly/Kvantum
-│   ├── install-suite.sh            # Cài đặt & cấu hình tự động toàn bộ Suite (6 widget + bố cục + phím tắt + Glass)
+│   ├── install-suite.sh            # Cài đặt toàn bộ Suite: Theme macOS trước + 6 widget + bố cục + phím tắt + Glass
 │   ├── install.sh                  # Cài widget vào ~/.local/share/plasma/plasmoids
 │   └── uninstall.sh                # Gỡ widget khỏi ~/.local/share/plasma/plasmoids
 └── docs/
@@ -114,31 +125,39 @@ Trong **Configure macOS Liquid Glass Top Bar → General → Liquid Glass**:
 
 ## Cài đặt nhanh toàn bộ Suite (1 lệnh — khuyến nghị)
 
-Script [`scripts/install-suite.sh`](scripts/install-suite.sh) tự động backup cấu hình hiện tại, cài cả 6 widget + `dock-pin-bridge`, tạo/sắp xếp Top Panel 3 vùng chuẩn macOS 27, chuyển Bottom Panel sang Floating Dock (gỡ các widget KDE trùng trên thanh dưới), đồng bộ độ mờ Liquid Glass và gán sẵn phím tắt toàn hệ thống:
+Script [`scripts/install-suite.sh`](scripts/install-suite.sh) tự động backup cấu hình hiện tại (cả theme lẫn panel), **chạy [`scripts/setup-macos-theme.sh`](scripts/setup-macos-theme.sh) trước ở user-space** để thiết lập bộ **Colors (`MacSequoia`), Application Style (`Darkly`/`Kvantum`), Plasma Style, Window Decorations, Icons (`MacTahoe`), Pointers (`MacTahoe`/`WhiteSur`), Fonts (`SF Pro Display`) & Wallpaper (`Plasma-Tahoe`)**, sau đó cài cả 6 widget + `dock-pin-bridge`, tạo/sắp xếp Top Panel 3 vùng chuẩn macOS 27, chuyển Bottom Panel sang Floating Dock (gỡ các widget KDE trùng trên thanh dưới), đồng bộ độ mờ Liquid Glass và gán sẵn phím tắt toàn hệ thống:
 
 ```bash
 # 1. Xem trước kế hoạch cài đặt (không sửa file nào)
 ./scripts/install-suite.sh --dry-run
 
-# 2. Cài đặt & cấu hình toàn bộ Suite ra Desktop thật và reload plasmashell
+# 2. Cài đặt Theme macOS + toàn bộ Suite 6 widget và reload plasmashell
 ./scripts/install-suite.sh --restart
+
+# Hoặc chỉ cài bộ theme/Colors/Style/Icons/Cursors macOS độc lập:
+./scripts/setup-macos-theme.sh --mode dark --style auto
+
+# Chuyển nhanh Dark <-> Light Mode trực tiếp (không reset Dock/TopBar):
+./scripts/switch-theme.sh toggle
 ```
 
 Các tuỳ chọn thường dùng của `install-suite.sh`:
 
+- `--skip-theme`: bỏ qua bước thiết lập theme macOS, chỉ cài widget & bố cục panel.
+- `--theme-mode dark|light`, `--theme-style auto|darkly|kvantum|breeze` và `--cursor auto|mactahoe|whitesur`: chọn giao diện sáng/tối, Application Style và con trỏ chuột.
 - `--topbar-height 34 --topbar-bg` / `--transparent-topbar`: chỉnh chiều cao và kiểu nền Top Bar (mặc định trong suốt không viền chuẩn Tahoe).
 - `--glass-level 35 --tint auto`: chọn mức độ mờ kính (`0–100`) và sắc thái (`auto`, `clear`, `dark`, `light`, `keep`) đồng bộ cho cả 6 widget.
 - `--all-screens`: áp dụng Top Panel + Floating Dock trên mọi màn hình đang kết nối.
 - `--dock-backdrop blur|popout`: chọn nền Dock KWin Blur hoặc popout.
-- `--fix-dolphin`: giữ nền đục cho Dolphin nếu đang dùng Kvantum/Darkly trong suốt.
-- `--with-theme`: tuỳ chọn cài thêm theme/icon/cursor/Kvantum/SDDM trong `public/` (Fedora `dnf` + `sudo`).
-- `--restore --restart` / `--uninstall`: khôi phục bản backup trước đó hoặc gỡ toàn bộ bộ widget.
+- `--with-packages` / `--with-boot-themes`: tuỳ chọn opt-in (cần `sudo`) cài thêm RPM Fedora còn thiếu hoặc theme SDDM/Plymouth.
+- `--restore --restart` / `--uninstall`: khôi phục bản backup (theme + panel) trước đó hoặc gỡ toàn bộ bộ widget.
 
 | Phím tắt / Thao tác | Tính năng mở ra |
 |---|---|
 | `Meta` (Windows) / `Alt+F1` | **App Grid Launcher Center** (Dock) |
 | `Shift+Meta+Space` | **Visual Intelligence** (OCR cục bộ / QR / Ask AI) |
 | Click đồng hồ góc trên phải | **Notification & Widgets Center** trượt cạnh phải |
+| Tile **Appearance** trong Control Center (hoặc `./scripts/switch-theme.sh toggle`) | Chuyển **Dark ↔ Light Mode** trực tiếp |
 
 ## Cài đặt thủ công từng thành phần (Tuỳ biến chi tiết)
 
