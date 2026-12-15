@@ -63,6 +63,10 @@ topPanel.addWidget("com.macosglass.island");
 const sp2 = topPanel.addWidget("org.kde.plasma.panelspacer");
 sp2.currentConfigGroup = ["General"];
 sp2.writeConfig("expanding", true);
+const viW = topPanel.addWidget("com.macosglass.visualintelligence");
+if (viW) {
+    try { viW.globalShortcut = "Meta+Shift+Space"; } catch (e) {}
+}
 topPanel.addWidget("org.kde.plasma.systemtray");
 topPanel.addWidget("com.macosglass.controlcenter");
 topPanel.addWidget("com.macosglass.notifications");

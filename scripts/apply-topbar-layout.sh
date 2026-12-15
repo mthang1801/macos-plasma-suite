@@ -11,6 +11,7 @@ ENSURE_TOPBAR=0
 ENSURE_CONTROLCENTER=0
 ENSURE_ISLAND=0
 ENSURE_NOTIFICATIONS=0
+ENSURE_VISUALINTELLIGENCE=0
 REPLACE_APPMENU=0
 REPLACE_CONTROLHUB=0
 REPLACE_CLOCK=0
@@ -52,6 +53,7 @@ Options:
   --ensure-controlcenter       Add com.macosglass.controlcenter to Right zone (before Clock) if missing
   --ensure-island              Add com.macosglass.island to Middle zone (auto-sets --mode 3zone --middle island unless overridden)
   --ensure-notifications       Add com.macosglass.notifications to far-right Clock corner if missing
+  --ensure-visualintelligence  Add com.macosglass.visualintelligence to Right zone & bind Meta+Shift+Space on primary screen
   --replace-appmenu            Remove duplicate org.kde.plasma.appmenu on panels with com.macosglass.topbar
   --replace-controlhub         Remove duplicate Plasma.Flex.Hub / Plasma.Control.Hub on panels with Control Center
   --replace-clock              Remove duplicate clock widgets (digitalclock / clearclock / modernclock) on panels with com.macosglass.notifications
@@ -132,6 +134,10 @@ while [[ $# -gt 0 ]]; do
             ;;
         --ensure-notifications)
             ENSURE_NOTIFICATIONS=1
+            shift
+            ;;
+        --ensure-visualintelligence)
+            ENSURE_VISUALINTELLIGENCE=1
             shift
             ;;
         --replace-appmenu)
@@ -321,6 +327,7 @@ const ENSURE_TOPBAR = $([[ "$ENSURE_TOPBAR" -eq 1 ]] && echo "true" || echo "fal
 const ENSURE_CONTROLCENTER = $([[ "$ENSURE_CONTROLCENTER" -eq 1 ]] && echo "true" || echo "false");
 const ENSURE_ISLAND = $([[ "$ENSURE_ISLAND" -eq 1 ]] && echo "true" || echo "false");
 const ENSURE_NOTIFICATIONS = $([[ "$ENSURE_NOTIFICATIONS" -eq 1 ]] && echo "true" || echo "false");
+const ENSURE_VISUALINTELLIGENCE = $([[ "$ENSURE_VISUALINTELLIGENCE" -eq 1 ]] && echo "true" || echo "false");
 const REPLACE_APPMENU = $([[ "$REPLACE_APPMENU" -eq 1 ]] && echo "true" || echo "false");
 const REPLACE_CONTROLHUB = $([[ "$REPLACE_CONTROLHUB" -eq 1 ]] && echo "true" || echo "false");
 const REPLACE_CLOCK = $([[ "$REPLACE_CLOCK" -eq 1 ]] && echo "true" || echo "false");
@@ -419,6 +426,9 @@ function rightRank(t) {
             || t === "org.kde.plasma.krunner"
             || /search/i.test(t)) {
         return 20;
+    }
+    if (t === "com.macosglass.visualintelligence") {
+        return 35;
     }
     if (t === "org.kde.plasma.systemtray") {
         return 40;
@@ -524,6 +534,7 @@ if (SYNC_TOPBAR_CONFIG) {
 }
 
 let matchedPanels = 0;
+let viShortcutBound = false;
 
 for (let pIdx = 0; pIdx < allPanels.length; ++pIdx) {
     const panel = allPanels[pIdx];
@@ -628,6 +639,30 @@ for (let pIdx = 0; pIdx < allPanels.length; ++pIdx) {
             contentWidgets.push(addedNotif);
             hasNotifications = true;
         }
+    }
+
+    let hasVI = false;
+    let viWidget = null;
+    for (let i = 0; i < contentWidgets.length; ++i) {
+        if (contentWidgets[i].type === "com.macosglass.visualintelligence") {
+            hasVI = true;
+            viWidget = contentWidgets[i];
+            break;
+        }
+    }
+    if (ENSURE_VISUALINTELLIGENCE && !hasVI && !DRY_RUN) {
+        const addedVI = panel.addWidget("com.macosglass.visualintelligence");
+        if (addedVI) {
+            contentWidgets.push(addedVI);
+            hasVI = true;
+            viWidget = addedVI;
+        }
+    }
+    if (ENSURE_VISUALINTELLIGENCE && viWidget && !viShortcutBound && !DRY_RUN) {
+        if (!viWidget.globalShortcut || String(viWidget.globalShortcut).length === 0) {
+            try { viWidget.globalShortcut = "Meta+Shift+Space"; } catch (e) {}
+        }
+        viShortcutBound = true;
     }
 
     let syncSummary = "";
@@ -771,6 +806,9 @@ for (let pIdx = 0; pIdx < allPanels.length; ++pIdx) {
         log("  Middle: (none matching --middle=" + effectiveMiddle + "; falling back to 2zone)");
     }
     let rightAddNote = "";
+    if (DRY_RUN && ENSURE_VISUALINTELLIGENCE && !hasVI) {
+        rightAddNote += " (+ com.macosglass.visualintelligence)";
+    }
     if (DRY_RUN && ENSURE_CONTROLCENTER && !hasControlCenter) {
         rightAddNote += " (+ com.macosglass.controlcenter)";
     }

@@ -4,7 +4,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 TARGET="${1:-all}"
-ALL_WIDGETS=(topbar controlcenter dock island notifications)
+ALL_WIDGETS=(topbar controlcenter dock island notifications visualintelligence)
 
 uninstall_widget() {
     local widget="$1"
@@ -39,7 +39,7 @@ case "$TARGET" in
         done
         uninstall_bridge_if_present
         ;;
-    topbar|controlcenter|island|notifications)
+    topbar|controlcenter|island|notifications|visualintelligence)
         uninstall_widget "$TARGET"
         ;;
     dock)
@@ -47,7 +47,7 @@ case "$TARGET" in
         uninstall_bridge_if_present
         ;;
     *)
-        echo "Usage: $0 [topbar|controlcenter|dock|island|notifications|all]" >&2
+        echo "Usage: $0 [topbar|controlcenter|dock|island|notifications|visualintelligence|all]" >&2
         exit 1
         ;;
 esac

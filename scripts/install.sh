@@ -4,7 +4,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 TARGET="${1:-all}"
-ALL_WIDGETS=(topbar controlcenter dock island notifications)
+ALL_WIDGETS=(topbar controlcenter dock island notifications visualintelligence)
 
 "$SCRIPT_DIR/sync-shared.sh" "$TARGET"
 
@@ -41,7 +41,7 @@ case "$TARGET" in
         done
         install_widget "dock-pin-bridge"
         ;;
-    topbar|controlcenter|island|notifications)
+    topbar|controlcenter|island|notifications|visualintelligence)
         install_widget "$TARGET"
         ;;
     dock)
@@ -49,7 +49,7 @@ case "$TARGET" in
         install_widget "dock-pin-bridge"
         ;;
     *)
-        echo "Usage: $0 [topbar|controlcenter|dock|island|notifications|all]" >&2
+        echo "Usage: $0 [topbar|controlcenter|dock|island|notifications|visualintelligence|all]" >&2
         exit 1
         ;;
 esac

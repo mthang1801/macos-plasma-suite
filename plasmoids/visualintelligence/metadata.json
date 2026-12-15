@@ -1,0 +1,21 @@
+{
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "mthang1801"
+            }
+        ],
+        "Category": "Utilities",
+        "Description": "Liquid Glass screen region intelligence overlay (Shift+Meta+Space): instant local OCR, QR scanner, smart entities, and Ask AI",
+        "EnabledByDefault": true,
+        "Icon": "view-barcode-qr",
+        "Id": "com.macosglass.visualintelligence",
+        "License": "MIT",
+        "Name": "macOS 27 Visual Intelligence",
+        "Version": "1.0.0",
+        "Website": "https://github.com/mthang1801/macos-plasma-suite"
+    },
+    "KPackageStructure": "Plasma/Applet",
+    "X-Plasma-API-Minimum-Version": "6.0",
+    "X-Plasma-MainScript": "ui/main.qml"
+}

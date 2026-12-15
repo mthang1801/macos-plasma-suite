@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<kcfg xmlns="http://www.kde.org/standards/kcfg/1.0"
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:schemaLocation="http://www.kde.org/standards/kcfg/1.0
+      http://www.kde.org/standards/kcfg/1.0/kcfg.xsd">
+  <kcfgfile name=""/>
+
+  <group name="General">
+    <entry name="captureMethod" type="Int">
+      <label>Capture mode on trigger (0 = macOS Glass Freeze-Frame, 1 = KDE Spectacle Region Picker).</label>
+      <default>0</default>
+    </entry>
+
+    <entry name="ocrLanguage" type="String">
+      <label>Tesseract OCR language code (e.g. eng or eng+vie).</label>
+      <default>eng</default>
+    </entry>
+
+    <entry name="autoCopyOcr" type="Bool">
+      <label>Automatically copy extracted OCR text to clipboard after analysis.</label>
+      <default>false</default>
+    </entry>
+
+    <entry name="autoOpenSingleQrUrl" type="Bool">
+      <label>Automatically offer or open single detected URL QR code.</label>
+      <default>false</default>
+    </entry>
+
+    <entry name="aiProvider" type="String">
+      <label>Ask AI provider (auto, openai, gemini, ollama, cli_gemini, cli_claude).</label>
+      <default>auto</default>
+    </entry>
+
+    <entry name="aiApiKey" type="String">
+      <label>Optional API key override for OpenAI or Gemini Vision API.</label>
+      <default></default>
+    </entry>
+
+    <entry name="aiBaseUrl" type="String">
+      <label>Optional custom base URL for OpenAI-compatible or Ollama server.</label>
+      <default></default>
+    </entry>
+
+    <entry name="aiModel" type="String">
+      <label>Optional Vision AI model identifier override.</label>
+      <default></default>
+    </entry>
+
+    <entry name="popupOpacity" type="Int">
+      <label>Result sheet Liquid Glass opacity percentage (18-85).</label>
+      <default>56</default>
+    </entry>
+
+    <entry name="glassIntensity" type="Int">
+      <label>Liquid Glass specular and glow intensity (0 = Subtle, 1 = Balanced, 2 = Vivid).</label>
+      <default>1</default>
+    </entry>
+
+    <entry name="glassTintMode" type="Int">
+      <label>Glass tint mode (0 = Auto, 1 = Clear Neutral, 2 = Dark Smoked, 3 = Light Frosted).</label>
+      <default>0</default>
+    </entry>
+
+    <entry name="showGlowBorder" type="Bool">
+      <label>Render animated Apple Intelligence iridescent edge glow during capture.</label>
+      <default>true</default>
+    </entry>
+
+    <entry name="showPanelLabel" type="Bool">
+      <label>Show compact "Visual" label beside the Top Bar Lens icon.</label>
+      <default>false</default>
+    </entry>
+  </group>
+</kcfg>
