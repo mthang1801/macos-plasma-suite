@@ -1,0 +1,32 @@
+name: Feature Request
+description: Suggest an enhancement or new macOS-inspired Liquid Glass capability
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: target
+    attributes:
+      label: Target Component
+      options:
+        - "[A] Top Menu Bar (com.macosglass.topbar)"
+        - "[B] Control Center (com.macosglass.controlcenter)"
+        - "[C] Floating Dock / App Grid (com.macosglass.dock)"
+        - "[D] Dynamic Island (com.macosglass.island)"
+        - "[E] Notification & Widgets Center (com.macosglass.notifications)"
+        - "[F] Visual Intelligence (com.macosglass.visualintelligence)"
+        - "Theme / Installer Scripts"
+        - "New Widget"
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Feature Description & Use Case
+      description: Explain what you would like added, how it behaves on macOS/KDE Plasma, and why it is useful.
+    validations:
+      required: true
+  - type: textarea
+    id: references
+    attributes:
+      label: Visual References / Notes (optional)
+      description: Screenshots, links, or KDE Plasma APIs if applicable.

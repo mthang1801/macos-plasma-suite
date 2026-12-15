@@ -5,18 +5,20 @@
                 "Name": "mthang1801"
             }
         ],
+        "BugReportUrl": "https://github.com/mthang1801/macos-plasma-suite/issues",
         "Category": "System Information",
-        "Description": "macOS 26 Tahoe-inspired Liquid Glass Control Center with System Services privacy monitor and customizable controls for KDE Plasma 6",
+        "Description": "macOS 26 Tahoe-inspired Liquid Glass Control Center with System Services privacy monitor, live Dark/Light theme switcher, click-to-focus Now Playing card, and Suite Glass Sync slider for KDE Plasma 6",
+        "Description[vi]": "Control Center phong cách macOS 26 Tahoe với System Services dò quyền riêng tư, nút chuyển Dark/Light an toàn cho Dock, thẻ Now Playing bấm mở app và thanh trượt đồng bộ Liquid Glass toàn Suite",
         "EnabledByDefault": true,
         "Icon": "preferences-system-symbolic",
         "Id": "com.macosglass.controlcenter",
         "License": "MIT",
         "Name": "macOS Liquid Glass Control Center",
-        "Version": "0.1.0",
+        "Name[vi]": "Control Center Liquid Glass macOS",
+        "Version": "1.2.0",
         "Website": "https://github.com/mthang1801/macos-plasma-suite"
     },
     "KPackageStructure": "Plasma/Applet",
     "X-Plasma-API-Minimum-Version": "6.0",
     "X-Plasma-MainScript": "ui/main.qml"
 }
-

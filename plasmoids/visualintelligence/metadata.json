@@ -5,14 +5,17 @@
                 "Name": "mthang1801"
             }
         ],
+        "BugReportUrl": "https://github.com/mthang1801/macos-plasma-suite/issues",
         "Category": "Utilities",
-        "Description": "Liquid Glass screen region intelligence overlay (Shift+Meta+Space): instant local OCR, QR scanner, smart entities, and Ask AI",
+        "Description": "Liquid Glass screen region intelligence overlay (Shift+Meta+Space) featuring offline Tesseract OCR, pure-Python ISO QR scanner, smart entity chips, and optional Ask AI",
+        "Description[vi]": "Lớp phủ Visual Intelligence Liquid Glass toàn màn hình (Shift+Meta+Space) hỗ trợ OCR cục bộ qua Tesseract, quét mã QR không phụ thuộc ngoài, tách Email/SĐT/Link/mã màu và Ask AI tuỳ chọn",
         "EnabledByDefault": true,
         "Icon": "view-barcode-qr",
         "Id": "com.macosglass.visualintelligence",
         "License": "MIT",
         "Name": "macOS 27 Visual Intelligence",
-        "Version": "1.0.0",
+        "Name[vi]": "Visual Intelligence macOS 27",
+        "Version": "1.2.0",
         "Website": "https://github.com/mthang1801/macos-plasma-suite"
     },
     "KPackageStructure": "Plasma/Applet",

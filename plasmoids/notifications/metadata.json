@@ -5,14 +5,17 @@
                 "Name": "mthang1801"
             }
         ],
+        "BugReportUrl": "https://github.com/mthang1801/macos-plasma-suite/issues",
         "Category": "Date and Time",
-        "Description": "macOS-style Liquid Glass clock pill with a right-edge slide-in Notification Center and Widgets drawer",
+        "Description": "macOS-style Liquid Glass clock pill with unread badge and right-edge slide-in Notification Center, Focus DND, Interactive Calendar, Weather, Batteries, and World Clocks",
+        "Description[vi]": "Pill đồng hồ Liquid Glass góc phải với badge chưa đọc và ngăn Notification & Widgets Center trượt cạnh phải (Thông báo gom nhóm, Focus DND, Lịch tháng, Thời tiết, Pin/Bluetooth và Giờ thế giới)",
         "EnabledByDefault": true,
         "Icon": "preferences-desktop-notification-bell",
         "Id": "com.macosglass.notifications",
         "License": "MIT",
         "Name": "macOS Notification & Widgets Center",
-        "Version": "1.0.0",
+        "Name[vi]": "Trung tâm Thông báo & Widget macOS",
+        "Version": "1.2.0",
         "Website": "https://github.com/mthang1801/macos-plasma-suite"
     },
     "KPackageStructure": "Plasma/Applet",

@@ -5,18 +5,20 @@
                 "Name": "mthang1801"
             }
         ],
+        "BugReportUrl": "https://github.com/mthang1801/macos-plasma-suite/issues",
         "Category": "Multimedia",
-        "Description": "Adaptive Liquid Glass Dynamic Island pill for KDE Plasma 6 with Now Playing, Privacy Live Badge, Pomodoro Timer, and File Drop Shelf",
+        "Description": "macOS 27 Dynamic Island pill with Wayland Monolithic Morph expansion, Now Playing click-to-focus app & page redirect, inline volume bar, Live Activities v2, Privacy badge, Pomodoro Timer, and Drop Shelf",
+        "Description[vi]": "Dynamic Island kiểu macOS 27 nở nguyên khối trên Wayland với Now Playing bấm chuyển về đúng app/trang và thanh âm lượng trực tiếp, Live Activities v2, Privacy Live Badge, Pomodoro Timer và File Drop Shelf",
         "EnabledByDefault": true,
         "Icon": "media-playback-start-symbolic",
         "Id": "com.macosglass.island",
         "License": "MIT",
         "Name": "macOS 27 Dynamic Island",
-        "Version": "0.1.0",
+        "Name[vi]": "Dynamic Island macOS 27",
+        "Version": "1.2.0",
         "Website": "https://github.com/mthang1801/macos-plasma-suite"
     },
     "KPackageStructure": "Plasma/Applet",
     "X-Plasma-API-Minimum-Version": "6.0",
     "X-Plasma-MainScript": "ui/main.qml"
 }
-

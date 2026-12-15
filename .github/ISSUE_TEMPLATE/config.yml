@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Documentation & Setup Guide
+    url: https://github.com/mthang1801/macos-plasma-suite#readme
+    about: Check installation flags, sandbox instructions, and shortcuts before opening an issue.
+  - name: Release Changelog
+    url: https://github.com/mthang1801/macos-plasma-suite/blob/main/CHANGELOG.md
+    about: View recently shipped features and fixes.

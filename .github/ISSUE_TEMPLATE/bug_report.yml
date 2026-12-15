@@ -1,0 +1,60 @@
+name: Bug Report
+description: Report a visual, layout, or functional bug in a Plasma 6 widget or script
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting an issue! Please include your environment details and steps to reproduce.
+  - type: dropdown
+    id: component
+    attributes:
+      label: Affected Widget / Component
+      multiple: true
+      options:
+        - "[A] Top Menu Bar (com.macosglass.topbar)"
+        - "[B] Control Center (com.macosglass.controlcenter)"
+        - "[C] Floating Dock / App Grid (com.macosglass.dock)"
+        - "[D] Dynamic Island (com.macosglass.island)"
+        - "[E] Notification & Widgets Center (com.macosglass.notifications)"
+        - "[F] Visual Intelligence (com.macosglass.visualintelligence)"
+        - "Installer / Theme Scripts (scripts/*.sh)"
+        - "Other"
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Output of `kinfo` or `plasmashell --version`, distro, GPU, and monitor setup.
+      placeholder: |
+        - OS / Distro: Fedora Linux 42 KDE
+        - KDE Plasma Version: 6.x
+        - Session Type: Wayland
+        - Monitors: 1 / 2
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      placeholder: |
+        1. Run `...`
+        2. Click `...`
+        3. Observe `...`
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Expected vs. Actual Behavior
+      placeholder: Describe what you expected to happen and what actually happened.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs / Screenshots (optional)
+      description: Paste relevant output from `journalctl --user -u plasma-plasmashell -n 100` or attach screenshots/screencasts.
+      render: shell

@@ -5,18 +5,20 @@
                 "Name": "mthang1801"
             }
         ],
+        "BugReportUrl": "https://github.com/mthang1801/macos-plasma-suite/issues",
         "Category": "Application Launchers",
-        "Description": "macOS-inspired Liquid Glass system menu, active application bar, and hybrid Global Menu for KDE Plasma 6",
+        "Description": "macOS-inspired Liquid Glass system menu, per-monitor active app indicator, and hybrid Global Menu with DBusMenu cascading submenus and Help search for KDE Plasma 6",
+        "Description[vi]": "Thanh Top Menu Bar phong cách Liquid Glass chuẩn macOS với Logo Menu, tên app theo từng màn hình và Global Menu lai hỗ trợ submenu & tìm kiếm Help cho KDE Plasma 6",
         "EnabledByDefault": true,
         "Icon": "start-here-kde-symbolic",
         "Id": "com.macosglass.topbar",
         "License": "MIT",
         "Name": "macOS Liquid Glass Top Bar",
-        "Version": "0.3.0",
+        "Name[vi]": "Thanh Menu Bar Liquid Glass macOS",
+        "Version": "1.2.0",
         "Website": "https://github.com/mthang1801/macos-plasma-suite"
     },
     "KPackageStructure": "Plasma/Applet",
     "X-Plasma-API-Minimum-Version": "6.0",
     "X-Plasma-MainScript": "ui/main.qml"
 }
-
