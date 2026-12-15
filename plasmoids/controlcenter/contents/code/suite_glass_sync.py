@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Synchronize macOS 27 Liquid Glass appearance profile across all 4 macosglass widgets."""
+"""Synchronize macOS 27 Liquid Glass appearance profile across all 5 macosglass widgets."""
 
 from __future__ import annotations
 
@@ -44,9 +44,13 @@ def build_profile(level: int, tint_mode: int) -> dict[str, Any]:
             "popupOpacity": round(22 + lvl * 0.48),
             "glassIntensity": intensity,
         },
+        "notifications": {
+            "popupOpacity": round(38 + lvl * 0.44),
+            "glassIntensity": intensity,
+        },
     }
     if tint_mode in (0, 1, 2, 3):
-        for target in ("topbar", "controlcenter", "dock", "island"):
+        for target in ("topbar", "controlcenter", "dock", "island", "notifications"):
             profile[target]["glassTintMode"] = tint_mode
     return profile
 
@@ -69,7 +73,8 @@ const MAP = {{
     "com.macosglass.topbar": PROFILE.topbar,
     "com.macosglass.controlcenter": PROFILE.controlcenter,
     "com.macosglass.dock": PROFILE.dock,
-    "com.macosglass.island": PROFILE.island
+    "com.macosglass.island": PROFILE.island,
+    "com.macosglass.notifications": PROFILE.notifications
 }};
 let updated = 0;
 const touched = [];
@@ -196,3 +201,4 @@ def main(argv: list[str]) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main(sys.argv))
+

@@ -65,7 +65,7 @@ sp2.currentConfigGroup = ["General"];
 sp2.writeConfig("expanding", true);
 topPanel.addWidget("org.kde.plasma.systemtray");
 topPanel.addWidget("com.macosglass.controlcenter");
-topPanel.addWidget("org.kde.plasma.digitalclock");
+topPanel.addWidget("com.macosglass.notifications");
 
 const bottomPanel = new Panel("org.kde.panel");
 bottomPanel.location = "bottom";

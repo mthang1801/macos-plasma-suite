@@ -1,0 +1,109 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<kcfg xmlns="http://www.kde.org/standards/kcfg/1.0"
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:schemaLocation="http://www.kde.org/standards/kcfg/1.0
+      http://www.kde.org/standards/kcfg/1.0/kcfg.xsd">
+  <kcfgfile name=""/>
+
+  <group name="General">
+    <entry name="use24Hour" type="Bool">
+      <label>Display time in 24-hour format on the Top Bar clock pill.</label>
+      <default>false</default>
+    </entry>
+
+    <entry name="showDate" type="Bool">
+      <label>Show month and day in the Top Bar clock pill.</label>
+      <default>true</default>
+    </entry>
+
+    <entry name="showWeekday" type="Bool">
+      <label>Show abbreviated weekday name in the Top Bar clock pill.</label>
+      <default>true</default>
+    </entry>
+
+    <entry name="showSeconds" type="Bool">
+      <label>Show seconds in the Top Bar clock pill.</label>
+      <default>false</default>
+    </entry>
+
+    <entry name="showUnreadDot" type="Bool">
+      <label>Show unread notification badge beside the Top Bar clock.</label>
+      <default>true</default>
+    </entry>
+
+    <entry name="clockFontSize" type="Int">
+      <label>Top Bar clock font size in pixels (11-20).</label>
+      <default>13</default>
+    </entry>
+
+    <entry name="showCalendarWidget" type="Bool">
+      <label>Show Interactive Monthly Calendar widget in the Notification Center drawer.</label>
+      <default>true</default>
+    </entry>
+
+    <entry name="weekStartsMonday" type="Bool">
+      <label>Start calendar weeks on Monday instead of Sunday.</label>
+      <default>true</default>
+    </entry>
+
+    <entry name="showWeatherWidget" type="Bool">
+      <label>Show Weather Summary widget in the Notification Center drawer.</label>
+      <default>true</default>
+    </entry>
+
+    <entry name="weatherLocation" type="String">
+      <label>Weather city or query (leave blank to auto-detect location).</label>
+      <default></default>
+    </entry>
+
+    <entry name="weatherUnit" type="String">
+      <label>Weather temperature unit (C or F).</label>
+      <default>C</default>
+    </entry>
+
+    <entry name="showDevicesWidget" type="Bool">
+      <label>Show Batteries and Connected Devices widget in the Notification Center drawer.</label>
+      <default>true</default>
+    </entry>
+
+    <entry name="showWorldClocksWidget" type="Bool">
+      <label>Show World Clocks widget in the Notification Center drawer.</label>
+      <default>true</default>
+    </entry>
+
+    <entry name="worldClockZones" type="String">
+      <label>Comma-separated Label=IANA/Timezone pairs for World Clocks.</label>
+      <default>Ho Chi Minh=Asia/Ho_Chi_Minh,Tokyo=Asia/Tokyo,London=Europe/London,New York=America/New_York</default>
+    </entry>
+
+    <entry name="useSlideDrawer" type="Bool">
+      <label>Use right-edge slide-in Liquid Glass drawer on Wayland.</label>
+      <default>true</default>
+    </entry>
+
+    <entry name="drawerWidth" type="Int">
+      <label>Notification &amp; Widgets Center drawer width in pixels (340-440).</label>
+      <default>376</default>
+    </entry>
+
+    <entry name="popupOpacity" type="Int">
+      <label>Drawer Liquid Glass opacity percentage (18-85).</label>
+      <default>58</default>
+    </entry>
+
+    <entry name="glassIntensity" type="Int">
+      <label>Liquid Glass specular and glow intensity (0 = Subtle, 1 = Balanced, 2 = Vivid).</label>
+      <default>1</default>
+    </entry>
+
+    <entry name="glassTintMode" type="Int">
+      <label>Glass tint mode (0 = Auto, 1 = Clear Neutral, 2 = Dark Smoked, 3 = Light Frosted).</label>
+      <default>0</default>
+    </entry>
+
+    <entry name="enableTextShadow" type="Bool">
+      <label>Render subtle drop shadow behind Top Bar clock text for contrast on transparent bars.</label>
+      <default>true</default>
+    </entry>
+  </group>
+</kcfg>

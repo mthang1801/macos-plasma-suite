@@ -1,0 +1,21 @@
+{
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "mthang1801"
+            }
+        ],
+        "Category": "Date and Time",
+        "Description": "macOS-style Liquid Glass clock pill with a right-edge slide-in Notification Center and Widgets drawer",
+        "EnabledByDefault": true,
+        "Icon": "preferences-desktop-notification-bell",
+        "Id": "com.macosglass.notifications",
+        "License": "MIT",
+        "Name": "macOS Notification & Widgets Center",
+        "Version": "1.0.0",
+        "Website": "https://github.com/mthang1801/macos-plasma-suite"
+    },
+    "KPackageStructure": "Plasma/Applet",
+    "X-Plasma-API-Minimum-Version": "6.0",
+    "X-Plasma-MainScript": "ui/main.qml"
+}

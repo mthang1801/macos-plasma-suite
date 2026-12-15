@@ -10,8 +10,10 @@ SPACING=0
 ENSURE_TOPBAR=0
 ENSURE_CONTROLCENTER=0
 ENSURE_ISLAND=0
+ENSURE_NOTIFICATIONS=0
 REPLACE_APPMENU=0
 REPLACE_CONTROLHUB=0
+REPLACE_CLOCK=0
 REMOVE_TITLEBAR=0
 REMOVE_DARWINMENU=0
 SYNC_TOPBAR_CONFIG=0
@@ -49,8 +51,10 @@ Options:
   --ensure-topbar              Add com.macosglass.topbar to Left zone if missing
   --ensure-controlcenter       Add com.macosglass.controlcenter to Right zone (before Clock) if missing
   --ensure-island              Add com.macosglass.island to Middle zone (auto-sets --mode 3zone --middle island unless overridden)
+  --ensure-notifications       Add com.macosglass.notifications to far-right Clock corner if missing
   --replace-appmenu            Remove duplicate org.kde.plasma.appmenu on panels with com.macosglass.topbar
   --replace-controlhub         Remove duplicate Plasma.Flex.Hub / Plasma.Control.Hub on panels with Control Center
+  --replace-clock              Remove duplicate clock widgets (digitalclock / clearclock / modernclock) on panels with com.macosglass.notifications
   --remove-titlebar            Remove window-title/traffic-light widgets on panels with com.macosglass.topbar
   --clean-macos                Clean macOS left bar preset (--replace-appmenu + --remove-titlebar
                                + remove duplicate org.latgardi.darwinmenu on panels with com.macosglass.topbar)
@@ -126,12 +130,20 @@ while [[ $# -gt 0 ]]; do
             ENSURE_ISLAND=1
             shift
             ;;
+        --ensure-notifications)
+            ENSURE_NOTIFICATIONS=1
+            shift
+            ;;
         --replace-appmenu)
             REPLACE_APPMENU=1
             shift
             ;;
         --replace-controlhub)
             REPLACE_CONTROLHUB=1
+            shift
+            ;;
+        --replace-clock)
+            REPLACE_CLOCK=1
             shift
             ;;
         --remove-titlebar)
@@ -308,8 +320,10 @@ const SPACING_PX = $SPACING;
 const ENSURE_TOPBAR = $([[ "$ENSURE_TOPBAR" -eq 1 ]] && echo "true" || echo "false");
 const ENSURE_CONTROLCENTER = $([[ "$ENSURE_CONTROLCENTER" -eq 1 ]] && echo "true" || echo "false");
 const ENSURE_ISLAND = $([[ "$ENSURE_ISLAND" -eq 1 ]] && echo "true" || echo "false");
+const ENSURE_NOTIFICATIONS = $([[ "$ENSURE_NOTIFICATIONS" -eq 1 ]] && echo "true" || echo "false");
 const REPLACE_APPMENU = $([[ "$REPLACE_APPMENU" -eq 1 ]] && echo "true" || echo "false");
 const REPLACE_CONTROLHUB = $([[ "$REPLACE_CONTROLHUB" -eq 1 ]] && echo "true" || echo "false");
+const REPLACE_CLOCK = $([[ "$REPLACE_CLOCK" -eq 1 ]] && echo "true" || echo "false");
 const REMOVE_TITLEBAR = $([[ "$REMOVE_TITLEBAR" -eq 1 ]] && echo "true" || echo "false");
 const REMOVE_DARWINMENU = $([[ "$REMOVE_DARWINMENU" -eq 1 ]] && echo "true" || echo "false");
 const SYNC_TOPBAR_CONFIG = $([[ "$SYNC_TOPBAR_CONFIG" -eq 1 ]] && echo "true" || echo "false");
@@ -338,7 +352,8 @@ function isWeather(t) {
 }
 
 function isClock(t) {
-    return t === "org.kde.plasma.digitalclock"
+    return t === "com.macosglass.notifications"
+        || t === "org.kde.plasma.digitalclock"
         || t === "org.kde.plasma.clearclock"
         || t === "com.github.prayag2.modernclock"
         || /clock/i.test(t);
@@ -600,6 +615,21 @@ for (let pIdx = 0; pIdx < allPanels.length; ++pIdx) {
         }
     }
 
+    let hasNotifications = false;
+    for (let i = 0; i < contentWidgets.length; ++i) {
+        if (contentWidgets[i].type === "com.macosglass.notifications") {
+            hasNotifications = true;
+            break;
+        }
+    }
+    if (ENSURE_NOTIFICATIONS && !hasNotifications && !DRY_RUN) {
+        const addedNotif = panel.addWidget("com.macosglass.notifications");
+        if (addedNotif) {
+            contentWidgets.push(addedNotif);
+            hasNotifications = true;
+        }
+    }
+
     let syncSummary = "";
     if (SYNC_TOPBAR_CONFIG && (hasTopbar || ENSURE_TOPBAR) && panel.id !== srcTopbarPanelId) {
         if (srcTopbarPanelId < 0) {
@@ -685,7 +715,9 @@ for (let pIdx = 0; pIdx < allPanels.length; ++pIdx) {
         );
         const removeControlDup = (hasControlCenter || ENSURE_CONTROLCENTER) && REPLACE_CONTROLHUB
             && (w.type === "Plasma.Flex.Hub" || w.type === "Plasma.Control.Hub");
-        if (removeTopbarDup || removeControlDup) {
+        const removeClockDup = (hasNotifications || ENSURE_NOTIFICATIONS) && REPLACE_CLOCK
+            && w.type !== "com.macosglass.notifications" && isClock(w.type);
+        if (removeTopbarDup || removeControlDup || removeClockDup) {
             removedNames.unshift(w.type + "#" + w.id);
             if (!DRY_RUN) {
                 w.remove();
@@ -738,7 +770,14 @@ for (let pIdx = 0; pIdx < allPanels.length; ++pIdx) {
     } else if (MODE === "3zone") {
         log("  Middle: (none matching --middle=" + effectiveMiddle + "; falling back to 2zone)");
     }
-    log("  Right:  " + formatNames(rightItems) + ((DRY_RUN && ENSURE_CONTROLCENTER && !hasControlCenter) ? " (+ com.macosglass.controlcenter)" : ""));
+    let rightAddNote = "";
+    if (DRY_RUN && ENSURE_CONTROLCENTER && !hasControlCenter) {
+        rightAddNote += " (+ com.macosglass.controlcenter)";
+    }
+    if (DRY_RUN && ENSURE_NOTIFICATIONS && !hasNotifications) {
+        rightAddNote += " (+ com.macosglass.notifications)";
+    }
+    log("  Right:  " + formatNames(rightItems) + rightAddNote);
 
     if (DRY_RUN) {
         continue;

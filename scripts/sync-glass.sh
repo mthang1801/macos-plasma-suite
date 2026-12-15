@@ -13,7 +13,7 @@ usage() {
     cat <<EOF
 Usage: $0 [options]
 Synchronize macOS 27 Liquid Glass appearance profile (Clear <-> Balanced <-> Frosted)
-across all active TopBar, Control Center, Dock, and Dynamic Island widgets live.
+across all active TopBar, Control Center, Dock, Dynamic Island, and Notification Center widgets live.
 
 Options:
   --level <0-100>                   Glass opacity/frost level (default: 30; <35 Clear, 35-74 Balanced, >=75 Frosted)
@@ -78,3 +78,4 @@ if [[ "$DRY_RUN" -eq 1 ]]; then
 fi
 
 exec python3 -B "$HELPER" "${ARGS[@]}"
+
