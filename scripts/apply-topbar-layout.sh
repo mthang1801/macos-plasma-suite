@@ -37,7 +37,8 @@ Options:
                                  3zone: [Left] <Flex> [Middle] <Flex> [Right]
                                  2zone: [Left] <Flex> [Right]
   --middle <weather|clock|title|island>
-                               Which widget group to center in 3zone mode (default: weather)
+                               Which widget group to center in 3zone mode
+                               (default: island if com.macosglass.island is present on the panel, otherwise weather)
   --screen <all|N>             Apply to all top panels or only screen N (default: all)
   --spacing <px>               Fixed pixel spacer between Right-zone widgets (default: 0)
   --height <px>                Top panel height in pixels (24-64) and com.macosglass.topbar panelHeight
@@ -301,6 +302,7 @@ fi
 PHASE1_JS="$(cat <<EOF
 const MODE = "$MODE";
 const MIDDLE_TARGET = "$MIDDLE";
+const MIDDLE_SET = $([[ "$MIDDLE_SET" -eq 1 ]] && echo "true" || echo "false");
 const SCREEN_FILTER = "$SCREEN_FILTER";
 const SPACING_PX = $SPACING;
 const ENSURE_TOPBAR = $([[ "$ENSURE_TOPBAR" -eq 1 ]] && echo "true" || echo "false");
@@ -353,20 +355,20 @@ function isIsland(t) {
     return t === "com.macosglass.island";
 }
 
-function isMiddleCandidate(t) {
+function isMiddleCandidate(t, target) {
     if (MODE !== "3zone") {
         return false;
     }
-    if (MIDDLE_TARGET === "weather") {
+    if (target === "weather") {
         return isWeather(t);
     }
-    if (MIDDLE_TARGET === "clock") {
+    if (target === "clock") {
         return isClock(t);
     }
-    if (MIDDLE_TARGET === "title") {
+    if (target === "title") {
         return isTitle(t);
     }
-    if (MIDDLE_TARGET === "island") {
+    if (target === "island") {
         return isIsland(t);
     }
     return false;
@@ -692,6 +694,7 @@ for (let pIdx = 0; pIdx < allPanels.length; ++pIdx) {
         }
     }
 
+    const effectiveMiddle = (!MIDDLE_SET && hasIsland) ? "island" : MIDDLE_TARGET;
     const leftItems = [];
     const middleItems = [];
     const rightItems = [];
@@ -699,7 +702,7 @@ for (let pIdx = 0; pIdx < allPanels.length; ++pIdx) {
     for (let i = 0; i < contentWidgets.length; ++i) {
         const w = contentWidgets[i];
         const t = w.type;
-        if (isMiddleCandidate(t)) {
+        if (isMiddleCandidate(t, effectiveMiddle)) {
             middleItems.push({ w: w, origIdx: i, rank: 0 });
             continue;
         }
@@ -715,7 +718,7 @@ for (let pIdx = 0; pIdx < allPanels.length; ++pIdx) {
     middleItems.sort(function(a, b) { return a.origIdx - b.origIdx; });
     rightItems.sort(function(a, b) { return (a.rank - b.rank) || (a.origIdx - b.origIdx); });
 
-    const willHaveMiddleIsland = DRY_RUN && ENSURE_ISLAND && !hasIsland && MODE === "3zone" && MIDDLE_TARGET === "island";
+    const willHaveMiddleIsland = DRY_RUN && ENSURE_ISLAND && !hasIsland && MODE === "3zone" && effectiveMiddle === "island";
     const effectiveMode = (MODE === "3zone" && (middleItems.length > 0 || willHaveMiddleIsland)) ? "3zone" : "2zone";
 
     log("=== Panel " + panel.id + " (screen " + panel.screen + ", " + (DRY_RUN ? "DRY-RUN" : "APPLY") + ", " + effectiveMode + ") ===");
@@ -733,7 +736,7 @@ for (let pIdx = 0; pIdx < allPanels.length; ++pIdx) {
     if (effectiveMode === "3zone") {
         log("  Middle: " + (middleItems.length > 0 ? formatNames(middleItems) : "(empty)") + (willHaveMiddleIsland ? " (+ com.macosglass.island)" : ""));
     } else if (MODE === "3zone") {
-        log("  Middle: (none matching --middle=" + MIDDLE_TARGET + "; falling back to 2zone)");
+        log("  Middle: (none matching --middle=" + effectiveMiddle + "; falling back to 2zone)");
     }
     log("  Right:  " + formatNames(rightItems) + ((DRY_RUN && ENSURE_CONTROLCENTER && !hasControlCenter) ? " (+ com.macosglass.controlcenter)" : ""));
 
