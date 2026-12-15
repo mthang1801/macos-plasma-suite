@@ -61,7 +61,6 @@ Item {
         id: clipShell
         anchors.fill: parent
         radius: root.resolvedRadius
-        clip: true
         color: root.active
             ? (root.useCustomAccent ? Qt.rgba(root.customAccentColor.r, root.customAccentColor.g, root.customAccentColor.b, 0.82) : "transparent")
             : GlassTokens.tahoeTileFill(root.intensity, root.fillOpacity, root.tintMode)

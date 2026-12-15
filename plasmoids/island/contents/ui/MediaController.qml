@@ -16,6 +16,7 @@ Item {
 
     property string trackUrl: ""
     property string trackHost: ""
+    property string lastUrlProbeKey: ""
     property int urlReqSeq: 0
     property int latestUrlSeq: 0
     property var pendingUrlCmds: ({})
@@ -397,13 +398,29 @@ Item {
         }
     }
 
-    function refreshTrackUrl() {
+    function currentUrlProbeKey() {
+        return [
+            playerDesktopEntry,
+            playerIdentity,
+            String(playerInstancePid),
+            String(playerKdePid),
+            trackTitle
+        ].join("\x1f");
+    }
+
+    function refreshTrackUrl(force) {
         if (!hasPlayer || urlProbePath.length === 0) {
             latestUrlSeq += 1;
+            lastUrlProbeKey = "";
             trackUrl = "";
             trackHost = "";
             return;
         }
+        const key = currentUrlProbeKey();
+        if (!force && key.length > 0 && key === lastUrlProbeKey) {
+            return;
+        }
+        lastUrlProbeKey = key;
         const seq = ++urlReqSeq;
         latestUrlSeq = seq;
         const cmd = "python3 "
@@ -552,9 +569,10 @@ Item {
             }
         }
         function onTrackChanged() {
+            mediaCtrl.lastUrlProbeKey = "";
             mediaCtrl.syncPositionFromPlayer(true);
             if (mediaCtrl.popupOpen) {
-                mediaCtrl.refreshTrackUrl();
+                mediaCtrl.refreshTrackUrl(true);
             }
         }
         function onPlaybackStatusChanged() {
@@ -563,13 +581,14 @@ Item {
     }
 
     onPlayerChanged: {
+        lastUrlProbeKey = "";
         trackUrl = "";
         trackHost = "";
         syncPositionFromPlayer(true);
         if (!hasPlayer) {
             latestUrlSeq += 1;
         } else if (popupOpen) {
-            refreshTrackUrl();
+            refreshTrackUrl(true);
         }
     }
 
@@ -578,7 +597,7 @@ Item {
             tickCounter = 0;
             syncPositionFromPlayer(true);
             refreshVolume();
-            refreshTrackUrl();
+            refreshTrackUrl(false);
         }
     }
 

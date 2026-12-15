@@ -90,10 +90,7 @@ PlasmoidItem {
         return screens[0];
     }
 
-    function openMonolithicMorph(tabId) {
-        if (tabId && isTabEnabled(tabId)) {
-            root.activeTab = tabId;
-        }
+    function measureCompactAnchor() {
         const targetScreen = resolvePanelScreen();
         const sg = root.screenGeometry;
         const screenW = (sg && sg.width > 0)
@@ -106,17 +103,17 @@ PlasmoidItem {
 
         if (compactInstance) {
             const pill = compactInstance.mainPillItem || compactInstance;
-            const pt = compactInstance.mapToItem(null, compactInstance.width / 2, 0);
             const pillPt = pill.mapToItem(null, 0, 0);
             const panelWin = compactInstance.Window.window;
-            if (pt && isFinite(pt.x) && pillPt && isFinite(pillPt.y)) {
+            if (pillPt && isFinite(pillPt.x) && isFinite(pillPt.y)) {
                 const winOffsetX = (panelWin && isFinite(panelWin.x) && targetScreen && Math.abs(panelWin.x - targetScreen.virtualX) < screenW)
                     ? (panelWin.x - targetScreen.virtualX)
                     : 0;
                 const winOffsetY = (panelWin && panelWin.y > 0 && targetScreen)
                     ? Math.max(0, panelWin.y - targetScreen.virtualY)
                     : 0;
-                pillCenterX = winOffsetX + pt.x;
+                const w = pill.width > 0 ? pill.width : pillW;
+                pillCenterX = winOffsetX + pillPt.x + (w / 2);
                 pillTopY = winOffsetY + pillPt.y;
             }
             if (pill.width > 0) {
@@ -126,11 +123,31 @@ PlasmoidItem {
                 pillH = pill.height;
             }
         }
+        return {
+            screen: targetScreen,
+            screenW: screenW,
+            pillCenterX: pillCenterX,
+            pillTopY: pillTopY,
+            pillW: pillW,
+            pillH: pillH
+        };
+    }
+
+    function syncMorphAnchorMetrics() {
+        const m = measureCompactAnchor();
+        morphOverlay.updateCollapsedMetrics(m.pillCenterX, m.pillTopY, m.pillW, m.pillH);
+    }
+
+    function openMonolithicMorph(tabId) {
+        if (tabId && isTabEnabled(tabId)) {
+            root.activeTab = tabId;
+        }
+        const m = measureCompactAnchor();
 
         if (root.expanded) {
             root.expanded = false;
         }
-        morphOverlay.openFromAnchor(targetScreen, pillCenterX, pillTopY, pillW, pillH, screenW);
+        morphOverlay.openFromAnchor(m.screen, m.pillCenterX, m.pillTopY, m.pillW, m.pillH, m.screenW);
     }
 
     function isTabEnabled(tabId) {
@@ -217,7 +234,7 @@ PlasmoidItem {
     MediaController {
         id: mediaController
         showPausedMedia: Plasmoid.configuration.showPausedMedia
-        popupOpen: (root.inPanel && root.expanded) || (!root.inPanel && root.previewPopupOpen) || morphOverlay.morphActive
+        popupOpen: (root.inPanel && root.expanded) || (!root.inPanel && root.previewPopupOpen) || morphOverlay.popupSettled
         onRunCommandRequested: function(cmd) { root.runCommand(cmd); }
         onPlayerActivated: {
             if (morphOverlay.visible) {
@@ -245,7 +262,7 @@ PlasmoidItem {
         id: privacyController
         pollEnabled: Plasmoid.configuration.enablePrivacyModule
         pollSeconds: Plasmoid.configuration.privacyPollSeconds
-        popupOpen: (root.inPanel && root.expanded) || (!root.inPanel && root.previewPopupOpen) || morphOverlay.morphActive
+        popupOpen: (root.inPanel && root.expanded) || (!root.inPanel && root.previewPopupOpen) || morphOverlay.popupSettled
     }
 
     TimerController {
@@ -292,6 +309,7 @@ PlasmoidItem {
         keepOpen: root.keepPopupOpen
 
         onTabSelected: function(tabId) { root.activeTab = tabId; }
+        onCollapseAnchorRequested: root.syncMorphAnchorMetrics()
     }
 
     compactRepresentation: IslandCompact {
@@ -334,12 +352,15 @@ PlasmoidItem {
         id: fullRoot
 
         readonly property int previewMargin: root.inPanel ? 0 : 14
+        readonly property Item popupCardItem: popupCardLoader.item
+        readonly property int cardImplicitWidth: popupCardItem ? popupCardItem.implicitWidth : 340
+        readonly property int cardImplicitHeight: popupCardItem ? popupCardItem.implicitHeight : 160
         readonly property int bodyWidth: root.inPanel
-            ? popupCard.implicitWidth
-            : (Math.max(340, previewStrip.implicitWidth, popupCard.implicitWidth) + previewMargin * 2)
+            ? cardImplicitWidth
+            : (Math.max(340, previewStrip.implicitWidth, cardImplicitWidth) + previewMargin * 2)
         readonly property int bodyHeight: root.inPanel
-            ? popupCard.implicitHeight
-            : (previewStrip.implicitHeight + (root.previewPopupOpen ? popupCard.implicitHeight + 10 : 0) + previewMargin * 2)
+            ? cardImplicitHeight
+            : (previewStrip.implicitHeight + (root.previewPopupOpen ? cardImplicitHeight + 10 : 0) + previewMargin * 2)
 
         implicitWidth: bodyWidth
         implicitHeight: bodyHeight
@@ -367,19 +388,21 @@ PlasmoidItem {
                 Layout.minimumHeight = h;
                 Layout.maximumHeight = h;
             }
-            popupCard.scheduleWindowSizeSync();
+            if (popupCardItem) {
+                popupCardItem.scheduleWindowSizeSync();
+            }
         }
 
         onBodyWidthChanged: syncLayoutBounds()
         onBodyHeightChanged: syncLayoutBounds()
         Component.onCompleted: {
             root.fullRootRef = fullRoot;
-            root.popupCardRef = popupCard;
+            root.popupCardRef = popupCardLoader.item;
             syncLayoutBounds();
         }
         Component.onDestruction: {
             if (root.fullRootRef === fullRoot) root.fullRootRef = null;
-            if (root.popupCardRef === popupCard) root.popupCardRef = null;
+            if (root.popupCardRef === popupCardLoader.item) root.popupCardRef = null;
         }
 
         // Tier 1 plasmawindowed preview backdrop
@@ -445,38 +468,50 @@ PlasmoidItem {
                 }
             }
 
-            IslandPopup {
-                id: popupCard
-                visible: root.inPanel || root.previewPopupOpen
+            Loader {
+                id: popupCardLoader
+                active: !root.useMonolithicMorph
+                visible: active && (root.inPanel || root.previewPopupOpen)
                 Layout.alignment: Qt.AlignHCenter | Qt.AlignTop
-                Layout.preferredWidth: popupCard.implicitWidth
-                Layout.preferredHeight: popupCard.implicitHeight
+                Layout.preferredWidth: item ? item.implicitWidth : 340
+                Layout.preferredHeight: item ? item.implicitHeight : 160
 
-                mediaCtrl: mediaController
-                liveCtrl: liveActivityController
-                continuityCtrl: continuityController
-                privacyCtrl: privacyController
-                timerCtrl: timerController
-                shelfCtrl: shelfController
-                activeTab: root.activeTab
-                anchorPill: root.inPanel ? root.compactInstance : null
-                attachWindowGlass: root.inPanel
-                glassIntensity: Plasmoid.configuration.glassIntensity
-                popupOpacity: Plasmoid.configuration.popupOpacity / 100.0
-                popupWidth: Plasmoid.configuration.popupWidth
-                tintMode: Plasmoid.configuration.glassTintMode
-                enableMedia: Plasmoid.configuration.enableMediaModule
-                enableLive: Plasmoid.configuration.enableLiveActivityModule
-                enablePrivacy: Plasmoid.configuration.enablePrivacyModule
-                enableTimer: Plasmoid.configuration.enableTimerModule
-                enableShelf: Plasmoid.configuration.enableShelfModule
+                onItemChanged: {
+                    root.popupCardRef = item;
+                    fullRoot.syncLayoutBounds();
+                }
 
-                onTabSelected: function(tabId) { root.activeTab = tabId; }
-                onCloseRequested: {
-                    if (root.inPanel) {
-                        root.expanded = false;
-                    } else {
-                        root.previewPopupOpen = false;
+                sourceComponent: Component {
+                    IslandPopup {
+                        visible: root.inPanel || root.previewPopupOpen
+
+                        mediaCtrl: mediaController
+                        liveCtrl: liveActivityController
+                        continuityCtrl: continuityController
+                        privacyCtrl: privacyController
+                        timerCtrl: timerController
+                        shelfCtrl: shelfController
+                        activeTab: root.activeTab
+                        anchorPill: root.inPanel ? root.compactInstance : null
+                        attachWindowGlass: root.inPanel
+                        glassIntensity: Plasmoid.configuration.glassIntensity
+                        popupOpacity: Plasmoid.configuration.popupOpacity / 100.0
+                        popupWidth: Plasmoid.configuration.popupWidth
+                        tintMode: Plasmoid.configuration.glassTintMode
+                        enableMedia: Plasmoid.configuration.enableMediaModule
+                        enableLive: Plasmoid.configuration.enableLiveActivityModule
+                        enablePrivacy: Plasmoid.configuration.enablePrivacyModule
+                        enableTimer: Plasmoid.configuration.enableTimerModule
+                        enableShelf: Plasmoid.configuration.enableShelfModule
+
+                        onTabSelected: function(tabId) { root.activeTab = tabId; }
+                        onCloseRequested: {
+                            if (root.inPanel) {
+                                root.expanded = false;
+                            } else {
+                                root.previewPopupOpen = false;
+                            }
+                        }
                     }
                 }
             }

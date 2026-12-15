@@ -21,6 +21,9 @@ Item {
     property int reqSeq: 0
     property int latestSeq: 0
     property var pendingCommands: ({})
+    property double lastProbeMs: 0
+    property string lastServicesSig: ""
+    property string lastHistorySig: ""
 
     readonly property string probePath: decodeURIComponent(
         Qt.resolvedUrl("../code/privacy_probe.py").toString().replace(/^file:\/\//, "")
@@ -75,13 +78,22 @@ Item {
         if (!parsed) {
             return;
         }
-        primaryCategory = String(parsed.primaryCategory || "none");
-        primaryColor = String(parsed.primaryColor || "transparent");
-        summary = String(parsed.summary || i18n("All Clear"));
-        activeCount = Number(parsed.activeCount || 0);
+        lastProbeMs = Date.now();
+        const nextCat = String(parsed.primaryCategory || "none");
+        const nextCol = String(parsed.primaryColor || "transparent");
+        const nextSum = String(parsed.summary || i18n("All Clear"));
+        const nextCnt = Number(parsed.activeCount || 0);
+        if (primaryCategory !== nextCat) primaryCategory = nextCat;
+        if (primaryColor !== nextCol) primaryColor = nextCol;
+        if (summary !== nextSum) summary = nextSum;
+        if (activeCount !== nextCnt) activeCount = nextCnt;
 
         const list = Array.isArray(parsed.services) ? parsed.services : [];
-        activeServices = list;
+        const svcSig = JSON.stringify(list);
+        if (svcSig !== lastServicesSig) {
+            lastServicesSig = svcSig;
+            activeServices = list;
+        }
 
         if (list.length > 0) {
             const stamp = formatNowTime();
@@ -116,7 +128,11 @@ Item {
                     });
                 }
             }
-            recentHistory = nextHist;
+            const histSig = JSON.stringify(nextHist);
+            if (histSig !== lastHistorySig) {
+                lastHistorySig = histSig;
+                recentHistory = nextHist;
+            }
         } else if (recentHistory.length > 0) {
             const updated = [];
             for (let i = 0; i < recentHistory.length; ++i) {
@@ -132,7 +148,11 @@ Item {
                     activeNow: false
                 });
             }
-            recentHistory = updated;
+            const histSig = JSON.stringify(updated);
+            if (histSig !== lastHistorySig) {
+                lastHistorySig = histSig;
+                recentHistory = updated;
+            }
         }
     }
 
@@ -173,7 +193,7 @@ Item {
 
     onPollEnabledChanged: refreshNow()
     onPopupOpenChanged: {
-        if (popupOpen && pollEnabled) {
+        if (popupOpen && pollEnabled && (Date.now() - lastProbeMs) >= 2500) {
             refreshNow();
         }
     }

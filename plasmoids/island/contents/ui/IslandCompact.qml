@@ -278,7 +278,7 @@ Item {
                         Layout.alignment: Qt.AlignVCenter
 
                         SequentialAnimation on opacity {
-                            running: compactRoot.visible && compactRoot.primaryKind === "call"
+                            running: compactRoot.visible && !compactRoot.morphedAway && compactRoot.primaryKind === "call"
                             loops: Animation.Infinite
                             NumberAnimation { from: 1.0; to: 0.35; duration: 550; easing.type: Easing.InOutSine }
                             NumberAnimation { from: 0.35; to: 1.0; duration: 550; easing.type: Easing.InOutSine }
@@ -401,7 +401,7 @@ Item {
                         Layout.alignment: Qt.AlignVCenter
 
                         SequentialAnimation on opacity {
-                            running: compactRoot.visible && compactRoot.primaryKind === "privacy"
+                            running: compactRoot.visible && !compactRoot.morphedAway && compactRoot.primaryKind === "privacy"
                             loops: Animation.Infinite
                             NumberAnimation { from: 1.0; to: 0.42; duration: 750; easing.type: Easing.InOutSine }
                             NumberAnimation { from: 0.42; to: 1.0; duration: 750; easing.type: Easing.InOutSine }
@@ -567,6 +567,7 @@ Item {
 
                                 SequentialAnimation on height {
                                     running: compactRoot.visible
+                                        && !compactRoot.morphedAway
                                         && compactRoot.animateVisualizer
                                         && compactRoot.primaryKind === "media"
                                         && Boolean(compactRoot.mediaCtrl && compactRoot.mediaCtrl.isPlaying)

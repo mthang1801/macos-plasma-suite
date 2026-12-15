@@ -31,19 +31,24 @@ Window {
 
     property bool isExpanded: false
     property bool morphActive: false
+    property bool morphSettled: false
     property bool animEnabled: true
+    property bool pendingExpandOnFrame: false
+    property real morphBodyOpacity: 1.0
     property int collapsedWidth: 68
     property int collapsedHeight: 24
+    property int collapsedCenterOffsetX: 0
     property int anchorTopY: 3
     property int anchorLeftX: 400
 
+    readonly property bool popupSettled: morphWin.visible && morphWin.isExpanded && morphWin.morphSettled
     readonly property int clampedPopupWidth: Math.max(300, Math.min(440, popupWidth))
     readonly property int clampedExpandedWidth: clampedPopupWidth + (Glass.GlassTokens.paddingMenu * 2) + 8
-    readonly property int shadowPad: 14
+    readonly property int shadowPad: 16
     readonly property int targetExpandedHeight: Math.max(156, Math.round(contentCol.implicitHeight) + 28)
     readonly property bool fileDialogOpen: shelfModule.fileDialogOpen
     readonly property int targetWindowWidth: clampedExpandedWidth + (shadowPad * 2)
-    readonly property int targetWindowHeight: Math.max(380, targetExpandedHeight + (shadowPad * 2))
+    readonly property int targetWindowHeight: Math.max(400, targetExpandedHeight + (shadowPad * 2))
     readonly property bool effectiveObsidian: pillStyle === 0 && Glass.GlassTokens.isDark
 
     readonly property var tabSpecs: {
@@ -66,6 +71,7 @@ Window {
     }
 
     signal tabSelected(string tabId)
+    signal collapseAnchorRequested()
     signal closed()
 
     visible: false
@@ -77,16 +83,86 @@ Window {
     LayerShell.Window.layer: LayerShell.Window.LayerOverlay
     LayerShell.Window.anchors: LayerShell.Window.AnchorTop | LayerShell.Window.AnchorLeft
     LayerShell.Window.exclusionZone: -1
-    LayerShell.Window.keyboardInteractivity: morphWin.isExpanded
-        ? LayerShell.Window.KeyboardInteractivityOnDemand
-        : LayerShell.Window.KeyboardInteractivityNone
+    LayerShell.Window.keyboardInteractivity: LayerShell.Window.KeyboardInteractivityOnDemand
     LayerShell.Window.activateOnShow: true
     LayerShell.Window.wantsToBeOnActiveScreen: false
     LayerShell.Window.margins.top: anchorTopY
     LayerShell.Window.margins.left: anchorLeftX
 
+    function computeCenterOffset(pillCenterX, pillW) {
+        const winCenterX = anchorLeftX + (targetWindowWidth / 2);
+        const maxOffset = Math.max(0, Math.floor((targetWindowWidth - Math.max(54, pillW)) / 2) - 4);
+        const raw = Math.round((pillCenterX || winCenterX) - winCenterX);
+        return Math.max(-maxOffset, Math.min(maxOffset, raw));
+    }
+
+    function updateCollapsedMetrics(pillCenterX, pillTopY, pillW, pillH) {
+        collapsedWidth = Math.max(54, Math.round(pillW || collapsedWidth || 68));
+        collapsedHeight = Math.max(22, Math.round(pillH || collapsedHeight || 24));
+        collapsedCenterOffsetX = computeCenterOffset(pillCenterX, collapsedWidth);
+    }
+
+    function configureOpenAnimations() {
+        widthAnim.duration = 250;
+        widthAnim.easing.type = Easing.OutBack;
+        widthAnim.easing.overshoot = 0.55;
+        heightAnim.duration = 260;
+        heightAnim.easing.type = Easing.OutBack;
+        heightAnim.easing.overshoot = 0.55;
+        offsetAnim.duration = 240;
+        offsetAnim.easing.type = Easing.OutCubic;
+        radiusAnim.duration = 220;
+        radiusAnim.easing.type = Easing.OutCubic;
+        contentOpacityAnim.duration = 170;
+        contentOpacityAnim.easing.type = Easing.OutCubic;
+        contentScaleAnim.duration = 230;
+        contentScaleAnim.easing.type = Easing.OutCubic;
+    }
+
+    function configureTabSwitchAnimation() {
+        heightAnim.duration = 180;
+        heightAnim.easing.type = Easing.OutCubic;
+        heightAnim.easing.overshoot = 0.0;
+    }
+
+    function configureCloseAnimations() {
+        widthAnim.duration = 175;
+        widthAnim.easing.type = Easing.OutCubic;
+        widthAnim.easing.overshoot = 0.0;
+        heightAnim.duration = 175;
+        heightAnim.easing.type = Easing.OutCubic;
+        heightAnim.easing.overshoot = 0.0;
+        offsetAnim.duration = 175;
+        offsetAnim.easing.type = Easing.OutCubic;
+        radiusAnim.duration = 165;
+        radiusAnim.easing.type = Easing.OutCubic;
+        contentOpacityAnim.duration = 80;
+        contentOpacityAnim.easing.type = Easing.OutCubic;
+        contentScaleAnim.duration = 140;
+        contentScaleAnim.easing.type = Easing.OutCubic;
+    }
+
+    function beginExpandAfterFirstFrame() {
+        if (!pendingExpandOnFrame || !morphWin.visible) {
+            return;
+        }
+        pendingExpandOnFrame = false;
+        openStartTimer.stop();
+        morphActive = true;
+        configureOpenAnimations();
+        animEnabled = true;
+        isExpanded = true;
+        openSettleTimer.restart();
+        morphWin.requestActivate();
+        keyboardScope.forceActiveFocus();
+    }
+
     function openFromAnchor(targetScreen, pillCenterX, pillTopY, pillW, pillH, screenW) {
+        collapseRevealTimer.stop();
         collapseHideTimer.stop();
+        openSettleTimer.stop();
+        openStartTimer.stop();
+
         if (targetScreen) {
             morphWin.screen = targetScreen;
         }
@@ -95,40 +171,81 @@ Window {
         const maxLeft = Math.max(0, Math.round((screenW || 1280) - morphWin.targetWindowWidth));
         anchorTopY = Math.max(0, Math.round(pillTopY || 0));
         anchorLeftX = Math.max(0, Math.min(maxLeft, Math.round(pillCenterX - (morphWin.targetWindowWidth / 2))));
+        collapsedCenterOffsetX = computeCenterOffset(pillCenterX, collapsedWidth);
 
         if (!morphWin.visible) {
             animEnabled = false;
             isExpanded = false;
-            morphActive = true;
+            morphSettled = false;
+            morphBodyOpacity = 1.0;
+            pendingExpandOnFrame = true;
             morphWin.visible = true;
             openGraceTimer.restart();
-            Qt.callLater(function() {
-                if (!morphWin.morphActive) {
-                    return;
-                }
-                morphWin.animEnabled = true;
-                morphWin.isExpanded = true;
-                morphWin.requestActivate();
-                keyboardScope.forceActiveFocus();
-            });
+            openStartTimer.restart();
         } else {
+            pendingExpandOnFrame = false;
+            morphSettled = false;
+            morphActive = true;
+            morphBodyOpacity = 1.0;
+            configureOpenAnimations();
             animEnabled = true;
             isExpanded = true;
             openGraceTimer.restart();
+            openSettleTimer.restart();
             morphWin.requestActivate();
             keyboardScope.forceActiveFocus();
         }
     }
 
     function collapse() {
+        openGraceTimer.stop();
+        openSettleTimer.stop();
+        openStartTimer.stop();
+        collapseRevealTimer.stop();
+        collapseHideTimer.stop();
+        morphSettled = false;
+
         if (!morphWin.visible) {
+            pendingExpandOnFrame = false;
             morphActive = false;
             return;
         }
-        openGraceTimer.stop();
+        if (pendingExpandOnFrame) {
+            pendingExpandOnFrame = false;
+            isExpanded = false;
+            morphActive = false;
+            morphBodyOpacity = 1.0;
+            morphWin.visible = false;
+            morphWin.closed();
+            return;
+        }
+
+        collapseAnchorRequested();
+        configureCloseAnimations();
         animEnabled = true;
+        morphBodyOpacity = 1.0;
         isExpanded = false;
-        collapseHideTimer.restart();
+        collapseRevealTimer.restart();
+    }
+
+    // Wait 1 frame on the GUI thread for Wayland layer-surface configure & initial collapsed paint
+    Timer {
+        id: openStartTimer
+        interval: 16
+        repeat: false
+        onTriggered: morphWin.beginExpandAfterFirstFrame()
+    }
+
+    Timer {
+        id: openSettleTimer
+        interval: 270
+        repeat: false
+        onTriggered: {
+            if (morphWin.visible && morphWin.isExpanded) {
+                morphWin.configureTabSwitchAnimation();
+                morphWin.morphSettled = true;
+            }
+        }
     }
 
     Timer {
@@ -138,12 +255,31 @@ Window {
     }
 
     Timer {
-        id: collapseHideTimer
-        interval: 260
+        id: collapseRevealTimer
+        interval: 165
         repeat: false
         onTriggered: {
+            if (!morphWin.visible || morphWin.isExpanded) {
+                return;
+            }
+            // Reveal real top-bar pill underneath before hiding overlay to prevent 1-frame blank gap
+            morphWin.morphActive = false;
+            morphWin.morphBodyOpacity = 0.0;
+            collapseHideTimer.restart();
+        }
+    }
+
+    Timer {
+        id: collapseHideTimer
+        interval: 40
+        repeat: false
+        onTriggered: {
+            if (morphWin.isExpanded) {
+                return;
+            }
             morphWin.visible = false;
             morphWin.morphActive = false;
+            morphWin.morphBodyOpacity = 1.0;
             morphWin.closed();
         }
     }
@@ -172,57 +308,82 @@ Window {
             }
         }
 
-        // Soft ambient drop shadow behind the single-body island
-        Rectangle {
-            anchors.centerIn: islandBody
-            width: islandBody.width + 8
-            height: islandBody.height + 8
-            radius: islandBody.radius + 4
-            color: "transparent"
-            border.width: 4
-            border.color: Qt.rgba(0.0, 0.0, 0.0, morphWin.isExpanded ? 0.24 : 0.12)
-            opacity: morphWin.isExpanded ? 1.0 : 0.4
+        Item {
+            id: morphVisual
+            anchors.fill: parent
+            opacity: morphWin.morphBodyOpacity
 
             Behavior on opacity {
                 enabled: morphWin.animEnabled
-                NumberAnimation { duration: 180 }
-            }
-        }
-
-        // THE SINGLE-BODY MONOLITHIC DYNAMIC ISLAND CAPSULE
-        Rectangle {
-            id: islandBody
-
-            anchors.horizontalCenter: parent.horizontalCenter
-            anchors.top: parent.top
-            width: morphWin.isExpanded ? morphWin.clampedExpandedWidth : morphWin.collapsedWidth
-            height: morphWin.isExpanded ? morphWin.targetExpandedHeight : morphWin.collapsedHeight
-            radius: morphWin.isExpanded ? 24 : (morphWin.collapsedHeight / 2)
-            clip: true
-
-            Behavior on width {
-                enabled: morphWin.animEnabled
-                SpringAnimation {
-                    spring: 4.8
-                    damping: 0.42
-                    mass: 0.52
-                }
-            }
-            Behavior on height {
-                enabled: morphWin.animEnabled
-                SpringAnimation {
-                    spring: 4.5
-                    damping: 0.40
-                    mass: 0.56
-                }
-            }
-            Behavior on radius {
-                enabled: morphWin.animEnabled
                 NumberAnimation {
-                    duration: 240
+                    duration: 35
                     easing.type: Easing.OutCubic
                 }
             }
+
+            // Soft ambient drop shadow behind the single-body island
+            Rectangle {
+                anchors.centerIn: islandBody
+                width: islandBody.width + 8
+                height: islandBody.height + 8
+                radius: islandBody.radius + 4
+                color: "transparent"
+                border.width: 4
+                border.color: Qt.rgba(0.0, 0.0, 0.0, morphWin.isExpanded ? 0.24 : 0.12)
+                opacity: morphWin.isExpanded ? 1.0 : 0.4
+
+                Behavior on opacity {
+                    enabled: morphWin.animEnabled
+                    NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
+                }
+            }
+
+            // THE SINGLE-BODY MONOLITHIC DYNAMIC ISLAND CAPSULE
+            Rectangle {
+                id: islandBody
+
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.horizontalCenterOffset: morphWin.isExpanded ? 0 : morphWin.collapsedCenterOffsetX
+                anchors.top: parent.top
+                width: morphWin.isExpanded ? morphWin.clampedExpandedWidth : morphWin.collapsedWidth
+                height: morphWin.isExpanded ? morphWin.targetExpandedHeight : morphWin.collapsedHeight
+                radius: morphWin.isExpanded ? 24 : (morphWin.collapsedHeight / 2)
+                clip: true
+
+                Behavior on width {
+                    enabled: morphWin.animEnabled
+                    NumberAnimation {
+                        id: widthAnim
+                        duration: 250
+                        easing.type: Easing.OutBack
+                        easing.overshoot: 0.55
+                    }
+                }
+                Behavior on height {
+                    enabled: morphWin.animEnabled
+                    NumberAnimation {
+                        id: heightAnim
+                        duration: 260
+                        easing.type: Easing.OutBack
+                        easing.overshoot: 0.55
+                    }
+                }
+                Behavior on anchors.horizontalCenterOffset {
+                    enabled: morphWin.animEnabled
+                    NumberAnimation {
+                        id: offsetAnim
+                        duration: 240
+                        easing.type: Easing.OutCubic
+                    }
+                }
+                Behavior on radius {
+                    enabled: morphWin.animEnabled
+                    NumberAnimation {
+                        id: radiusAnim
+                        duration: 220
+                        easing.type: Easing.OutCubic
+                    }
+                }
 
             gradient: Gradient {
                 GradientStop {
@@ -278,27 +439,30 @@ Window {
                 }
             }
 
-            // Inner Morphing Content
+            // Inner Morphing Content (fixed expanded width prevents per-frame layout reflow & text re-elision)
             Item {
                 id: contentWrapper
-                anchors.left: parent.left
-                anchors.right: parent.right
+                anchors.horizontalCenter: parent.horizontalCenter
                 anchors.top: parent.top
-                height: contentCol.implicitHeight + 28
+                width: morphWin.clampedExpandedWidth
+                height: morphWin.targetExpandedHeight
+                transformOrigin: Item.Top
                 opacity: morphWin.isExpanded ? 1.0 : 0.0
-                scale: morphWin.isExpanded ? 1.0 : 0.90
+                scale: morphWin.isExpanded ? 1.0 : 0.92
 
                 Behavior on opacity {
                     enabled: morphWin.animEnabled
                     NumberAnimation {
-                        duration: morphWin.isExpanded ? 180 : 90
+                        id: contentOpacityAnim
+                        duration: 170
                         easing.type: Easing.OutCubic
                     }
                 }
                 Behavior on scale {
                     enabled: morphWin.animEnabled
                     NumberAnimation {
-                        duration: 210
+                        id: contentScaleAnim
+                        duration: 230
                         easing.type: Easing.OutCubic
                     }
                 }
@@ -475,6 +639,7 @@ Window {
                     }
                 }
             }
+        }
         }
     }
 }
