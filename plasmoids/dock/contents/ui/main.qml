@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls
+import QtQuick.Window
 import org.kde.kirigami as Kirigami
 import org.kde.plasma.core as PlasmaCore
 import org.kde.plasma.plasmoid
@@ -20,6 +21,8 @@ PlasmoidItem {
     property bool defaultsApplied: false
     property int firstUnpinnedIndex: -1
     property var lastGroupCycleByRow: ({})
+    property double lastAppGridCloseMs: 0
+    property int pinnedRevision: 0
 
     property Item hoveredDockItem: null
     property string hoveredTitle: ""
@@ -114,6 +117,7 @@ PlasmoidItem {
     Plasmoid.status: PlasmaCore.Types.ActiveStatus
     Plasmoid.icon: "preferences-desktop-launch-feedback"
 
+    activationTogglesExpanded: false
     preferredRepresentation: fullRepresentation
 
     Plasma5Support.DataSource {
@@ -137,6 +141,81 @@ PlasmoidItem {
     function runCommand(cmd) {
         if (cmd && cmd.length > 0) {
             execEngine.connectSource(cmd);
+        }
+    }
+
+    function resolveDockScreen() {
+        if (fullRepresentationItem && fullRepresentationItem.Window && fullRepresentationItem.Window.window) {
+            return fullRepresentationItem.Window.window.screen;
+        }
+        return null;
+    }
+
+    function toggleAppGridLauncher(fromGlobalShortcut) {
+        hideTooltipNow();
+        dockMenu.closeMenu();
+        dockSwitcher.closeSwitcher();
+        cancelSwitcherHover();
+
+        if (Plasmoid.configuration.launcherMode === 1) {
+            if (!fromGlobalShortcut) {
+                runCommand(Plasmoid.configuration.launchpadCommand);
+            }
+            return;
+        }
+
+        if (appGridOverlay.visible) {
+            appGridOverlay.closeOverlay();
+            return;
+        }
+
+        if ((Date.now() - root.lastAppGridCloseMs) < 220) {
+            return;
+        }
+
+        appGridCtrl.ensureFresh();
+        appGridOverlay.openOnScreen(resolveDockScreen());
+    }
+
+    onExpandedChanged: function() {
+        if (root.inPanel && root.expanded) {
+            root.expanded = false;
+        }
+    }
+
+    Connections {
+        target: Plasmoid
+        function onActivated() {
+            root.toggleAppGridLauncher(true);
+        }
+    }
+
+    AppGridController {
+        id: appGridCtrl
+    }
+
+    AppGridOverlay {
+        id: appGridOverlay
+        appCtrl: appGridCtrl
+        glassIntensity: Plasmoid.configuration.glassIntensity
+        tintMode: Plasmoid.configuration.glassTintMode
+        columns: Plasmoid.configuration.appGridColumns
+        pinnedRevision: root.pinnedRevision
+        isPinnedFn: function(launcherUrl) {
+            return root.hasLauncher(launcherUrl);
+        }
+        onLaunchRequested: function(appEntry) {
+            appGridCtrl.launchApp(appEntry);
+        }
+        onPinToggled: function(launcherUrl, shouldPin) {
+            if (shouldPin) {
+                root.addLauncher(launcherUrl);
+            } else {
+                root.removeLauncher(launcherUrl);
+            }
+        }
+        onClosed: {
+            root.lastAppGridCloseMs = Date.now();
         }
     }
 
@@ -178,7 +257,10 @@ PlasmoidItem {
             && root.screenGeometry.height > 0
         screenGeometry: root.screenGeometry
 
-        onLauncherListChanged: root.persistLaunchersFromModel()
+        onLauncherListChanged: {
+            root.pinnedRevision += 1;
+            root.persistLaunchersFromModel();
+        }
         onCountChanged: {
             Qt.callLater(root.recomputeFirstUnpinned);
             root.schedulePublishGeometries();
@@ -1237,9 +1319,9 @@ PlasmoidItem {
                     isUtility: false
                     suppressHoverEffects: root.isDraggingTask
                     iconSource: "view-app-grid"
-                    fallbackIcon: "dev.xarbit.appgrid"
-                    labelText: i18n("AppGrid")
-                    subtitleText: i18n("Applications (Meta)")
+                    fallbackIcon: "applications-all"
+                    labelText: i18n("Applications")
+                    subtitleText: i18n("App Grid Launcher (Meta)")
                     baseSize: root.effectiveIconSize
                     maxZoomCap: root.maxZoomFactor
                     popOutMode: root.popOutMode
@@ -1256,11 +1338,8 @@ PlasmoidItem {
                         Plasmoid.configuration.enableMagnification
                     )
                     onActivated: {
-                        root.hideTooltipNow();
-                        dockMenu.closeMenu();
-                        dockSwitcher.closeSwitcher();
                         launchpadItem.playBounce();
-                        root.runCommand(Plasmoid.configuration.launchpadCommand);
+                        root.toggleAppGridLauncher(false);
                     }
                     onPointerMoved: function(localX) { dockRow.updatePointerFromItem(launchpadItem, localX); }
                     onEnteredItem: root.onItemHovered(launchpadItem, labelText, subtitleText)

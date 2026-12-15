@@ -62,12 +62,22 @@
     </entry>
 
     <entry name="showLaunchpad" type="Bool">
-      <label>Show Launchpad / Overview button at the left end of the dock.</label>
+      <label>Show App Grid Launcher button at the left end of the dock.</label>
       <default>true</default>
     </entry>
 
+    <entry name="launcherMode" type="Int">
+      <label>App Grid Launcher behavior (0 = Built-in Liquid Glass App Grid, 1 = External Command).</label>
+      <default>0</default>
+    </entry>
+
+    <entry name="appGridColumns" type="Int">
+      <label>Number of icon columns in the Built-in Liquid Glass App Grid (4-7).</label>
+      <default>5</default>
+    </entry>
+
     <entry name="launchpadCommand" type="String">
-      <label>Shell command executed when clicking the built-in AppGrid / Launchpad dock button.</label>
+      <label>Shell command executed when Launcher behavior is set to External Command.</label>
       <default>qdbus org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell.activateLauncherMenu</default>
     </entry>
 

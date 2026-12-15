@@ -43,25 +43,26 @@ for _ in $(seq 1 40); do
 done
 
 if [[ "$ready" -eq 1 && ! -f "$SANDBOX_ROOT/.layout_initialized" ]]; then
-    APPGRID_INSTALLED="false"
-    if [[ -f /usr/lib64/qt6/plugins/plasma/applets/dev.xarbit.appgrid.so ]] \
-        || [[ -f /usr/lib/qt6/plugins/plasma/applets/dev.xarbit.appgrid.so ]]; then
-        APPGRID_INSTALLED="true"
-    fi
-    LAYOUT_JS=$(cat <<EOF
+    LAYOUT_JS=$(cat <<'EOF'
 for (const p of panels().slice()) {
     p.remove();
 }
 
 const topPanel = new Panel("org.kde.panel");
 topPanel.location = "top";
-topPanel.height = 30;
+topPanel.height = 34;
 try { topPanel.floating = false; } catch (e) {}
 try { topPanel.hiding = "none"; } catch (e) {}
 try { topPanel.opacity = "translucent"; } catch (e) {}
 
 topPanel.addWidget("com.macosglass.topbar");
-topPanel.addWidget("org.kde.plasma.panelspacer");
+const sp1 = topPanel.addWidget("org.kde.plasma.panelspacer");
+sp1.currentConfigGroup = ["General"];
+sp1.writeConfig("expanding", true);
+topPanel.addWidget("com.macosglass.island");
+const sp2 = topPanel.addWidget("org.kde.plasma.panelspacer");
+sp2.currentConfigGroup = ["General"];
+sp2.writeConfig("expanding", true);
 topPanel.addWidget("org.kde.plasma.systemtray");
 topPanel.addWidget("com.macosglass.controlcenter");
 topPanel.addWidget("org.kde.plasma.digitalclock");
@@ -74,21 +75,12 @@ try { bottomPanel.hiding = "none"; } catch (e) {}
 try { bottomPanel.lengthMode = "fit"; } catch (e) {}
 try { bottomPanel.opacity = "translucent"; } catch (e) {}
 
-let appgridW = null;
-if ($APPGRID_INSTALLED) {
-    appgridW = bottomPanel.addWidget("dev.xarbit.appgrid");
-    if (appgridW) {
-        appgridW.currentConfigGroup = ["General"];
-        appgridW.writeConfig("icon", "view-app-grid");
-        appgridW.writeConfig("useCustomButtonImage", false);
-        try { appgridW.reloadConfig(); } catch (e) {}
-    }
-}
 const dockW = bottomPanel.addWidget("com.macosglass.dock");
 if (dockW) {
     dockW.currentConfigGroup = ["General"];
-    dockW.writeConfig("showLaunchpad", appgridW === null);
-    dockW.writeConfig("showLeadingSeparator", appgridW !== null);
+    dockW.writeConfig("showLaunchpad", true);
+    dockW.writeConfig("showLeadingSeparator", false);
+    dockW.writeConfig("launcherMode", 0);
     dockW.writeConfig("launchpadCommand", "qdbus org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell.activateLauncherMenu");
     try { dockW.reloadConfig(); } catch (e) {}
 }

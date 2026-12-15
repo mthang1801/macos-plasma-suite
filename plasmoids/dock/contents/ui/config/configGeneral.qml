@@ -8,6 +8,8 @@ KCM.SimpleKCM {
     id: configRoot
 
     property alias cfg_showLaunchpad: showLaunchpadCheckBox.checked
+    property int cfg_launcherMode: 0
+    property alias cfg_appGridColumns: appGridColumnsSpinBox.value
     property alias cfg_launchpadCommand: launchpadCmdField.text
     property alias cfg_showDownloads: showDownloadsCheckBox.checked
     property alias cfg_showTrash: showTrashCheckBox.checked
@@ -31,13 +33,35 @@ KCM.SimpleKCM {
         CheckBox {
             id: showLaunchpadCheckBox
             Kirigami.FormData.label: i18n("Left utility:")
-            text: i18n("Show built-in AppGrid / Launchpad button")
+            text: i18n("Show App Grid Launcher button on left end of Dock")
+        }
+
+        ComboBox {
+            id: launcherModeCombo
+            Kirigami.FormData.label: i18n("Launcher action:")
+            model: [
+                i18n("Built-in Liquid Glass App Grid (macOS Tahoe)"),
+                i18n("External Shell Command")
+            ]
+            currentIndex: Math.max(0, Math.min(1, configRoot.cfg_launcherMode))
+            onActivated: function(index) {
+                configRoot.cfg_launcherMode = index;
+            }
+        }
+
+        SpinBox {
+            id: appGridColumnsSpinBox
+            Kirigami.FormData.label: i18n("App Grid columns:")
+            enabled: configRoot.cfg_launcherMode === 0
+            from: 4
+            to: 7
+            stepSize: 1
         }
 
         TextField {
             id: launchpadCmdField
             Kirigami.FormData.label: i18n("Launcher command:")
-            enabled: showLaunchpadCheckBox.checked
+            enabled: showLaunchpadCheckBox.checked && configRoot.cfg_launcherMode === 1
             Layout.fillWidth: true
             placeholderText: "qdbus org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell.activateLauncherMenu"
         }
