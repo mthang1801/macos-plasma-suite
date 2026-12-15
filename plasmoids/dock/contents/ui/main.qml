@@ -174,7 +174,11 @@ PlasmoidItem {
         }
 
         appGridCtrl.ensureFresh();
-        appGridOverlay.openOnScreen(resolveDockScreen());
+        if (fromGlobalShortcut) {
+            appGridOverlay.openOnScreen(null, true);
+        } else {
+            appGridOverlay.openOnScreen(resolveDockScreen(), false);
+        }
     }
 
     onExpandedChanged: function() {

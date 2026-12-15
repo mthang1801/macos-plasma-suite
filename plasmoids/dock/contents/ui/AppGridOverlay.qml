@@ -15,6 +15,7 @@ Window {
     property int columns: 5
     property var isPinnedFn: null
     property int pinnedRevision: 0
+    property bool useActiveScreen: true
 
     property bool animOpen: false
     property int selectedIndex: 0
@@ -43,7 +44,7 @@ Window {
     LayerShell.Window.exclusionZone: -1
     LayerShell.Window.keyboardInteractivity: LayerShell.Window.KeyboardInteractivityOnDemand
     LayerShell.Window.activateOnShow: true
-    LayerShell.Window.wantsToBeOnActiveScreen: false
+    LayerShell.Window.wantsToBeOnActiveScreen: overlayWin.useActiveScreen
 
     function isAppPinned(launcherUrl) {
         void pinnedRevision;
@@ -53,9 +54,14 @@ Window {
         return isPinnedFn(String(launcherUrl)) === true;
     }
 
-    function openOnScreen(targetScreen) {
-        closeHideTimer.stop();
-        if (targetScreen) {
+    function openOnScreen(targetScreen, preferActiveScreen) {
+        if (closeHideTimer.running || (overlayWin.visible && !overlayWin.animOpen)) {
+            closeHideTimer.stop();
+            overlayWin.visible = false;
+        }
+        const activeMode = (preferActiveScreen === true) || !targetScreen;
+        overlayWin.useActiveScreen = activeMode;
+        if (!activeMode && targetScreen) {
             overlayWin.screen = targetScreen;
         }
         if (appCtrl) {
