@@ -6,4 +6,13 @@ __pycache__/
 *.jsc
 .DS_Store
 *~
-
+tmp/
+*.log
+.venv/
+venv/
+.vscode/
+.idea/
+*.swp
+*.swo
+.env
+.env.*

@@ -26,30 +26,48 @@ Phóng to parabolic mượt theo con trỏ, hover bounce, tooltip Liquid Glass n
 
 ![Floating Dock & PipeWire Window Switcher](docs/media/demo-dock.webp)
 
+### 4. Dynamic Island (`com.macosglass.island`)
+
+Biến khu vực giữa Top Bar thành **Dynamic Island** kiểu macOS 27 với hiệu ứng nở nguyên khối (`LayerShell` Monolithic Morph): Now Playing kèm equalizer & thanh âm lượng trực tiếp, Live Activities v2 (tiến trình copy/tải, thiết bị Bluetooth & pin/sạc), Privacy Live Badge, Pomodoro Timer và File Drop Shelf kéo thả.
+
+### 5. Notification & Widgets Center (`com.macosglass.notifications`)
+
+Pill ngày/giờ góc phải Top Bar kèm badge thông báo chưa đọc; bấm vào (hoặc dùng phím tắt) để trượt mở **Notification & Widgets Center** Liquid Glass từ cạnh phải với thông báo gom nhóm, nút **Focus (DND)**, **Lịch tháng tương tác**, **Thời tiết**, **Pin & Thiết bị Bluetooth/KDE Connect**, và **World Clock**.
+
+### 6. Visual Intelligence (`com.macosglass.visualintelligence` — `Shift+Meta+Space`)
+
+Lớp phủ Liquid Glass đóng băng màn hình toàn cảnh khi nhấn `Shift+Meta+Space` hoặc click biểu tượng Lens trên Top Bar: khoanh vùng màn hình để chạy **OCR cục bộ** (`libtesseract`), **quét mã QR/Wi-Fi/URL**, tách nhanh **Email / SĐT / Link / Mã màu `#RRGGBB`** và tuỳ chọn **Ask AI**.
+
 ## Cấu trúc Monorepo
 
 ```text
 macos-plasma-suite/
-├── shared/                      # Design tokens & Liquid Glass QML components dùng chung
+├── LICENSE                         # Giấy phép MIT
+├── CHANGELOG.md                    # Nhật ký phiên bản theo chuẩn Keep a Changelog
+├── shared/                         # Design tokens & Liquid Glass QML components dùng chung
 ├── plasmoids/
-│   ├── topbar/                  # [A] com.macosglass.topbar — Logo Menu + Active App + Global Menu (v0.3.0)
-│   ├── controlcenter/           # [B] com.macosglass.controlcenter — Tahoe Control Center + System Services (v0.1.0)
-│   ├── dock/                    # [C] com.macosglass.dock — Liquid Glass Floating Dock (v0.1.0)
-│   ├── island/                  # [D] com.macosglass.island — macOS 27 Dynamic Island Live Activity Pill (v0.1.0)
-│   └── dock-pin-bridge/         # Bridge ẩn cho phép "Pin to Task Manager" từ AppGrid/Kickoff ghim vào Dock
+│   ├── topbar/                     # [A] com.macosglass.topbar — Logo Menu + Active App + Global Menu (v0.3.0)
+│   ├── controlcenter/              # [B] com.macosglass.controlcenter — Tahoe Control Center + Suite Glass Sync (v0.1.0)
+│   ├── dock/                       # [C] com.macosglass.dock — Floating Dock + App Grid Launcher (v0.1.0)
+│   ├── island/                     # [D] com.macosglass.island — macOS 27 Dynamic Island Live Activity Pill (v0.1.0)
+│   ├── notifications/              # [E] com.macosglass.notifications — Clock Pill + Right-Edge Drawer & Widgets (v1.0.0)
+│   ├── visualintelligence/         # [F] com.macosglass.visualintelligence — Screen OCR / QR / Ask AI Overlay (v1.0.0)
+│   └── dock-pin-bridge/            # Bridge ẩn cho phép "Pin to Task Manager" từ AppGrid/Kickoff ghim vào Dock
 ├── scripts/
-│   ├── sync-shared.sh           # Đồng bộ shared/ vào từng widget
-│   ├── preview.sh               # Sandbox Cấp 1 (plasmawindowed cô lập)
-│   ├── sandbox-desktop.sh       # Sandbox Cấp 2 (nested kwin_wayland + plasmashell)
-│   ├── apply-topbar-layout.sh   # Đồng bộ bố cục Top Panel Left / Middle / Right
-│   ├── apply-dock-layout.sh     # Cấu hình Bottom Floating Dock và chuyển launchers
-│   ├── setup-macos-theme.sh     # Cài bộ theme/icon/cursor/Kvantum/SDDM macOS cho Plasma
-│   ├── fix-dolphin-background.sh# Giữ nền đục cho cửa sổ Dolphin khi dùng theme Darkly/Kvantum
-│   ├── install.sh               # Cài widget vào ~/.local/share/plasma/plasmoids
-│   └── uninstall.sh             # Gỡ widget khỏi ~/.local/share/plasma/plasmoids
+│   ├── sync-shared.sh              # Đồng bộ shared/ vào từng widget
+│   ├── preview.sh                  # Sandbox Cấp 1 (plasmawindowed cô lập)
+│   ├── sandbox-desktop.sh          # Sandbox Cấp 2 (nested kwin_wayland + plasmashell)
+│   ├── apply-topbar-layout.sh      # Đồng bộ bố cục Top Panel Left / Middle / Right
+│   ├── apply-dock-layout.sh        # Cấu hình Bottom Floating Dock và chuyển launchers
+│   ├── sync-glass.sh               # Đồng bộ độ mờ/kính Liquid Glass cho cả 6 widget cùng lúc
+│   ├── visual-intelligence.sh      # Launcher & CLI cho Visual Intelligence (Shift+Meta+Space)
+│   ├── setup-macos-theme.sh        # Cài bộ theme/icon/cursor/Kvantum/SDDM macOS cho Plasma
+│   ├── fix-dolphin-background.sh   # Giữ nền đục cho cửa sổ Dolphin khi dùng theme Darkly/Kvantum
+│   ├── install.sh                  # Cài widget vào ~/.local/share/plasma/plasmoids
+│   └── uninstall.sh                # Gỡ widget khỏi ~/.local/share/plasma/plasmoids
 └── docs/
-    ├── media/                   # Screencast Animated WebP minh hoạ tính năng
-    └── specs/                   # Tài liệu thiết kế
+    ├── media/                      # Screencast Animated WebP minh hoạ tính năng
+    └── specs/                      # Tài liệu thiết kế
 ```
 
 ## Kiểm thử an toàn trong Sandbox (không đụng desktop thật)
@@ -121,20 +139,26 @@ Hoặc chạy script đồng bộ bố cục tự động (tự động backup t
 ./scripts/apply-topbar-layout.sh --restore --restart
 ```
 
-### Bố trí Control Center & Floating Dock gợi ý
+### Bố trí toàn bộ Suite (Widgets A → F) & Floating Dock gợi ý
 
 ```bash
-# Cài toàn bộ bộ widget (A, B, C, D)
+# Cài toàn bộ bộ 6 widget (topbar, controlcenter, dock, island, notifications, visualintelligence)
 ./scripts/install.sh all
 
-# Thêm Control Center vào cụm phải của Top Panel
-./scripts/apply-topbar-layout.sh --mode 2zone --ensure-controlcenter --replace-controlhub --dry-run
+# Bố trí đầy đủ Top Panel 3 vùng: Left (TopBar) / Middle (Island) / Right (Visual Intelligence + Tray + Control Center + Notification Clock)
+./scripts/apply-topbar-layout.sh --mode 3zone --ensure-topbar --ensure-island --ensure-visualintelligence --ensure-controlcenter --ensure-notifications --replace-clock --dry-run
+# Áp dụng thật và khởi động lại plasmashell:
+./scripts/apply-topbar-layout.sh --mode 3zone --ensure-topbar --ensure-island --ensure-visualintelligence --ensure-controlcenter --ensure-notifications --replace-clock --restart
 
-# Thêm Dynamic Island (Widget D) vào chính giữa Top Panel (3 vùng Left / Island / Right)
-./scripts/apply-topbar-layout.sh --mode 3zone --middle island --ensure-island --dry-run
+# Đồng bộ độ mờ kính Liquid Glass cho cả 6 widget từ dòng lệnh (Clear ↔ Balanced ↔ Frosted)
+./scripts/sync-glass.sh --level 45 --tint auto
 
 # Kiểm tra kế hoạch chuyển Bottom Dock (giữ appgrid & import launchers đang ghim)
 ./scripts/apply-dock-layout.sh --dry-run
 # Áp dụng:
 ./scripts/apply-dock-layout.sh --restart
 ```
+
+## Giấy phép (License)
+
+Dự án được phát hành theo giấy phép **MIT** — xem chi tiết trong [LICENSE](LICENSE).
