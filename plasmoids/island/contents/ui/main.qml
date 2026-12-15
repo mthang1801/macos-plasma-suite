@@ -215,6 +215,15 @@ PlasmoidItem {
         id: mediaController
         showPausedMedia: Plasmoid.configuration.showPausedMedia
         popupOpen: (root.inPanel && root.expanded) || (!root.inPanel && root.previewPopupOpen) || morphOverlay.morphActive
+        onRunCommandRequested: function(cmd) { root.runCommand(cmd); }
+        onPlayerActivated: {
+            if (morphOverlay.visible) {
+                morphOverlay.collapse();
+            }
+            if (root.inPanel && root.expanded) {
+                root.expanded = false;
+            }
+        }
     }
 
     LiveActivityController {

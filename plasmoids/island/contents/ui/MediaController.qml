@@ -1,6 +1,7 @@
 import QtQuick
 import org.kde.plasma.private.mpris as Mpris
 import org.kde.plasma.plasma5support as Plasma5Support
+import org.kde.taskmanager as TaskManager
 
 Item {
     id: mediaCtrl
@@ -12,6 +13,16 @@ Item {
     property bool seeking: false
     property real displayPositionUs: 0
     property int tickCounter: 0
+
+    property string trackUrl: ""
+    property string trackHost: ""
+    property int urlReqSeq: 0
+    property int latestUrlSeq: 0
+    property var pendingUrlCmds: ({})
+    property var pendingRaiseFallback: null
+
+    signal playerActivated()
+    signal runCommandRequested(string cmd)
 
     // System Output Volume state (via PipeWire wpctl)
     property bool volumeAvailable: false
@@ -46,7 +57,7 @@ Item {
             return i18n("Not Playing");
         }
         const t = String(player.track || "").trim();
-        return t.length > 0 ? t : playerIdentity;
+        return t.length > 0 ? t : playerDisplayName;
     }
 
     readonly property string playerIdentity: {
@@ -56,6 +67,25 @@ Item {
         const ident = String(player.identity || "").trim();
         return ident.length > 0 ? ident : i18n("Media Player");
     }
+
+    readonly property string playerDesktopEntry: (hasPlayer && player.desktopEntry)
+        ? String(player.desktopEntry).trim()
+        : ""
+    readonly property int playerInstancePid: (hasPlayer && Number(player.instancePid) > 0)
+        ? Math.round(Number(player.instancePid))
+        : 0
+    readonly property int playerKdePid: (hasPlayer && Number(player.kdePid) > 0)
+        ? Math.round(Number(player.kdePid))
+        : 0
+    readonly property string playerDisplayName: formatPlayerDisplayName(playerIdentity, playerDesktopEntry)
+    readonly property bool hasWebTrackUrl: /^https?:\/\//i.test(trackUrl)
+    readonly property bool canActivateApp: hasPlayer
+        && (canRaise
+            || playerDesktopEntry.length > 0
+            || playerIdentity.length > 0
+            || playerInstancePid > 0
+            || playerKdePid > 0
+            || hasWebTrackUrl)
 
     readonly property string artistSubtitle: {
         if (!hasPlayer) {
@@ -72,7 +102,7 @@ Item {
         if (al.length > 0) {
             return al;
         }
-        return playerIdentity;
+        return playerDisplayName;
     }
 
     readonly property string artSource: (hasPlayer && player.artUrl) ? String(player.artUrl) : ""
@@ -100,8 +130,292 @@ Item {
     readonly property string formattedPosition: formatMicroseconds(displayPositionUs)
     readonly property string formattedLength: formatMicroseconds(lengthUs)
 
+    readonly property string urlProbePath: decodeURIComponent(
+        Qt.resolvedUrl("../code/mpris_url_probe.py").toString().replace(/^file:\/\//, "")
+    )
+
     Mpris.Mpris2Model {
         id: mpris
+    }
+
+    TaskManager.TasksModel {
+        id: windowLookupModel
+        sortMode: TaskManager.TasksModel.SortDisabled
+        groupMode: TaskManager.TasksModel.GroupDisabled
+        separateLaunchers: false
+        filterByActivity: false
+        filterByVirtualDesktop: false
+        filterByScreen: false
+    }
+
+    function shellQuote(raw) {
+        return "'" + String(raw || "").replace(/'/g, "'\\''") + "'";
+    }
+
+    function cleanRdnsSegment(token) {
+        const s = String(token || "").trim();
+        if (s.indexOf(".") === -1 || s.indexOf("://") !== -1 || s.indexOf("/") !== -1) {
+            return s;
+        }
+        const parts = s.split(".").filter(function(p) { return p.length > 0; });
+        if (parts.length < 2) {
+            return s;
+        }
+        let idx = parts.length - 1;
+        const tail = parts[idx].toLowerCase();
+        if (idx > 1 && (tail === "client" || tail === "desktop" || tail === "app")) {
+            idx -= 1;
+        }
+        const chosen = parts[idx].replace(/[-_]+/g, " ").trim();
+        if (chosen.length === 0) {
+            return s;
+        }
+        return chosen.replace(/\b([a-z])/g, function(_, ch) { return ch.toUpperCase(); });
+    }
+
+    function formatPlayerDisplayName(rawIdentity, rawDesktopEntry) {
+        const cleanedRaw = String(rawIdentity || "").trim();
+        const fallback = cleanRdnsSegment(rawDesktopEntry);
+        const base = cleanedRaw.length > 0 ? cleanedRaw : fallback;
+        if (base.length === 0) {
+            return i18n("Media Player");
+        }
+        const words = base.split(/\s+/).map(cleanRdnsSegment);
+        const deduped = [];
+        for (let i = 0; i < words.length; ++i) {
+            const w = words[i].trim();
+            if (w.length === 0) {
+                continue;
+            }
+            if (deduped.length > 0 && deduped[deduped.length - 1].toLowerCase() === w.toLowerCase()) {
+                continue;
+            }
+            deduped.push(w);
+        }
+        return deduped.length > 0 ? deduped.join(" ") : base;
+    }
+
+    function normalizeAppId(raw) {
+        let s = String(raw || "").trim().toLowerCase();
+        if (s.length === 0) {
+            return "";
+        }
+        if (s.indexOf("applications:") === 0) {
+            s = s.slice("applications:".length);
+        }
+        const slashIdx = s.lastIndexOf("/");
+        if (slashIdx >= 0) {
+            s = s.slice(slashIdx + 1);
+        }
+        if (s.endsWith(".desktop")) {
+            s = s.slice(0, -".desktop".length);
+        }
+        return s;
+    }
+
+    function appIdsMatch(candidate, target) {
+        if (!candidate || !target) {
+            return false;
+        }
+        return candidate === target
+            || target.endsWith("." + candidate)
+            || candidate.endsWith("." + target);
+    }
+
+    function extractIdentityTokens(rawIdentity, displayName) {
+        const stopWords = {
+            "mozilla": true, "media": true, "player": true,
+            "desktop": true, "client": true, "org": true,
+            "com": true, "net": true, "app": true,
+            "gnu": true, "linux": true
+        };
+        const combined = (String(rawIdentity || "") + " " + String(displayName || "")).toLowerCase();
+        const parts = combined.split(/[^a-z0-9]+/);
+        const tokens = [];
+        const seen = {};
+        for (let i = 0; i < parts.length; ++i) {
+            const tok = parts[i];
+            if (tok.length >= 3 && !stopWords[tok] && !seen[tok]) {
+                seen[tok] = true;
+                tokens.push(tok);
+            }
+        }
+        return tokens;
+    }
+
+    function findBestPlayerWindowRow() {
+        if (!hasPlayer || !windowLookupModel || windowLookupModel.count <= 0) {
+            return -1;
+        }
+        const normDesktop = normalizeAppId(playerDesktopEntry);
+        const normIcon = normalizeAppId(playerIcon);
+        const normRawIdentity = String(playerIdentity || "").trim().toLowerCase();
+        const normDisplayName = String(playerDisplayName || "").trim().toLowerCase();
+        const normTrack = String(trackTitle || "").trim().toLowerCase();
+        const idTokens = extractIdentityTokens(playerIdentity, playerDisplayName);
+        const iconValid = normIcon.length > 0
+            && !normIcon.endsWith("-symbolic")
+            && normIcon !== "multimedia-player";
+
+        let bestRow = -1;
+        let bestScore = 0;
+        let bestTime = -1;
+
+        for (let r = 0; r < windowLookupModel.count; ++r) {
+            const idx = windowLookupModel.makeModelIndex(r);
+            if (windowLookupModel.data(idx, TaskManager.AbstractTasksModel.IsWindow) !== true) {
+                continue;
+            }
+
+            const rowPid = Number(windowLookupModel.data(idx, TaskManager.AbstractTasksModel.AppPid) || 0);
+            const rowAppId = normalizeAppId(windowLookupModel.data(idx, TaskManager.AbstractTasksModel.AppId));
+            const rowLauncher = normalizeAppId(windowLookupModel.data(idx, TaskManager.AbstractTasksModel.LauncherUrlWithoutIcon));
+            const rowAppName = String(windowLookupModel.data(idx, TaskManager.AbstractTasksModel.AppName) || "").trim().toLowerCase();
+            const rowTitle = String(windowLookupModel.data(idx, Qt.DisplayRole) || "").trim().toLowerCase();
+
+            let score = 0;
+            if (rowPid > 0 && ((playerKdePid > 0 && rowPid === playerKdePid) || (playerInstancePid > 0 && rowPid === playerInstancePid))) {
+                score += 120;
+            }
+            if (normDesktop.length > 0 && (appIdsMatch(rowAppId, normDesktop) || appIdsMatch(rowLauncher, normDesktop))) {
+                score += 60;
+            }
+            if (iconValid && (appIdsMatch(rowAppId, normIcon) || appIdsMatch(rowLauncher, normIcon))) {
+                score += 30;
+            }
+
+            let nameMatches = false;
+            if (rowAppName.length > 0 && normDisplayName.length > 0
+                    && (rowAppName.indexOf(normDisplayName) !== -1 || normDisplayName.indexOf(rowAppName) !== -1)) {
+                nameMatches = true;
+            } else {
+                for (let t = 0; t < idTokens.length; ++t) {
+                    const tok = idTokens[t];
+                    if (appIdsMatch(rowAppId, tok)
+                            || appIdsMatch(rowLauncher, tok)
+                            || (rowAppName.length > 0 && rowAppName.indexOf(tok) !== -1)) {
+                        nameMatches = true;
+                        break;
+                    }
+                }
+            }
+            if (nameMatches) {
+                score += 25;
+            }
+
+            if (normTrack.length >= 4
+                    && normTrack !== normRawIdentity
+                    && normTrack !== normDisplayName
+                    && rowTitle.length > 0) {
+                if (rowTitle.indexOf(normTrack) !== -1) {
+                    score += 90;
+                } else if (normTrack.length >= 16 && rowTitle.indexOf(normTrack.slice(0, 24)) !== -1) {
+                    score += 65;
+                }
+            }
+
+            if (score <= 0) {
+                continue;
+            }
+
+            const ts = windowLookupModel.data(idx, TaskManager.AbstractTasksModel.LastActivated);
+            const lastActivated = (ts instanceof Date) ? ts.getTime() : Number(ts || 0);
+            if (score > bestScore || (score === bestScore && lastActivated > bestTime)) {
+                bestScore = score;
+                bestTime = lastActivated;
+                bestRow = r;
+            }
+        }
+        return bestRow;
+    }
+
+    function launchFallbackDesktopEntry(desktopEntry) {
+        let cleaned = String(desktopEntry || "").trim();
+        if (cleaned.endsWith(".desktop")) {
+            cleaned = cleaned.slice(0, -".desktop".length);
+        }
+        const safe = cleaned.replace(/[^A-Za-z0-9._-]/g, "");
+        if (safe.length === 0) {
+            return;
+        }
+        const cmd = "sh -c 'if command -v gtk-launch >/dev/null 2>&1; then gtk-launch "
+            + shellQuote(safe)
+            + " >/dev/null 2>&1 & elif command -v kioclient >/dev/null 2>&1; then kioclient exec "
+            + shellQuote("applications:" + safe + ".desktop")
+            + " >/dev/null 2>&1 & fi'";
+        runCommandRequested(cmd);
+    }
+
+    Timer {
+        id: pendingRaiseRetryTimer
+        interval: 350
+        repeat: false
+        onTriggered: {
+            const fb = mediaCtrl.pendingRaiseFallback;
+            mediaCtrl.pendingRaiseFallback = null;
+            const row = mediaCtrl.findBestPlayerWindowRow();
+            if (row >= 0) {
+                windowLookupModel.requestActivate(windowLookupModel.makeModelIndex(row));
+                return;
+            }
+            if (fb && fb.trackUrl && /^https?:\/\//i.test(fb.trackUrl)) {
+                Qt.openUrlExternally(fb.trackUrl);
+            } else if (fb && fb.desktopEntry) {
+                mediaCtrl.launchFallbackDesktopEntry(fb.desktopEntry);
+            }
+        }
+    }
+
+    Plasma5Support.DataSource {
+        id: urlProbeEngine
+        engine: "executable"
+        connectedSources: []
+
+        onNewData: function(sourceName, data) {
+            const seq = mediaCtrl.pendingUrlCmds[sourceName];
+            if (seq !== undefined) {
+                delete mediaCtrl.pendingUrlCmds[sourceName];
+            }
+            disconnectSource(sourceName);
+            if (seq === undefined || seq < mediaCtrl.latestUrlSeq) {
+                return;
+            }
+            const stdoutStr = String(data.stdout || "").trim();
+            if (stdoutStr.length === 0) {
+                mediaCtrl.trackUrl = "";
+                mediaCtrl.trackHost = "";
+                return;
+            }
+            try {
+                const parsed = JSON.parse(stdoutStr);
+                mediaCtrl.trackUrl = String(parsed.url || "").trim();
+                mediaCtrl.trackHost = String(parsed.host || "").trim();
+            } catch (e) {
+                mediaCtrl.trackUrl = "";
+                mediaCtrl.trackHost = "";
+            }
+        }
+    }
+
+    function refreshTrackUrl() {
+        if (!hasPlayer || urlProbePath.length === 0) {
+            latestUrlSeq += 1;
+            trackUrl = "";
+            trackHost = "";
+            return;
+        }
+        const seq = ++urlReqSeq;
+        latestUrlSeq = seq;
+        const cmd = "python3 "
+            + shellQuote(urlProbePath) + " "
+            + shellQuote(playerDesktopEntry) + " "
+            + shellQuote(playerIdentity) + " "
+            + String(playerInstancePid) + " "
+            + String(playerKdePid) + " "
+            + shellQuote(trackTitle)
+            + " #islandUrl=" + seq;
+        pendingUrlCmds[cmd] = seq;
+        urlProbeEngine.connectSource(cmd);
     }
 
     function formatMicroseconds(us) {
@@ -119,7 +433,7 @@ Item {
             displayPositionUs = 0;
             return;
         }
-        if (forceDbusRefresh && typeof player.updatePosition === "function") {
+        if (forceDbusRefresh && player && typeof player.updatePosition === "function") {
             player.updatePosition();
         }
         if (!seeking) {
@@ -149,10 +463,58 @@ Item {
         }
     }
 
-    function raisePlayer() {
-        if (hasPlayer && canRaise && typeof player.Raise === "function") {
+    function activatePlayerApp() {
+        if (!hasPlayer) {
+            return false;
+        }
+        pendingRaiseRetryTimer.stop();
+        pendingRaiseFallback = null;
+        const bestRow = findBestPlayerWindowRow();
+
+        // Release Island overlay & keyboard focus first so target app rises cleanly
+        playerActivated();
+
+        if (canRaise && typeof player.Raise === "function") {
             player.Raise();
         }
+
+        if (bestRow >= 0) {
+            windowLookupModel.requestActivate(windowLookupModel.makeModelIndex(bestRow));
+            return true;
+        }
+
+        if (canRaise) {
+            pendingRaiseFallback = {
+                desktopEntry: playerDesktopEntry,
+                trackUrl: hasWebTrackUrl ? trackUrl : ""
+            };
+            pendingRaiseRetryTimer.restart();
+            return true;
+        }
+
+        if (hasWebTrackUrl) {
+            Qt.openUrlExternally(trackUrl);
+            return true;
+        }
+
+        if (playerDesktopEntry.length > 0) {
+            launchFallbackDesktopEntry(playerDesktopEntry);
+            return true;
+        }
+        return false;
+    }
+
+    function raisePlayer() {
+        return activatePlayerApp();
+    }
+
+    function openTrackUrl() {
+        if (!hasWebTrackUrl) {
+            return false;
+        }
+        playerActivated();
+        Qt.openUrlExternally(trackUrl);
+        return true;
     }
 
     function seekToRatio(ratio) {
@@ -171,7 +533,12 @@ Item {
         }
         const nextIdx = (currentPlayerIndex + delta + playerCount) % playerCount;
         mpris.currentIndex = nextIdx;
-        Qt.callLater(function() { syncPositionFromPlayer(true); });
+        Qt.callLater(function() {
+            syncPositionFromPlayer(true);
+            if (popupOpen) {
+                refreshTrackUrl();
+            }
+        });
     }
 
     Connections {
@@ -186,19 +553,32 @@ Item {
         }
         function onTrackChanged() {
             mediaCtrl.syncPositionFromPlayer(true);
+            if (mediaCtrl.popupOpen) {
+                mediaCtrl.refreshTrackUrl();
+            }
         }
         function onPlaybackStatusChanged() {
             mediaCtrl.syncPositionFromPlayer(true);
         }
     }
 
-    onPlayerChanged: syncPositionFromPlayer(true)
+    onPlayerChanged: {
+        trackUrl = "";
+        trackHost = "";
+        syncPositionFromPlayer(true);
+        if (!hasPlayer) {
+            latestUrlSeq += 1;
+        } else if (popupOpen) {
+            refreshTrackUrl();
+        }
+    }
 
     onPopupOpenChanged: {
         if (popupOpen) {
             tickCounter = 0;
             syncPositionFromPlayer(true);
             refreshVolume();
+            refreshTrackUrl();
         }
     }
 
@@ -296,7 +676,7 @@ Item {
         running: mediaCtrl.popupOpen && mediaCtrl.hasPlayer && mediaCtrl.isPlaying && !mediaCtrl.seeking && mediaCtrl.lengthUs > 0
         onTriggered: {
             mediaCtrl.tickCounter += 1;
-            const rate = Math.max(0.5, Number(mediaCtrl.player.rate || 1.0));
+            const rate = Math.max(0.5, Number((mediaCtrl.player ? mediaCtrl.player.rate : 1.0) || 1.0));
             const nextPos = mediaCtrl.displayPositionUs + (1000000 * rate);
             mediaCtrl.displayPositionUs = Math.min(mediaCtrl.lengthUs, nextPos);
             if (mediaCtrl.tickCounter % 5 === 0) {

@@ -232,12 +232,19 @@ ColumnLayout {
                     implicitHeight: 58
                     radius: 12
                     clip: true
+                    scale: artMouse.pressed ? 0.96 : 1.0
                     color: Glass.GlassTokens.isDark
                         ? Qt.rgba(1.0, 1.0, 1.0, 0.10)
                         : Qt.rgba(0.05, 0.08, 0.14, 0.08)
                     border.width: 1
-                    border.color: Glass.GlassTokens.specularBottomColor(mediaView.glassIntensity)
+                    border.color: artMouse.containsMouse
+                        ? Glass.GlassTokens.accentColor
+                        : Glass.GlassTokens.specularBottomColor(mediaView.glassIntensity)
                     Layout.alignment: Qt.AlignVCenter
+
+                    Behavior on scale {
+                        NumberAnimation { duration: 90 }
+                    }
 
                     Image {
                         id: albumImg
@@ -259,42 +266,187 @@ ColumnLayout {
                     }
 
                     MouseArea {
+                        id: artMouse
                         anchors.fill: parent
-                        enabled: Boolean(mediaCtrl && mediaCtrl.canRaise)
+                        hoverEnabled: true
+                        enabled: Boolean(mediaCtrl && mediaCtrl.canActivateApp)
                         cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
                         onClicked: {
                             if (mediaCtrl) {
-                                mediaCtrl.raisePlayer();
+                                mediaCtrl.activatePlayerApp();
                             }
                         }
                     }
+
+                    ToolTip.visible: artMouse.containsMouse && Boolean(mediaCtrl && mediaCtrl.canActivateApp)
+                    ToolTip.delay: 450
+                    ToolTip.text: mediaCtrl ? i18n("Open %1", mediaCtrl.playerDisplayName) : ""
                 }
 
                 ColumnLayout {
                     Layout.fillWidth: true
                     Layout.alignment: Qt.AlignVCenter
-                    spacing: 2
+                    spacing: 3
 
                     RowLayout {
                         Layout.fillWidth: true
-                        spacing: 6
+                        spacing: 5
 
                         Rectangle {
-                            implicitWidth: playerNameLbl.implicitWidth + 12
-                            implicitHeight: 18
-                            radius: 9
-                            color: Glass.GlassTokens.isDark
-                                ? Qt.rgba(1.0, 1.0, 1.0, 0.10)
-                                : Qt.rgba(0.05, 0.08, 0.14, 0.08)
+                            id: playerPill
+                            implicitWidth: Math.min(168, playerPillRow.implicitWidth + 12)
+                            implicitHeight: 20
+                            radius: 10
+                            Layout.maximumWidth: 168
+                            scale: playerPillMouse.pressed ? 0.96 : 1.0
+                            color: playerPillMouse.containsMouse
+                                ? Glass.GlassTokens.pillHoverFill(mediaView.glassIntensity)
+                                : (Glass.GlassTokens.isDark
+                                    ? Qt.rgba(1.0, 1.0, 1.0, 0.10)
+                                    : Qt.rgba(0.05, 0.08, 0.14, 0.08))
+                            border.width: 1
+                            border.color: playerPillMouse.containsMouse
+                                ? Glass.GlassTokens.specularTopColor(mediaView.glassIntensity)
+                                : "transparent"
 
-                            Label {
-                                id: playerNameLbl
-                                anchors.centerIn: parent
-                                text: mediaCtrl ? mediaCtrl.playerIdentity : ""
-                                font.pixelSize: 10
-                                font.weight: Font.DemiBold
-                                color: Glass.GlassTokens.textSecondary
+                            Behavior on scale {
+                                NumberAnimation { duration: 90 }
                             }
+
+                            RowLayout {
+                                id: playerPillRow
+                                anchors.verticalCenter: parent.verticalCenter
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.leftMargin: 6
+                                anchors.rightMargin: 6
+                                spacing: 4
+
+                                Kirigami.Icon {
+                                    implicitWidth: 11
+                                    implicitHeight: 11
+                                    source: mediaCtrl ? mediaCtrl.playerIcon : "multimedia-player-symbolic"
+                                    isMask: String(source).endsWith("-symbolic")
+                                    color: playerPillMouse.containsMouse
+                                        ? Glass.GlassTokens.textPrimary
+                                        : Glass.GlassTokens.textSecondary
+                                    Layout.alignment: Qt.AlignVCenter
+                                }
+
+                                Label {
+                                    id: playerNameLbl
+                                    Layout.fillWidth: true
+                                    Layout.maximumWidth: 120
+                                    text: mediaCtrl ? mediaCtrl.playerDisplayName : ""
+                                    font.pixelSize: 10
+                                    font.weight: Font.DemiBold
+                                    color: playerPillMouse.containsMouse
+                                        ? Glass.GlassTokens.textPrimary
+                                        : Glass.GlassTokens.textSecondary
+                                    elide: Text.ElideRight
+                                    maximumLineCount: 1
+                                    Layout.alignment: Qt.AlignVCenter
+                                }
+
+                                Kirigami.Icon {
+                                    implicitWidth: 9
+                                    implicitHeight: 9
+                                    source: "go-next-symbolic"
+                                    isMask: true
+                                    visible: Boolean(mediaCtrl && mediaCtrl.canActivateApp)
+                                    opacity: playerPillMouse.containsMouse ? 1.0 : 0.65
+                                    color: playerPillMouse.containsMouse
+                                        ? Glass.GlassTokens.textPrimary
+                                        : Glass.GlassTokens.textSecondary
+                                    Layout.alignment: Qt.AlignVCenter
+                                }
+                            }
+
+                            MouseArea {
+                                id: playerPillMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                enabled: Boolean(mediaCtrl && mediaCtrl.canActivateApp)
+                                cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                onClicked: {
+                                    if (mediaCtrl) {
+                                        mediaCtrl.activatePlayerApp();
+                                    }
+                                }
+                            }
+
+                            ToolTip.visible: playerPillMouse.containsMouse && Boolean(mediaCtrl && mediaCtrl.canActivateApp)
+                            ToolTip.delay: 350
+                            ToolTip.text: mediaCtrl ? i18n("Switch to %1", mediaCtrl.playerDisplayName) : ""
+                        }
+
+                        Rectangle {
+                            id: pagePill
+                            visible: Boolean(mediaCtrl && mediaCtrl.hasWebTrackUrl)
+                            implicitWidth: pagePillRow.implicitWidth + 10
+                            implicitHeight: 20
+                            radius: 10
+                            scale: pagePillMouse.pressed ? 0.96 : 1.0
+                            color: pagePillMouse.containsMouse
+                                ? Qt.rgba(Glass.GlassTokens.accentColor.r, Glass.GlassTokens.accentColor.g, Glass.GlassTokens.accentColor.b, 0.22)
+                                : (Glass.GlassTokens.isDark
+                                    ? Qt.rgba(1.0, 1.0, 1.0, 0.08)
+                                    : Qt.rgba(0.05, 0.08, 0.14, 0.06))
+                            border.width: 1
+                            border.color: pagePillMouse.containsMouse
+                                ? Qt.rgba(Glass.GlassTokens.accentColor.r, Glass.GlassTokens.accentColor.g, Glass.GlassTokens.accentColor.b, 0.55)
+                                : "transparent"
+
+                            Behavior on scale {
+                                NumberAnimation { duration: 90 }
+                            }
+
+                            RowLayout {
+                                id: pagePillRow
+                                anchors.centerIn: parent
+                                spacing: 3
+
+                                Kirigami.Icon {
+                                    implicitWidth: 10
+                                    implicitHeight: 10
+                                    source: "internet-web-browser-symbolic"
+                                    isMask: true
+                                    color: pagePillMouse.containsMouse
+                                        ? Glass.GlassTokens.accentColor
+                                        : Glass.GlassTokens.textSecondary
+                                    Layout.alignment: Qt.AlignVCenter
+                                }
+
+                                Label {
+                                    visible: !(mediaCtrl && mediaCtrl.playerCount > 1) && Boolean(mediaCtrl && mediaCtrl.trackHost.length > 0)
+                                    Layout.maximumWidth: 82
+                                    text: mediaCtrl ? mediaCtrl.trackHost : ""
+                                    font.pixelSize: 10
+                                    font.weight: Font.Medium
+                                    color: pagePillMouse.containsMouse
+                                        ? Glass.GlassTokens.textPrimary
+                                        : Glass.GlassTokens.textSecondary
+                                    elide: Text.ElideRight
+                                    maximumLineCount: 1
+                                    Layout.alignment: Qt.AlignVCenter
+                                }
+                            }
+
+                            MouseArea {
+                                id: pagePillMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    if (mediaCtrl) {
+                                        mediaCtrl.openTrackUrl();
+                                    }
+                                }
+                            }
+
+                            ToolTip.visible: pagePillMouse.containsMouse
+                            ToolTip.delay: 350
+                            ToolTip.text: mediaCtrl ? i18n("Open page: %1", mediaCtrl.trackUrl) : ""
                         }
 
                         Item { Layout.fillWidth: true }
@@ -321,23 +473,58 @@ ColumnLayout {
                         }
                     }
 
-                    Label {
+                    Item {
                         Layout.fillWidth: true
-                        text: mediaCtrl ? mediaCtrl.trackTitle : ""
-                        font.pixelSize: 14
-                        font.weight: Font.DemiBold
-                        color: Glass.GlassTokens.textPrimary
-                        elide: Text.ElideRight
-                        maximumLineCount: 1
-                    }
+                        implicitHeight: trackMetaCol.implicitHeight
 
-                    Label {
-                        Layout.fillWidth: true
-                        text: mediaCtrl ? mediaCtrl.artistSubtitle : ""
-                        font.pixelSize: 11
-                        color: Glass.GlassTokens.textMuted
-                        elide: Text.ElideRight
-                        maximumLineCount: 1
+                        ColumnLayout {
+                            id: trackMetaCol
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.top: parent.top
+                            spacing: 1
+
+                            Label {
+                                Layout.fillWidth: true
+                                text: mediaCtrl ? mediaCtrl.trackTitle : ""
+                                font.pixelSize: 14
+                                font.weight: Font.DemiBold
+                                font.underline: trackMetaMouse.containsMouse
+                                color: trackMetaMouse.containsMouse
+                                    ? Glass.GlassTokens.accentColor
+                                    : Glass.GlassTokens.textPrimary
+                                elide: Text.ElideRight
+                                maximumLineCount: 1
+                            }
+
+                            Label {
+                                Layout.fillWidth: true
+                                text: mediaCtrl ? mediaCtrl.artistSubtitle : ""
+                                font.pixelSize: 11
+                                color: trackMetaMouse.containsMouse
+                                    ? Glass.GlassTokens.textSecondary
+                                    : Glass.GlassTokens.textMuted
+                                elide: Text.ElideRight
+                                maximumLineCount: 1
+                            }
+                        }
+
+                        MouseArea {
+                            id: trackMetaMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            enabled: Boolean(mediaCtrl && mediaCtrl.canActivateApp)
+                            cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                            onClicked: {
+                                if (mediaCtrl) {
+                                    mediaCtrl.activatePlayerApp();
+                                }
+                            }
+                        }
+
+                        ToolTip.visible: trackMetaMouse.containsMouse && Boolean(mediaCtrl && mediaCtrl.canActivateApp)
+                        ToolTip.delay: 450
+                        ToolTip.text: mediaCtrl ? i18n("Switch to %1", mediaCtrl.playerDisplayName) : ""
                     }
                 }
             }
