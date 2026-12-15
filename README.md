@@ -1,220 +1,216 @@
+<div align="center">
+
 # macOS Liquid Glass Plasma Suite
 
-Bộ widget (Plasmoid) phong cách **Liquid Glass-inspired** cho **KDE Plasma 6 (Wayland)**, chạy hoàn toàn ở **user-space** (thuần QML/JS, không sửa hệ điều hành, không cài gói dev).
+**A macOS Sequoia / Tahoe / 27 Liquid Glass desktop suite for KDE Plasma 6 (Wayland)** — built in 100% user-space with pure QML/JS Plasmoids, adaptive KWin Blur glass, safe live Dark/Light switching, and zero OS system modifications.
 
-## Demo tính năng
+**English** · [Tiếng Việt](README.vi.md)
 
-### Tổng quan toàn Suite (Dark Mode · Light Mode · Widgets A → F · App Grid)
+[![Release](https://img.shields.io/badge/release-v1.2.0-0A84FF?style=for-the-badge)](https://github.com/mthang1801/macos-plasma-suite/releases/tag/v1.2.0)
+[![KDE Plasma](https://img.shields.io/badge/KDE%20Plasma-6%20(Wayland)-1d99f3?style=for-the-badge&logo=kde)](https://kde.org/plasma-desktop/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-30D158?style=for-the-badge)](LICENSE)
+[![Widgets](https://img.shields.io/badge/widgets-6%20Plasmoids-BF5AF2?style=for-the-badge)](#monorepo-structure)
+[![User Space](https://img.shields.io/badge/install-100%25%20User--Space-FF9F0A?style=for-the-badge)](#quick-installation-1-command--recommended)
 
-![Tổng quan macOS Liquid Glass Plasma Suite](docs/media/demo-overview.webp)
+</div>
 
-### Chuyển đổi Dark Mode ↔ Light Mode trực tiếp (giữ nguyên Dock & bộ icon macOS)
+---
 
-Bộ Suite tích hợp [`scripts/switch-theme.sh`](scripts/switch-theme.sh) và nút **Appearance** ngay trong **Control Center**, đồng bộ tức thì Color Scheme (`MacSequoiaDark` ↔ `MacSequoiaLight`), Plasma Style (`MacSequoia-Dark` ↔ `MacSequoia-Light`), Aurorae Window Decoration, bộ icon/cursor `MacTahoe`, GTK 3/4, hình nền `Plasma-Tahoe` và sắc thái Liquid Glass trên cả 6 widget **mà không đụng tới bố cục Dock/TopBar hay khởi động lại `plasmashell`**.
+## About
 
-| macOS Sequoia / Tahoe Dark Mode | macOS Sequoia / Tahoe Light Mode |
+**macOS Liquid Glass Plasma Suite** brings an integrated, cohesive Liquid Glass desktop experience to **KDE Plasma 6 Wayland**: Top Menu Bar with hybrid Global Menu, Tahoe Control Center with System Services & live Dark/Light switching, Floating Dock with parabolic zoom & `Meta` App Grid Launcher, macOS 27 Dynamic Island with Monolithic Morph, right-edge Notification & Widgets Center, and `Shift+Meta+Space` Visual Intelligence screen OCR & QR scanning.
+
+All widgets, helpers, and theme configurations run cleanly in **user-space** (`~/.local/share/`, `~/.config/`) with automatic timestamped backups and one-command rollback.
+
+## Dark & Light Mode Previews
+
+Supports seamless, **Dock-safe** live toggling between **Dark** and **Light** modes (`MacSequoia-Dark` / `MacSequoia-Light`, KWin Blur surfaces, Aurorae window decorations, GTK 3/4, Dolphin, and all 6 Liquid Glass widgets) directly from Control Center or the CLI without breaking your Floating Dock icons or panel layout.
+
+| Dark Mode (Liquid Glass Dark) | Light Mode (Liquid Glass Frosted Light) |
 |---|---|
-| ![macOS Dark Mode Preview](docs/media/preview-dark.png) | ![macOS Light Mode Preview](docs/media/preview-light.png) |
+| ![macOS Liquid Glass Plasma Suite Dark Mode](docs/media/preview-dark.png) | ![macOS Liquid Glass Plasma Suite Light Mode](docs/media/preview-light.png) |
 
-![Chuyển đổi trực tiếp Dark & Light Mode](docs/media/demo-theme-switch.webp)
+![Live Dark and Light Theme Switch Demo](docs/media/demo-theme-switch.webp)
 
-### 1. Liquid Glass Top Bar & Global Menu (`com.macosglass.topbar`)
+## Feature Demos
 
-Tích hợp Logo Menu, tên ứng dụng đang focus và Global Menu (`File / Edit / View / Window / Help`) với nền kính KWin Blur.
+### Full Suite Overview (Widgets A → F · App Grid)
 
-![Top Bar & Global Menu](docs/media/demo-topbar.webp)
+![macOS Liquid Glass Plasma Suite Overview](docs/media/demo-overview.webp)
 
-### 2. Tahoe Control Center, System Services & Appearance (`com.macosglass.controlcenter`)
+### 1. Liquid Glass Top Bar & Hybrid Global Menu (`com.macosglass.topbar`)
 
-Bố cục bong bóng nổi macOS 26 Tahoe với `System Services` (hiển thị tiến trình đang dùng camera/mic/quay màn hình), thanh trượt Display/Audio, thanh đồng bộ độ mờ Liquid Glass toàn Suite và tile **Appearance** chuyển Dark / Light Mode 1 chạm.
+Combines the System Logo Menu, per-monitor active app indicator, and a unified Global Menu (`File / Edit / View / Window / Help`) supporting both native DBusMenu (`org.kde.kappmenuview` HTTP bridge with cascading submenus and Help search) and non-DBusMenu apps over a borderless KWin Blur glass surface.
 
-![Tahoe Control Center & System Services](docs/media/demo-controlcenter.webp)
+![Top Bar and Global Menu Demo](docs/media/demo-topbar.webp)
+
+### 2. Tahoe Control Center, System Services & Dark/Light Switch (`com.macosglass.controlcenter`)
+
+macOS 26 Tahoe floating-bubble Control Center featuring live **System Services** (camera / microphone / screen-capture process detection), multi-display Brightness & PipeWire Audio sliders, a **Suite-Wide Liquid Glass** intensity/tint slider, click-to-focus **Now Playing** card, Focus (DND), and a **Dark / Light** appearance toggle right beside Bluetooth.
+
+![Tahoe Control Center and System Services Demo](docs/media/demo-controlcenter.webp)
 
 ### 3. Floating Dock, App Grid Launcher (`Meta`) & PipeWire Window Switcher (`com.macosglass.dock`)
 
-Phóng to parabolic mượt theo con trỏ, hover bounce, tooltip Liquid Glass nổi, preview cửa sổ trực tiếp qua PipeWire, mở/focus Dolphin đúng tab Downloads/Trash và hỗ trợ ghim từ AppGrid (`dock-pin-bridge`) hoặc kéo-thả. Kèm **Liquid Glass App Grid Launcher Center** tích hợp sẵn (nhấn phím `Meta` hoặc click icon Launchpad).
+Smooth parabolic cursor magnification, elastic spring hover bounce, floating Liquid Glass tooltips, live PipeWire mini-window previews, multi-window app cycling, exact Dolphin target focus (`Downloads` / `Trash`), drag-to-reorder pinning synced via `dock-pin-bridge`, and a built-in **Liquid Glass App Grid Launcher Center** bound to `Meta`.
 
-![Floating Dock & PipeWire Window Switcher](docs/media/demo-dock.webp)
+![Floating Dock and PipeWire Window Switcher Demo](docs/media/demo-dock.webp)
 
-![Liquid Glass App Grid Launcher Center](docs/media/demo-appgrid.webp)
+![Liquid Glass App Grid Launcher Center Demo](docs/media/demo-appgrid.webp)
 
 ### 4. Dynamic Island (`com.macosglass.island`)
 
-Biến khu vực giữa Top Bar thành **Dynamic Island** kiểu macOS 27 với hiệu ứng nở nguyên khối (`LayerShell` Monolithic Morph): Now Playing kèm equalizer & thanh âm lượng trực tiếp, Live Activities v2 (tiến trình copy/tải, thiết bị Bluetooth & pin/sạc), Privacy Live Badge, Pomodoro Timer và File Drop Shelf kéo thả.
+Transforms the top-center capsule into an interactive **macOS 27 Dynamic Island** with Wayland `LayerShell` Monolithic Morph expansion: **Now Playing** with visualizer, inline volume slider, **click-to-focus app window** (`Raise()` + `TaskManager` activation) & **direct web page link pill** (`xesam:url`), **Live Activities v2** (transfers, Bluetooth battery, AC/charging alerts), **Privacy Live Badge**, **Pomodoro Timer**, and a drag-and-drop **File Drop Shelf**.
 
-![macOS 27 Dynamic Island Monolithic Morph](docs/media/demo-island.webp)
+![macOS 27 Dynamic Island Monolithic Morph Demo](docs/media/demo-island.webp)
 
 ### 5. Notification & Widgets Center (`com.macosglass.notifications`)
 
-Pill ngày/giờ góc phải Top Bar kèm badge thông báo chưa đọc; bấm vào (hoặc dùng phím tắt) để trượt mở **Notification & Widgets Center** Liquid Glass từ cạnh phải với thông báo gom nhóm, nút **Focus (DND)**, **Lịch tháng tương tác**, **Thời tiết**, **Pin & Thiết bị Bluetooth/KDE Connect**, và **World Clock**.
+Top-right clock/date pill showing Focus status and unread count badges; click (or trigger shortcut) to slide open the right-edge **Notification & Widgets Center** featuring grouped notifications, Focus (DND) toggle, interactive monthly calendar, weather summary, battery/KDE Connect/Bluetooth levels, and world clocks.
 
-![Notification & Widgets Center Drawer](docs/media/demo-notifications.webp)
+![Notification and Widgets Center Drawer Demo](docs/media/demo-notifications.webp)
 
 ### 6. Visual Intelligence (`com.macosglass.visualintelligence` — `Shift+Meta+Space`)
 
-Lớp phủ Liquid Glass đóng băng màn hình toàn cảnh khi nhấn `Shift+Meta+Space` hoặc click biểu tượng Lens trên Top Bar: khoanh vùng màn hình để chạy **OCR cục bộ** (`libtesseract`), **quét mã QR/Wi-Fi/URL**, tách nhanh **Email / SĐT / Link / Mã màu `#RRGGBB`** và tuỳ chọn **Ask AI**.
+Freeze-frame Liquid Glass screen region overlay (`Shift+Meta+Space` or Top Bar lens icon) with **offline local OCR** (`libtesseract`), zero-dependency ISO **QR code scanner** (URL / Wi-Fi / Email / Phone / OTP), smart clickable **Email / Phone / Link / `#RRGGBB` Hex** entity extraction, and optional privacy-first **Ask AI**.
 
-![Visual Intelligence Screen OCR & QR Overlay](docs/media/demo-visualintelligence.webp)
+![Visual Intelligence Screen OCR and QR Overlay Demo](docs/media/demo-visualintelligence.webp)
 
-## Cấu trúc Monorepo
+## Quick Installation (1 Command — Recommended)
 
-```text
-macos-plasma-suite/
-├── LICENSE                         # Giấy phép MIT
-├── CHANGELOG.md                    # Nhật ký phiên bản theo chuẩn Keep a Changelog
-├── shared/                         # Design tokens & Liquid Glass QML components dùng chung
-├── plasmoids/
-│   ├── topbar/                     # [A] com.macosglass.topbar — Logo Menu + Active App + Global Menu (v0.3.0)
-│   ├── controlcenter/              # [B] com.macosglass.controlcenter — Tahoe Control Center + Suite Glass Sync (v0.1.0)
-│   ├── dock/                       # [C] com.macosglass.dock — Floating Dock + App Grid Launcher (v0.1.0)
-│   ├── island/                     # [D] com.macosglass.island — macOS 27 Dynamic Island Live Activity Pill (v0.1.0)
-│   ├── notifications/              # [E] com.macosglass.notifications — Clock Pill + Right-Edge Drawer & Widgets (v1.0.0)
-│   ├── visualintelligence/         # [F] com.macosglass.visualintelligence — Screen OCR / QR / Ask AI Overlay (v1.0.0)
-│   └── dock-pin-bridge/            # Bridge ẩn cho phép "Pin to Task Manager" từ AppGrid/Kickoff ghim vào Dock
-├── scripts/
-│   ├── sync-shared.sh              # Đồng bộ shared/ vào từng widget
-│   ├── preview.sh                  # Sandbox Cấp 1 (plasmawindowed cô lập)
-│   ├── sandbox-desktop.sh          # Sandbox Cấp 2 (nested kwin_wayland + plasmashell)
-│   ├── apply-topbar-layout.sh      # Đồng bộ bố cục Top Panel Left / Middle / Right
-│   ├── apply-dock-layout.sh        # Cấu hình Bottom Floating Dock và chuyển launchers
-│   ├── sync-glass.sh               # Đồng bộ độ mờ/kính Liquid Glass cho cả 6 widget cùng lúc
-│   ├── visual-intelligence.sh      # Launcher & CLI cho Visual Intelligence (Shift+Meta+Space)
-│   ├── setup-macos-theme.sh        # Cài bộ theme/Colors/Style/Icons/Cursors/Fonts/Wallpaper macOS (user-space)
-│   ├── switch-theme.sh             # Chuyển nhanh Dark ↔ Light Mode trực tiếp (không reset Dock/TopBar)
-│   ├── fix-dolphin-background.sh   # Giữ nền đục cho cửa sổ Dolphin khi dùng theme Darkly/Kvantum
-│   ├── install-suite.sh            # Cài đặt toàn bộ Suite: Theme macOS trước + 6 widget + bố cục + phím tắt + Glass
-│   ├── install.sh                  # Cài widget vào ~/.local/share/plasma/plasmoids
-│   └── uninstall.sh                # Gỡ widget khỏi ~/.local/share/plasma/plasmoids
-└── docs/
-    ├── media/                      # Screencast Animated WebP minh hoạ tính năng
-    └── specs/                      # Tài liệu thiết kế
+[`scripts/install-suite.sh`](scripts/install-suite.sh) automatically creates a timestamped full backup, provisions the macOS **Theme & Style** in user-space via [`scripts/setup-macos-theme.sh`](scripts/setup-macos-theme.sh) (**Colors `MacSequoia`**, **Application Style `Darkly`/`Kvantum`**, **Plasma Style**, **Aurorae Window Decorations**, **Icons `MacTahoe`**, **Pointers**, **SF Pro Display Fonts**, and **Plasma-Tahoe Wallpaper**), installs all 6 Plasmoids + `dock-pin-bridge`, configures the 3-zone Top Panel + Floating Dock, synchronizes Liquid Glass settings, and binds default shortcuts:
+
+```bash
+# 1. Preview all planned changes without modifying any files
+./scripts/install-suite.sh --dry-run
+
+# 2. Install macOS Theme + full 6-widget Liquid Glass Suite and reload Plasma
+./scripts/install-suite.sh --restart
+
+# Optional: apply only the macOS Theme / Colors / Icons / Cursors standalone
+./scripts/setup-macos-theme.sh --mode dark --style auto
 ```
 
-## Kiểm thử an toàn trong Sandbox (không đụng desktop thật)
+Live Dark ↔ Light theme switching from CLI (preserves Dock pins and panels):
 
-### Cấp 1 — Xem nhanh từng widget (`plasmawindowed` cô lập)
+```bash
+./scripts/switch-theme.sh toggle   # or: dark | light | status
+```
+
+Common `install-suite.sh` options:
+
+- `--skip-theme`: skip theme provisioning and install only the widgets & panel layouts.
+- `--theme-mode dark|light` and `--theme-style auto|darkly|kvantum|breeze`: select initial appearance and Qt/KDE widget style.
+- `--topbar-height 34 --topbar-bg` / `--transparent-topbar`: adjust Top Bar height and backdrop (borderless transparent Tahoe bar by default).
+- `--glass-level 35 --tint auto`: synchronize frost level (`0–100`) and tint (`auto`, `clear`, `dark`, `light`, `keep`) across all 6 widgets.
+- `--all-screens`: configure Top Panels and Floating Docks across every connected monitor.
+- `--dock-backdrop blur|popout`: choose between KWin Blur capsule and popout backdrop on the Dock.
+- `--with-packages` / `--with-boot-themes`: opt-in (`sudo`) helpers for missing Fedora RPMs or SDDM/Plymouth boot themes.
+- `--restore --restart` / `--uninstall`: cleanly restore your previous config backup (theme + panels) or uninstall all suite Plasmoids.
+
+| Shortcut / Trigger | Action |
+|---|---|
+| `Meta` (Super) / `Alt+F1` | Open **App Grid Launcher Center** (Dock) |
+| `Shift+Meta+Space` | Launch **Visual Intelligence** (Local OCR / QR / Ask AI) |
+| Click top-right Clock pill | Slide open **Notification & Widgets Center** |
+
+## Safe Sandbox Testing (Without Touching Your Live Desktop)
+
+### Tier 1 — Single Widget Preview (`plasmawindowed`)
 
 ```bash
 ./scripts/preview.sh topbar
 ```
 
-### Cấp 2 — Full Nested KDE Plasma Desktop trong 1 cửa sổ
+### Tier 2 — Full Nested KDE Plasma Desktop Window
 
-Khởi chạy một phiên `kwin_wayland` + `plasmashell` riêng (D-Bus riêng, `HOME`/`XDG_*` trong `.sandbox/tier2/`, bật sẵn KWin Blur và dry-run cho các nút nguồn):
+Boot an isolated `kwin_wayland` + `plasmashell` session with its own D-Bus session and sandboxed `HOME`/`XDG_*` state under `.sandbox/tier2/`:
 
 ```bash
 ./scripts/sandbox-desktop.sh --with-app
 ```
 
-Các tuỳ chọn hữu ích:
+Useful sandbox options:
 
-- `--width 1440 --height 900`: chỉnh kích thước cửa sổ sandbox
-- `--with-app`: tự mở thêm Konsole bên trong sandbox để test Active App Name & App Menu
-- `--bwrap`: bọc thêm Linux mount namespace qua `bwrap` để ẩn `$HOME` thật
-- `--light`: chạy sandbox ở chế độ Breeze Light (mặc định: Breeze Dark để nổi rõ Liquid Glass)
-- `--reset`: xoá trạng thái `.sandbox/tier2` để boot lại layout sạch
+- `--width 1440 --height 900`: set virtual display dimensions.
+- `--with-app`: auto-launch Konsole inside the sandbox to test active app tracking & Global Menu.
+- `--bwrap`: isolate real `$HOME` inside a Linux mount namespace via `bubblewrap`.
+- `--light`: boot sandbox in Light mode (default: Dark mode).
+- `--reset`: reset `.sandbox/tier2/` state for a clean layout boot.
 
-## Tuỳ chỉnh độ trong suốt Liquid Glass (kiểu CSS `opacity`)
+## Liquid Glass Transparency Tuning
 
-Trong **Configure macOS Liquid Glass Top Bar → General → Liquid Glass**:
+Under **Configure macOS Liquid Glass Top Bar → General → Liquid Glass** (or synced suite-wide via Control Center / `sync-glass.sh`):
 
-- **Apply Liquid Glass transparency to parent Top Panel**: thay lớp nền đục của Top Panel bằng lớp kính trong suốt (giữ nguyên KWin Blur).
+- **Apply Liquid Glass transparency to parent Top Panel**: replaces opaque panel chrome with pure translucent glass while keeping KWin Blur intact.
 - **Glass tint mode**: `Auto (Follow Theme)`, `Clear Neutral`, `Dark Smoked`, `Light Frosted`.
-- **Top Panel opacity (%)** (`0–70%`, mặc định `18%`) và **Dropdown menu opacity (%)** (`10–80%`, mặc định `34%`).
-- **Specular intensity**: `Subtle` / `Balanced` / `Vivid` điều chỉnh độ sáng viền kính và hiệu ứng sheen.
+- **Top Panel opacity (%)** (`0–70%`) and **Dropdown menu opacity (%)** (`10–80%`).
+- **Specular intensity**: `Subtle` / `Balanced` / `Vivid` rim highlights and pointer sheen.
 
-## Cài đặt nhanh toàn bộ Suite (1 lệnh — khuyến nghị)
+## Monorepo Structure
 
-Script [`scripts/install-suite.sh`](scripts/install-suite.sh) tự động backup cấu hình hiện tại (cả theme lẫn panel), **chạy [`scripts/setup-macos-theme.sh`](scripts/setup-macos-theme.sh) trước ở user-space** để thiết lập bộ **Colors (`MacSequoia`), Application Style (`Darkly`/`Kvantum`), Plasma Style, Window Decorations, Icons (`MacTahoe`), Pointers (`MacTahoe`/`WhiteSur`), Fonts (`SF Pro Display`) & Wallpaper (`Plasma-Tahoe`)**, sau đó cài cả 6 widget + `dock-pin-bridge`, tạo/sắp xếp Top Panel 3 vùng chuẩn macOS 27, chuyển Bottom Panel sang Floating Dock (gỡ các widget KDE trùng trên thanh dưới), đồng bộ độ mờ Liquid Glass và gán sẵn phím tắt toàn hệ thống:
-
-```bash
-# 1. Xem trước kế hoạch cài đặt (không sửa file nào)
-./scripts/install-suite.sh --dry-run
-
-# 2. Cài đặt Theme macOS + toàn bộ Suite 6 widget và reload plasmashell
-./scripts/install-suite.sh --restart
-
-# Hoặc chỉ cài bộ theme/Colors/Style/Icons/Cursors macOS độc lập:
-./scripts/setup-macos-theme.sh --mode dark --style auto
-
-# Chuyển nhanh Dark <-> Light Mode trực tiếp (không reset Dock/TopBar):
-./scripts/switch-theme.sh toggle
+```text
+macos-plasma-suite/
+├── README.md                       # English documentation (primary)
+├── README.vi.md                    # Vietnamese documentation
+├── CONTRIBUTING.md                 # Sandbox workflow, QML conventions, PR checklist
+├── CHANGELOG.md                    # Keep a Changelog version history
+├── LICENSE                         # MIT License
+├── .github/                        # GitHub Issue Forms (YAML) & Pull Request template
+├── shared/                         # Shared Design Tokens & Liquid Glass QML components
+├── public/
+│   └── plasma6macos-plasma-theme.zip  # Bundled MacSequoia Color Schemes, Aurorae & Plasma styles
+├── plasmoids/
+│   ├── topbar/                     # [A] com.macosglass.topbar (v1.2.0)
+│   ├── controlcenter/              # [B] com.macosglass.controlcenter (v1.2.0)
+│   ├── dock/                       # [C] com.macosglass.dock (v1.2.0)
+│   ├── island/                     # [D] com.macosglass.island (v1.2.0)
+│   ├── notifications/              # [E] com.macosglass.notifications (v1.2.0)
+│   ├── visualintelligence/         # [F] com.macosglass.visualintelligence (v1.2.0)
+│   └── dock-pin-bridge/            # Hidden Task Manager pin bridge for AppGrid/Kickoff (v1.2.0)
+├── scripts/
+│   ├── install-suite.sh            # Unified installer: macOS Theme + 6 widgets + layouts + Glass + shortcuts
+│   ├── setup-macos-theme.sh        # User-space macOS Colors, Style, Icons, Cursors, Fonts & Wallpaper
+│   ├── switch-theme.sh             # Dock-safe live Dark <-> Light theme switcher CLI
+│   ├── install.sh                  # Install/upgrade plasmoids into ~/.local/share/plasma/plasmoids
+│   ├── uninstall.sh                # Uninstall plasmoids from ~/.local/share/plasma/plasmoids
+│   ├── apply-topbar-layout.sh      # Configure 2-zone / 3-zone Top Panel layouts
+│   ├── apply-dock-layout.sh        # Configure Bottom Floating Dock, launchers & Meta shortcut
+│   ├── sync-glass.sh               # Synchronize Liquid Glass opacity/tint across all 6 widgets
+│   ├── sync-shared.sh              # Copy shared/ QML tokens & surfaces into each plasmoid
+│   ├── visual-intelligence.sh      # Launcher & CLI for Visual Intelligence overlay
+│   ├── fix-dolphin-background.sh   # Preserve solid Dolphin backdrop under Darkly/Kvantum
+│   ├── preview.sh                  # Tier 1 isolated plasmawindowed preview
+│   └── sandbox-desktop.sh          # Tier 2 nested kwin_wayland + plasmashell sandbox
+└── docs/
+    ├── media/                      # Light/Dark previews & Animated WebP feature demos
+    └── specs/                      # Design specifications
 ```
 
-Các tuỳ chọn thường dùng của `install-suite.sh`:
-
-- `--skip-theme`: bỏ qua bước thiết lập theme macOS, chỉ cài widget & bố cục panel.
-- `--theme-mode dark|light`, `--theme-style auto|darkly|kvantum|breeze` và `--cursor auto|mactahoe|whitesur`: chọn giao diện sáng/tối, Application Style và con trỏ chuột.
-- `--topbar-height 34 --topbar-bg` / `--transparent-topbar`: chỉnh chiều cao và kiểu nền Top Bar (mặc định trong suốt không viền chuẩn Tahoe).
-- `--glass-level 35 --tint auto`: chọn mức độ mờ kính (`0–100`) và sắc thái (`auto`, `clear`, `dark`, `light`, `keep`) đồng bộ cho cả 6 widget.
-- `--all-screens`: áp dụng Top Panel + Floating Dock trên mọi màn hình đang kết nối.
-- `--dock-backdrop blur|popout`: chọn nền Dock KWin Blur hoặc popout.
-- `--with-packages` / `--with-boot-themes`: tuỳ chọn opt-in (cần `sudo`) cài thêm RPM Fedora còn thiếu hoặc theme SDDM/Plymouth.
-- `--restore --restart` / `--uninstall`: khôi phục bản backup (theme + panel) trước đó hoặc gỡ toàn bộ bộ widget.
-
-| Phím tắt / Thao tác | Tính năng mở ra |
-|---|---|
-| `Meta` (Windows) / `Alt+F1` | **App Grid Launcher Center** (Dock) |
-| `Shift+Meta+Space` | **Visual Intelligence** (OCR cục bộ / QR / Ask AI) |
-| Click đồng hồ góc trên phải | **Notification & Widgets Center** trượt cạnh phải |
-| Tile **Appearance** trong Control Center (hoặc `./scripts/switch-theme.sh toggle`) | Chuyển **Dark ↔ Light Mode** trực tiếp |
-
-## Cài đặt thủ công từng thành phần (Tuỳ biến chi tiết)
+## Manual Per-Widget Installation & Layout Scripts
 
 ```bash
+# Install or update individual widgets (e.g. topbar, controlcenter, dock, island, all)
 ./scripts/install.sh topbar
-# Gỡ bỏ khi cần:
-./scripts/uninstall.sh topbar
-```
-
-### Bố trí Top Panel gợi ý trên KDE Plasma 6
-
-1. Tạo/chỉnh một **Top Panel** (chiều cao ~`30–32px`, Panel Opacity: **Translucent**).
-2. Sắp xếp widget từ trái sang phải:
-   - **macOS Liquid Glass Top Bar** (`com.macosglass.topbar` — đã tích hợp sẵn Logo + Tên App + Global Menu `File / Edit / View / Window / Help` cho cả app KDE/Qt lẫn app không xuất DBusMenu)
-   - **Panel Spacer** (`org.kde.plasma.panelspacer` — bật `Set Flexible Size`)
-   - **System Tray** (`org.kde.plasma.systemtray`)
-   - **Digital Clock** (`org.kde.plasma.digitalclock`)
-
-Hoặc chạy script đồng bộ bố cục tự động (tự động backup trước khi sửa, giữ nguyên mọi cấu hình widget hiện có):
-
-```bash
-# Xem trước thay đổi (không sửa gì)
-./scripts/apply-topbar-layout.sh --dry-run
-
-# Chia 3 vùng Left / Middle (Weather) / Right
-./scripts/apply-topbar-layout.sh --mode 3zone --middle weather --restart
-
-# Chia 3 vùng Left / Middle (Clock) / Right
-./scripts/apply-topbar-layout.sh --mode 3zone --middle clock --restart
-
-# Chia 2 vùng chuẩn macOS (Left / Right) và gỡ widget org.kde.plasma.appmenu trùng (nếu có)
-./scripts/apply-topbar-layout.sh --mode 2zone --replace-appmenu --restart
-
-# Khôi phục lại cấu hình trước đó nếu cần
-./scripts/apply-topbar-layout.sh --restore --restart
-```
-
-### Bố trí toàn bộ Suite (Widgets A → F) & Floating Dock gợi ý
-
-```bash
-# Cài toàn bộ bộ 6 widget (topbar, controlcenter, dock, island, notifications, visualintelligence)
 ./scripts/install.sh all
 
-# Bố trí đầy đủ Top Panel 3 vùng: Left (TopBar) / Middle (Island) / Right (Visual Intelligence + Tray + Control Center + Notification Clock)
+# Configure Top Panel (Left: TopBar / Middle: Island / Right: Visual Intelligence + Tray + Control Center + Notifications)
 ./scripts/apply-topbar-layout.sh --mode 3zone --ensure-topbar --ensure-island --ensure-visualintelligence --ensure-controlcenter --ensure-notifications --replace-clock --dry-run
-# Áp dụng thật và khởi động lại plasmashell:
 ./scripts/apply-topbar-layout.sh --mode 3zone --ensure-topbar --ensure-island --ensure-visualintelligence --ensure-controlcenter --ensure-notifications --replace-clock --restart
 
-# Đồng bộ độ mờ kính Liquid Glass cho cả 6 widget từ dòng lệnh (Clear ↔ Balanced ↔ Frosted)
+# Sync Liquid Glass level across all 6 widgets
 ./scripts/sync-glass.sh --level 45 --tint auto
 
-# Kiểm tra kế hoạch chuyển Bottom Dock (giữ appgrid & import launchers đang ghim)
+# Configure Bottom Floating Dock & import pinned launchers
 ./scripts/apply-dock-layout.sh --dry-run
-# Áp dụng:
 ./scripts/apply-dock-layout.sh --restart
+
+# Rollback or uninstall
+./scripts/apply-topbar-layout.sh --restore --restart
+./scripts/uninstall.sh all
 ```
 
-## Giấy phép (License)
+## Contributing & License
 
-Dự án được phát hành theo giấy phép **MIT** — xem chi tiết trong [LICENSE](LICENSE).
+- Contributions are welcome — please check [CONTRIBUTING.md](CONTRIBUTING.md) and [CHANGELOG.md](CHANGELOG.md).
+- Released under the **MIT License** — see [LICENSE](LICENSE) for full details.
