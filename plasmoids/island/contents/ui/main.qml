@@ -1,6 +1,8 @@
 import QtQuick
 import QtQuick.Layouts
+import QtQuick.Window
 import org.kde.kirigami as Kirigami
+import org.kde.kwindowsystem
 import org.kde.plasma.core as PlasmaCore
 import org.kde.plasma.plasmoid
 import org.kde.plasma.plasma5support as Plasma5Support
@@ -19,7 +21,11 @@ PlasmoidItem {
     property Item fullRootRef: null
     property Item popupCardRef: null
 
+    readonly property bool useMonolithicMorph: root.inPanel
+        && KWindowSystem.isPlatformWayland
+        && Plasmoid.configuration.expandStyle === 0
     readonly property bool keepPopupOpen: shelfController.draggingOut
+        || morphOverlay.fileDialogOpen
         || (popupCardRef !== null && popupCardRef.fileDialogOpen === true)
 
     switchWidth: Kirigami.Units.gridUnit * 10
@@ -43,11 +49,83 @@ PlasmoidItem {
 
     onExpandedChanged: {
         if (root.expanded && compactInstance) {
+            if (root.useMonolithicMorph) {
+                const targetTab = isTabEnabled(root.activeTab) ? root.activeTab : compactInstance.defaultTargetTab;
+                root.expanded = false;
+                openMonolithicMorph(targetTab);
+                return;
+            }
             // If opened via global activation rather than pillClicked, snap to current top live activity
             if (!isTabEnabled(root.activeTab)) {
                 root.activeTab = compactInstance.defaultTargetTab;
             }
         }
+    }
+
+    function resolvePanelScreen() {
+        const screens = Qt.application.screens;
+        if (!screens || screens.length === 0) {
+            return null;
+        }
+        if (root.compactInstance && root.compactInstance.Window.window && root.compactInstance.Window.window.screen) {
+            return root.compactInstance.Window.window.screen;
+        }
+        const sg = root.screenGeometry;
+        if (sg && sg.width > 0 && sg.height > 0) {
+            const cx = sg.x + (sg.width / 2);
+            const cy = sg.y + (sg.height / 2);
+            for (let i = 0; i < screens.length; ++i) {
+                const sc = screens[i];
+                if (cx >= sc.virtualX && cx < (sc.virtualX + sc.width)
+                        && cy >= sc.virtualY && cy < (sc.virtualY + sc.height)) {
+                    return sc;
+                }
+            }
+        }
+        return screens[0];
+    }
+
+    function openMonolithicMorph(tabId) {
+        if (tabId && isTabEnabled(tabId)) {
+            root.activeTab = tabId;
+        }
+        const targetScreen = resolvePanelScreen();
+        const sg = root.screenGeometry;
+        const screenW = (sg && sg.width > 0)
+            ? sg.width
+            : (targetScreen ? targetScreen.width : 1280);
+        let pillCenterX = screenW / 2;
+        let pillTopY = 3;
+        let pillW = 68;
+        let pillH = 24;
+
+        if (compactInstance) {
+            const pill = compactInstance.mainPillItem || compactInstance;
+            const pt = compactInstance.mapToItem(null, compactInstance.width / 2, 0);
+            const pillPt = pill.mapToItem(null, 0, 0);
+            const panelWin = compactInstance.Window.window;
+            if (pt && isFinite(pt.x) && pillPt && isFinite(pillPt.y)) {
+                const winOffsetX = (panelWin && isFinite(panelWin.x) && targetScreen && Math.abs(panelWin.x - targetScreen.virtualX) < screenW)
+                    ? (panelWin.x - targetScreen.virtualX)
+                    : 0;
+                const winOffsetY = (panelWin && panelWin.y > 0 && targetScreen)
+                    ? Math.max(0, panelWin.y - targetScreen.virtualY)
+                    : 0;
+                pillCenterX = winOffsetX + pt.x;
+                pillTopY = winOffsetY + pillPt.y;
+            }
+            if (pill.width > 0) {
+                pillW = pill.width;
+            }
+            if (pill.height > 0) {
+                pillH = pill.height;
+            }
+        }
+
+        if (root.expanded) {
+            root.expanded = false;
+        }
+        morphOverlay.openFromAnchor(targetScreen, pillCenterX, pillTopY, pillW, pillH, screenW);
     }
 
     function isTabEnabled(tabId) {
@@ -62,6 +140,10 @@ PlasmoidItem {
         if (tabId && isTabEnabled(tabId)) {
             root.activeTab = tabId;
         }
+        if (root.useMonolithicMorph) {
+            openMonolithicMorph(root.activeTab);
+            return;
+        }
         if (root.inPanel) {
             if (!root.expanded) {
                 root.expanded = true;
@@ -72,6 +154,14 @@ PlasmoidItem {
     }
 
     function toggleOrOpenTab(tabId) {
+        if (root.useMonolithicMorph) {
+            if (morphOverlay.isExpanded && (!tabId || root.activeTab === tabId)) {
+                morphOverlay.collapse();
+            } else {
+                openMonolithicMorph(tabId || root.activeTab);
+            }
+            return;
+        }
         if (root.inPanel) {
             if (root.expanded && (!tabId || root.activeTab === tabId)) {
                 root.expanded = false;
@@ -121,14 +211,14 @@ PlasmoidItem {
     MediaController {
         id: mediaController
         showPausedMedia: Plasmoid.configuration.showPausedMedia
-        popupOpen: root.inPanel ? root.expanded : root.previewPopupOpen
+        popupOpen: (root.inPanel && root.expanded) || (!root.inPanel && root.previewPopupOpen) || morphOverlay.morphActive
     }
 
     PrivacyController {
         id: privacyController
         pollEnabled: Plasmoid.configuration.enablePrivacyModule
         pollSeconds: Plasmoid.configuration.privacyPollSeconds
-        popupOpen: root.inPanel ? root.expanded : root.previewPopupOpen
+        popupOpen: (root.inPanel && root.expanded) || (!root.inPanel && root.previewPopupOpen) || morphOverlay.morphActive
     }
 
     TimerController {
@@ -152,6 +242,28 @@ PlasmoidItem {
         Component.onCompleted: loadFromJson(Plasmoid.configuration.shelfJson)
     }
 
+    IslandMorphWindow {
+        id: morphOverlay
+
+        mediaCtrl: mediaController
+        privacyCtrl: privacyController
+        timerCtrl: timerController
+        shelfCtrl: shelfController
+        activeTab: root.activeTab
+        enableMedia: Plasmoid.configuration.enableMediaModule
+        enablePrivacy: Plasmoid.configuration.enablePrivacyModule
+        enableTimer: Plasmoid.configuration.enableTimerModule
+        enableShelf: Plasmoid.configuration.enableShelfModule
+        glassIntensity: Plasmoid.configuration.glassIntensity
+        tintMode: Plasmoid.configuration.glassTintMode
+        pillStyle: Plasmoid.configuration.pillStyle
+        popupOpacity: Plasmoid.configuration.popupOpacity / 100.0
+        popupWidth: Plasmoid.configuration.popupWidth
+        keepOpen: root.keepPopupOpen
+
+        onTabSelected: function(tabId) { root.activeTab = tabId; }
+    }
+
     compactRepresentation: IslandCompact {
         id: compactPill
 
@@ -168,7 +280,8 @@ PlasmoidItem {
         enablePrivacy: Plasmoid.configuration.enablePrivacyModule
         enableTimer: Plasmoid.configuration.enableTimerModule
         enableShelf: Plasmoid.configuration.enableShelfModule
-        expanded: root.expanded
+        expanded: root.expanded || morphOverlay.morphActive
+        morphedAway: morphOverlay.morphActive
         glassIntensity: Plasmoid.configuration.glassIntensity
         tintMode: Plasmoid.configuration.glassTintMode
 

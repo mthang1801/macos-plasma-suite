@@ -23,8 +23,11 @@ Item {
     property bool enableTimer: true
     property bool enableShelf: true
     property bool expanded: false
+    property bool morphedAway: false
     property int glassIntensity: 1
     property int tintMode: 0
+    readonly property real visualPillWidth: mainPill.width
+    readonly property Item mainPillItem: mainPill
 
     signal pillClicked(string preferredTab)
     signal hoverExpandTriggered(string preferredTab)
@@ -120,6 +123,7 @@ Item {
         anchors.verticalCenter: parent.verticalCenter
         anchors.horizontalCenter: parent.horizontalCenter
         spacing: compactRoot.hasSplitPill ? 5 : 0
+        opacity: compactRoot.morphedAway ? 0.0 : 1.0
 
         // Primary Dynamic Island Capsule
         Rectangle {
@@ -162,11 +166,11 @@ Item {
                 }
                 if (compactRoot.pillStyle === 0) {
                     if (compactRoot.expanded) {
-                        return Qt.rgba(0.07, 0.09, 0.14, 0.94);
+                        return Qt.rgba(0.035, 0.045, 0.07, 0.96);
                     }
                     return mainHover.hovered
-                        ? Qt.rgba(0.09, 0.11, 0.16, 0.92)
-                        : Qt.rgba(0.04, 0.05, 0.08, 0.84);
+                        ? Qt.rgba(0.05, 0.06, 0.10, 0.94)
+                        : Qt.rgba(0.02, 0.025, 0.04, 0.92);
                 }
                 return Glass.GlassTokens.tahoeTileFill(
                     compactRoot.glassIntensity,

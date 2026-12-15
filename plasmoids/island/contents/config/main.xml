@@ -81,6 +81,11 @@
       <default>0</default>
     </entry>
 
+    <entry name="expandStyle" type="Int">
+      <label>Expansion animation mode (0 = Monolithic Morph single-body spring, 1 = Classic Detached Blur Popup).</label>
+      <default>0</default>
+    </entry>
+
     <entry name="animateVisualizer" type="Bool">
       <label>Animate mini equalizer bars when media is playing.</label>
       <default>true</default>

@@ -8,6 +8,7 @@ KCM.SimpleKCM {
     id: configRoot
 
     property int cfg_pillStyle: 0
+    property int cfg_expandStyle: 0
     property alias cfg_animateVisualizer: visualizerCheckBox.checked
     property alias cfg_popupWidth: popupWidthSpinBox.value
     property int cfg_popupOpacity: 36
@@ -32,6 +33,18 @@ KCM.SimpleKCM {
             currentIndex: Math.max(0, Math.min(1, configRoot.cfg_pillStyle))
             onActivated: function(index) {
                 configRoot.cfg_pillStyle = index;
+            }
+        }
+
+        ComboBox {
+            Kirigami.FormData.label: i18n("Expand style:")
+            model: [
+                i18n("Monolithic Morph (iPhone / macOS 27 single-body)"),
+                i18n("Classic Detached Blur Popup")
+            ]
+            currentIndex: Math.max(0, Math.min(1, configRoot.cfg_expandStyle))
+            onActivated: function(index) {
+                configRoot.cfg_expandStyle = index;
             }
         }
 
