@@ -35,6 +35,7 @@ macos-plasma-suite/
 │   ├── topbar/                  # [A] com.macosglass.topbar — Logo Menu + Active App + Global Menu (v0.3.0)
 │   ├── controlcenter/           # [B] com.macosglass.controlcenter — Tahoe Control Center + System Services (v0.1.0)
 │   ├── dock/                    # [C] com.macosglass.dock — Liquid Glass Floating Dock (v0.1.0)
+│   ├── island/                  # [D] com.macosglass.island — macOS 27 Dynamic Island Live Activity Pill (v0.1.0)
 │   └── dock-pin-bridge/         # Bridge ẩn cho phép "Pin to Task Manager" từ AppGrid/Kickoff ghim vào Dock
 ├── scripts/
 │   ├── sync-shared.sh           # Đồng bộ shared/ vào từng widget
@@ -123,11 +124,14 @@ Hoặc chạy script đồng bộ bố cục tự động (tự động backup t
 ### Bố trí Control Center & Floating Dock gợi ý
 
 ```bash
-# Cài cả 3 widget
+# Cài toàn bộ bộ widget (A, B, C, D)
 ./scripts/install.sh all
 
 # Thêm Control Center vào cụm phải của Top Panel
 ./scripts/apply-topbar-layout.sh --mode 2zone --ensure-controlcenter --replace-controlhub --dry-run
+
+# Thêm Dynamic Island (Widget D) vào chính giữa Top Panel (3 vùng Left / Island / Right)
+./scripts/apply-topbar-layout.sh --mode 3zone --middle island --ensure-island --dry-run
 
 # Kiểm tra kế hoạch chuyển Bottom Dock (giữ appgrid & import launchers đang ghim)
 ./scripts/apply-dock-layout.sh --dry-run

@@ -11,7 +11,7 @@ if [[ ! -d "$SHARED_DIR" ]]; then
 fi
 
 TARGET="${1:-all}"
-ALL_WIDGETS=(topbar controlcenter dock)
+ALL_WIDGETS=(topbar controlcenter dock island)
 
 sync_widget() {
     local widget="$1"
@@ -39,11 +39,11 @@ case "$TARGET" in
             sync_widget "$w"
         done
         ;;
-    topbar|controlcenter|dock)
+    topbar|controlcenter|dock|island)
         sync_widget "$TARGET"
         ;;
     *)
-        echo "Usage: $0 [topbar|controlcenter|dock|all]" >&2
+        echo "Usage: $0 [topbar|controlcenter|dock|island|all]" >&2
         exit 1
         ;;
 esac

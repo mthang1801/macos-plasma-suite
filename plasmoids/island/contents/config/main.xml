@@ -1,0 +1,110 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<kcfg xmlns="http://www.kde.org/standards/kcfg/1.0"
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:schemaLocation="http://www.kde.org/standards/kcfg/1.0
+      http://www.kde.org/standards/kcfg/1.0/kcfg.xsd">
+  <kcfgfile name=""/>
+
+  <group name="General">
+    <entry name="idleMode" type="Int">
+      <label>Island appearance when no activity is running (0 = Auto-hide, 1 = Minimal capsule, 2 = Compact status pill).</label>
+      <default>1</default>
+    </entry>
+
+    <entry name="hoverToExpand" type="Bool">
+      <label>Expand the Dynamic Island popup automatically after lingering hover instead of click-only.</label>
+      <default>false</default>
+    </entry>
+
+    <entry name="hoverIntentMs" type="Int">
+      <label>Hover-intent delay in milliseconds before expanding (80-600).</label>
+      <default>240</default>
+    </entry>
+
+    <entry name="showPausedMedia" type="Bool">
+      <label>Keep the Now Playing live pill visible when playback is paused.</label>
+      <default>true</default>
+    </entry>
+
+    <entry name="enableMediaModule" type="Bool">
+      <label>Enable Now Playing media module and controls.</label>
+      <default>true</default>
+    </entry>
+
+    <entry name="enablePrivacyModule" type="Bool">
+      <label>Enable Privacy Live Badge (Microphone, Camera, Screen Recording).</label>
+      <default>true</default>
+    </entry>
+
+    <entry name="enableTimerModule" type="Bool">
+      <label>Enable Quick Timer and Pomodoro countdown module.</label>
+      <default>true</default>
+    </entry>
+
+    <entry name="enableShelfModule" type="Bool">
+      <label>Enable File Drop Shelf drag-and-drop staging module.</label>
+      <default>true</default>
+    </entry>
+
+    <entry name="privacyPollSeconds" type="Int">
+      <label>Background poll interval in seconds for Privacy Live Badge (0 = popup open only).</label>
+      <default>4</default>
+    </entry>
+
+    <entry name="defaultPomodoroMinutes" type="Int">
+      <label>Default Focus / Pomodoro duration in minutes.</label>
+      <default>25</default>
+    </entry>
+
+    <entry name="defaultBreakMinutes" type="Int">
+      <label>Default Break duration in minutes.</label>
+      <default>5</default>
+    </entry>
+
+    <entry name="notifyOnTimerFinish" type="Bool">
+      <label>Send a desktop notification when timer countdown finishes.</label>
+      <default>true</default>
+    </entry>
+
+    <entry name="persistShelf" type="Bool">
+      <label>Persist staged File Drop Shelf entries across Plasma restarts.</label>
+      <default>true</default>
+    </entry>
+
+    <entry name="shelfJson" type="String">
+      <label>Serialized JSON array of staged File Drop Shelf items.</label>
+      <default>[]</default>
+    </entry>
+
+    <entry name="pillStyle" type="Int">
+      <label>Compact pill style (0 = Dynamic Obsidian Glass, 1 = Liquid Frosted Glass).</label>
+      <default>0</default>
+    </entry>
+
+    <entry name="animateVisualizer" type="Bool">
+      <label>Animate mini equalizer bars when media is playing.</label>
+      <default>true</default>
+    </entry>
+
+    <entry name="popupWidth" type="Int">
+      <label>Expanded Dynamic Island card width in pixels (300-440).</label>
+      <default>348</default>
+    </entry>
+
+    <entry name="popupOpacity" type="Int">
+      <label>Expanded popup glass opacity percentage (10-80).</label>
+      <default>36</default>
+    </entry>
+
+    <entry name="glassIntensity" type="Int">
+      <label>Liquid Glass specular and glow intensity (0 = Subtle, 1 = Balanced, 2 = Vivid).</label>
+      <default>1</default>
+    </entry>
+
+    <entry name="glassTintMode" type="Int">
+      <label>Glass tint mode (0 = Auto, 1 = Clear Neutral, 2 = Dark Smoked, 3 = Light Frosted).</label>
+      <default>0</default>
+    </entry>
+  </group>
+</kcfg>
+

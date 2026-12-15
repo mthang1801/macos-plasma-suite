@@ -1,0 +1,22 @@
+{
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "mthang1801"
+            }
+        ],
+        "Category": "Multimedia",
+        "Description": "Adaptive Liquid Glass Dynamic Island pill for KDE Plasma 6 with Now Playing, Privacy Live Badge, Pomodoro Timer, and File Drop Shelf",
+        "EnabledByDefault": true,
+        "Icon": "media-playback-start-symbolic",
+        "Id": "com.macosglass.island",
+        "License": "MIT",
+        "Name": "macOS 27 Dynamic Island",
+        "Version": "0.1.0",
+        "Website": "https://github.com/mthang1801/macos-plasma-suite"
+    },
+    "KPackageStructure": "Plasma/Applet",
+    "X-Plasma-API-Minimum-Version": "6.0",
+    "X-Plasma-MainScript": "ui/main.qml"
+}
+

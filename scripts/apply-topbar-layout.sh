@@ -3,10 +3,13 @@ set -euo pipefail
 
 MODE="3zone"
 MIDDLE="weather"
+MODE_SET=0
+MIDDLE_SET=0
 SCREEN_FILTER="all"
 SPACING=0
 ENSURE_TOPBAR=0
 ENSURE_CONTROLCENTER=0
+ENSURE_ISLAND=0
 REPLACE_APPMENU=0
 REPLACE_CONTROLHUB=0
 REMOVE_TITLEBAR=0
@@ -29,12 +32,13 @@ Options:
   --mode <3zone|2zone>         Layout mode (default: 3zone)
                                  3zone: [Left] <Flex> [Middle] <Flex> [Right]
                                  2zone: [Left] <Flex> [Right]
-  --middle <weather|clock|title>
+  --middle <weather|clock|title|island>
                                Which widget group to center in 3zone mode (default: weather)
   --screen <all|N>             Apply to all top panels or only screen N (default: all)
   --spacing <px>               Fixed pixel spacer between Right-zone widgets (default: 0)
   --ensure-topbar              Add com.macosglass.topbar to Left zone if missing
   --ensure-controlcenter       Add com.macosglass.controlcenter to Right zone (before Clock) if missing
+  --ensure-island              Add com.macosglass.island to Middle zone (auto-sets --mode 3zone --middle island unless overridden)
   --replace-appmenu            Remove duplicate org.kde.plasma.appmenu on panels with com.macosglass.topbar
   --replace-controlhub         Remove duplicate Plasma.Flex.Hub / Plasma.Control.Hub on panels with Control Center
   --remove-titlebar            Remove window-title/traffic-light widgets on panels with com.macosglass.topbar
@@ -64,10 +68,12 @@ while [[ $# -gt 0 ]]; do
     case "$1" in
         --mode)
             MODE="${2:?Missing value for --mode}"
+            MODE_SET=1
             shift 2
             ;;
         --middle)
             MIDDLE="${2:?Missing value for --middle}"
+            MIDDLE_SET=1
             shift 2
             ;;
         --screen)
@@ -84,6 +90,10 @@ while [[ $# -gt 0 ]]; do
             ;;
         --ensure-controlcenter)
             ENSURE_CONTROLCENTER=1
+            shift
+            ;;
+        --ensure-island)
+            ENSURE_ISLAND=1
             shift
             ;;
         --replace-appmenu)
@@ -145,14 +155,23 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
+if [[ "$ENSURE_ISLAND" -eq 1 ]]; then
+    if [[ "$MIDDLE_SET" -eq 0 ]]; then
+        MIDDLE="island"
+    fi
+    if [[ "$MODE_SET" -eq 0 ]]; then
+        MODE="3zone"
+    fi
+fi
+
 case "$MODE" in
     3zone|2zone) ;;
     *) echo "Error: --mode must be '3zone' or '2zone' (got '$MODE')" >&2; exit 1 ;;
 esac
 
 case "$MIDDLE" in
-    weather|clock|title) ;;
-    *) echo "Error: --middle must be 'weather', 'clock', or 'title' (got '$MIDDLE')" >&2; exit 1 ;;
+    weather|clock|title|island) ;;
+    *) echo "Error: --middle must be 'weather', 'clock', 'title', or 'island' (got '$MIDDLE')" >&2; exit 1 ;;
 esac
 
 if [[ "$SCREEN_FILTER" != "all" ]] && ! [[ "$SCREEN_FILTER" =~ ^[0-9]+$ ]]; then
@@ -217,12 +236,13 @@ if [[ "$DO_RESTORE" -eq 1 ]]; then
     exit 0
 fi
 
-if ! command -v qdbus >/dev/null 2>&1; then
-    echo "Error: qdbus command not found" >&2
+QDBUS_BIN="$(command -v qdbus || command -v qdbus-qt6 || true)"
+if [[ -z "$QDBUS_BIN" ]]; then
+    echo "Error: qdbus / qdbus-qt6 command not found" >&2
     exit 1
 fi
 
-if ! qdbus org.kde.plasmashell /PlasmaShell org.freedesktop.DBus.Peer.Ping >/dev/null 2>&1; then
+if ! "$QDBUS_BIN" org.kde.plasmashell /PlasmaShell org.freedesktop.DBus.Peer.Ping >/dev/null 2>&1; then
     echo "Error: org.kde.plasmashell D-Bus service is not reachable in this session." >&2
     exit 1
 fi
@@ -246,6 +266,7 @@ const SCREEN_FILTER = "$SCREEN_FILTER";
 const SPACING_PX = $SPACING;
 const ENSURE_TOPBAR = $([[ "$ENSURE_TOPBAR" -eq 1 ]] && echo "true" || echo "false");
 const ENSURE_CONTROLCENTER = $([[ "$ENSURE_CONTROLCENTER" -eq 1 ]] && echo "true" || echo "false");
+const ENSURE_ISLAND = $([[ "$ENSURE_ISLAND" -eq 1 ]] && echo "true" || echo "false");
 const REPLACE_APPMENU = $([[ "$REPLACE_APPMENU" -eq 1 ]] && echo "true" || echo "false");
 const REPLACE_CONTROLHUB = $([[ "$REPLACE_CONTROLHUB" -eq 1 ]] && echo "true" || echo "false");
 const REMOVE_TITLEBAR = $([[ "$REMOVE_TITLEBAR" -eq 1 ]] && echo "true" || echo "false");
@@ -285,6 +306,10 @@ function isTitle(t) {
         || /title/i.test(t);
 }
 
+function isIsland(t) {
+    return t === "com.macosglass.island";
+}
+
 function isMiddleCandidate(t) {
     if (MODE !== "3zone") {
         return false;
@@ -297,6 +322,9 @@ function isMiddleCandidate(t) {
     }
     if (MIDDLE_TARGET === "title") {
         return isTitle(t);
+    }
+    if (MIDDLE_TARGET === "island") {
+        return isIsland(t);
     }
     return false;
 }
@@ -321,6 +349,9 @@ function leftRank(t) {
 }
 
 function rightRank(t) {
+    if (isIsland(t)) {
+        return 5;
+    }
     if (isWeather(t)) {
         return 10;
     }
@@ -503,6 +534,21 @@ for (let pIdx = 0; pIdx < allPanels.length; ++pIdx) {
         }
     }
 
+    let hasIsland = false;
+    for (let i = 0; i < contentWidgets.length; ++i) {
+        if (isIsland(contentWidgets[i].type)) {
+            hasIsland = true;
+            break;
+        }
+    }
+    if (ENSURE_ISLAND && !hasIsland && !DRY_RUN) {
+        const addedIsland = panel.addWidget("com.macosglass.island");
+        if (addedIsland) {
+            contentWidgets.push(addedIsland);
+            hasIsland = true;
+        }
+    }
+
     let syncSummary = "";
     if (SYNC_TOPBAR_CONFIG && (hasTopbar || ENSURE_TOPBAR) && panel.id !== srcTopbarPanelId) {
         if (srcTopbarPanelId < 0) {
@@ -568,7 +614,8 @@ for (let pIdx = 0; pIdx < allPanels.length; ++pIdx) {
     middleItems.sort(function(a, b) { return a.origIdx - b.origIdx; });
     rightItems.sort(function(a, b) { return (a.rank - b.rank) || (a.origIdx - b.origIdx); });
 
-    const effectiveMode = (MODE === "3zone" && middleItems.length > 0) ? "3zone" : "2zone";
+    const willHaveMiddleIsland = DRY_RUN && ENSURE_ISLAND && !hasIsland && MODE === "3zone" && MIDDLE_TARGET === "island";
+    const effectiveMode = (MODE === "3zone" && (middleItems.length > 0 || willHaveMiddleIsland)) ? "3zone" : "2zone";
 
     log("=== Panel " + panel.id + " (screen " + panel.screen + ", " + (DRY_RUN ? "DRY-RUN" : "APPLY") + ", " + effectiveMode + ") ===");
     log("  Current AppletOrder: " + (orderRaw.length > 0 ? orderRaw : "(auto)") + " (existing spacers: " + existingSpacers.length + ")");
@@ -580,7 +627,7 @@ for (let pIdx = 0; pIdx < allPanels.length; ++pIdx) {
     }
     log("  Left:   " + formatNames(leftItems) + ((DRY_RUN && ENSURE_TOPBAR && !hasTopbar) ? " (+ com.macosglass.topbar)" : ""));
     if (effectiveMode === "3zone") {
-        log("  Middle: " + formatNames(middleItems));
+        log("  Middle: " + (middleItems.length > 0 ? formatNames(middleItems) : "(empty)") + (willHaveMiddleIsland ? " (+ com.macosglass.island)" : ""));
     } else if (MODE === "3zone") {
         log("  Middle: (none matching --middle=" + MIDDLE_TARGET + "; falling back to 2zone)");
     }
@@ -663,7 +710,7 @@ print(outLines.join("\n"));
 EOF
 )"
 
-RAW_OUTPUT="$(qdbus org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell.evaluateScript "$PHASE1_JS")"
+RAW_OUTPUT="$("$QDBUS_BIN" org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell.evaluateScript "$PHASE1_JS")"
 
 ORDER_PAIRS=()
 while IFS= read -r line; do
@@ -701,7 +748,7 @@ print(updated.join("\n"));
 EOF
 )"
 
-    PHASE2_OUTPUT="$(qdbus org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell.evaluateScript "$PHASE2_JS")"
+    PHASE2_OUTPUT="$("$QDBUS_BIN" org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell.evaluateScript "$PHASE2_JS")"
     if [[ -n "$PHASE2_OUTPUT" ]]; then
         printf '%s\n' "$PHASE2_OUTPUT"
     fi
