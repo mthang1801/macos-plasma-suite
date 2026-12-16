@@ -66,7 +66,7 @@ Press `Meta` or click Launchpad to open the **App Grid**.
 
 ### 4. Dynamic Island & Phone Continuity (`com.macosglass.island` + `continuity/`)
 
-**Planned feature** · [Island AI — Go + QML architecture, task plan and sandbox release criteria](docs/specs/2026-12-16-island-ai.html) (Vietnamese, standalone HTML). Open the downloaded file in a browser. The optional QML interface will connect to a separate Go service over the session D-Bus. Island AI will be off by default and run only on request.
+**Planned feature** · [Island AI — Go + QML architecture, task plan and sandbox release criteria](docs/specs/2026-12-16-island-ai.html) (Vietnamese, standalone HTML). Open the downloaded file in a browser. The AI tab will always be visible in Dynamic Island. Opening it or drafting a message will not start background services. The optional Go backend will start only for setup, sending a prompt, or another action that needs it.
 
 Click the capsule at the top of the screen to expand the **macOS 27 Dynamic Island** in place on Wayland (`LayerShell` Monolithic Morph). The five clips below were recorded in a Plasma sandbox with simulated media, phone, transfer, Bluetooth and privacy events.
 
