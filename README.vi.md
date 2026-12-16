@@ -52,21 +52,59 @@ Bố cục bong bóng nổi macOS 26 Tahoe với **System Services** (phát hi�
 
 ### 3. Floating Dock, App Grid Launcher (`Meta`) & PipeWire Window Switcher (`com.macosglass.dock`)
 
-Phóng to parabolic mượt theo con trỏ, hover bounce đàn hồi, tooltip Liquid Glass nổi, preview cửa sổ trực tiếp qua PipeWire, chuyển qua lại giữa nhiều cửa sổ cùng app, mở/focus Dolphin đúng tab `Downloads`/`Trash`, ghim ứng dụng qua `dock-pin-bridge` hoặc kéo-thả, cùng **Liquid Glass App Grid Launcher Center** tích hợp sẵn (nhấn phím `Meta` hoặc click Launchpad).
+Rê chuột dọc theo Dock để thấy từng biểu tượng phóng to, nảy lên rồi trở về kích thước ban đầu. Các biểu tượng bên cạnh cũng lớn dần theo con trỏ, còn tên ứng dụng hiện ngay phía trên. Bản quay trong Plasma sandbox dùng biểu tượng 56 px, bật **Parabolic hover zoom** ở mức **165%** và **Hover bounce**.
 
-![Floating Dock & PipeWire Window Switcher](docs/media/demo-dock.webp)
+![Hiệu ứng nổi bọt khi rê chuột qua các biểu tượng trên Floating Dock](docs/media/demo-dock-hover.webp)
+
+Dock còn hỗ trợ xem trước cửa sổ qua PipeWire, chuyển giữa các cửa sổ cùng ứng dụng và mở đúng `Downloads` hoặc `Trash` trong Dolphin. Kéo thả để sắp xếp các ứng dụng đã ghim. `dock-pin-bridge` sẽ đồng bộ thứ tự mới.
+
+![Mở và thu nhỏ cửa sổ Dolphin từ Dock](docs/media/demo-dock.webp)
+
+Nhấn `Meta` hoặc bấm Launchpad để mở **App Grid**.
 
 ![Liquid Glass App Grid Launcher Center](docs/media/demo-appgrid.webp)
 
 ### 4. Dynamic Island & Phone Continuity (`com.macosglass.island` + `continuity/`)
 
-Biến cụm giữa Top Bar thành **Dynamic Island** kiểu macOS 27 với hiệu ứng nở nguyên khối (`LayerShell` Monolithic Morph): **Now Playing** kèm equalizer, thanh âm lượng trực tiếp, **bấm vào tên app / tiêu đề / ảnh bìa để focus đúng cửa sổ app đang phát** (`Raise()` + `TaskManager`) và **pill mở nhanh link trang web** (`xesam:url`), **Phone Continuity** đồng bộ cả **iPhone** (Bluetooth LE **ANCS** chạy ngầm: thông báo Zalo/Telegram/SMS, tách mã **OTP 1 chạm**, cuộc gọi đến `Accept`/`Decline`, pin và Clipboard 2 chiều không cần app thứ 3 qua trang web `/setup` hoặc Apple Shortcuts / Chạm mặt sau) lẫn **Android** (qua D-Bus **KDE Connect**: clipboard 2 chiều tự động 100%, thông báo + tách **OTP**, **Trả lời nhanh / Xoá**, cuộc gọi đến **Mute**, pin/sạc và **Ring tìm máy**), **Live Activities v2** (tiến trình copy/tải, thiết bị Bluetooth & pin/sạc), **Privacy Live Badge**, **Pomodoro Timer** và **File Drop Shelf** kéo thả.
+Bấm vào thanh nhỏ ở giữa mép trên màn hình để mở rộng **Dynamic Island** kiểu macOS 27 ngay tại chỗ trên Wayland (`LayerShell` Monolithic Morph). Năm đoạn dưới đây được quay trực tiếp trong Plasma sandbox với dữ liệu mô phỏng về nhạc, điện thoại, truyền tệp, Bluetooth và trạng thái sử dụng camera, micro.
 
-![macOS 27 Dynamic Island Monolithic Morph](docs/media/demo-island.webp)
+#### Play · Điều khiển nhạc
+
+Tạm dừng, tua, phát tiếp, kéo thanh âm lượng và chuyển bài. Bấm tên ứng dụng, ảnh bìa hoặc tên bài hát để chuyển đến cửa sổ đang phát (`Raise()` hoặc `TaskManager`). Nếu trình phát cung cấp `xesam:url`, bạn có thể mở trang gốc ngay trong thẻ nhạc.
+
+![Mở trình điều khiển nhạc từ Dynamic Island, chuyển bài rồi thu gọn về thanh hiển thị nhịp nhạc](docs/media/demo-island.webp)
+
+#### Live · iPhone
+
+Bấm banner Messenger để đọc toàn bộ tin nhắn trong **Live**. Bấm lại để thu gọn, sao chép mã OTP rồi từ chối cuộc gọi đến.
+
+**Các nút điều khiển cuộc gọi** gửi lệnh về iPhone qua Bluetooth LE [ANCS](https://developer.apple.com/library/archive/documentation/CoreBluetooth/Reference/AppleNotificationCenterServiceSpecification/Specification/Specification.html). Nút nào xuất hiện tùy thuộc vào thao tác iOS cho phép trên từng thông báo. Bấm **Accept** để nhận cuộc gọi trên iPhone. Dynamic Island chưa hỗ trợ đàm thoại hoặc gọi video bằng loa, micro và webcam của máy tính.
+
+![Mở và thu gọn tin Messenger, sao chép OTP rồi từ chối cuộc gọi từ iPhone](docs/media/demo-island-iphone.webp)
+
+#### Live · Android và tác vụ nền
+
+Trả lời Telegram ngay trong thẻ thông báo qua **KDE Connect**. Tạm dừng và tiếp tục sao chép tệp, rồi thu gọn Island để theo dõi tiến độ và xem mức pin tai nghe. **Live Activities** cũng hiển thị thông báo khi cắm hoặc rút sạc.
+
+![Trả lời Telegram, điều khiển tiến trình sao chép và xem pin tai nghe Bluetooth](docs/media/demo-island-android.webp)
+
+#### Privacy và Timer
+
+Xem ứng dụng nào đang dùng camera và micro, sau đó bắt đầu một phiên Pomodoro. Khi cả hai hoạt động cùng lúc, bấm biểu tượng đồng hồ cạnh chỉ báo quyền riêng tư để tạm dừng, thêm một phút hoặc tiếp tục đếm ngược.
+
+![Kiểm tra camera và micro, chạy Pomodoro 25 phút và xem hai chỉ báo trên thanh thu gọn](docs/media/demo-island-focus.webp)
+
+#### Shelf · Kéo thả tệp
+
+Kéo tệp từ Dolphin lên Island. Bỏ một tệp khỏi Shelf, bấm vào số tệp còn lại để mở lại danh sách rồi chọn **Clear**. Các tệp gốc vẫn ở nguyên trong thư mục.
+
+![Kéo ba tệp vào Shelf, bỏ một tệp rồi dọn hai tệp còn lại khỏi danh sách](docs/media/demo-island-shelf.webp)
 
 ### 5. Notification & Widgets Center (`com.macosglass.notifications`)
 
 Pill ngày/giờ góc phải Top Bar kèm trạng thái Focus và badge thông báo chưa đọc; click vào (hoặc dùng phím tắt) để trượt mở **Notification & Widgets Center** Liquid Glass từ cạnh phải với thông báo gom nhóm, nút **Focus (DND)**, **Lịch tháng tương tác**, **Thời tiết**, **Pin & Thiết bị Bluetooth/KDE Connect**, và **World Clock**.
+
+Bấm tiêu đề nhóm để xem thêm thông báo. Bấm từng thông báo để mở đúng tin nhắn, email hoặc mục liên quan nếu ứng dụng gửi có hỗ trợ. Khi ứng dụng không cung cấp hành động mở, bảng chỉ có thể chuyển sang cửa sổ đang chạy mà KDE xác định được. Khi thu gọn, mỗi nhóm chỉ hiện tin mới nhất. Bấm thẻ iPhone trong bảng này hoặc trong **Dynamic Island → Live** để xem toàn bộ nội dung đã đồng bộ, rồi bấm lại để thu gọn. Bấm banner iPhone trên Island để mở trực tiếp tin đó trong Live.
 
 ![Notification & Widgets Center Drawer](docs/media/demo-notifications.webp)
 
@@ -98,7 +136,7 @@ Kết nối đồng bộ trực tiếp **iPhone** và **Android** lên **Dynamic
 | **Cần cài app thứ 3 trên điện thoại?** | **Không** (dùng Bluetooth + Safari / Phím tắt có sẵn của iOS) | **KDE Connect** (Google Play / F-Droid; hoặc dùng ngay Chrome `/setup`) |
 | **Tin nhắn & Thông báo ứng dụng** | Tự chạy ngầm tức thì qua **Bluetooth LE ANCS** | Tức thì qua **KDE Connect D-Bus** |
 | **Tự động tách mã OTP 1 chạm** | Tự nhận mã OTP 4–8 số + nút xanh **Copy OTP 1 chạm** | Tự nhận mã OTP 4–8 số + nút xanh **Copy OTP 1 chạm** |
-| **Cuộc gọi thoại & Video Call đến** | Hiện banner Dynamic Island + nút **`Accept`** / **`Decline`** (Voice & FaceTime Video) | Hiện banner Dynamic Island + nút **`Mute`** (tắt chuông) |
+| **Thông báo cuộc gọi đến** | Banner cuộc gọi thoại và video có nút `Accept` hoặc `Decline` khi iOS cho phép | Banner cuộc gọi có nút `Mute` để tắt chuông |
 | **Trả lời nhanh & Xoá thông báo từ xa** | **Xoá (`×`)** đồng bộ trực tiếp trên iPhone | **Trả lời nhanh (`Reply`)** ngay trên thẻ + **Xoá (`×`)** từ xa |
 | **Clipboard 2 chiều (Copy / Paste)** | Trình duyệt `/setup` hoặc **Chạm mặt sau** (`×2` Gửi / `×3` Dán) qua Apple Shortcuts | **Tự động 100% cả 2 chiều** + đẩy ngay khi bấm **`Send`** |
 | **Pin, Sạc & Tìm điện thoại** | Hiển thị mức pin iPhone qua BLE GATT | Hiển thị pin + biểu tượng **sạc `⚡%`** + nút **`Ring`** (đổ chuông tìm máy) |
@@ -121,14 +159,14 @@ Nếu bạn đã cài đặt trọn bộ bằng `./scripts/install-suite.sh --re
 ./scripts/setup-continuity.sh --status
 ```
 
-#### Bước 2 — Ghép nối iPhone cho Tin nhắn, OTP, Cuộc gọi thoại & Video Call (chỉ cần Bluetooth)
+#### Bước 2 — Ghép nối iPhone qua Bluetooth để nhận tin nhắn, OTP và thông báo cuộc gọi
 
 1. Đảm bảo `macos-continuity.service` đang chạy (`./scripts/setup-continuity.sh --status` hiện `BLE Adv: True`).
 2. **Ghép đôi từ phía iPhone** *(quan trọng: **không** bấm "Add New Device" từ KDE Bluetooth, vì cách đó chỉ ghép Bluetooth Classic âm thanh `BR/EDR` mà không tạo khoá BLE ANCS)*:
    - Trên **iPhone**, mở **Cài đặt → Bluetooth** → nhìn xuống mục **Thiết bị khác (Other Devices)** và chạm vào tên máy Linux (`<hostname>`, ví dụ `fedora`).
    - Bấm **Ghép đôi (Pair)** trên cả iPhone & thông báo Bluetooth KDE, rồi bấm **Cho phép (Allow)** khi iOS hỏi chia sẻ thông báo *(hoặc chạm **`ⓘ`** bên cạnh tên máy → bật **Chia sẻ thông báo hệ thống** / Share System Notifications)*.
    - *(Nếu trước đó bạn từng ghép máy tính theo kiểu Bluetooth Classic nên không thấy hiện ở Thiết bị khác, hãy bấm **`ⓘ` → Quên thiết bị này** trên iPhone và xoá thiết bị cũ trên KDE / `bluetoothctl remove <MAC>`, rồi ghép mới từ iPhone.)*
-3. **Hoàn tất!** Toàn bộ tin nhắn (SMS, Zalo, Telegram, Messenger, OTP ngân hàng), **Cuộc gọi thoại**, **Video Call FaceTime** và **mức pin** sẽ hiện tức thì trên Dynamic Island — các lần sau chỉ cần ở gần máy là tự kết nối lại qua BLE mà không cần thao tác gì thêm.
+3. Dynamic Island có thể hiển thị tin nhắn được chia sẻ, mã OTP, thông báo cuộc gọi thoại và video FaceTime cùng mức pin iPhone. Dịch vụ tự kết nối lại qua BLE khi iPhone ở gần máy.
 
 #### Bước 3 — Bật Copy / Paste (Clipboard 2 chiều) cho iPhone (không cần app thứ 3)
 

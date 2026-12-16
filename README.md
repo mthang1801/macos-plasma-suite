@@ -52,21 +52,59 @@ macOS 26 Tahoe floating-bubble Control Center featuring live **System Services**
 
 ### 3. Floating Dock, App Grid Launcher (`Meta`) & PipeWire Window Switcher (`com.macosglass.dock`)
 
-Smooth parabolic cursor magnification, elastic spring hover bounce, floating Liquid Glass tooltips, live PipeWire mini-window previews, multi-window app cycling, exact Dolphin target focus (`Downloads` / `Trash`), drag-to-reorder pinning synced via `dock-pin-bridge`, and a built-in **Liquid Glass App Grid Launcher Center** bound to `Meta`.
+Move the pointer across the Dock. Each icon lifts and bounces as the pointer reaches it, nearby icons grow with it, and a Liquid Glass tooltip shows the app name. This Plasma sandbox recording uses 56 px icons, **Parabolic hover zoom** at **165%** and **Hover bounce**.
 
-![Floating Dock and PipeWire Window Switcher Demo](docs/media/demo-dock.webp)
+![Floating Dock icons magnify, bounce and settle as the pointer moves across them](docs/media/demo-dock-hover.webp)
+
+The Dock also supports live PipeWire window previews, cycling between windows and opening `Downloads` or `Trash` in Dolphin. Drag to reorder pinned apps. The `dock-pin-bridge` keeps the order in sync.
+
+![Opening and minimizing Dolphin from the Dock](docs/media/demo-dock.webp)
+
+Press `Meta` or click Launchpad to open the **App Grid**.
 
 ![Liquid Glass App Grid Launcher Center Demo](docs/media/demo-appgrid.webp)
 
 ### 4. Dynamic Island & Phone Continuity (`com.macosglass.island` + `continuity/`)
 
-Transforms the top-center capsule into an interactive **macOS 27 Dynamic Island** with Wayland `LayerShell` Monolithic Morph expansion: **Now Playing** with visualizer, inline volume slider, **click-to-focus app window** (`Raise()` + `TaskManager` activation) & **direct web page link pill** (`xesam:url`), **Phone Continuity** unifying **iPhone** (native Bluetooth LE **ANCS** notifications, incoming calls `Accept`/`Decline`, battery, 1-tap **OTP** copy, and zero-app 2-way Clipboard via browser `/setup` or Apple Shortcuts / Back Tap) and **Android** (native **KDE Connect** D-Bus bridge with automatic 2-way clipboard, notifications + 1-tap **OTP**, inline **Quick Reply** / remote Dismiss, incoming call **Mute**, battery/charging & **Find Phone Ring**), **Live Activities v2** (transfers, Bluetooth battery, AC/charging alerts), **Privacy Live Badge**, **Pomodoro Timer**, and a drag-and-drop **File Drop Shelf**.
+Click the capsule at the top of the screen to expand the **macOS 27 Dynamic Island** in place on Wayland (`LayerShell` Monolithic Morph). The five clips below were recorded in a Plasma sandbox with simulated media, phone, transfer, Bluetooth and privacy events.
 
-![macOS 27 Dynamic Island Monolithic Morph Demo](docs/media/demo-island.webp)
+#### Play · Now Playing
+
+Pause, seek, resume, drag the volume slider and skip to the next track. Click the player name, artwork or title to focus its window (`Raise()` or `TaskManager`). A link to the original page appears when the player provides `xesam:url`.
+
+![The music capsule expands into playback controls, then returns to the visualizer with a new track](docs/media/demo-island.webp)
+
+#### Live · iPhone
+
+Click a Messenger banner to read the full message in **Live**. Collapse the card, copy a one-time code and decline an incoming call.
+
+**Call controls** send an action to the iPhone over Bluetooth LE [ANCS](https://developer.apple.com/library/archive/documentation/CoreBluetooth/Reference/AppleNotificationCenterServiceSpecification/Specification/Specification.html). The buttons depend on what iOS offers for that notification. **Accept** answers on the phone. Dynamic Island doesn’t route audio or video to the computer’s speakers, microphone or webcam.
+
+![Opening and collapsing a Messenger notification, copying an OTP and declining an iPhone call](docs/media/demo-island-iphone.webp)
+
+#### Live · Android and background activity
+
+Reply to Telegram inline through **KDE Connect**. Pause and resume a transfer, then collapse the Island to follow its progress and see the headphones’ battery level. **Live Activities** also shows power and charging alerts.
+
+![Typing a Telegram reply, controlling a transfer and checking Bluetooth battery in the capsule](docs/media/demo-island-android.webp)
+
+#### Privacy and Timer
+
+Check which apps are using the camera and microphone, then start a Pomodoro. When both activities are running, click the small timer beside the privacy badge to pause, add a minute or resume.
+
+![Camera and microphone activity, a 25-minute Pomodoro and the two compact indicators](docs/media/demo-island-focus.webp)
+
+#### Shelf · Drag and drop
+
+Drag files from Dolphin onto the capsule. Remove one, click the file count to reopen the list, then click **Clear**. The original files stay in their folder.
+
+![Three files dragged into the Shelf, one removed and the remaining two cleared](docs/media/demo-island-shelf.webp)
 
 ### 5. Notification & Widgets Center (`com.macosglass.notifications`)
 
 Top-right clock/date pill showing Focus status and unread count badges; click (or trigger shortcut) to slide open the right-edge **Notification & Widgets Center** featuring grouped notifications, Focus (DND) toggle, interactive monthly calendar, weather summary, battery/KDE Connect/Bluetooth levels, and world clocks.
+
+Click a group header to see more notifications. Click an individual notification to open the corresponding message, email, or item when the sender supports it. If no open action is available, the drawer can switch to a matching running window identified by KDE. Collapsed groups show the newest item. Click an iPhone card here or in **Dynamic Island → Live** to read the full synced text. Click again to collapse it. Clicking an iPhone notification banner on the Island opens that item in Live.
 
 ![Notification and Widgets Center Drawer Demo](docs/media/demo-notifications.webp)
 
@@ -98,7 +136,7 @@ Seamlessly bridge your **iPhone** and **Android** devices directly into **KDE Pl
 | **3rd-Party Phone App Required?** | **No** (built-in iOS Bluetooth + Safari / Shortcuts) | **KDE Connect** (Play Store / F-Droid; or zero-app Chrome `/setup`) |
 | **Messages & App Notifications** | Real-time background push via **Bluetooth LE ANCS** | Real-time push via **KDE Connect D-Bus** |
 | **Smart 1-Tap OTP Extraction** | Auto-detects 4–8 digit OTP codes with green **1-click copy** pill | Auto-detects 4–8 digit OTP codes with green **1-click copy** pill |
-| **Incoming Voice & Video Calls** | Live Dynamic Island banner + **`Accept`** / **`Decline`** (Voice & FaceTime Video) | Live Dynamic Island banner + **`Mute`** |
+| **Incoming call alerts** | Voice and video call banners with `Accept` or `Decline` when available | Call banner with `Mute` to silence the ringtone |
 | **Inline Quick Reply & Remote Dismiss** | Remote **Dismiss** (`×`) synced back to iPhone | **Inline Quick Reply** (`Reply`) + Remote **Dismiss** (`×`) |
 | **2-Way Universal Clipboard** | Instant `/setup` Web Clipboard or **Back Tap** (`×2` Send / `×3` Paste) via Apple Shortcuts | **100% Automatic** 2-way sync + instant push on **`Send`** |
 | **Battery, Charging & Find Phone** | Live iPhone battery badge via BLE GATT | Live battery + **`⚡` charging badge** + **`Ring`** (Find My Phone) |
@@ -121,14 +159,14 @@ If you installed the suite with `./scripts/install-suite.sh --restart`, `macos-c
 ./scripts/setup-continuity.sh --status
 ```
 
-#### Step 2 — Pair iPhone (Messages, OTP, Voice & FaceTime Video Calls — Bluetooth Only)
+#### Step 2 — Pair iPhone over Bluetooth for messages, OTPs and call alerts
 
 1. Make sure `macos-continuity.service` is running (`./scripts/setup-continuity.sh --status` shows `BLE Adv: True`).
 2. **Initiate pairing from the iPhone side** *(important: do **not** click "Add New Device" from KDE Bluetooth Settings, as that pairs Classic Audio `BR/EDR` only without BLE ANCS)*:
    - On your **iPhone**, open **Settings → Bluetooth** → look under **Other Devices** (*Thiết bị khác*) and tap your Linux host (`<hostname>`, e.g. `fedora`).
    - Accept the pairing prompt on both iPhone and KDE, then tap **Allow** when iOS asks to share notifications (or tap **`ⓘ`** next to the device → enable **Share System Notifications** / *Chia sẻ thông báo hệ thống*).
    - *(If your PC was previously paired via Classic Bluetooth only and does not show up under Other Devices, tap **`ⓘ` → Forget This Device** on iPhone and remove the old device in KDE Bluetooth / `bluetoothctl remove <MAC>`, then pair fresh from iPhone.)*
-3. **Done!** Incoming messages (SMS, Zalo, Telegram, WhatsApp, Banking OTPs), **Voice Calls**, **FaceTime Video Calls**, and **battery level** now appear live in Dynamic Island — and automatically reconnect over BLE whenever your iPhone is nearby.
+3. Dynamic Island can now show shared messages, OTPs, voice and FaceTime video call alerts, and the iPhone battery level. The bridge reconnects over BLE when your iPhone is nearby.
 
 #### Step 3 — Enable 2-Way Clipboard on iPhone (Zero 3rd-Party Apps)
 
