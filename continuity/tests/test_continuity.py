@@ -8,6 +8,7 @@ from pathlib import Path
 import struct
 import sys
 import unittest
+from unittest.mock import AsyncMock, Mock, patch
 
 from aiohttp import ClientSession
 from PIL import Image
@@ -133,6 +134,61 @@ class AncsProtocolTests(unittest.TestCase):
         self.assertTrue(ancs_client.AncsClient._is_in_progress_error(RuntimeError("org.bluez.Error.InProgress")))
         self.assertTrue(ancs_client.AncsClient._is_already_notifying_error(RuntimeError("Already notifying")))
         self.assertFalse(ancs_client.AncsClient._is_in_progress_error(RuntimeError("Not Permitted")))
+
+
+class AncsSubscriptionTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self) -> None:
+        self.client = ancs_client.AncsClient(device_name="Test")
+        self.client._devices["/phone"] = {"Connected": True, "ServicesResolved": True}
+        self.client._services["/phone/ancs"] = {"UUID": ancs_protocol.ANCS_SERVICE_UUID}
+        self.client._chars = {
+            "/phone/data": {"UUID": ancs_protocol.ANCS_DATA_SOURCE_UUID, "Notifying": True},
+            "/phone/events": {"UUID": ancs_protocol.ANCS_NOTIFICATION_SOURCE_UUID, "Notifying": True},
+            "/phone/control": {"UUID": ancs_protocol.ANCS_CONTROL_POINT_UUID},
+        }
+        self.bus = Mock()
+        self.client._bus = self.bus
+        self.bus.call = AsyncMock(return_value=Mock(body=[True]))
+        self.bus.introspect = AsyncMock()
+        self.start_notify = AsyncMock()
+        self.bus.get_proxy_object.return_value.get_interface.return_value.call_start_notify = self.start_notify
+
+    async def test_stale_notifying_flag_does_not_skip_subscription(self) -> None:
+        await self.client._rescan_ancs_device()
+        await self.client._rescan_ancs_device()
+        self.assertTrue(self.client._ancs_ready)
+        self.assertEqual(self.start_notify.await_count, 2)
+        self.assertEqual([c.args[1] for c in self.bus.introspect.await_args_list], ["/phone/data", "/phone/events"])
+
+    async def test_failed_subscription_cannot_report_ready(self) -> None:
+        self.start_notify.side_effect = RuntimeError("Not Permitted")
+        with patch.object(self.client, "_schedule_rescan") as retry, self.assertLogs("continuity.ancs", "WARNING"):
+            await self.client._rescan_ancs_device()
+        self.assertFalse(self.client._ancs_ready)
+        self.start_notify.assert_awaited_once()
+        retry.assert_called_once()
+
+
+class AncsForwardingTests(unittest.IsolatedAsyncioTestCase):
+    async def test_desktop_details_preserve_plain_text_and_iphone_source(self) -> None:
+        client = ancs_client.AncsClient(device_name="Test", enable_ble=False)
+        client._notify_send = "notify-send"
+        event = ancs_protocol.AncsEvent(0, 0, 4, 1, 42)
+        for subtitle, message, expected in [
+            ("Team", "A < B & C", "Team\nA &lt; B &amp; C"),
+            ("Same", "Same", "Same"),
+            ("Subtitle only", "", "Subtitle only"),
+        ]:
+            attrs = ancs_protocol.ParsedAncsAttributes(
+                42, "com.apple.MobileSMS", "Alice", subtitle, message, ""
+            )
+            with self.subTest(message=message), patch.object(
+                asyncio, "create_subprocess_exec", return_value=AsyncMock()
+            ) as send:
+                await client._forward_desktop_notification(event, attrs)
+                args = send.await_args.args
+                self.assertEqual(args[1:3], ("-a", "iPhone · Messages"))
+                self.assertEqual(args[-2:], ("Messages: Alice", expected))
 
 
 class QrEncoderTests(unittest.TestCase):

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from html import escape
 import logging
 import shutil
 from typing import Awaitable, Callable
@@ -316,6 +317,7 @@ class AncsClient:
     async def _connect_and_watch(self) -> None:
         while not self._stopped:
             try:
+                self._ancs_ready = False
                 self._bus = await MessageBus(bus_type=BusType.SYSTEM).connect()
                 await self._init_bluez_objects()
                 self._bus.add_message_handler(self._on_dbus_message)
@@ -506,7 +508,9 @@ class AncsClient:
                     await self.set_advertising(True, user_requested=False)
             return
 
-        changed = (best_dev != self._device_path) or not self._ancs_ready
+        changed = not self._ancs_ready or (best_dev, best_data, best_notif) != (
+            self._device_path, self._data_char_path, self._notif_char_path
+        )
         self._device_path = best_dev
         dev_props = self._devices.get(best_dev, {})
         self._device_name = str(dev_props.get("Alias") or dev_props.get("Name") or "iPhone")
@@ -517,9 +521,10 @@ class AncsClient:
         self._bat_char_path = best_bat
 
         if changed:
-            ok_data = await self._start_notify(best_data)
-            ok_notif = await self._start_notify(best_notif)
-            self._ancs_ready = ok_data and ok_notif
+            # Events may arrive immediately after subscribing to Notification Source.
+            self._ancs_ready = False
+            if await self._start_notify(best_data):
+                self._ancs_ready = await self._start_notify(best_notif)
             if self._ancs_ready:
                 self._last_error = ""
             if best_bat:
@@ -529,27 +534,6 @@ class AncsClient:
             if not self._ancs_ready:
                 self._schedule_rescan(2.0, ensure_adv=False)
         await self._emit_status()
-
-    async def _is_char_notifying(self, char_path: str) -> bool:
-        if not self._bus or not char_path:
-            return False
-        try:
-            reply = await self._bus.call(
-                Message(
-                    destination="org.bluez",
-                    path=char_path,
-                    interface="org.freedesktop.DBus.Properties",
-                    member="Get",
-                    signature="ss",
-                    body=["org.bluez.GattCharacteristic1", "Notifying"],
-                )
-            )
-            if reply and reply.message_type != MessageType.ERROR and reply.body:
-                val = reply.body[0]
-                return bool(val.value if isinstance(val, Variant) else val)
-        except Exception:
-            pass
-        return False
 
     @staticmethod
     def _is_in_progress_error(exc: Exception) -> bool:
@@ -563,9 +547,8 @@ class AncsClient:
     async def _start_notify(self, char_path: str | None) -> bool:
         if not self._bus or not char_path:
             return False
-        if await self._is_char_notifying(char_path):
-            return True
-
+        # BlueZ Notifying is shared and can remain true after a client exits.
+        # Each new D-Bus connection needs its own StartNotify session.
         for attempt in range(3):
             try:
                 intro = await self._bus.introspect("org.bluez", char_path)
@@ -574,17 +557,15 @@ class AncsClient:
                 await char_iface.call_start_notify()
                 return True
             except Exception as exc:
-                if self._is_already_notifying_error(exc) or await self._is_char_notifying(char_path):
+                if self._is_already_notifying_error(exc):
                     return True
                 if self._is_in_progress_error(exc) and attempt < 2:
                     await asyncio.sleep(0.75 * (attempt + 1))
-                    if await self._is_char_notifying(char_path):
-                        return True
                     continue
                 self._last_error = f"ANCS StartNotify failed: {exc}"
                 LOG.warning("StartNotify failed on %s: %s", char_path, exc)
                 return False
-        return await self._is_char_notifying(char_path)
+        return False
 
     async def _read_battery(self, char_path: str) -> None:
         if not self._bus:
@@ -669,7 +650,8 @@ class AncsClient:
 
         app_name, icon = resolve_ios_app(attrs.app_identifier, ev.category_id)
         summary = f"{app_name}: {attrs.title}" if attrs.title else app_name
-        body = attrs.message or attrs.subtitle or ""
+        # KDE parses body markup. Preserve both ANCS fields as literal text.
+        body = "\n".join(dict.fromkeys(part for part in (attrs.subtitle, attrs.message) if part))
         try:
             proc = await asyncio.create_subprocess_exec(
                 self._notify_send,
@@ -677,8 +659,9 @@ class AncsClient:
                 f"iPhone · {app_name}",
                 "-i",
                 icon,
+                "--",
                 summary,
-                body,
+                escape(body, quote=False),
                 stdout=asyncio.subprocess.DEVNULL,
                 stderr=asyncio.subprocess.DEVNULL,
             )
