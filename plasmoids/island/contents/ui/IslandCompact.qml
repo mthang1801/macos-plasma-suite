@@ -662,6 +662,13 @@ Item {
                         compactRoot.mediaCtrl.playPause();
                         return;
                     }
+                    if (compactRoot.primaryKind === "continuity_banner") {
+                        const ctrl = compactRoot.continuityCtrl;
+                        if ((ctrl.bannerKind === "notification" || ctrl.bannerKind === "otp")
+                                && ctrl.notifications.some(n => n.source === "ancs" && n.uid === ctrl.bannerUid)) {
+                            ctrl.expandedAncsUid = ctrl.bannerUid;
+                        }
+                    }
                     compactRoot.pillClicked(compactRoot.defaultTargetTab);
                 }
                 onWheel: function(wheel) {

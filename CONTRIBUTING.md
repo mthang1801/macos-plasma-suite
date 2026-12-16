@@ -22,6 +22,20 @@ Always test widget and theme changes inside an isolated sandbox before touching 
    ./scripts/sandbox-desktop.sh --light --bwrap --reset
    ```
 
+### Notification click regression check
+
+Start `./scripts/sandbox-desktop.sh --with-app` and run this in the nested Konsole with a version of `notify-send` that supports `--action`.
+
+```bash
+for item in first second third; do
+    (action=$(notify-send -a DrawerTest -t 0 -A default=Open -A delete=Delete "$item" "Test message")
+     printf '%s -> %s\n' "$item" "$action") &
+    sleep 0.2
+done
+```
+
+Open the clock drawer and expand **DrawerTest**. Neither step should print a result. Click the body of **first** and check for exactly `first -> default` and a closed drawer. Reopen it and press **Delete** on **second**. Only `second -> delete` should print. Dismiss **third** with × and check that its action is empty. Repeat with the slide drawer disabled to exercise the Plasma popup.
+
 ## KDE Plasma 6 / Qt 6 QML Guidelines
 
 - **Integer pixel sizes:** Keep `font.pixelSize` an integer expression (`Math.round(...)`) to avoid Qt 6 QML warnings.

@@ -350,12 +350,14 @@ ColumnLayout {
                     // Do NOT declare `required property` here so Qt 6 injects `index` & QAbstractItemModel `model`
                     readonly property int cardRowIndex: index
                     readonly property bool isGroupRow: model.isGroup === true
+                    readonly property bool isIPhone: !isGroupRow && appName.startsWith("iPhone · ")
+                    property bool detailsExpanded: false
                     readonly property bool isChildRow: model.isInGroup === true
                     readonly property bool groupExpanded: model.isGroupExpanded === true
                     readonly property int groupCount: Math.max(0, Number(model.groupChildrenCount || 0))
                     readonly property string appName: String(model.applicationName || i18n("Notification"))
-                    readonly property string summaryText: String(model.summary || model.display || "")
-                    readonly property string bodyText: contentRoot.cleanNotificationBody(model.body)
+                    readonly property string summaryText: isGroupRow ? "" : String(model.summary || model.display || "")
+                    readonly property string bodyText: isGroupRow ? "" : contentRoot.cleanNotificationBody(model.body)
                     readonly property string iconSource: {
                         const ico = String(model.iconName || "").trim();
                         if (ico.length > 0) return ico;
@@ -370,9 +372,47 @@ ColumnLayout {
                     )
                     readonly property bool isCritical: Number(model.urgency || 1) === 2
                     readonly property bool canClose: model.closable !== false
-                    readonly property bool canInvokeDefault: model.hasDefaultAction === true
-                    readonly property var actNames: model.actionNames ? model.actionNames : []
+                    readonly property bool canInvokeDefault: !isGroupRow && model.hasDefaultAction === true
+                    readonly property var actNames: isGroupRow ? [] : (model.actionNames || [])
                     readonly property var actLabels: model.actionLabels ? model.actionLabels : []
+
+                    // Never infer navigation from a translated label or the first button.
+                    readonly property string openAction: {
+                        for (const name of actNames) {
+                            if (/^(open|view)([-_](message|mail|chat|conversation))?$/i.test(name)) {
+                                return name;
+                            }
+                        }
+                        return "";
+                    }
+                    readonly property string desktopEntry: String(model.desktopEntry || "")
+                    readonly property bool canFocusApp: !isGroupRow && !canInvokeDefault && !openAction
+                        && !isIPhone && !!contentRoot.notifCtrl
+                        && !!contentRoot.notifCtrl.windowForEntry(desktopEntry)
+
+                    function invoke(actionId) {
+                        const ctrl = contentRoot.notifCtrl;
+                        const opensItem = actionId === null || actionId === openAction;
+                        if (ctrl && ctrl.invokeAction(cardRowIndex, actionId, contentRoot.Window.window) && opensItem) {
+                            contentRoot.closeRequested();
+                        }
+                    }
+
+                    function activate() {
+                        if (isGroupRow) {
+                            model.isGroupExpanded = !groupExpanded;
+                            return;
+                        }
+                        if (isIPhone) {
+                            detailsExpanded = !detailsExpanded;
+                            return;
+                        }
+                        if (canInvokeDefault || openAction) {
+                            invoke(canInvokeDefault ? null : openAction);
+                        } else if (canFocusApp && contentRoot.notifCtrl.focusApplication(desktopEntry)) {
+                            contentRoot.closeRequested();
+                        }
+                    }
 
                     Layout.fillWidth: true
                     Layout.leftMargin: isChildRow ? 10 : 0
@@ -400,16 +440,13 @@ ColumnLayout {
                     MouseArea {
                         anchors.fill: parent
                         hoverEnabled: true
-                        cursorShape: (notifCard.isGroupRow || notifCard.canInvokeDefault)
-                            ? Qt.PointingHandCursor
-                            : Qt.ArrowCursor
-                        onClicked: {
-                            if (notifCard.isGroupRow) {
-                                model.isGroupExpanded = !notifCard.groupExpanded;
-                            } else if (notifCard.canInvokeDefault && contentRoot.notifCtrl) {
-                                contentRoot.notifCtrl.invokeDefault(notifCard.cardRowIndex);
-                            }
-                        }
+                        cursorShape: (notifCard.isGroupRow || notifCard.isIPhone || notifCard.canInvokeDefault
+                            || notifCard.openAction || notifCard.canFocusApp)
+                            ? Qt.PointingHandCursor : Qt.ArrowCursor
+                        onClicked: notifCard.activate()
+                        ToolTip.visible: containsMouse && notifCard.canFocusApp
+                        ToolTip.delay: 600
+                        ToolTip.text: i18n("Switch to %1", notifCard.appName)
                     }
 
                     ColumnLayout {
@@ -445,7 +482,7 @@ ColumnLayout {
                             }
 
                             Rectangle {
-                                visible: notifCard.isGroupRow
+                                visible: notifCard.isGroupRow || notifCard.isIPhone
                                 implicitWidth: Math.round(grpLbl.implicitWidth + 12)
                                 implicitHeight: 18
                                 radius: 9
@@ -454,9 +491,12 @@ ColumnLayout {
                                 Label {
                                     id: grpLbl
                                     anchors.centerIn: parent
-                                    text: notifCard.groupExpanded
-                                        ? i18n("Collapse")
-                                        : i18n("%1 alerts", Math.max(1, notifCard.groupCount + 1))
+                                    text: {
+                                        if (notifCard.isGroupRow) {
+                                            return notifCard.groupExpanded ? i18n("Collapse") : i18n("Expand (%1)", notifCard.groupCount);
+                                        }
+                                        return notifCard.detailsExpanded ? i18n("Show less") : i18n("Details");
+                                    }
                                     font.pixelSize: 10
                                     font.weight: Font.Medium
                                     color: Glass.GlassTokens.textSecondary
@@ -465,7 +505,7 @@ ColumnLayout {
                                 MouseArea {
                                     anchors.fill: parent
                                     cursorShape: Qt.PointingHandCursor
-                                    onClicked: model.isGroupExpanded = !notifCard.groupExpanded
+                                    onClicked: notifCard.activate()
                                 }
                             }
 
@@ -504,12 +544,13 @@ ColumnLayout {
                             visible: notifCard.summaryText.length > 0
                             Layout.fillWidth: true
                             text: notifCard.summaryText
+                            textFormat: Text.PlainText
                             font.pixelSize: 12
                             font.weight: Font.DemiBold
                             color: Glass.GlassTokens.textPrimary
-                            wrapMode: Text.WordWrap
-                            maximumLineCount: 2
-                            elide: Text.ElideRight
+                            wrapMode: Text.Wrap
+                            maximumLineCount: notifCard.detailsExpanded ? undefined : 2
+                            elide: notifCard.detailsExpanded ? Text.ElideNone : Text.ElideRight
                         }
 
                         Label {
@@ -519,9 +560,16 @@ ColumnLayout {
                             textFormat: Text.PlainText
                             font.pixelSize: 11
                             color: Glass.GlassTokens.textSecondary
-                            wrapMode: Text.WordWrap
-                            maximumLineCount: 3
-                            elide: Text.ElideRight
+                            wrapMode: Text.Wrap
+                            maximumLineCount: notifCard.detailsExpanded ? undefined : 3
+                            elide: notifCard.detailsExpanded ? Text.ElideNone : Text.ElideRight
+                        }
+
+                        Label {
+                            visible: notifCard.detailsExpanded
+                            text: model.created ? model.created.toLocaleString(Qt.locale(), Locale.ShortFormat) : ""
+                            font.pixelSize: 10
+                            color: Glass.GlassTokens.textMuted
                         }
 
                         Flow {
@@ -563,11 +611,7 @@ ColumnLayout {
                                         anchors.fill: parent
                                         hoverEnabled: true
                                         cursorShape: Qt.PointingHandCursor
-                                        onClicked: {
-                                            if (contentRoot.notifCtrl) {
-                                                contentRoot.notifCtrl.invokeAction(notifCard.cardRowIndex, parent.actionId);
-                                            }
-                                        }
+                                        onClicked: notifCard.invoke(parent.actionId)
                                     }
                                 }
                             }

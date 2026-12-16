@@ -48,13 +48,13 @@ PlasmoidItem {
     }
     toolTipSubText: {
         const parts = [];
-        if (notifCtrl.dndActive) {
+        if (notificationController.dndActive) {
             parts.push(i18n("Focus On"));
         }
-        if (notifCtrl.unreadCount > 0) {
-            parts.push(i18np("%1 unread notification", "%1 unread notifications", notifCtrl.unreadCount));
-        } else if (notifCtrl.notifCount > 0) {
-            parts.push(i18np("%1 notification", "%1 notifications", notifCtrl.notifCount));
+        if (notificationController.badgeCount > 0) {
+            parts.push(i18np("%1 unread notification", "%1 unread notifications", notificationController.badgeCount));
+        } else if (notificationController.notifCount > 0) {
+            parts.push(i18np("%1 notification", "%1 notifications", notificationController.notifCount));
         } else {
             parts.push(i18n("No new notifications"));
         }
@@ -97,9 +97,6 @@ PlasmoidItem {
         }
         if (root.inPanel) {
             root.expanded = !root.expanded;
-            if (root.expanded) {
-                notifCtrl.onDrawerOpened();
-            }
         } else {
             root.previewDrawerOpen = !root.previewDrawerOpen;
         }
@@ -109,7 +106,7 @@ PlasmoidItem {
         if (root.useSlideDrawer && root.expanded) {
             root.expanded = false;
         } else if (!root.useSlideDrawer && root.expanded) {
-            notifCtrl.onDrawerOpened();
+            notificationController.onDrawerOpened();
         }
     }
 
@@ -148,7 +145,7 @@ PlasmoidItem {
     }
 
     NotificationsController {
-        id: notifCtrl
+        id: notificationController
         sandboxMode: root.sandboxMode
         showWeatherWidget: Plasmoid.configuration.showWeatherWidget
         showDevicesWidget: Plasmoid.configuration.showDevicesWidget
@@ -160,7 +157,7 @@ PlasmoidItem {
 
     NotificationCenterDrawer {
         id: drawerWindow
-        notifCtrl: notifCtrl
+        notifCtrl: notificationController
         nowDate: root.nowDate
         use24Hour: Plasmoid.configuration.use24Hour
         showCalendarWidget: Plasmoid.configuration.showCalendarWidget
@@ -184,8 +181,8 @@ PlasmoidItem {
         showUnreadDot: Plasmoid.configuration.showUnreadDot
         clockFontSize: Plasmoid.configuration.clockFontSize
         enableTextShadow: Plasmoid.configuration.enableTextShadow
-        dndActive: notifCtrl.dndActive
-        unreadCount: notifCtrl.badgeCount
+        dndActive: notificationController.dndActive
+        unreadCount: notificationController.badgeCount
         drawerOpen: drawerWindow.visible && drawerWindow.animOpen
         glassIntensity: Plasmoid.configuration.glassIntensity
         nowDate: root.nowDate
@@ -238,7 +235,7 @@ PlasmoidItem {
                 anchors.fill: parent
                 anchors.margins: 14
 
-                notifCtrl: notifCtrl
+                notifCtrl: notificationController
                 nowDate: root.nowDate
                 use24Hour: Plasmoid.configuration.use24Hour
                 showCalendarWidget: Plasmoid.configuration.showCalendarWidget

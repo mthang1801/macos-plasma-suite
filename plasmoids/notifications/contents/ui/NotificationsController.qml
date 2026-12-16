@@ -1,5 +1,6 @@
 import QtQuick
 import org.kde.notificationmanager as NotificationManager
+import org.kde.taskmanager as TaskManager
 import org.kde.bluezqt as BluezQt
 import org.kde.plasma.private.battery as Battery
 import org.kde.plasma.plasma5support as Plasma5Support
@@ -23,10 +24,10 @@ Item {
     property double lastWeatherFetchMs: 0
 
     readonly property alias notificationsModel: notifModel
-    readonly property int notifCount: Math.max(0, Number(notifModel.count || 0))
+    readonly property int notifCount: activeCount + expiredCount
     readonly property int activeCount: Math.max(0, Number(notifModel.activeNotificationsCount || 0))
     readonly property int unreadCount: Math.max(0, Number(notifModel.unreadNotificationsCount || 0))
-    readonly property int badgeCount: unreadCount + activeCount
+    readonly property int badgeCount: unreadCount + activePopups.unread
     readonly property int expiredCount: Math.max(0, Number(notifModel.expiredNotificationsCount || 0))
 
     readonly property bool hasBattery: batteryModel.hasBatteries === true
@@ -53,18 +54,57 @@ Item {
 
     NotificationManager.Notifications {
         id: notifModel
+
         showNotifications: true
         showJobs: false
         showExpired: true
         showDismissed: false
         groupMode: NotificationManager.Notifications.GroupApplicationsFlat
-        groupLimit: 2
-        expandUnread: true
+        // Keep the newest preview visible even in a two-item group.
+        groupLimit: 1
+        expandUnread: false
         sortMode: NotificationManager.Notifications.SortByDate
         sortOrder: Qt.DescendingOrder
         urgencies: NotificationManager.Notifications.LowUrgency
             | NotificationManager.Notifications.NormalUrgency
             | NotificationManager.Notifications.CriticalUrgency
+    }
+
+    // Count unread popups even when their group is collapsed. Reading a popup
+    // should clear the badge without expiring it or revoking its actions.
+    NotificationManager.Notifications {
+        id: activePopups
+        showNotifications: true
+        showJobs: false
+        showExpired: false
+        showDismissed: false
+        groupMode: NotificationManager.Notifications.GroupDisabled
+        urgencies: notifModel.urgencies
+
+        property int unread: 0
+        onCountChanged: Qt.callLater(recount)
+        onLastReadChanged: Qt.callLater(recount)
+        onDataChanged: Qt.callLater(recount)
+        Component.onCompleted: Qt.callLater(recount)
+
+        function recount() {
+            let total = 0;
+            for (let row = 0; row < count; ++row) {
+                const idx = index(row, 0);
+                const date = data(idx, NotificationManager.Notifications.UpdatedRole)
+                    || data(idx, NotificationManager.Notifications.CreatedRole);
+                if (date > lastRead && !data(idx, NotificationManager.Notifications.ReadRole)) {
+                    ++total;
+                }
+            }
+            unread = total;
+        }
+    }
+
+    TaskManager.TasksModel {
+        id: windows
+        groupMode: TaskManager.TasksModel.GroupDisabled
+        sortMode: TaskManager.TasksModel.SortLastActivated
     }
 
     NotificationManager.Settings {
@@ -132,20 +172,6 @@ Item {
         notifModel.lastRead = new Date();
     }
 
-    function expireActive() {
-        for (let r = notifModel.count - 1; r >= 0; --r) {
-            const idx = notifModel.index(r, 0);
-            if (!idx || !idx.valid) {
-                continue;
-            }
-            const expired = notifModel.data(idx, NotificationManager.Notifications.ExpiredRole);
-            const resident = notifModel.data(idx, NotificationManager.Notifications.ResidentRole);
-            if (expired !== true && resident !== true) {
-                notifModel.expire(idx);
-            }
-        }
-    }
-
     function toggleDnd() {
         if (dndActive) {
             notifSettings.notificationsInhibitedUntil = undefined;
@@ -185,18 +211,51 @@ Item {
         }
     }
 
-    function invokeDefault(row) {
+    function invokeAction(row, actionId, sourceWindow) {
         const idx = notifModel.index(row, 0);
-        if (idx && idx.valid) {
-            notifModel.invokeDefaultAction(idx, NotificationManager.Notifications.Close);
+        if (!idx.valid || notifModel.data(idx, NotificationManager.Notifications.IsGroupRole)) {
+            return false;
         }
+
+        // Plasma shares the source model. Supply the click's window for Wayland activation.
+        const previousWindow = notifModel.window;
+        if (previousWindow !== undefined) {
+            notifModel.window = sourceWindow;
+        }
+        try {
+            if (actionId === null) {
+                notifModel.invokeDefaultAction(idx, NotificationManager.Notifications.Close);
+            } else {
+                notifModel.invokeAction(idx, actionId, NotificationManager.Notifications.Close);
+            }
+        } finally {
+            if (previousWindow !== undefined) {
+                notifModel.window = previousWindow;
+            }
+        }
+        return true;
     }
 
-    function invokeAction(row, actionId) {
-        const idx = notifModel.index(row, 0);
-        if (idx && idx.valid) {
-            notifModel.invokeAction(idx, String(actionId || ""), NotificationManager.Notifications.Close);
+    // History can outlive the sender's actions. Only focus a matching running app.
+    function windowForEntry(desktopEntry) {
+        if (!desktopEntry) return null;
+        const appId = desktopEntry.replace(/\.desktop$/, "");
+        for (let row = 0; row < windows.count; ++row) {
+            const idx = windows.makeModelIndex(row);
+            if (!windows.data(idx, TaskManager.AbstractTasksModel.IsWindow)) continue;
+            const taskId = String(windows.data(idx, TaskManager.AbstractTasksModel.AppId) || "");
+            if (taskId === appId || taskId === appId + ".desktop") {
+                return idx;
+            }
         }
+        return null;
+    }
+
+    function focusApplication(desktopEntry) {
+        const idx = windowForEntry(desktopEntry);
+        if (!idx) return false;
+        windows.requestActivate(idx);
+        return true;
     }
 
     function collapseAllGroups() {
@@ -273,7 +332,7 @@ Item {
     }
 
     function onDrawerOpened() {
-        expireActive();
+        // Expiring here sends NotificationClosed and can revoke the sender’s actions.
         markRead();
         if (showDevicesWidget) {
             refreshBluetooth();

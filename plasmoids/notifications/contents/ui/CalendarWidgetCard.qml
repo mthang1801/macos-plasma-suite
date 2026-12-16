@@ -178,6 +178,8 @@ Glass.GlassSurface {
 
         Grid {
             Layout.fillWidth: true
+            // A hidden calendar can have zero width while the drawer opens.
+            readonly property int cellWidth: Math.max(1, Math.floor((width - 6 * columnSpacing) / 7))
             columns: 7
             rowSpacing: 3
             columnSpacing: 2
@@ -186,7 +188,7 @@ Glass.GlassSurface {
                 model: calCard.weekdayLabels
 
                 Item {
-                    width: Math.floor((parent.width - (6 * 2)) / 7)
+                    width: parent.cellWidth
                     height: 18
 
                     Label {
@@ -212,7 +214,7 @@ Glass.GlassSurface {
                         && modelData.month === calCard.selectedMonth
                         && modelData.day === calCard.selectedDay
 
-                    width: Math.floor((parent.width - (6 * 2)) / 7)
+                    width: parent.cellWidth
                     height: 21
 
                     Rectangle {

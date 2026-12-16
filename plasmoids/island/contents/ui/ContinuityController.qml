@@ -41,6 +41,13 @@ Item {
     readonly property bool hasIncomingCall: bridgeEnabled && incomingCall !== null && incomingCall !== undefined
 
     property var notifications: []
+    // ANCS UIDs are unsigned 32-bit values. Polls replace the entire delegate list.
+    property double expandedAncsUid: -1
+    onNotificationsChanged: {
+        if (expandedAncsUid >= 0 && !notifications.some(n => n.source === "ancs" && n.uid === expandedAncsUid)) {
+            expandedAncsUid = -1;
+        }
+    }
     property int unreadCount: 0
     property var clipboardHistory: []
     property var latestClipboard: null
@@ -55,7 +62,7 @@ Item {
     readonly property string bannerSubtitle: hasBanner ? String(activeBanner.subtitle || "") : ""
     readonly property string bannerAccent: hasBanner ? String(activeBanner.accent || "#0A84FF") : "#0A84FF"
     readonly property string bannerOtp: hasBanner ? String(activeBanner.otp || "") : ""
-    readonly property int bannerUid: hasBanner ? Number(activeBanner.uid || 0) : 0
+    readonly property double bannerUid: hasBanner ? Number(activeBanner.uid || 0) : 0
 
     property int backoffMs: 5000
     property var _activeXhr: null

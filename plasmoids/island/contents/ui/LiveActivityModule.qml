@@ -643,9 +643,12 @@ ColumnLayout {
             }
 
             Flickable {
+                id: phoneList
                 visible: Boolean(continuityCtrl && continuityCtrl.unreadCount > 0)
                 Layout.fillWidth: true
-                Layout.preferredHeight: Math.min(notifCol.implicitHeight, 144)
+                Layout.preferredHeight: Math.min(notifCol.implicitHeight,
+                    continuityCtrl && continuityCtrl.expandedAncsUid >= 0 ? 208 : 144)
+                ScrollIndicator.vertical: ScrollIndicator {}
                 contentWidth: width
                 contentHeight: notifCol.implicitHeight
                 clip: true
@@ -663,6 +666,18 @@ ColumnLayout {
                             id: notifDelegate
                             required property var modelData
                             property bool replyExpanded: false
+                            readonly property bool isIPhone: modelData.source === "ancs"
+                            readonly property bool detailsExpanded: isIPhone && continuityCtrl
+                                && continuityCtrl.expandedAncsUid === modelData.uid
+
+                            function revealDetails() {
+                                if (!detailsExpanded || !visible) return;
+                                notifCol.ensurePolished();
+                                phoneList.contentY = Math.min(y, Math.max(0, phoneList.contentHeight - phoneList.height));
+                            }
+                            onDetailsExpandedChanged: if (detailsExpanded) Qt.callLater(revealDetails)
+                            onVisibleChanged: if (visible && detailsExpanded) Qt.callLater(revealDetails)
+
                             Layout.fillWidth: true
                             implicitHeight: notifCardCol.implicitHeight + 12
                             radius: 10
@@ -673,6 +688,13 @@ ColumnLayout {
                             border.color: (modelData.otp && modelData.otp.length > 0)
                                 ? Qt.rgba(0.19, 0.82, 0.35, 0.42)
                                 : Glass.GlassTokens.outerBorderColor(liveView.glassIntensity)
+
+                            MouseArea {
+                                anchors.fill: parent
+                                enabled: notifDelegate.isIPhone
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: continuityCtrl.expandedAncsUid = notifDelegate.detailsExpanded ? -1 : modelData.uid
+                            }
 
                             ColumnLayout {
                                 id: notifCardCol
@@ -715,13 +737,17 @@ ColumnLayout {
                                             font.pixelSize: 11
                                             font.weight: Font.DemiBold
                                             color: Glass.GlassTokens.textPrimary
-                                            elide: Text.ElideRight
+                                            textFormat: Text.PlainText
+                                            wrapMode: Text.Wrap
+                                            maximumLineCount: notifDelegate.detailsExpanded ? undefined : 1
+                                            elide: notifDelegate.detailsExpanded ? Text.ElideNone : Text.ElideRight
                                         }
 
                                         Label {
-                                            visible: String(modelData.message || modelData.subtitle || "").length > 0
+                                            visible: !notifDelegate.detailsExpanded && String(modelData.message || modelData.subtitle || "").length > 0
                                             Layout.fillWidth: true
                                             text: String(modelData.message || modelData.subtitle || "")
+                                            textFormat: Text.PlainText
                                             font.pixelSize: 10
                                             color: Glass.GlassTokens.textSecondary
                                             wrapMode: Text.Wrap
@@ -779,6 +805,15 @@ ColumnLayout {
                                         }
                                     }
 
+                                    Kirigami.Icon {
+                                        visible: notifDelegate.isIPhone
+                                        Layout.preferredWidth: 14
+                                        Layout.preferredHeight: 14
+                                        source: notifDelegate.detailsExpanded ? "go-up-symbolic" : "go-down-symbolic"
+                                        isMask: true
+                                        color: Glass.GlassTokens.textSecondary
+                                    }
+
                                     Rectangle {
                                         visible: modelData.dismissable !== false
                                         implicitWidth: 18
@@ -810,6 +845,28 @@ ColumnLayout {
                                             }
                                         }
                                     }
+                                }
+
+                                Label {
+                                    visible: notifDelegate.detailsExpanded && text.length > 0
+                                    Layout.fillWidth: true
+                                    text: [modelData.subtitle, modelData.message]
+                                        .filter((s, i, fields) => s && fields.indexOf(s) === i).join("\n")
+                                    textFormat: Text.PlainText
+                                    font.pixelSize: 11
+                                    color: Glass.GlassTokens.textPrimary
+                                    wrapMode: Text.Wrap
+                                }
+
+                                Label {
+                                    visible: notifDelegate.detailsExpanded
+                                    Layout.fillWidth: true
+                                    text: String(modelData.deviceName || "iPhone") + (modelData.timestamp
+                                        ? " · " + new Date(modelData.timestamp * 1000).toLocaleString(Qt.locale(), Locale.ShortFormat) : "")
+                                    textFormat: Text.PlainText
+                                    font.pixelSize: 10
+                                    color: Glass.GlassTokens.textMuted
+                                    elide: Text.ElideRight
                                 }
 
                                 // Inline Android quick reply row (when replyId is exposed by KDE Connect)
