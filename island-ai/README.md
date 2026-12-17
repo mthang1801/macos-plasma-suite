@@ -1,0 +1,725 @@
+# Island AI · Phase 0
+
+Offline developer prototype for the [v2.1 plan](../docs/specs/2026-12-16-island-ai.html).
+No desktop install, autostart, real assistant, account access or release.
+
+## P0.0 · Integration record · 2026-12-17
+
+The reference in the plan is agy 1.5.32 on Fedora 43. This stage exercises
+synthetic ACP v1 transcripts only. Recheck the runtime version, capabilities,
+account plan and terms in a disposable VM before any online test.
+
+- [Google terms §§3–8](https://antigravity.google/terms/) permit an ACP UI
+  over the original runtime. Keep OAuth, reasoning and the agent loop inside
+  that runtime. Never export credentials, modify the CLI, pool accounts,
+  proxy raw inference or turn a tool denial into another prompt.
+- [Google ACP](https://antigravity.google/docs/ide/extensions/acp/) and
+  [ACP v1](https://agentclientprotocol.com/protocol/v1/prompt-turn) define
+  the wire boundary. A display name proves no identity. Use an isolated
+  profile and revoke its handles on loss of continuity. No shared logout.
+- [Plans](https://antigravity.google/docs/plans/) vary in quotas and model
+  access. No real account is in scope here. Before testing a personal account,
+  confirm permission, quota and disabled credit overages. Check organizational
+  terms and admin policy separately for managed plans. Stop on auth failure,
+  suspension, missing entitlement or quota exhaustion. Never retry or switch
+  accounts, providers or models automatically.
+- Interactions may be retained or reviewed. Explain this before sharing.
+  Exclude third-party models pending separate consent and retention review.
+  [Permission presets](https://antigravity.google/docs/permissions/) can allow
+  actions without review. Neither ACP prompts nor an empty workspace prove
+  isolation. No tools, local files, logs or credentials go to a real agent.
+- Test at the sandbox boundary, private D-Bus clients, fake ACP stdio and
+  received bytes. Use only synthetic prompts, pictures, profiles and tools.
+  Block G0 until the VM isolation, resource and data-flow evidence required by
+  P0.2 and P0.5 exists. No fallback to host networking.
+
+## Reproduce the offline checks
+
+Run from this directory on Fedora with Bash, bubblewrap, dbus-daemon,
+dbus-run-session, Go 1.27.0 or later, and GCC for the race build.
+The first command prepares two checksum-pinned public modules and may
+download a Go toolchain if automatic selection is enabled. Skip it when
+the SDK and dependencies are already available.
+
+```sh
+GOWORK=off go mod download all
+./test-offline.sh
+```
+
+Use the same GOMODCACHE for both commands. The runner resolves the configured
+SDK with network downloads disabled. It mounts only that SDK at `/go` and
+uses `GOTOOLCHAIN=local` inside the sandbox. Check the printed Go version
+to confirm which compiler ran. The runner copies Go sources,
+module manifests and the pinned archives into a private staging directory.
+It mounts them read-only in a new bubblewrap namespace with a private bus,
+loopback only, synthetic passwd entry, empty home, and no desktop sockets.
+Missing prerequisites stop the run. The runner checks modules, vets the Go
+packages, runs the integration suite with coverage and separately with the
+race detector, builds packages without cgo and benchmarks five samples.
+The stream benchmark includes ACP setup and 256 in-memory updates. It excludes
+the model, desktop, subprocess and UI costs.
+
+| Scope | Evidence and limits |
+| --- | --- |
+| P0.1 | TestOfflineBoundary checks the environment, bus, loopback and unavailable desktop paths. The test worker is a new copy of the test executable. |
+| P0.3 | A synthetic OAuth exchange, two fixture profiles, an opaque login handle per generation and two independent D-Bus clients. The trusted unique bus name is injected by the test. Real UI attestation and keyring behavior remain unverified. |
+| P0.4 | Exact JSON frames on pipes cover model selection, a synthetic PNG, ordered UTF-8 deltas, single-use review options, cancellation, timeouts and reconnect by session ID. Loading checks protocol state only. No chat storage, image sanitizer or real tools yet. |
+| S19–S21 | The transcript rejects extra prompts and unexpected fields, including after a tool denial. Simulated provider errors test stop behavior. The reason codes and payloads are fixtures. No claim about live network egress or actual CLI error formats. |
+
+## P0.2 · Disposable VM
+
+```sh
+./tests/vm-smoke.sh
+./test-vm.sh low /path/to/prepared-fedora-kde.raw
+./test-vm.sh standard /path/to/prepared-fedora-kde.raw
+```
+
+The smoke test uses jq and QEMU/KVM with a blank disk and a paused CPU.
+It checks QMP for the accelerator, two vCPUs, 2, 3, 4 or 8 GiB memory, no NIC,
+and a temporary overlay. It verifies the base image checksum after exit.
+These are initial test profiles, not measured application budgets.
+
+The desktop commands require a trusted, offline, BIOS-bootable raw test
+disk with Fedora KDE and the baseline suite already staged. Never use a
+personal disk. Guest writes are disposable. The launcher caps individual
+snapshot files at 1 GiB and provides no shares, passthrough or guest agent.
+Close the VM to discard changes. Repeat the baseline per section 06 of the
+plan inside each guest. Record Idle, Privacy, Media, Timer, Shelf and Live
+separately. An empty-disk smoke test cannot satisfy that gate.
+
+## Development evidence · 2026-12-17
+
+| Reproduction | Before | Verified offline behavior |
+| --- | --- | --- |
+| CLI offers only its default Gemini Medium | Manual choice required | Uses the advertised Medium option. Non-Gemini and High-only lists still require a choice. |
+| Cancel from first delta, second delta already buffered | Two callbacks, missing cancel frame | One callback, one cancel and no additional prompt. |
+| Deadline while worker waits for input | Worker can block the reader | The test peer receives cancellation and the caller gets the deadline error. |
+| Provider loses identity after selection | Cached choice remained usable | Previous chat and selection lock immediately. A new login starts clean. |
+| 66,000-byte Vietnamese update | One oversized callback | Each part fits the payload allowance and the decoded text is intact. |
+| Response contains both result and error | Classified as provider denial | Protocol failure without returning raw provider content. |
+
+Initial offline run on Linux amd64 with Go 1.26.5 and GOMAXPROCS=2.
+The integration tests exercise both internal packages through the public
+boundaries. The race suite also ran with shuffled order for ten repetitions.
+After raising the module minimum to Go 1.27.0, the old launcher failed
+because it selected the bundled Go 1.26.5. The revised launcher printed
+Go 1.27.4 inside bubblewrap. Module verification, vet, tests (88.1% coverage
+of the internal packages), race detection, the cgo-free build and five
+stream benchmark samples completed successfully.
+Tests are synthetic. G0 remains blocked on the actual guest baseline, worker
+isolation, local tool policy, verified UI identity, authorized test login
+and resource measurements. The suite installer and Plasma UI remain unchanged.
+
+### P0.2 · Automated live guest
+
+Run `tests/baseline/verify.sh` for the ISO and measurement rejection tests.
+The headless workflow requires KVM, QEMU x86_64, cpio, isoinfo, Bash, Git,
+GNU awk and coreutils. Use a Fedora KDE Live ISO from a Fedora mirror.
+Verify the signed CHECKSUM against the matching [Fedora release key](https://fedoraproject.org/security/).
+The launcher also checks an exact SHA-256 pin before extracting the kernel.
+
+```sh
+iso=/path/to/Fedora-KDE-Desktop-Live-45-1.4.x86_64.iso
+./tests/baseline/run.sh standard "$iso" quick
+./tests/baseline/run.sh low "$iso" quick
+```
+
+The guest receives only a Git archive of the committed Island and shared QML,
+a timing driver inserted in that temporary copy, and guest test scripts. A
+dracut hook stages the fixture in guest RAM. A guest user unit enables the
+suite sandbox flag, adds an isolated top panel on the live desktop and reads
+the plasmashell process counters. The live ISO is read-only. The launcher
+uses two vCPUs, a virtual GPU, no NIC, no clipboard, no host filesystem share
+and no guest agent. QEMU writes guest console output to a temporary file.
+The launcher extracts test markers, stops its own VM and discards the overlay.
+
+Quick mode uses 15 warm-up ticks, 12 idle ticks and one 30-second loop.
+Full mode uses 120 warm-up ticks, 600 idle ticks and 100 open/close cycles
+in 600 ticks. Each tick requests one second on the guest UI thread. A cycle
+opens one tab, checks its identity and settled state after five ticks, then
+allows one tick to close. The five tabs rotate from the requested first tab.
+For the longer measurements run `full` three times per profile in separate
+boots. Never merge profiles, release versions, quick samples or full runs.
+
+The first CSV measures the whole guest plasmashell process. Each CPU result
+is the change in user and system ticks divided by elapsed time and CLK_TCK,
+in percent of one logical CPU. PSS is in MiB. Samples crossing a transition
+are excluded, so the CPU table can miss short opening bursts. The second
+CSV measures the time from open request to the first Qt frameSwapped callback
+and gaps between callbacks during the opening animation. This includes
+delivery on the GUI thread and does not measure physical display latency.
+Quantiles use nearest rank. One opening per tab in quick mode is a functional
+check only. Its tail percentiles are too sparse for performance decisions.
+
+To diagnose a guest that stalls with the default graphics backend, run
+`ISLAND_VM_RENDERER=software ./tests/baseline/run.sh low "$iso" quick`.
+This selects Qt Quick software rendering for plasmashell in that VM only.
+The first marker records the requested backend. Keep its results separate
+from default rendering, including for the same memory size. Full runs use
+guest kde-inhibit to prevent blanking and sleep while sampling.
+
+### P0.2 · Short-run observations · 2026-12-17
+
+The reference Island revision was `5194168`. Fedora KDE Live 43-1.6 with
+Plasma 6.4.5 rejected IslandMorphWindow.qml at line 88 in two boots because
+the LayerShell property `wantsToBeOnActiveScreen` was unavailable. The
+launcher leaves the original property intact. Fedora KDE Live 45-1.4 with
+Plasma 6.8.1 on Wayland provided a separate test environment. Neither live
+image reproduces the target Fedora 43 system with Plasma 6.7.6.
+
+The [4 GiB default trace](tests/baseline/fixtures/f45-standard-default.trace)
+records the instrumented 45-1.4 quick run. Replay its sanitized markers with
+`gawk -f tests/baseline/report.awk tests/baseline/fixtures/f45-standard-default.trace`.
+
+| State | CPU intervals | CPU p50 (%) | PSS p50 (MiB) | First callback (ms) | Largest callback gap (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Idle | 11 | 0.00 | 527.45 | — | — |
+| Media | 6 | 1.97 | 551.00 | 1009 | 89 |
+| Privacy | 5 | 0.99 | 551.67 | 7 | 27 |
+| Timer | 5 | 1.98 | 554.56 | 7 | 26 |
+| Shelf | 5 | 0.00 | 554.82 | 5 | 22 |
+| Live | 5 | 1.98 | 554.82 | 11 | 23 |
+
+Media opened first in a fresh session. Its observed delay includes cold
+initialization. These values include the desktop and measurement overhead.
+No AI code ran in this guest. The virtual GPU has no host GPU passthrough.
+A quick run verifies panel navigation and data collection only.
+
+The [3 GiB default trace](tests/baseline/fixtures/f45-reduced-default.trace)
+is an additional diagnostic profile, invoked with
+`./tests/baseline/run.sh reduced "$iso" quick`. Guest Plasma reported a
+splash timeout before panel creation. Media showed a 7,461 ms gap between
+callbacks and a peak of 99.75% of one CPU during its first opening. The
+guest UI timer took longer than the nominal six seconds to advance. Keep
+this observation visible for follow-up. The cause is undetermined.
+
+| State | CPU intervals | CPU p50 (%) | PSS p50 (MiB) | First callback (ms) | Largest callback gap (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Idle | 11 | 0.00 | 458.88 | — | — |
+| Media | 12 | 90.38 | 416.41 | 679 | 7461 |
+| Privacy | 4 | 0.00 | 416.28 | 15 | 29 |
+| Timer | 5 | 0.99 | 419.48 | 6 | 41 |
+| Shelf | 5 | 0.99 | 419.94 | 9 | 19 |
+| Live | 5 | 0.99 | 420.11 | 6 | 29 |
+
+At 2 GiB the initial guest panel request timed out. With a longer D-Bus
+deadline, the panel was added, but the guest failed to reach a usable
+idle trace within the window. A launcher edit during that run also
+invalidated its exit status. A separate software-backend boot failed
+during setup. The low profile now waits 120 seconds before asking Plasma
+to add the panel. The other profiles wait five seconds. This startup
+delay precedes the timer and does not relax sample validation.
+
+The delayed 2 GiB run also failed during panel setup, before a PID or
+idle measurement was available. In that boot, plasma-ksplash and
+xdg-desktop-portal timed out around guest seconds 61 and 100 respectively.
+The panel request was scheduled after second 161. This environment failed
+before the applet was added. No usable 2 GiB baseline was collected.
+
+**P0.2 remains open and G0 stays blocked.** The 3 GiB run cannot substitute
+for 2 GiB. Repeat on a clean, installed Fedora 43 test disk with matching
+Plasma 6.7.6, verify the services are healthy before sampling and investigate
+the cold-opening stall. The full three-run measurements per profile, 60-minute
+soak, AI comparisons and live ACP checks remain outstanding. Only synthetic
+data has exercised the full-length report parser.
+
+### Guest memory diagnostics
+
+`./tests/baseline/run.sh low-swap "$iso" quick` is a separate 2 GiB
+diagnostic profile. It needs fallocate, mkswap and 1 GiB of temporary disk
+space. Only this profile adds a blank virtio disk. The launcher formats
+its own private file, the guest activates it at priority 150 via a transient
+swap unit and the launcher deletes the file on exit. No host swap settings
+change. The guest still has its normal zram. This profile keeps the five
+second setup delay of the standard profile and allows 360 seconds of
+startup overhead. It does not replace the original low profile.
+
+| Marker | Meaning |
+| --- | --- |
+| ISLAND_SWAP | Guest /dev/vda size and usage in KiB, followed by priority. The report requires a matching device for low-swap. |
+| ISLAND_MEMORY | Guest MemAvailable and total swap in use, both in KiB. Captured before and after the startup wait and after panel creation. |
+| ISLAND_PRESSURE | Guest memory PSI full avg10 in percent at the corresponding checkpoint. |
+
+A guest can report available memory while the desktop still experiences delays.
+Record setup failures separately from samples. A failed run must never
+count toward the three independent measurements.
+
+The first low-swap attempt timed out. With the longer startup budget the
+[second attempt](tests/baseline/fixtures/f45-low-swap-rejected.trace)
+reached all five tabs. During the first opening the sampling interval
+reached 2.071 seconds and Media emitted only one recorded callback. The
+report rejected the trace. The fixture skips warm-up counters and retains
+the invalid interval for regression testing. The 2 GiB baseline remains open.
+
+## P0.2B
+
+[Performance and low-memory validation](../docs/specs/2026-12-16-island-ai.html#p02b)
+is an offline experiment. G0 is blocked. No runtime thresholds have been
+approved for the desktop. The launcher tests a clean Git revision, so local
+edits to installed widgets cannot influence the guest.
+
+| Profile | RAM | Purpose |
+| --- | ---: | --- |
+| normal | 8 GiB | Typical desktop |
+| standard | 4 GiB | Constrained desktop, retains the original profile name |
+| reduced | 3 GiB | Memory pressure and recovery |
+| low | 2 GiB | Verify safe refusal and draft preservation in a healthy session |
+| low-swap | 2 GiB | Separate diagnostic with an additional temporary swap disk |
+
+For the reference environment use a clean installed Fedora 43 KDE test
+disk with Plasma 6.7.6 and the raw launcher. The following automated
+live-ISO workflow supplies supplementary evidence. Use an ISO verified as
+described above. Run the two variants serially, each in a fresh VM.
+
+```bash
+set -eu
+results=$(mktemp -d)
+for first in media privacy timer shelf live; do
+    for variant in original lazy; do
+        ISLAND_FIRST_TAB="$first" ISLAND_VARIANT="$variant" \
+          ./tests/baseline/run.sh standard "$iso" quick > "$results/$first-$variant.txt"
+    done
+    ./tests/baseline/compare.sh "$results/$first-original.txt" "$results/$first-lazy.txt"
+done
+```
+
+Each trial rotates the same five tabs from a different starting point.
+The lazy variant applies [lazy.patch](tests/baseline/lazy.patch) inside the
+temporary archive. It loads the selected view asynchronously while the
+morph window is visible, checks that exactly one active loader is ready
+at the five-tick check, and retains the existing controllers. This trial
+does not cover the alternate popup, rapid tab switches, stateful interactions
+or retention of a file picker during teardown. No cache is enabled.
+
+New traces add the requested order and variant, guest MemAvailable (KiB)
+and memory PSI full avg10 (%) per sample. The third CSV reports minimum
+available memory and maximum pressure by state. Replay a trace with
+`gawk -f tests/baseline/report.awk FILE`. The comparison checks both traces
+before pairing them, requires the same recorded environment and first tab,
+then subtracts original latency from lazy latency for the first opening.
+A negative delta indicates an earlier frame callback. The callback can
+precede content readiness. A long gap after that first callback is also a
+visible risk. Keep the cold and subsequent openings separate.
+
+### Pre-launch decision
+
+[internal/resource](internal/resource) accepts read-only filesystem inputs
+for procfs and a complete cgroup v2 tree. The caller must supply the
+service-owned group path and a measured budget. The module has no timer,
+network access, launcher or production defaults. Tests use synthetic files.
+
+* Subtract the desktop reserve from MemAvailable and take the minimum of
+  that result and all finite ancestor and target cgroup headrooms.
+* Return Critical if a measurement fails, the budget is missing, full PSI
+  is critical or a single startup peak cannot fit. Preserve drafts and
+  require a fresh user action to retry.
+* Return Limited when less than twice the startup peak fits or pressure
+  reaches the warning threshold. Otherwise return Normal.
+
+The proposed batching, cache and idle policies are pending validation.
+The 2 GiB goal is safe refusal of an expensive request. If KDE itself does
+not start reliably, the test remains blocked. A failed boot cannot count
+as evidence of safe refusal.
+
+### P0.2B observations · 2026-12-17
+
+On Fedora 45 Live 1.4, Plasma 6.8.1, Wayland, two vCPUs and 4 GiB,
+we ran the original and the lazy variant in separate boots from revision
+`5194168`. Each pair below is one quick run per variant. Times are in ms.
+The peak gap covers only recorded callbacks during the first opening.
+
+| First tab | First original | First lazy | Lazy − original | Peak gap original | Peak gap lazy |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Privacy | 1380 | 269 | −1111 | 105 | 104 |
+| Media | 380 | 457 | +77 | 1103 | 139 |
+
+The results are mixed. Media reached its first callback later with lazy
+loading but had a shorter maximum callback gap. In the Privacy pair, Live
+opened fourth and took 11 ms in the original and 89 ms in the lazy variant.
+In the Media pair, Live opened last and took 13 ms and 159 ms respectively.
+Median idle plasmashell PSS was also higher in the two lazy boots
+(508.35 versus 450.50 MiB and 558.98 versus 501.71 MiB). The short
+warm-up, different memory pressure and whole-process scope prevent
+attributing this difference to the loader.
+
+**Keep the production widget unchanged.** Repeat paired boots in alternating
+order on the reference environment. Measure time to usable content as well
+as first callback. Profile the shared first-window rendering path separately
+from controller or module work before changing polling or enabling a cache.
+
+Replay the saved comparisons from `island-ai/` with Bash.
+
+```bash
+for first in privacy media; do
+    ./tests/baseline/compare.sh tests/baseline/fixtures/f45-standard-"$first"-{original,lazy}.trace
+done
+```
+
+Rotating the first tab in the original 4 GiB guest yielded the following
+five valid observations. Time to first callback had a median of 380 ms for
+the five first openings and 12 ms across the 20 later openings. The first
+opening was slower in every boot. This supports investigating a shared
+startup cost. It does not establish which render or QML operation caused it.
+
+| First tab | First callback (ms) | Subsequent callbacks on four other tabs (ms) |
+| --- | ---: | ---: |
+| [Media](tests/baseline/fixtures/f45-standard-media-original.trace) | 380 | 11–16 |
+| [Privacy](tests/baseline/fixtures/f45-standard-privacy-original.trace) | 1380 | 11–14 |
+| [Timer](tests/baseline/fixtures/f45-standard-timer-original.trace) | 1745 | 9–17 |
+| [Shelf](tests/baseline/fixtures/f45-standard-shelf-original.trace) | 369 | 11–24 |
+| [Live](tests/baseline/fixtures/f45-standard-live-original.trace) | 335 | 6–154 |
+
+The [initial Timer attempt](tests/baseline/fixtures/f45-standard-timer-rejected.trace)
+had just one callback during opening. The parser rejected it before computing
+any quantiles. Only the fresh retry is included above.
+
+A separate [8 GiB original run](tests/baseline/fixtures/f45-normal-media-original.trace)
+recorded a 256 ms first Media callback and a 164 ms peak opening gap.
+The next four tabs took 7–18 ms to their first callbacks. Memory PSI
+full avg10 read 0.00% at the sampled points. This single run is not a
+controlled estimate of the effect of increasing RAM.
+
+The follow-up Go 1.27.4 offline run covered 90.6% of statements across the
+internal packages. Vet, race detection, the cgo-free build, ShellCheck and
+the trace rejection tests passed. The paused KVM smoke test verified the four
+RAM sizes. Only the 4 and 8 GiB profiles produced new desktop measurements
+in this round.
+
+## P0.2C
+
+[Opening latency and acceptance criteria](../docs/specs/2026-12-16-island-ai.html#p02c)
+cover the existing Island before adding AI. The first step is to measure the
+committed widget in a fresh offline VM. Use the same ISO, RAM, first tab,
+revision, renderer and timing protocol on both sides of every comparison.
+Each boot starts from the read-only ISO. To roll back, finish the run and
+omit the variant variable. The launcher deletes its private staging tree.
+
+### What the probe sees
+
+New runs have a fourth field `stages1` on `ISLAND_TRIAL`. The fourth CSV
+has one row per opening, in execution order. Cold means the first opening
+in that guest. Warm means the same window opened again, possibly on a
+different tab. The QML window object and controllers already exist when the
+probe requests the first opening. The content width is already fixed during
+the animation. There is no AI preloading, extra window or cache.
+
+| Field | Observation from the start of the request |
+| --- | --- |
+| visible_ms | The QML visible flag becomes true. This does not imply a displayed frame. |
+| return_ms | The synchronous call to openTab returns. |
+| expand_ms | The isExpanded flag changes. The original start timer requests 16 ms. |
+| first_ms | The GUI thread receives its first frameSwapped callback. It may precede or follow expansion. |
+| content_ms | First callback observing the requested module visible, enabled and laid out with positive dimensions, content opacity ≥ 0.95, scale ≥ 0.99 and both capsule dimensions ≥ 98% of target. |
+| settled_ms | The popupSettled flag changes. Its timer requests 270 ms after expansion starts. |
+| height_changes | Count of target height changes between becoming visible and settling. |
+
+Timestamps use the guest clock at millisecond resolution. Content is a
+proxy for visual readiness. Event delivery can lag rendering. The check
+does not verify presentation on a physical display, keyboard focus, the
+first successful click or completion of external data requests. Keep the
+five-tick final check. A timer alone cannot supply the content timestamp.
+Frame sampling ends after both the content and settle conditions, with a
+128-callback bound. Reports still reject fewer than two recorded callbacks.
+Legacy traces remain readable for P0.2B. Never compare them with stages1.
+
+### Reproduce the diagnostics
+
+From `island-ai/`, set `iso` as in P0.2. Run the commands sequentially.
+Use a fresh results directory for each repetition. Repeat candidates in
+reverse order to see whether the original timing also shifts between boots.
+
+```bash
+set -eu
+results=$(mktemp -d)
+for variant in original shell noshadow solid lazy deferred reserved; do
+    ISLAND_FIRST_TAB=media ISLAND_VARIANT="$variant" \
+      ./tests/baseline/run.sh normal "$iso" quick > "$results/$variant.txt"
+done
+for variant in shell noshadow solid lazy; do
+    ./tests/baseline/compare.sh "$results/original.txt" "$results/$variant.txt"
+done
+./tests/baseline/compare.sh "$results/lazy.txt" "$results/deferred.txt"
+./tests/baseline/compare.sh "$results/deferred.txt" "$results/reserved.txt"
+```
+
+| Variant | Change in the disposable copy |
+| --- | --- |
+| original | Timing probes only |
+| shell | Suppress all five module views. Retain controllers, capsule, grip and tab bar. This also changes layout height. The report uses `-` for content and omits the content comparison. |
+| noshadow | Hide the outer shadow rectangle. |
+| solid | Replace only the outer three-stop gradient with a solid fill. Keep the inner gloss. |
+| lazy | Load the selected module asynchronously on visibility as in P0.2B. Require exactly one active loader ready. |
+| deferred | Start the lazy loader only after a frameSwapped callback for this opening. Clear the flag on hide. A missing callback fails the trial. |
+| reserved | Keep the deferred gate and raise the minimum capsule height to 368 px, the 400 px window floor less two 16 px shadow pads. Content may grow beyond that minimum. This can leave blank space. |
+
+The outer morph window uses rectangles and gradients. There is no explicit
+blur pass in this QML file to switch off. Treat shell, noshadow and solid as
+diagnostics. A drawing with missing visuals cannot qualify as a
+drop-in optimization. Different boot times, shader setup and scheduling can
+also affect the first frame. Use the first opening and the warm rows of each
+report separately.
+
+### P0.2C observations · 2026-12-17
+
+Ten serial offline quick boots, revision `5194168`, Fedora KDE 45 Live 1.4,
+Plasma 6.8.1, Wayland, two vCPUs, default graphics, Media first. No AI
+service, model, account, personal files or host desktop measurements.
+
+The separate [4 GiB original](tests/baseline/fixtures/f45-standard-media-original-stages.trace)
+returned from openTab in 3 ms. The first callback took 440 ms, expansion
+started at 456 ms, content reached the proxy threshold at 887 ms and the
+timer settled at 998 ms. Guest memory PSI full avg10 peaked at 16.60%
+during Media. The next four openings reached content in 177–223 ms.
+
+The following table uses **8 GiB only**. All latencies are milliseconds.
+First, content, settled and peak gap refer to the cold Media opening.
+Warm ranges cover the next four openings in order, Privacy, Timer,
+Shelf and Live. Height changes are per warm opening. Idle PSS is the
+median for the entire guest plasmashell in MiB before opening any tab.
+
+| Probe | First | Content | Settled | Peak gap | Warm first | Warm content | Height changes | Idle PSS |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| [original](tests/baseline/fixtures/f45-normal-media-original-stages.trace) | 181 | 343 | 456 | 81 | 9–26 | 188–213 | 1 | 579.52 |
+| [shell](tests/baseline/fixtures/f45-normal-media-shell-stages.trace) | 129 | — | 406 | 206 | 8–13 | — | 0 | 573.30 |
+| [noshadow](tests/baseline/fixtures/f45-normal-media-noshadow-stages.trace) | 237 | 401 | 520 | 114 | 5–18 | 178–201 | 1 | 585.60 |
+| [solid](tests/baseline/fixtures/f45-normal-media-solid-stages.trace) | 136 | 393 | 504 | 116 | 8–15 | 171–196 | 1 | 574.82 |
+| [lazy](tests/baseline/fixtures/f45-normal-media-lazy-stages.trace) | 145 | 451 | 532 | 144 | 14–75 | 176–241 | 1 | 590.82 |
+| [deferred](tests/baseline/fixtures/f45-normal-media-deferred-stages.trace) | 150 | 384 | 485 | 85 | 17–68 | 184–301 | 2 | 573.93 |
+| [reserved](tests/baseline/fixtures/f45-normal-media-reserved-stages.trace) | 197 | 423 | 537 | 81 | 13–63 | 188–288 | 0 | 588.16 |
+| [original-repeat](tests/baseline/fixtures/f45-normal-media-original-stages-repeat.trace) | 223 | 382 | 507 | 123 | 10–16 | 177–203 | 1 | 581.65 |
+
+The first [reserved attempt](tests/baseline/fixtures/f45-normal-media-reserved-rejected.trace)
+was rejected. A sample timestamp preceded the Timer transition by 8.928 ms
+but followed it in the log. The table includes only the fresh retry.
+Reproduce the failure with `gawk -f tests/baseline/report.awk tests/baseline/fixtures/f45-normal-media-reserved-rejected.trace`.
+Expect a nonzero exit and an out-of-order sample error.
+
+The solid fill reached its first callback 45 ms sooner than the initial
+original but reached content 50 ms later. Loading after the first swap
+reduced the observed content time from 451 to 384 ms compared with loading
+on visibility. Warm Live still took 68 ms to first callback and 301 ms to
+content. Reserving height removed the observed target changes and added
+39 ms to cold content time in that pair. These are individual observations.
+There is only one valid boot per experimental variant.
+
+Both 8 GiB originals returned in 1 ms, with first callbacks at 181 and
+223 ms and content at 343 and 382 ms. The 39 ms spread in content timing
+alone is comparable to several differences between variants. At 8 GiB,
+sampled memory PSI full avg10 and median idle CPU were zero in every
+accepted run. Whole-process idle PSS spanned 573.30–590.82 MiB. A quick
+boot cannot establish the incremental cost of a module or rule out leaks.
+
+**Keep the shipped Island unchanged.** No variant with all views reached
+the 300 ms cold content target. Even the shell missed the 100 ms first
+callback target. Cold gap p95 exceeded 16.67 ms throughout. Do not infer a
+root cause or a hardware frame rate from these sparse VM samples. Avoid
+warming up an invisible surface or retaining extra UI. P0.2D below investigates the
+interval between showing the window and the first Qt callback. Repeat the paired long runs, input, regression, memory
+and recovery checks before promotion. P0.2C and G0 remain open.
+
+## P0.2D
+
+The [Qt Quick and Wayland measurements](../docs/specs/2026-12-16-island-ai.html#p02d)
+use the committed Island and its existing controllers. There is no AI worker.
+The analysis starts at the first request to show an existing QML Window.
+Constructing the widget and controllers during panel startup is outside this
+interval. All timings are from the VM, with virtual graphics and no host GPU
+passthrough.
+
+### Reference and control
+
+* **Target** — Fedora 43 x86_64, Plasma Workspace, Desktop and KWin 6.7.6,
+  Qt 6.10.3, Wayland. The test disk contains an offline copy of the Fedora
+  43 KDE Live 1.6 root with signed Fedora package updates. It boots the
+  live image's kernel and initramfs against an ext4 root. This reproduces
+  the requested desktop versions. It does not replicate the host kernel,
+  GPU, user settings or production workloads.
+* **Control** — Fedora 45 KDE Live 1.4 x86_64, Plasma Workspace, Desktop
+  and KWin 6.8.1, Qt 6.11.2, Wayland. Keep this separate. The OS, Qt release and
+  storage all differ. There is no single-variable comparison across OSes.
+
+### Reproduction
+
+Use the verified ISOs from P0.2. The extra tools are Fedora x86_64 Qt 6
+development headers, moc, g++, libQt6{Core,Gui,Qml,Quick}.so.6, rpmkeys,
+curl, genisoimage, mkfs.ext4 and blkid. They are for developers only.
+The probe can be built with Fedora 43's extracted qt6-qtbase-devel and
+qt6-qtdeclarative-devel 6.10.3 RPMs in a temporary directory and matching
+runtime libraries. Point `ISLAND_TEST_QT_ROOT` at the extracted `usr`.
+The host compiler writes a small C++ test plugin into the temporary tree
+that will be loaded only by the guest.
+It uses Qt direct signal connections to sample the render thread. The suite
+installer never loads or distributes it. Production Island AI remains Go + QML.
+
+Run the following in Bash from `island-ai/` with private temporary storage
+and sufficient free RAM for one 8 GiB guest. Keep the offline test disk
+private. It contains a disposable autologin user. Never attach a personal
+disk. No root privileges, host mount or package installation are required.
+
+```bash
+set -eu
+iso43=/path/to/Fedora-KDE-Desktop-Live-43-1.6.x86_64.iso
+iso45=/path/to/Fedora-KDE-Desktop-Live-45-1.4.x86_64.iso
+work=$(mktemp -d /var/tmp/island-render.XXXXXXXX)
+tools=./tests/baseline/render
+"$tools/fetch43.sh" "$work/rpms"
+"$tools/prepare43.sh" "$iso43" "$work/rpms" "$work/test43.raw"
+export ISLAND_F43_DISK="$work/test43.raw" ISLAND_RENDER=1
+export ISLAND_FIRST_TAB=media ISLAND_VARIANT=original
+ISLAND_VM_RENDERER=default ./tests/baseline/run.sh normal "$iso43" quick > "$work/target.txt"
+ISLAND_VM_RENDERER=software ./tests/baseline/run.sh normal "$iso43" quick > "$work/software.txt"
+ISLAND_VM_RENDERER=default ./tests/baseline/run.sh normal "$iso45" quick > "$work/control.txt"
+ISLAND_VM_RENDERER=software ./tests/baseline/run.sh normal "$iso45" quick > "$work/control-software.txt"
+"$tools/summary.sh" "$work/target.txt" "$work/software.txt" "$work/control.txt" "$work/control-software.txt"
+./tests/baseline/verify.sh
+```
+
+The RPM manifest pins the 251-package transaction resolved against the
+43-1.6 ISO RPM database. It covers the Plasma 6.4.5 packages on the image,
+Qt 6, KDE Frameworks, the four Wayland 1.26.0 libraries and their dependencies. Downloads require access to a Fedora
+mirror. Preparation checks SHA-256 and RPM signatures before attaching a
+read-only package ISO. The networkless preparation guest updates its live root
+with all remote repositories disabled, copies the result to a new sparse
+22 GiB disk and configures the test login. Use only the dedicated launcher
+with snapshot writes. The raw disk requires the specified external
+kernel and initramfs. Discard the private directory after saving the
+sanitized traces. If packages disappear, signatures fail or the version
+checks fail, stop the reference run.
+
+### Reading the native trace
+
+`ISLAND_TRIAL … render1` requires `ISLAND_STACK` with guest OS, Plasma
+Workspace, Desktop, KWin and Qt Quick package versions. The report checks
+the guest's plasmashell version and the loaded Qt runtime independently.
+On the target, the probe also checks SELinux enforcing, the ext4 root,
+D-Bus, logind, SDDM, KWin and libwayland-server 1.26.0 before sampling.
+The last CSV is in microseconds from a monotonic clock. Read the preceding
+stages CSV for GUI callback and content times in milliseconds.
+
+| Column | Meaning |
+| --- | --- |
+| surface_us, show_us, expose_us | First observed Qt SurfaceCreated, Show and Expose events relative to the opening request. Expose is a Qt event, not a Wayland presentation timestamp. |
+| graph_us, sync_start_us | First sceneGraphInitialized and beforeSynchronizing signals relative to the request. A missing creation event is recorded as −1. The first opening requires a surface. OpenGL and Vulkan also require an initial graph event. |
+| sync_us | Interval from beforeSynchronizing to afterSynchronizing. |
+| pre_render_us, render_us | Time from synchronization end to beforeRendering, then through afterRendering. |
+| to_swap_us | Time from afterRendering to the frameSwapped signal. This can include submission and waiting. |
+| delivery_us | Delay between the native frameSwapped timestamp and the first QML callback. |
+| render_end_to_qml_us | Interval from afterRendering to QML, including both preceding intervals. |
+
+When the software renderer runs on the GUI thread, QML can process the
+swap signal before the native observer on that same thread. The probe
+checks thread identity and callback order directly and appends `inline`
+to that raw event. The report prints `-` for to_swap_us and delivery_us
+in this case. It still requires an ordered render end, QML callback and
+native observer. A negative interval without this evidence fails the run.
+A software backend without a graph event can still report sync_start_us.
+
+The first five time columns are offsets and can overlap. Do not sum
+them. Render callbacks only record atomic timestamps. QML collects them
+at the existing five-tick check. The two clocks must agree on total first
+callback latency within 2 ms. A rejected trace cannot count toward the
+results. The timestamps cannot measure GPU execution, compositor scanout
+or physical display latency. See [Qt's QQuickWindow signal documentation](https://doc.qt.io/qt-6/qquickwindow.html).
+
+### P0.2D observations · 2026-12-18
+
+Replay the saved boots without a VM, SDK or network from `island-ai/`.
+
+```sh
+./tests/baseline/verify.sh
+./tests/baseline/render/summary.sh tests/baseline/fixtures/f*-render-*.trace
+gawk -f tests/baseline/report.awk tests/baseline/fixtures/f43-render-default-1.trace
+```
+
+Each row is a fresh, serial, offline KVM boot of revision `5194168` with
+two vCPUs, 8 GiB of RAM, virtio-vga and the original Island. Media opened
+first, then Privacy, Timer, Shelf and Live. Cold means the first opening
+in that process. Warm is the range of the four later first callbacks on
+different tabs. Content is the first callback meeting the geometry, opacity
+and active-view checks in [the QML probe](tests/baseline/timing.qml.inc).
+It does not measure when a user can read or interact with the view.
+
+All times are ms. Wait spans Expose to beforeSynchronizing. Tail spans
+afterRendering to QML. Gap is the largest interval between callbacks during
+the cold opening. Idle PSS is the median for the whole guest plasmashell
+in MiB. Trace links contain the original measurement records.
+
+#### Fedora 43 · Plasma 6.7.6 · target
+
+The first disk was prepared in two steps, 247 signed packages followed by
+the four Wayland libraries. Early preparation exposed an unlabeled root
+and a missing KWin symbol with Wayland 1.24. The builder labels the ext4
+tree with the guest policy and pins the complete 251-package transaction.
+The test checks the running desktop and SELinux state before accepting
+samples. The live system also printed an end-of-support warning for Fedora
+43 during preparation. Keep this reference offline.
+
+| Boot | Expose | Wait | Sync | Render | Tail | First | Content | Gap | Warm | Idle PSS |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| [OpenGL 1](tests/baseline/fixtures/f43-render-default-1.trace) | 8.20 | 91.71 | 24.17 | 1.99 | 13.24 | 139 | 353 | 89 | 10–16 | 457.92 |
+| [Software 1](tests/baseline/fixtures/f43-render-software-1.trace) | 3.42 | 34.36 | 5.36 | 0.37 | 0.06 | 44 | 220 | 32 | 6–21 | 240.87 |
+| [Software 2](tests/baseline/fixtures/f43-render-software-2.trace) | 1.71 | 35.75 | 5.39 | 0.42 | 0.07 | 44 | 213 | 41 | 8–17 | 242.89 |
+| [OpenGL 2](tests/baseline/fixtures/f43-render-default-2.trace) | 3.98 | 79.19 | 14.05 | 1.41 | 8.28 | 107 | 308 | 62 | 7–12 | 447.73 |
+| [OpenGL 3](tests/baseline/fixtures/f43-render-default-3.trace) | 3.51 | 67.37 | 14.60 | 1.17 | 10.93 | 97 | 319 | 103 | 7–9 | 451.21 |
+| [Software 3](tests/baseline/fixtures/f43-render-software-3.trace) | 3.87 | 32.10 | 8.12 | 0.62 | 0.11 | 45 | 207 | 43 | 6–19 | 240.13 |
+
+The third pair used a fresh disk rebuilt from the ISO in a single offline
+transaction. It reproduced the same desktop versions and signal sequence.
+
+Across the three OpenGL boots, SurfaceCreated arrived after 0.59–1.33 ms.
+Scene graph initialization was signalled at 70.86–99.89 ms, just 20–27 µs
+before synchronization. The interval from Expose to synchronization accounted
+for 66–74% of the time to the first callback. It includes scheduling and
+graphics setup. This probe cannot attribute the delay to a particular
+driver, Wayland request or shader. None of the twelve warm OpenGL openings
+reported another surface or graph creation.
+
+Content followed the first callback by 201–222 ms. In all three OpenGL
+traces, the longest gap occurred between the second and third callbacks.
+Expansion started 16, 16 and 1 ms after the first callback. The shipped
+[opening timer](../plasmoids/island/contents/ui/IslandMorphWindow.qml#L232)
+has a 16 ms interval and starts when the window is shown. Its firing time
+relative to a swap is variable. The timing overlap alone cannot establish
+the cause of the gaps.
+
+Three rejected attempts remain as regression inputs. The
+[first](tests/baseline/fixtures/f43-software-order-rejected.trace) and
+[second](tests/baseline/fixtures/f43-software-reordered-rejected.trace)
+software attempts lacked thread evidence for the reversed observer order.
+Both were rerun with the explicit inline check. One
+[OpenGL attempt](tests/baseline/fixtures/f43-clock-rejected.trace) logged a
+resource sample timestamped 2.934 ms before the Live transition after the
+transition record. The report rejected that boot and the table uses its rerun.
+
+#### Fedora 45 · Plasma 6.8.1 · separate control
+
+| Boot | Expose | Wait | Sync | Render | Tail | First | Content | Gap | Warm | Idle PSS |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| [OpenGL](tests/baseline/fixtures/f45-render-default-1.trace) | 7.73 | 144.12 | 19.15 | 13.96 | 12.13 | 197 | 364 | 133 | 7–12 | 580.70 |
+| [Software](tests/baseline/fixtures/f45-render-software-1.trace) | 2.83 | 53.10 | 4.68 | 0.57 | 0.08 | 61 | 226 | 26 | 6–7 | 310.52 |
+
+Only one pair was measured on the control. Its largest first-frame
+interval was also between Expose and synchronization. These results
+cannot establish a regression between Plasma versions.
+
+#### Decision
+
+Keep the shipped renderer and widget unchanged. In the three target
+OpenGL boots, one first callback met 100 ms and none reached usable
+geometry by 300 ms. All warm first callbacks met 50 ms. Software reached
+both cold latency targets, but every target run missed the 16.67 ms gap
+p95 objective. With only 12–14 gaps per target opening the nearest-rank
+p95 is the maximum. Median idle CPU and sampled full memory PSI were
+zero in all six boots. These quick checks cannot clear the long-run gates.
+
+`QT_QUICK_BACKEND=software` changes all of plasmashell in the disposable
+guest. Its lower idle PSS includes that whole process. The virtual graphics
+path provides no evidence for changing the physical desktop or estimating
+the memory cost of Island AI.
+
+Next measure the first three frames individually, including render-thread
+setup and synchronization around the opening timer, in an isolated guest
+with representative graphics. Compare input and visual behavior under
+the same load before considering changes. Do not prewarm an invisible
+window or start AI work in the background. P0.2, P0.2B, P0.2C and G0 remain
+open pending the long runs, regression checks and isolation evidence.

@@ -1,0 +1,252 @@
+// Package acp implements the offline subset of ACP v1. One caller owns one
+// transport and serializes requests. A broken or cancelled stream is disposable.
+package acp
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"strconv"
+	"time"
+	"unicode/utf8"
+)
+
+var (
+	ErrSignIn      = errors.New("sign-in required")
+	ErrDenied      = errors.New("permission denied")
+	ErrQuota       = errors.New("quota exhausted")
+	ErrSuspended   = errors.New("access suspended")
+	ErrEntitlement = errors.New("account ineligible")
+	ErrSessionGone = errors.New("session unavailable")
+	ErrProtocol    = errors.New("invalid ACP exchange")
+)
+
+type Client struct {
+	in        io.ReadCloser
+	lines     *bufio.Scanner
+	out       *json.Encoder
+	writer    io.WriteCloser
+	id        int
+	auth      bool
+	image     bool
+	session   string
+	config    settings
+	confirmed bool
+	defaultID string
+}
+
+func New(in io.ReadCloser, out io.WriteCloser) *Client {
+	lines := bufio.NewScanner(in)
+	lines.Buffer(make([]byte, 4096), 16<<20)
+	return &Client{in: in, lines: lines, out: json.NewEncoder(out), writer: out}
+}
+
+type frame struct {
+	Protocol string `json:"jsonrpc"`
+	Method   string
+	Params   struct {
+		SessionID string
+		ToolCall  struct{ ToolCallID, Title string }
+		Options   []struct{ Kind, OptionID string }
+		Update    struct {
+			SessionUpdate string
+			Content       struct{ Type, Text string }
+		}
+	}
+	ID     json.RawMessage
+	Result json.RawMessage
+	Error  *struct {
+		Code int
+		Data struct{ Reason string }
+	}
+}
+
+func (c *Client) call(ctx context.Context, method string, params any, result any) (failure error) {
+	// A failed exchange cannot authorize a later turn from stale state.
+	defer func() {
+		if failure != nil {
+			c.session, c.defaultID, c.confirmed = "", "", false
+			c.config = settings{}
+			c.auth = c.auth && failure == ErrSignIn
+		}
+	}()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	// A stalled peer may also stop reading stdin. Allow a short window
+	// for session/cancel, then interrupt any blocked write.
+	done := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		_ = c.in.Close()
+		select {
+		case <-done:
+		case <-time.After(250 * time.Millisecond):
+			_ = c.writer.Close()
+		}
+	})
+	defer func() { stop(); close(done) }()
+	c.id++
+	if err := c.out.Encode(map[string]any{"jsonrpc": "2.0", "id": c.id, "method": method, "params": params}); err != nil {
+		return err
+	}
+
+	turn, _ := params.(prompt)
+	var f frame
+	for ctx.Err() == nil && c.lines.Scan() {
+		if ctx.Err() != nil {
+			break
+		}
+		f = frame{}
+		if json.Unmarshal(c.lines.Bytes(), &f) != nil || f.Protocol != "2.0" {
+			return ErrProtocol
+		}
+		if f.Method == "" {
+			if string(f.ID) != strconv.Itoa(c.id) {
+				return ErrProtocol
+			}
+			if err := f.decode(result); err != nil {
+				return err
+			}
+			return ctx.Err()
+		}
+		if err := c.event(ctx, turn, &f); err != nil {
+			return err
+		}
+	}
+	if ctx.Err() == nil {
+		return ErrProtocol
+	}
+	if method == "session/prompt" {
+		// Best effort. The caller discards the transport after cancellation.
+		_ = c.out.Encode(map[string]any{"jsonrpc": "2.0", "method": "session/cancel", "params": map[string]string{"sessionId": c.session}})
+	}
+	return ctx.Err()
+}
+
+func (c *Client) event(ctx context.Context, turn prompt, f *frame) error {
+	if f.Error != nil || f.Result != nil {
+		return ErrProtocol
+	}
+	if f.Method == "session/request_permission" && f.ID != nil {
+		return c.review(ctx, turn, *f)
+	}
+	if f.Method != "session/update" || f.ID != nil {
+		return ErrProtocol
+	}
+	if turn.SessionID != "" && f.Params.SessionID == c.session {
+		update := f.Params.Update
+		if update.SessionUpdate == "agent_message_chunk" && update.Content.Type == "text" && turn.Delta != nil {
+			text := update.Content.Text
+			for len(text) > 0 && ctx.Err() == nil {
+				// Leave room for the IPC envelope and never split a UTF-8 rune.
+				n := min(len(text), 31<<10)
+				for n < len(text) && !utf8.RuneStart(text[n]) {
+					n--
+				}
+				if err := turn.Delta(text[:n]); err != nil {
+					return err
+				}
+				text = text[n:]
+			}
+		}
+	}
+	return nil
+}
+
+func (f *frame) decode(result any) error {
+	if f.Error != nil && f.Result != nil {
+		return ErrProtocol
+	}
+
+	if f.Error != nil {
+		switch f.Error.Code {
+		case 401, -32000:
+			return ErrSignIn
+		case 403:
+			switch f.Error.Data.Reason {
+			case "TOS_VIOLATION":
+				return ErrSuspended
+			case "NOT_ENTITLED":
+				return ErrEntitlement
+			}
+			return ErrDenied
+		case 429:
+			return ErrQuota
+		case -32002:
+			return ErrSessionGone
+		}
+		return ErrProtocol
+	}
+	if len(f.Result) == 0 || f.Result[0] != '{' || json.Unmarshal(f.Result, result) != nil {
+		return ErrProtocol
+	}
+	return nil
+}
+
+func (c *Client) Open(ctx context.Context, session string) error {
+	if c.id != 0 {
+		return ErrProtocol
+	}
+	var hello struct {
+		ProtocolVersion   int
+		AgentCapabilities struct {
+			LoadSession        bool
+			PromptCapabilities struct{ Image bool }
+		}
+		AuthMethods []struct{ ID string }
+	}
+	if err := c.call(ctx, "initialize", map[string]any{"protocolVersion": 1, "clientCapabilities": struct{}{}}, &hello); err != nil {
+		return err
+	}
+	if hello.ProtocolVersion != 1 {
+		return ErrProtocol
+	}
+	c.image = hello.AgentCapabilities.PromptCapabilities.Image
+	for _, m := range hello.AuthMethods {
+		if m.ID == "oauth-personal" {
+			c.auth = true
+		}
+	}
+	if session != "" && !hello.AgentCapabilities.LoadSession {
+		return ErrSessionGone
+	}
+	return c.openSession(ctx, session)
+}
+
+func (c *Client) openSession(ctx context.Context, session string) error {
+	var res struct {
+		SessionID string
+		settings
+	}
+	method := "session/new"
+	params := map[string]any{"cwd": "/workspace", "mcpServers": []string{}}
+	if session != "" {
+		method = "session/load"
+		params["sessionId"] = session
+		res.SessionID = session
+	}
+	if err := c.call(ctx, method, params, &res); err != nil {
+		return err
+	}
+	if res.SessionID == "" || (session != "" && res.SessionID != session) {
+		return ErrProtocol
+	}
+	c.auth = false
+	c.session, c.config = res.SessionID, res.settings
+	c.defaultID = c.config.model().CurrentValue
+	return nil
+}
+
+func (c *Client) SignIn(ctx context.Context) error {
+	if !c.auth {
+		return ErrSignIn
+	}
+	c.auth = false
+	if err := c.call(ctx, "authenticate", map[string]string{"methodId": "oauth-personal"}, &struct{}{}); err != nil {
+		return err
+	}
+	// A new login must never inherit an earlier user's chat.
+	return c.openSession(ctx, "")
+}

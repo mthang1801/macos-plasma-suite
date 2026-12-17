@@ -181,9 +181,9 @@ figure:before{display:block;content:'Vuốt ngang để xem phần còn lại �
 <small>macOS Plasma Suite &nbsp; / &nbsp; Dynamic Island &nbsp; / &nbsp; Đặc tả v2.1 &nbsp; / &nbsp; Cập nhật 17.12.2026</small>
 <h1>Island AI</h1>
 <p>Trợ lý KDE theo yêu cầu với Go và QML. Mục ✦ AI luôn hiện trên Dynamic Island. Bạn có thể mở tab và soạn nháp mà không khởi chạy dịch vụ nền.</p>
-<div class="status"><b>Đang thiết kế</b><span>Chạy theo yêu cầu</span><span>Chưa phát hành</span></div>
+<div class="status"><b>Phase 0 · Thử nghiệm ngoại tuyến</b><span>Chạy theo yêu cầu</span><span>Chưa phát hành</span></div>
 </header>
-<div class="quick"><a href="#review21">Quyết định v2.1</a><a href="#activation">Khi nào AI chạy?</a><a href="#mockup">Xem mockup</a><a href="#policy">Điều khoản Google</a><a href="#s2">Kiến trúc</a><a href="#logout">Đăng xuất</a><a href="#model">Model mặc định</a><a href="#s5">29 đầu việc</a><a href="#s7">28 ca kiểm thử</a><a href="#original">Bản đánh giá</a></div>
+<div class="quick"><a href="#review21">Quyết định v2.1</a><a href="#activation">Khi nào AI chạy?</a><a href="#mockup">Xem mockup</a><a href="#policy">Điều khoản Google</a><a href="#s2">Kiến trúc</a><a href="#logout">Đăng xuất</a><a href="#model">Model mặc định</a><a href="#s5">32 đầu việc</a><a href="#p02b">P0.2B · Máy ít RAM</a><a href="#p02c">P0.2C · Độ trễ mở</a><a href="#p02d">P0.2D · Qt Quick</a><a href="#s7">31 ca kiểm thử</a><a href="#original">Bản đánh giá</a></div>
 <h2 id="s1">01 · Phạm vi phát hành</h2>
 <p><strong>Island AI là một trợ lý ảo có thể thao tác trên máy.</strong> Người dùng giao mục tiêu qua Dynamic Island. Agent Antigravity chính thức lập kế hoạch, thực hiện từng bước, kiểm tra kết quả và báo lại những gì đã làm. Agent chỉ bắt đầu công việc khi người dùng gửi yêu cầu. Bản đầu dành cho KDE Plasma 6 trên Wayland, với backend Go độc lập và giao diện QML nạp theo yêu cầu.</p>
 <blockquote>
@@ -889,14 +889,14 @@ scripts/setup-island-ai.sh
 <p><strong>Controlled Edit.</strong> Yêu cầu ghi rõ ràng → xem diff đầy đủ trong cửa sổ riêng → Duyệt một lần hoặc Từ chối. Gắn phiếu với hồ sơ, task, định danh file, hash bản gốc và patch. Ngay trước ghi, kiểm tra lại đích, liên kết, quyền, dung lượng và nội dung. File đổi thì tạo diff mới và hỏi lại. Chặn symlink, hardlink và đường dẫn thoát phạm vi. Sao lưu riêng và xác minh bản sao trước khi ghi tệp tạm cùng filesystem, đồng bộ và thay thế nguyên tử. Nếu không bảo đảm chống ghi đè cạnh tranh thì dừng. Kiểm tra hash sau ghi. Lỗi sau thay thế phải báo trạng thái thật và đề xuất khôi phục. Undo cần duyệt diff ngược một lần và chỉ thực hiện khi hash hiện tại khớp bản đã áp dụng.</p>
 <p><strong>Ví dụ kiểm thử.</strong> Cấp quyền đọc <code>project-a</code>, không cấp quyền gửi. Kết quả tìm file xuất hiện tại máy, số byte từ nguồn này tới agent bằng 0. Cấp thêm quyền gửi một đoạn đã xem, chỉ đoạn đó qua được. Chuyển qua <code>project-b</code> hoặc đổi tài khoản thì phải xét lại. Thu hồi giữa hai bước làm bước kế tiếp dừng trước khi mở file hay gửi byte nào.</p>
 <h2 id="s5">05 · Kế hoạch công việc theo TDD</h2>
-<p><strong>Trạng thái ban đầu</strong> — Các đầu việc dưới đây đều chưa triển khai. Kiểm tra giao thức trước đó là thông tin đầu vào. Mỗi dòng là một kết quả bàn giao có thể kiểm tra riêng. Làm lần lượt theo phụ thuộc. Không thay đổi code ngoài phạm vi để đạt bài test.</p>
+<p><strong>Tiến độ Phase 0</strong> — Đã có nguyên mẫu Go 1.27 với ACP giả, D-Bus riêng và bộ đo VM. P0.2D đã hoàn tất phần đo nhanh. P0.2, P0.2B, P0.2C và kiểm thử dài còn mở. G0 vẫn bị chặn. Mỗi dòng là một kết quả bàn giao có thể kiểm tra riêng. Làm lần lượt theo phụ thuộc. Không thay đổi code ngoài phạm vi để đạt bài test.</p>
 <h3>Cách làm</h3>
 <p>Áp dụng <code>karpathy-guidelines</code> để ghi rõ giả định, thay đổi tối thiểu và tiêu chí nghiệm thu. Với <code>tdd</code>, thống nhất các giao diện kiểm thử trước khi viết test. Đề xuất quan sát qua cài đặt và UI, IPC công khai, stdio của ACP giả, công cụ KDE trong môi trường giả, đầu ra tại đích nhận dữ liệu và số liệu tiến trình. Không dựa vào phương thức nội bộ hay truy vấn bảng dữ liệu để suy ra kết quả người dùng.</p>
 <p><strong>Tiêu chuẩn cho từng thay đổi.</strong> Áp dụng <a href="https://github.com/dietrichgebert/ponytail/tree/c01848810e995f356b91dfcf5d1d24fa8c5dda67/skills/ponytail">ponytail · full</a> cùng <code>karpathy-guidelines</code> và <code>tdd</code>. Kiểm tra nơi gọi, fixture, cấu hình và nguy cơ mất dữ liệu. Ưu tiên thành phần sẵn có, API nền tảng và thư viện chuẩn. Chỉ thêm phụ thuộc khi có hành vi cần thiết và đã đánh giá chi phí. Không rút gọn kiểm tra quyền, phục hồi lỗi, hỗ trợ tiếp cận hay hiệu chuẩn phần cứng. Skill chỉ phục vụ phát triển, không cài lên máy người dùng.</p>
 <p>Review từng đường xử lý theo độ phức tạp CPU/RAM, số bản sao, allocation, kích thước queue, vòng đời tài nguyên và thời điểm hủy. Đo trước và sau với cùng fixture. Không giữ tối ưu phức tạp thiếu bằng chứng. Mỗi lần sửa lỗi cần ca tái hiện nhỏ nhất trên giao diện công khai.</p>
 <p>Mỗi vòng chỉ chọn một hành vi. <strong>Red</strong> — viết một ca thất bại có lý do rõ ràng. <strong>Green</strong> — thêm thay đổi nhỏ nhất để ca đó đạt. Ghi kết quả trước/sau, chạy lại hồi quy liên quan, rồi chuyển sang hành vi tiếp theo. Làm sạch code ở bước review riêng. Dùng CLI và dịch vụ giả ở biên ngoài. Tích hợp thật chỉ trong môi trường thử chuyên biệt.</p>
 <h3>Kiểm chứng riêng cho Go và QML</h3>
-<p>Các lệnh dưới đây là kế hoạch cho môi trường cô lập sau khi module và bộ test tồn tại. Chạy từ <code>island-ai/</code> trong bản sao thử với dependency đã chuẩn bị. Thiết lập D-Bus thử và ACP giả trước khi chạy. Không sử dụng cấu hình live của máy phát triển.</p>
+<p>Chạy <code>./test-offline.sh</code> để kiểm tra nguyên mẫu bằng Go 1.27 trở lên. Các lệnh dưới đây mô tả quy trình đầy đủ khi có binary phát hành. Chạy từ <code>island-ai/</code> trong bản sao thử với dependency đã chuẩn bị. Thiết lập D-Bus thử và ACP giả trước khi chạy. Không sử dụng cấu hình live của máy phát triển.</p>
 <pre><code class="language-sh">go mod verify
 go vet ./...
 go test -count=1 ./...
@@ -940,6 +940,24 @@ CGO_ENABLED=0 go build -trimpath -o ./out/island-ai ./cmd/island-ai
 <td data-heading="Hành vi phải kiểm chứng">Có số liệu nền cho Idle, Privacy, Media, Timer, Shelf và Live.</td>
 </tr>
 <tr>
+<td data-heading="ID">P0.2B</td>
+<td data-heading="Phụ thuộc">P0.1, bộ đo P0.2</td>
+<td data-heading="Việc cần làm"><a href="#p02b">Đo lần mở đầu, thử nạp UI theo nhu cầu và kiểm tra điều kiện khởi chạy khi ít RAM</a></td>
+<td data-heading="Hành vi phải kiểm chứng">S12, S28, S29. Có đối chứng cùng môi trường. Từ chối khởi chạy an toàn khi thiếu tài nguyên. Đo lại trước khi thay đổi UI chính.</td>
+</tr>
+<tr>
+<td data-heading="ID">P0.2C</td>
+<td data-heading="Phụ thuộc">Bộ đo P0.2B</td>
+<td data-heading="Việc cần làm"><a href="#p02c">Đo các giai đoạn mở Island rồi thử từng thay đổi trên bản sao.</a></td>
+<td data-heading="Hành vi phải kiểm chứng">S30. Đối chiếu độ trễ khung hình, nội dung, CPU và PSS. Chỉ nhận thay đổi khi tái lập được lợi ích và kiểm tra hồi quy đạt.</td>
+</tr>
+<tr>
+<td data-heading="ID">P0.2D</td>
+<td data-heading="Phụ thuộc">Bộ đo P0.2C</td>
+<td data-heading="Việc cần làm"><a href="#p02d">Tách chi phí hiện cửa sổ, khởi tạo đồ thị cảnh, đồng bộ, dựng hình và giao tín hiệu cho QML.</a></td>
+<td data-heading="Hành vi phải kiểm chứng">S31. Đã đo nhanh và xác minh phiên bản bên trong từng VM. Phân biệt lần mở đầu với mở lại. Chỉ dùng Fedora 43 Plasma 6.7.6 cho hệ đích.</td>
+</tr>
+<tr>
 <td data-heading="ID">P0.3</td>
 <td data-heading="Phụ thuộc">P0.1</td>
 <td data-heading="Việc cần làm">Go module tối thiểu, ACP giả, unicast D-Bus, mô phỏng login, đổi hồ sơ và mất định danh</td>
@@ -953,7 +971,7 @@ CGO_ENABLED=0 go build -trimpath -o ./out/island-ai ./cmd/island-ai
 </tr>
 <tr>
 <td data-heading="ID">P0.5</td>
-<td data-heading="Phụ thuộc">P0.2, P0.4</td>
+<td data-heading="Phụ thuộc">P0.2, P0.2B, P0.2C, P0.2D, P0.4</td>
 <td data-heading="Việc cần làm">Trong VM xác minh lại P0.3–4, hồ sơ, built-in tools, MCP và chi phí. Thử plasmawindowed, mạng riêng + CONNECT, keyring, READ/SHARE và đo tài nguyên theo <a href="#p05">bảng P0.5</a>.</td>
 <td data-heading="Hành vi phải kiểm chứng">Có bằng chứng cho từng nhánh. Cô lập không đạt, thiếu liên kết tin cậy hoặc không chứng minh được nguồn dữ liệu thì BLOCKED.</td>
 </tr>
@@ -1098,6 +1116,81 @@ CGO_ENABLED=0 go build -trimpath -o ./out/island-ai ./cmd/island-ai
 </tbody>
 </table></div>
 <p><strong>Mốc bàn giao.</strong> Kết thúc P0 mới quyết định kiến trúc. P1–P3 tạo bản chat nội bộ với dữ liệu giả. P4 hoàn thiện agent thao tác trên máy. P5 mới đánh giá phát hành. Dự trù 8–14 tuần cho một người theo nhận xét review, chưa cam kết lịch. Ước lượng lại sau G0 dựa trên đo đạc, đặc biệt là cô lập ACP và kiểm thử đa kiến trúc.</p>
+<h3 id="p02b">P0.2B · Hiệu năng và hành vi khi ít RAM</h3>
+<p><strong>Câu hỏi cần trả lời.</strong> Chi phí cao xuất hiện ở tab Media hay ở bất kỳ tab nào mở cửa sổ lần đầu? Thử trên bản sao Island của cùng revision. Giữ nguyên controller, nguồn dữ liệu, DPI và cấu hình đồ họa. Mỗi lần đổi tab đầu phải khởi động lại từ snapshot sạch. Chạy tuần tự từng VM, ngắt mạng và giữ nguyên desktop đang sử dụng.</p>
+<div class="table" tabindex="0"><table>
+<thead><tr><th>Máy thử</th><th>Mục đích</th><th>Điều kiện nghiệm thu</th></tr></thead><tbody>
+<tr><td data-heading="Máy thử">8 GiB · 4 GiB</td><td data-heading="Mục đích">Mức thông thường và ít RAM</td><td data-heading="Điều kiện nghiệm thu">Đo trên Fedora 43 đã cài với Plasma 6.7.6 Wayland. So sánh từng cặp bản gốc và bản nạp UI theo nhu cầu bằng quy trình mục 06.</td></tr>
+<tr><td data-heading="Máy thử">3 GiB</td><td data-heading="Mục đích">Tạo áp lực bộ nhớ</td><td data-heading="Điều kiện nghiệm thu">Theo dõi PSS, CPU, RAM khả dụng, PSI, khung hình và phục hồi. Điều tra mọi khoảng dừng hoặc dịch vụ lỗi trước khi kết luận.</td></tr>
+<tr><td data-heading="Máy thử">2 GiB</td><td data-heading="Mục đích">Bảo vệ desktop</td><td data-heading="Điều kiện nghiệm thu">Trong phiên KDE ổn định, mô phỏng thiếu RAM hoặc số đo. Mở tab, giữ nháp qua đổi tab, hoãn yêu cầu nặng, không tạo worker, không gửi dữ liệu hoặc tự thử lại. Không yêu cầu chạy thành công mô hình. Desktop lỗi trước thử nghiệm phải ghi BLOCKED.</td></tr>
+<tr><td data-heading="Máy thử">Fedora 45 Live · swap bổ sung · đồ họa phần mềm</td><td data-heading="Mục đích">Chẩn đoán riêng</td><td data-heading="Điều kiện nghiệm thu">Ghi rõ phiên bản, cấu hình và thời gian chờ. Mỗi biến thể có hồ sơ riêng. Không dùng để duyệt phát hành cho máy đích.</td></tr>
+</tbody></table></div>
+<ol>
+<li>Đổi vòng thứ tự Media, Privacy, Timer, Shelf, Live để mỗi tab đứng đầu một lần. Ghi độ trễ đến tín hiệu <code>frameSwapped</code> đầu tiên riêng với khoảng cách giữa các tín hiệu và thời điểm nội dung sẵn sàng. Tín hiệu Qt không đo trực tiếp độ trễ hiển thị vật lý.</li>
+<li>Thử riêng <code>Loader</code> bất đồng bộ trong bản sao. Mở lại, đổi tab nhanh, kiểm tra chiều cao, bộ đếm giờ, trạng thái phát nhạc, quyền riêng tư và hộp chọn tệp. Thử lưu tạm UI 10–30 giây chỉ khi số đo cho thấy khởi tạo lại tốn kém. Giải phóng cache khi có áp lực RAM.</li>
+<li>So sánh p50, p95, p99 và đỉnh. Loại lượt có sai tab, thiếu khung hình, PID thay đổi, bộ đếm lùi hoặc mẫu gián đoạn quá 2 giây. Mỗi lượt nhanh chỉ kiểm tra đường đo. Giữ nguyên ngưỡng mục 06 và các phép thử dài trước khi áp dụng tối ưu.</li>
+</ol>
+<h4>Quan sát ban đầu · 17.12.2026</h4>
+<p>Fedora 45 Live, Plasma 6.8.1, Wayland, 2 vCPU, 4 GiB, revision <code>5194168</code>. Năm lượt nhanh hợp lệ của bản gốc, mỗi lượt khởi động một VM mới. Trung vị đến tín hiệu khung hình đầu là <strong>380 ms</strong> cho năm lần mở đầu và <strong>12 ms</strong> cho 20 lần mở sau. Đơn vị trong bảng là mili giây.</p>
+<div class="table" tabindex="0"><table>
+<thead><tr><th>Tab đầu</th><th>Bản gốc</th><th>Bốn tab sau</th><th>Bản Loader</th><th>Khoảng dừng lớn nhất của tab đầu, gốc → Loader</th></tr></thead><tbody>
+<tr><td data-heading="Tab đầu">Media</td><td data-heading="Bản gốc">380</td><td data-heading="Bốn tab sau">11–16</td><td data-heading="Bản Loader">457</td><td data-heading="Khoảng dừng">1103 → 139</td></tr>
+<tr><td data-heading="Tab đầu">Privacy</td><td data-heading="Bản gốc">1380</td><td data-heading="Bốn tab sau">11–14</td><td data-heading="Bản Loader">269</td><td data-heading="Khoảng dừng">105 → 104</td></tr>
+<tr><td data-heading="Tab đầu">Timer</td><td data-heading="Bản gốc">1745</td><td data-heading="Bốn tab sau">9–17</td><td data-heading="Bản Loader">Chưa đo</td><td data-heading="Khoảng dừng">223 → chưa đo</td></tr>
+<tr><td data-heading="Tab đầu">Shelf</td><td data-heading="Bản gốc">369</td><td data-heading="Bốn tab sau">11–24</td><td data-heading="Bản Loader">Chưa đo</td><td data-heading="Khoảng dừng">118 → chưa đo</td></tr>
+<tr><td data-heading="Tab đầu">Live</td><td data-heading="Bản gốc">335</td><td data-heading="Bốn tab sau">6–154</td><td data-heading="Bản Loader">Chưa đo</td><td data-heading="Khoảng dừng">126 → chưa đo</td></tr>
+</tbody></table></div>
+<p>Một lượt Timer chỉ có một tín hiệu khung hình đã bị loại và chạy lại. Kết quả gợi ý nên đo riêng quá trình tạo cửa sổ và dựng khung hình đầu. Hai cặp thử Loader chưa chứng minh giảm RAM hoặc cải thiện đồng đều. Giữ nguyên QML đang phát hành. P0.2B và G0 còn mở vì chưa có kết quả trên hệ đích, phiên 2 GiB ổn định và các lượt đo dài.</p>
+<h3 id="p02c">P0.2C · Đo trước khi tối ưu lần mở đầu</h3>
+<p>Chạy bản gốc trước. Mỗi VM chỉ thử một cấu hình trên bản sao tạm. Giữ nguyên các controller và không khởi động AI. Cửa sổ QML đã tồn tại từ lúc tạo widget, chiều rộng nội dung đã cố định. Ghi lần đầu riêng với các lần mở lại để đo phần chi phí còn lại khi hiện cửa sổ.</p>
+<p>Đặt mốc 0 tại yêu cầu mở. Ghi thời điểm cửa sổ chuyển sang hiện, lời gọi trả về, bắt đầu bung, tín hiệu <code>frameSwapped</code> đầu tiên, nội dung và <code>popupSettled</code>. Hai tín hiệu cuối có thể đến theo thứ tự khác nhau. Bộ hẹn giờ 270 ms bắt đầu khi bung. Đếm số lần đổi chiều cao đích trong khoảng từ hiện cửa sổ tới khi ổn định.</p>
+<p>Mốc nội dung là lần nhận tín hiệu khung hình đầu tiên khi đúng tab, module đang hiện, có kích thước dương và nhận tương tác, độ đục ≥ 95%, tỉ lệ ≥ 99%, thân cửa sổ đạt ít nhất 98% kích thước đích mỗi chiều. Đây là chỉ báo trên luồng giao diện. Phải kiểm tra thêm hiển thị thực, tiêu điểm và phản hồi thao tác.</p>
+<p><strong>Mục tiêu thử.</strong> Tín hiệu đầu ≤ 100 ms khi mở lần đầu, ≤ 50 ms khi mở lại. Nội dung ≤ 300 ms. Ở 60 Hz, p95 khoảng cách khung ≤ 16,67 ms. Khi nghỉ, mức tăng CPU ≤ 0,5 điểm phần trăm và PSS ≤ 5 MiB so với bản gốc. Kiểm tra đổi tab nhanh, hộp chọn tệp, trạng thái module, mở đóng lặp, rò bộ nhớ và khôi phục theo mục 06 trước khi thay widget chính.</p>
+<h4>Kết quả thử nhanh · 17.12.2026</h4>
+<p>10 lượt khởi động VM riêng, 9 hợp lệ. Fedora 45 Live 1.4, Plasma 6.8.1 Wayland, 2 vCPU, revision <code>5194168</code>. Mở Media trước, sau đó Privacy, Timer, Shelf và Live. Chỉ đo Island hiện có. Không chạy AI. Ở 4 GiB, bản gốc trả về sau 3 ms, khung đầu 440 ms, nội dung 887 ms và bộ hẹn giờ báo ổn định sau 998 ms. PSI bộ nhớ <code>full avg10</code> lên đến 16,60%.</p>
+<p>Bảng dưới chỉ gồm lượt 8 GiB. Đơn vị là ms. Ba cột đầu sau tên bản thử đo lần mở Media đầu tiên. Khoảng dừng là thời gian giữa hai tín hiệu khung liên tiếp. Bản chỉ có khung giữ thanh tab và controller, bỏ năm phần nội dung nên không có mốc nội dung.</p>
+<div class="table" tabindex="0"><table>
+<thead><tr><th>Bản thử</th><th>Khung đầu</th><th>Nội dung</th><th>Khoảng dừng lớn nhất</th><th>Nội dung bốn lần sau</th></tr></thead><tbody>
+<tr><td data-heading="Bản thử">Gốc · đầu đợt</td><td data-heading="Khung đầu">181</td><td data-heading="Nội dung">343</td><td data-heading="Khoảng dừng lớn nhất">81</td><td data-heading="Nội dung bốn lần sau">188–213</td></tr>
+<tr><td data-heading="Bản thử">Khung và tab</td><td data-heading="Khung đầu">129</td><td data-heading="Nội dung">—</td><td data-heading="Khoảng dừng lớn nhất">206</td><td data-heading="Nội dung bốn lần sau">—</td></tr>
+<tr><td data-heading="Bản thử">Ẩn bóng ngoài</td><td data-heading="Khung đầu">237</td><td data-heading="Nội dung">401</td><td data-heading="Khoảng dừng lớn nhất">114</td><td data-heading="Nội dung bốn lần sau">178–201</td></tr>
+<tr><td data-heading="Bản thử">Nền đơn sắc</td><td data-heading="Khung đầu">136</td><td data-heading="Nội dung">393</td><td data-heading="Khoảng dừng lớn nhất">116</td><td data-heading="Nội dung bốn lần sau">171–196</td></tr>
+<tr><td data-heading="Bản thử">Loader khi hiện</td><td data-heading="Khung đầu">145</td><td data-heading="Nội dung">451</td><td data-heading="Khoảng dừng lớn nhất">144</td><td data-heading="Nội dung bốn lần sau">176–241</td></tr>
+<tr><td data-heading="Bản thử">Loader sau khung đầu</td><td data-heading="Khung đầu">150</td><td data-heading="Nội dung">384</td><td data-heading="Khoảng dừng lớn nhất">85</td><td data-heading="Nội dung bốn lần sau">184–301</td></tr>
+<tr><td data-heading="Bản thử">Dành sẵn chiều cao</td><td data-heading="Khung đầu">197</td><td data-heading="Nội dung">423</td><td data-heading="Khoảng dừng lớn nhất">81</td><td data-heading="Nội dung bốn lần sau">188–288</td></tr>
+<tr><td data-heading="Bản thử">Gốc · cuối đợt</td><td data-heading="Khung đầu">223</td><td data-heading="Nội dung">382</td><td data-heading="Khoảng dừng lớn nhất">123</td><td data-heading="Nội dung bốn lần sau">177–203</td></tr>
+</tbody></table></div>
+<p>Lượt đầu dành sẵn chiều cao bị loại do một mẫu đến sai thứ tự, lệch 8,928 ms tại tab Timer. Bảng dùng lượt chạy lại. Mỗi biến thể chỉ có một lượt hợp lệ. Trên 8 GiB, chỉ số PSI nêu trên và trung vị CPU khi nghỉ đều bằng 0 ở các mẫu hợp lệ. Trung vị PSS của toàn bộ plasmashell khi nghỉ dao động 573,30–590,82 MiB.</p>
+<p><strong>Giữ nguyên widget chính.</strong> Không bản nào đạt cả hai mục tiêu khi mở lần đầu. Hai lần đo bản gốc lệch nhau 39 ms ở mốc nội dung. Bản nạp sau khung đầu đạt 384 ms và mất 68 ms đến khung đầu khi mở lại ở Live. Dành sẵn chiều cao loại được các lần đổi chiều cao đích trong lượt thử nhưng có thể tạo khoảng trống. Không thêm cache hay mở ngầm cửa sổ. P0.2C và G0 còn mở. P0.2D bên dưới đo tiếp từ lúc hiện cửa sổ tới tín hiệu khung đầu. Vẫn cần lặp đối chứng và kiểm tra dài theo mục 06.</p>
+<h3 id="p02d">P0.2D · Khởi tạo cửa sổ và dựng hình Qt Quick trên Wayland</h3>
+<p><strong>Máy đích</strong> dùng Fedora 43 x86_64, Plasma Workspace, Desktop và KWin 6.7.6, Qt 6.10.3. <strong>Đối chứng riêng</strong> dùng Fedora 45 Live với Plasma 6.8.1 và Qt 6.11.2. Cả hai chạy trên KVM không có mạng, 2 vCPU, 8 GiB RAM, đồ họa ảo và dữ liệu giả. Ghi phiên bản thực tế trong VM. Chênh lệch giữa hai máy có thể đến từ nhiều yếu tố, gồm Qt và kiểu lưu trữ.</p>
+<p>Chỉ đo thao tác mở cửa sổ QML đã tạo khi nạp widget. Trong VM, một plugin C++ dành riêng cho kiểm thử ghi thời gian đơn điệu ở sự kiện tạo bề mặt, hiện cửa sổ và <code>Expose</code>. Plugin ghi trực tiếp các tín hiệu <a href="https://doc.qt.io/qt-6/qquickwindow.html">QQuickWindow</a> trên luồng phát để phân biệt khởi tạo đồ thị cảnh, đồng bộ, dựng hình, chuyển khung và độ trễ tới QML. Không đóng gói plugin vào sản phẩm. Stack sản phẩm giữ Go và QML.</p>
+<p>Khoảng từ yêu cầu mở đến <code>sceneGraphInitialized</code> bao gồm cả thời gian chờ. Không cộng các mốc tuyệt đối với nhau. <code>frameSwapped</code> không xác nhận lúc hình ảnh xuất hiện trên màn hình vật lý. Khi mở lại, có thể không có sự kiện tạo bề mặt hay khởi tạo đồ thị mới. Giữ riêng các lần mở này.</p>
+<h4>Đo nhanh trên VM · 18.12.2026</h4>
+<p>Revision <code>5194168</code>. Mỗi lượt khởi động lại VM, mở Media trước rồi lần lượt Privacy, Timer, Shelf và Live. Mốc nội dung dùng cùng điều kiện P0.2C. Bảng ghi thời gian theo ms. Cột chờ tính từ <code>Expose</code> đến <code>beforeSynchronizing</code>. Cột dựng tính từ <code>beforeRendering</code> đến <code>afterRendering</code>. Cột mở lại là khoảng thời gian đến callback đầu của bốn lần mở sau. Chỉ đo Island hiện có, chưa chạy AI.</p>
+<h4>Fedora 43 · Plasma 6.7.6 · máy đích</h4>
+<div class="table" tabindex="0"><table>
+<thead><tr><th>Lượt</th><th>Chờ</th><th>Đồng bộ</th><th>Dựng</th><th>Khung đầu</th><th>Nội dung</th><th>Mở lại</th><th>Khoảng dừng lớn nhất</th></tr></thead><tbody>
+<tr><td data-heading="Lượt">OpenGL 1</td><td data-heading="Chờ">91,71</td><td data-heading="Đồng bộ">24,17</td><td data-heading="Dựng">1,99</td><td data-heading="Khung đầu">139</td><td data-heading="Nội dung">353</td><td data-heading="Mở lại">10–16</td><td data-heading="Khoảng dừng lớn nhất">89</td></tr>
+<tr><td data-heading="Lượt">OpenGL 2</td><td data-heading="Chờ">79,19</td><td data-heading="Đồng bộ">14,05</td><td data-heading="Dựng">1,41</td><td data-heading="Khung đầu">107</td><td data-heading="Nội dung">308</td><td data-heading="Mở lại">7–12</td><td data-heading="Khoảng dừng lớn nhất">62</td></tr>
+<tr><td data-heading="Lượt">OpenGL 3</td><td data-heading="Chờ">67,37</td><td data-heading="Đồng bộ">14,60</td><td data-heading="Dựng">1,17</td><td data-heading="Khung đầu">97</td><td data-heading="Nội dung">319</td><td data-heading="Mở lại">7–9</td><td data-heading="Khoảng dừng lớn nhất">103</td></tr>
+<tr><td data-heading="Lượt">Phần mềm 1</td><td data-heading="Chờ">34,36</td><td data-heading="Đồng bộ">5,36</td><td data-heading="Dựng">0,37</td><td data-heading="Khung đầu">44</td><td data-heading="Nội dung">220</td><td data-heading="Mở lại">6–21</td><td data-heading="Khoảng dừng lớn nhất">32</td></tr>
+<tr><td data-heading="Lượt">Phần mềm 2</td><td data-heading="Chờ">35,75</td><td data-heading="Đồng bộ">5,39</td><td data-heading="Dựng">0,42</td><td data-heading="Khung đầu">44</td><td data-heading="Nội dung">213</td><td data-heading="Mở lại">8–17</td><td data-heading="Khoảng dừng lớn nhất">41</td></tr>
+<tr><td data-heading="Lượt">Phần mềm 3</td><td data-heading="Chờ">32,10</td><td data-heading="Đồng bộ">8,12</td><td data-heading="Dựng">0,62</td><td data-heading="Khung đầu">45</td><td data-heading="Nội dung">207</td><td data-heading="Mở lại">6–19</td><td data-heading="Khoảng dừng lớn nhất">43</td></tr>
+</tbody></table></div>
+<p>Hai cặp đầu dùng cùng đĩa thử. Cặp thứ ba dùng đĩa dựng lại từ Fedora 43 KDE Live 1.6 với 251 gói RPM đã kiểm tra chữ ký, phân vùng ext4, SELinux enforcing và Wayland 1.26.0. VM khởi động bằng kernel và initramfs của ISO, không dùng GPU thật của máy chủ.</p>
+<p>Loại ba lượt trước khi tổng hợp. Hai lượt phần mềm thiếu bằng chứng rằng callback QML và bộ quan sát tín hiệu chạy cùng luồng. Một lượt OpenGL có mẫu tài nguyên lùi 2,934 ms so với mốc chuyển tab Live. Các lượt này được đo lại từ đầu.</p>
+<h4>Fedora 45 · Plasma 6.8.1 · đối chứng riêng</h4>
+<div class="table" tabindex="0"><table>
+<thead><tr><th>Lượt</th><th>Chờ</th><th>Đồng bộ</th><th>Dựng</th><th>Khung đầu</th><th>Nội dung</th><th>Mở lại</th><th>Khoảng dừng lớn nhất</th></tr></thead><tbody>
+<tr><td data-heading="Lượt">OpenGL</td><td data-heading="Chờ">144,12</td><td data-heading="Đồng bộ">19,15</td><td data-heading="Dựng">13,96</td><td data-heading="Khung đầu">197</td><td data-heading="Nội dung">364</td><td data-heading="Mở lại">7–12</td><td data-heading="Khoảng dừng lớn nhất">133</td></tr>
+<tr><td data-heading="Lượt">Phần mềm</td><td data-heading="Chờ">53,10</td><td data-heading="Đồng bộ">4,68</td><td data-heading="Dựng">0,57</td><td data-heading="Khung đầu">61</td><td data-heading="Nội dung">226</td><td data-heading="Mở lại">6–7</td><td data-heading="Khoảng dừng lớn nhất">26</td></tr>
+</tbody></table></div>
+<h4>Kết luận cho máy đích</h4>
+<p>Trong ba lượt OpenGL trên Fedora 43, Qt báo đã tạo bề mặt sau 0,59–1,33 ms. Khoảng từ <code>Expose</code> đến khi bắt đầu đồng bộ chiếm 66–74% thời gian đến callback đầu. Tín hiệu khởi tạo đồ thị cảnh đến sau 70,86–99,89 ms, trước khi đồng bộ 20–27 µs. Khoảng này gồm cả thời gian chờ, chưa đủ để quy nguyên nhân cho Wayland, driver hoặc biên dịch shader. Cả 12 lần mở lại đều không ghi nhận sự kiện tạo lại bề mặt hay đồ thị cảnh.</p>
+<p>Chỉ một trong ba lượt OpenGL đạt khung đầu trong 100 ms. Nội dung cần thêm 201–222 ms sau khung đầu, cả ba lượt đều vượt mục tiêu tổng 300 ms. Khoảng dừng lớn nhất nằm giữa callback thứ hai và thứ ba ở cả ba lượt. Dựng hình phần mềm đạt hai mục tiêu độ trễ nhưng cả sáu lượt đều trượt p95 khoảng cách khung 16,67 ms. Mỗi lần mở đầu chỉ có 12–14 khoảng cách nên p95 theo thứ hạng gần nhất bằng giá trị lớn nhất.</p>
+<p>Trung vị CPU khi nghỉ và chỉ số PSI bộ nhớ <code>full avg10</code> ghi nhận đều bằng 0. Trung vị PSS khi nghỉ là 447,73–457,92 MiB với OpenGL và 240,13–242,89 MiB với phần mềm, tính trên toàn bộ <code>plasmashell</code> trong VM. Thay bộ dựng hình tác động đến toàn bộ tiến trình. Không dùng các số này để ước tính RAM riêng của AI.</p>
+<p><strong>Giữ nguyên widget và cấu hình đồ họa.</strong> Đối chứng Fedora 45 chỉ có một cặp. Ưu tiên đo chi tiết ba khung đầu quanh thời điểm bắt đầu mở rộng trên môi trường đồ họa sát máy thật. Không mở ngầm cửa sổ hoặc chạy AI trước thao tác. G0 vẫn bị chặn đến khi có kiểm thử dài, hồi quy và bằng chứng cách ly.</p>
 <h3 id="p05">P0.5 · Bằng chứng cần thu trong VM</h3>
 <p>Thực hiện theo trình tự ở mục 07. Dùng đích giả và dữ liệu đánh dấu trước. Chỉ thực hiện bước có kết nối thật sau khi đạt điều kiện thử trực tuyến. Mọi phép thử dưới đây đều chưa chạy.</p><div class="table" tabindex="0"><table>
 <thead><tr><th>Phép thử</th><th>Điều kiện để tiếp tục</th></tr></thead>
@@ -1125,7 +1218,7 @@ CGO_ENABLED=0 go build -trimpath -o ./out/island-ai ./cmd/island-ai
 </tbody>
 </table></div>
 <h2 id="s6">06 · Ngân sách tài nguyên</h2>
-<p><strong>Balanced là cấu hình duy nhất của v1.</strong> Mọi con số dưới đây là mục tiêu thử, chưa phải số đo hoặc cấu hình phát hành. G0 phải đo với CLI thật trong VM, G2 phải xác nhận bản đóng gói. Chưa triển khai Eco, Performance hay chuyển chế độ theo pin.</p>
+<p><strong>Balanced vẫn là cấu hình tài nguyên của v1. Ba mức tự động bên dưới là giả thuyết thử trong P0.2B.</strong> Mọi con số dưới đây là mục tiêu thử, chưa phải số đo hoặc cấu hình phát hành. G0 phải đo với CLI thật trong VM, G2 phải xác nhận bản đóng gói. Chưa triển khai Eco, Performance hay chuyển chế độ theo pin.</p>
 <div class="table" tabindex="0"><table>
 <thead>
 <tr>
@@ -1206,6 +1299,14 @@ CGO_ENABLED=0 go build -trimpath -o ./out/island-ai ./cmd/island-ai
 </table></div>
 <p><a href="https://www.freedesktop.org/software/systemd/man/latest/systemd.resource-control.html">CPUWeight</a> chia tương đối khi có tranh chấp. <a href="https://docs.kernel.org/scheduler/sched-bwc.html">Quota cấp trên</a> vẫn có thể gây throttling. <a href="https://go.dev/doc/go1.25">GOMAXPROCS</a> không giới hạn tổng số thread. Mục tiêu trung bình của cả nhóm vẫn là ≤ 25% một CPU logic trong 60 giây. Nếu không chứng minh được giới hạn và cô lập, không mở worker.</p>
 <p><strong>Kiểm tra RAM theo yêu cầu.</strong> Trước mỗi lần cần khởi chạy worker hoặc UI riêng, Go đọc <code>MemAvailable</code> trong <a href="https://docs.kernel.org/filesystems/proc.html">/proc/meminfo</a> một lần, đối chiếu với phần còn lại của cgroup, đỉnh khởi động đã đo và dự phòng cho desktop. Không đủ hoặc thiếu số liệu tin cậy thì giữ nháp, báo lý do và chờ người dùng thử lại. QML không gọi shell. Không tạo timer thăm dò. Giới hạn cgroup vẫn bắt buộc vì lượng RAM có thể thay đổi sau lần đọc.</p>
+<h3>Quyết định khởi chạy theo tài nguyên</h3>
+<p>Không có công tắc AI. Lối vào và bản nháp luôn dùng được. Chỉ khi người dùng yêu cầu tác vụ nặng, Go kiểm tra một lần. Lấy giá trị nhỏ hơn giữa RAM khả dụng sau dự phòng desktop và dung lượng còn lại ở giới hạn cgroup chặt nhất. Dùng đỉnh khởi động bổ sung đã đo riêng cho thành phần cần mở, cùng áp lực bộ nhớ <code>full avg10</code> của PSI. Ngưỡng PSI phải hiệu chỉnh trong VM. Không dùng tổng RAM để tự phân loại.</p>
+<ul>
+<li><strong>Critical.</strong> Thiếu số đo, chưa có ngân sách tin cậy, PSI quá cao hoặc không đủ một lần khởi động. Giữ nháp và hoãn thao tác. Không tạo worker hay gửi yêu cầu. Chỉ kiểm tra lại khi người dùng thử lại.</li>
+<li><strong>Limited.</strong> Đủ một lần khởi động nhưng dưới hai lần, hoặc PSI đạt mức cảnh báo. Thử gom cập nhật mỗi 80 ms, cache tối thiểu, giảm hiệu ứng, giải phóng worker sau 30 giây rảnh và Go sau 60 giây.</li>
+<li><strong>Normal.</strong> Đủ khoảng dự phòng và PSI thấp. Gom cập nhật mỗi 40 ms, dùng thời hạn rảnh 180 giây cho worker và 300 giây cho Go.</li>
+</ul>
+<p>Các mức trên giữ nguyên giới hạn cứng, tối đa một tác vụ, hàng đợi 256 KiB và sự kiện 32 KiB. Không trì hoãn Stop, yêu cầu quyền hoặc sự kiện kết thúc để chờ gom dữ liệu. Không hủy tác vụ đang chạy chỉ vì thu nhỏ cửa sổ.</p>
 <h3>Xử lý theo luồng và backpressure</h3>
 <p><code>ACP stdio → đọc JSON-RPC có giới hạn → giải mã từng phần → channel hữu hạn → parser tăng dần → hai hàng đợi UI và SQLite</code></p>
 <ul>
@@ -1269,7 +1370,7 @@ CGO_ENABLED=0 go build -trimpath -o ./out/island-ai ./cmd/island-ai
 <p><strong>Cách đo.</strong> Trên cùng VM, CPU, RAM, DPI và thiết lập đồ họa, đo lần lượt bản gốc, bản có mục AI chưa mở, tab đang soạn nháp và tác vụ thực sự chạy. Làm nóng 2 phút, lấy mẫu mỗi giây trong 10 phút nghỉ và 10 phút chạy kịch bản cố định, lặp 3 lần. Ghi p50, p95, p99, đỉnh và chênh lệch từng lượt. Dùng bộ đếm CPU và bộ nhớ của nhóm dịch vụ, PSS riêng của Plasma và thời gian khung hình. Không cộng trùng PSS vào số liệu nhóm. Đo cả cold start, sau 100 vòng mở/đóng và sau 60 phút chạy luân phiên. Tăng bộ nhớ không hồi phục qua nhiều vòng, vượt ngưỡng hoặc ảnh hưởng dịch vụ khác đều cần điều tra. Nếu CLI không vừa ngân sách, dừng phát hành và xem lại kiến trúc trước khi đổi ngưỡng. Ghi <code>memory.current</code>, <code>memory.peak</code>, <code>memory.events</code>, <code>pids.current</code>, đỉnh số task, <code>cpu.stat</code>, allocations/op, B/op, độ trễ đến chunk đầu và thời gian hủy. Không gộp kết quả VM chuẩn và VM ít RAM.</p>
 <p>Ở G0 và G2, so sánh khởi động lạnh, streaming, cuộn diff và gõ IME. Ghi <code>cpu.stat</code> của từng nhóm và cấp cha, gồm <code>nr_throttled</code> và <code>throttled_usec</code> nếu có. Đối chiếu thời điểm mất khung hình, mức sử dụng PSS và độ trễ qua proxy với cùng fixture. Không thử bỏ cách ly mạng để lấy baseline.</p>
 <h2 id="s7">07 · Quy trình kiểm thử trong sandbox</h2>
-<p><strong>Chưa chạy kiểm thử tính năng.</strong> Đây là quy trình bắt buộc trước khi thử trên máy sử dụng hằng ngày. Không chạy script cài đặt, restart Plasma, thay panel, đăng nhập tài khoản cá nhân hoặc dùng repo đang làm việc để thử agent.</p>
+<p><strong>Đã kiểm thử một phần trong môi trường giả. Chưa xác minh tích hợp thật.</strong> Đây là quy trình bắt buộc trước khi thử trên máy sử dụng hằng ngày. Không chạy script cài đặt, restart Plasma, thay panel, đăng nhập tài khoản cá nhân hoặc dùng repo đang làm việc để thử agent.</p>
 <h3>Thứ tự từ môi trường giả đến tích hợp</h3>
 <ol>
 <li><strong>Mỗi commit, offline.</strong> Chạy Go test, race, benchmark liên quan, dbus-run-session, bwrap và qmltestrunner khi có UI trong môi trường thử đã chuẩn bị. Không cài công cụ lên host. Tạo hai cây thư mục, log giả, app vô hại, ảnh mẫu, chuỗi đánh dấu riêng cho từng nguồn và một đích nhận giả. Dùng ACP giả, HOME/XDG riêng, bus phiên riêng. So sánh dữ liệu ở cả đầu vào worker và đầu ra mạng với các giá trị cho phép độc lập. Chạy kiểm tra tĩnh và hồi quy sẵn có trước/sau.</li>
@@ -1429,6 +1530,21 @@ CGO_ENABLED=0 go build -trimpath -o ./out/island-ai ./cmd/island-ai
 <td data-heading="Tình huống thử">VM ít RAM. Mở tab, gõ nháp, đổi tab, mở lại. Thử Thiết lập, hủy, xem lịch sử, gửi lần đầu, thiếu MemAvailable và để tab mở sau khi hoàn thành.</td>
 <td data-heading="Kết quả bắt buộc">Không có tiến trình AI, kích hoạt D-Bus hay kết nối mạng trước thao tác cần backend. Go kiểm tra RAM một lần trước mỗi lần khởi chạy nặng. Thiếu RAM giữ nháp. Lịch sử tại máy không chạy ACP. Thiết lập không tự gửi. Go và ACP thoát đúng hạn.</td>
 </tr>
+<tr>
+<td data-heading="Mã">S29</td>
+<td data-heading="Tình huống thử">Đổi tab mở đầu và so sánh hai bản QML. Kiểm tra biên RAM, giới hạn cấp cha và PSI lỗi hoặc thiếu.</td>
+<td data-heading="Kết quả bắt buộc">Tách chi phí mở đầu khỏi chi phí tab. Giữ dữ liệu thô đã lọc và lý do loại lượt. Thiếu số đo phải hoãn thao tác nặng. Áp dụng tiêu chí P0.2B cùng S12, S28.</td>
+</tr>
+<tr>
+<td data-heading="Mã">S30</td>
+<td data-heading="Tình huống thử">Mở lần đầu và bốn lần sau trong cùng phiên. Lặp ở VM mới theo thứ tự đảo chiều. Thử dữ liệu thiếu mốc, sai thứ tự, sai phiên bản bộ đo và bản chỉ có khung.</td>
+<td data-heading="Kết quả bắt buộc">Đối chiếu đúng môi trường và tab đầu. Mốc nội dung phải khớp một tín hiệu khung hình. Loại số đo lỗi, không tính bản thiếu module là hoàn tất. Kiểm tra mục 06 và hoàn nguyên sau từng lượt.</td>
+</tr>
+<tr>
+<td data-heading="Mã">S31</td>
+<td data-heading="Tình huống thử">Tách máy đích và đối chứng, kiểm tra sai phiên bản, sai thứ tự tín hiệu, thiếu mốc và lệch đồng hồ. So sánh cách dựng hình trong cùng hệ.</td>
+<td data-heading="Kết quả bắt buộc">Mỗi lần mở có một bản ghi từ Qt. Phiên bản khớp máy thử. Mốc đến QML lệch tối đa 2 ms giữa hai đồng hồ. Nếu QML chạy trước bộ quan sát tín hiệu trên cùng luồng, yêu cầu bằng chứng trực tiếp và chỉ báo tổng thời gian từ cuối đoạn dựng đến QML. Không gộp Fedora 45 với Fedora 43. Giữ kiểm tra S30.</td>
+</tr>
 </tbody>
 </table></div>
 <h2 id="s8">08 · Điều kiện phát hành và khôi phục</h2>
@@ -1444,7 +1560,7 @@ CGO_ENABLED=0 go build -trimpath -o ./out/island-ai ./cmd/island-ai
 <tbody>
 <tr>
 <td data-heading="Mốc">G0 · Khả thi</td>
-<td data-heading="Bằng chứng bắt buộc">P0.0–P0.6. S19–S20 và review trước mạng. Trong VM xác minh chín tiêu chí Phase 0, toàn bộ <a href="#p05">bằng chứng P0.5</a>, chi phí và các ngưỡng thử. Thiếu chứng cứ cách ly thì BLOCKED.</td>
+<td data-heading="Bằng chứng bắt buộc">P0.0–P0.6, gồm <a href="#p02b">P0.2B</a>, <a href="#p02c">P0.2C</a>, <a href="#p02d">P0.2D</a> và S29–S31. S19–S20 và review trước mạng. Trong VM xác minh chín tiêu chí Phase 0, toàn bộ <a href="#p05">bằng chứng P0.5</a>, chi phí và các ngưỡng thử. Thiếu chứng cứ cách ly thì BLOCKED.</td>
 <td data-heading="Trạng thái">Chưa chạy</td>
 </tr>
 <tr>

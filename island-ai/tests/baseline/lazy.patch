@@ -1,0 +1,121 @@
+--- a/IslandMorphWindow.qml
++++ b/IslandMorphWindow.qml
+@@ -46,7 +46,9 @@
+     readonly property int clampedExpandedWidth: clampedPopupWidth + (Glass.GlassTokens.paddingMenu * 2) + 8
+     readonly property int shadowPad: 16
+     readonly property int targetExpandedHeight: Math.max(156, Math.round(contentCol.implicitHeight) + 28)
+-    readonly property bool fileDialogOpen: shelfModule.fileDialogOpen
++    readonly property bool fileDialogOpen: shelfLoader.item ? shelfLoader.item.fileDialogOpen : false
++    readonly property bool trialReady: [mediaLoader, liveLoader, privacyLoader, timerLoader, shelfLoader]
++        .filter(loader => loader.active && loader.status === Loader.Ready).length === 1
+     readonly property int targetWindowWidth: clampedExpandedWidth + (shadowPad * 2)
+     readonly property int targetWindowHeight: Math.max(400, targetExpandedHeight + (shadowPad * 2))
+     readonly property bool effectiveObsidian: pillStyle === 0 && Glass.GlassTokens.isDark
+@@ -596,46 +598,80 @@
+                     }
+
+                     // 5 Core Modules
+-                    NowPlayingModule {
+-                        visible: morphWin.enableMedia && morphWin.resolvedTab === "media"
++                    Loader {
++                        id: mediaLoader
+                         Layout.fillWidth: true
+-                        mediaCtrl: morphWin.mediaCtrl
+-                        glassIntensity: morphWin.glassIntensity
+-                        tintMode: morphWin.effectiveObsidian ? 2 : morphWin.tintMode
++                        active: morphWin.visible && morphWin.enableMedia && morphWin.resolvedTab === "media"
++                        visible: active
++                        asynchronous: true
++                        sourceComponent: Component {
++                            NowPlayingModule {
++                                mediaCtrl: morphWin.mediaCtrl
++                                glassIntensity: morphWin.glassIntensity
++                                tintMode: morphWin.effectiveObsidian ? 2 : morphWin.tintMode
++                            }
++                        }
+                     }
+
+-                    LiveActivityModule {
+-                        visible: morphWin.enableLive && morphWin.resolvedTab === "live"
++                    Loader {
++                        id: liveLoader
+                         Layout.fillWidth: true
+-                        liveCtrl: morphWin.liveCtrl
+-                        continuityCtrl: morphWin.continuityCtrl
+-                        glassIntensity: morphWin.glassIntensity
+-                        tintMode: morphWin.effectiveObsidian ? 2 : morphWin.tintMode
++                        active: morphWin.visible && morphWin.enableLive && morphWin.resolvedTab === "live"
++                        visible: active
++                        asynchronous: true
++                        sourceComponent: Component {
++                            LiveActivityModule {
++                                liveCtrl: morphWin.liveCtrl
++                                continuityCtrl: morphWin.continuityCtrl
++                                glassIntensity: morphWin.glassIntensity
++                                tintMode: morphWin.effectiveObsidian ? 2 : morphWin.tintMode
++                            }
++                        }
+                     }
+
+-                    PrivacyModule {
+-                        visible: morphWin.enablePrivacy && morphWin.resolvedTab === "privacy"
++                    Loader {
++                        id: privacyLoader
+                         Layout.fillWidth: true
+-                        privacyCtrl: morphWin.privacyCtrl
+-                        glassIntensity: morphWin.glassIntensity
+-                        tintMode: morphWin.effectiveObsidian ? 2 : morphWin.tintMode
++                        active: morphWin.visible && morphWin.enablePrivacy && morphWin.resolvedTab === "privacy"
++                        visible: active
++                        asynchronous: true
++                        sourceComponent: Component {
++                            PrivacyModule {
++                                privacyCtrl: morphWin.privacyCtrl
++                                glassIntensity: morphWin.glassIntensity
++                                tintMode: morphWin.effectiveObsidian ? 2 : morphWin.tintMode
++                            }
++                        }
+                     }
+
+-                    TimerModule {
+-                        visible: morphWin.enableTimer && morphWin.resolvedTab === "timer"
++                    Loader {
++                        id: timerLoader
+                         Layout.fillWidth: true
+-                        timerCtrl: morphWin.timerCtrl
+-                        glassIntensity: morphWin.glassIntensity
+-                        tintMode: morphWin.effectiveObsidian ? 2 : morphWin.tintMode
++                        active: morphWin.visible && morphWin.enableTimer && morphWin.resolvedTab === "timer"
++                        visible: active
++                        asynchronous: true
++                        sourceComponent: Component {
++                            TimerModule {
++                                timerCtrl: morphWin.timerCtrl
++                                glassIntensity: morphWin.glassIntensity
++                                tintMode: morphWin.effectiveObsidian ? 2 : morphWin.tintMode
++                            }
++                        }
+                     }
+
+-                    DropShelfModule {
+-                        id: shelfModule
+-                        visible: morphWin.enableShelf && morphWin.resolvedTab === "shelf"
++                    Loader {
++                        id: shelfLoader
+                         Layout.fillWidth: true
+-                        shelfCtrl: morphWin.shelfCtrl
+-                        glassIntensity: morphWin.glassIntensity
+-                        tintMode: morphWin.effectiveObsidian ? 2 : morphWin.tintMode
++                        active: morphWin.visible && morphWin.enableShelf && morphWin.resolvedTab === "shelf"
++                        visible: active
++                        asynchronous: true
++                        sourceComponent: Component {
++                            DropShelfModule {
++                                shelfCtrl: morphWin.shelfCtrl
++                                glassIntensity: morphWin.glassIntensity
++                                tintMode: morphWin.effectiveObsidian ? 2 : morphWin.tintMode
++                            }
++                        }
+                     }
+                 }
+             }
