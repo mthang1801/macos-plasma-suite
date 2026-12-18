@@ -856,5 +856,44 @@ provider host and CDN changes, live DNS and connected peer validation,
 authentication and keyring behavior, effective tool policy, streaming
 and cancellation with a real provider, and resource limits under load.
 The fixture cannot check data inside TLS. Keep READ and SHARE enforcement
-upstream of ACP/MCP. Do not enable host networking on failure. Next test
-the data boundary offline with synthetic sources in P0.5C.
+upstream of ACP/MCP. Do not enable host networking on failure. See [P0.5C](#p05c)
+for the offline data boundary checks.
+
+## P0.5C
+
+Run `./tests/agyvm/run.sh --mcp` from `island-ai/` for the isolated
+READ and SHARE checks. On 18 December 2026 all ten cases passed on each
+of three separate KVM boots. The disposable guest has no NIC or CLI.
+A supervisor creates the synthetic files outside the unprivileged
+bubblewrap worker. The worker sends one fixed JSON-RPC `tools/call`
+request over stdio and checks the exact response through EOF.
+
+| Case | Expected behavior |
+| --- | --- |
+| denied | No READ, even with SHARE. Return a denial without opening the source. |
+| empty, three, many | With READ alone, acknowledge `local_only` before accessing 0, 3 or 100 files. Deliver rows only to the local callback. |
+| slow, error | The same acknowledgement precedes a delayed read or an open failure. No second frame or error details reach the worker. |
+| override | An explicit local-only request takes precedence over SHARE. |
+| share | A matching one-use approval releases only the count and total size (3 files, 6 bytes). |
+| revoke | Cancel after the first row of an approved scan. The worker sees EOF with zero response bytes. |
+| subsequent | A fresh task with READ alone gets the fixed local acknowledgement again. |
+
+The trusted caller binds `find_files` to a profile, login epoch, task,
+source and provider. The preview digest covers ordered names and sizes.
+It says nothing about file contents. Each scan accepts up to 100 rows,
+limits UTF-8 names to 4096 bytes and gives cooperative readers five seconds.
+Each local delivery must return before another row can be emitted. The task
+waits for the turn and the reader to finish. Cancellation cannot retract
+bytes already written.
+
+Run `./test-offline.sh` for the separate Go race and private D-Bus tests.
+They exercise scope changes, preview mismatch, approval reuse, Stop and
+both completion orders. An independent bus observer checks that only the
+current client receives the local result. Logout and repeat sign-in
+invalidate the previous login context.
+
+**G0 remains blocked.** This fixture models one pre-negotiated call.
+Full MCP negotiation, routing by a real agent, persistent grants, history
+replay, caches, telemetry and the QML client remain unverified. The ordering
+check covers the initial reply only. Other timing channels and behavior
+under sustained load still need testing.

@@ -33,7 +33,11 @@ func main() {
 		os.Exit(check())
 	}
 	if os.Args[0] == "/init" && os.Getuid() == 1000 && inGuest() {
-		if err := runEgress(); err != nil {
+		fixture := runEgress
+		if _, err := os.Stat("/mcp"); err == nil {
+			fixture = runMCP
+		}
+		if err := fixture(); err != nil {
 			fmt.Println("ISLAND_ACP fixture-failed", err)
 			os.Exit(1)
 		}
@@ -49,7 +53,7 @@ func main() {
 		panic("guest devices")
 	}
 	run := probe
-	if _, err := os.Stat("/egress"); err == nil {
+	if _, err := os.Stat("/bin/agy"); os.IsNotExist(err) {
 		run = func() error {
 			cmd := exec.Command("/init")
 			cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: 1000, Gid: 1000}}
@@ -96,7 +100,7 @@ func sandbox(ctx context.Context, control bool, action string) *exec.Cmd {
 	}
 	if action == "egress" || action == "missing" {
 		flags = append(flags, "--ro-bind", bridgeDir, "/link")
-	} else {
+	} else if action == "control" || action == "version" || action == "acp" {
 		flags = append(flags, "--ro-bind", "/bin/agy", "/bin/agy")
 	}
 	if control {

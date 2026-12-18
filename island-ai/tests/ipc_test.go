@@ -1,6 +1,7 @@
 package tests
 
 import (
+	"context"
 	"os"
 	"strings"
 	"testing"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/godbus/dbus/v5"
 	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/ipc"
+	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/mcp"
 )
 
 func connect(t *testing.T) *dbus.Conn {
@@ -89,7 +91,25 @@ func TestLocalResultOnlyReachesCurrentClient(t *testing.T) {
 	if err := obj.Call(iface+".SignIn", 0, handle, "profile-A").Store(&handle); err != nil {
 		t.Fatal(err)
 	}
-	if err := session.LocalResult(handle, "task", 1, "fixture-only"); err != nil {
+	login, err := session.LoginContext(handle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope := mcp.Scope{Profile: "profile-A", Epoch: 1, Task: "task", Source: "downloads", Provider: "fixture"}
+	task := mcp.Task{Scope: scope, Grant: mcp.Grant{Scope: scope, Read: true},
+		Find: func(ctx context.Context, y mcp.Yield) error { return y(mcp.File{Name: "fixture-only", Bytes: 17}) },
+		Local: func(ctx context.Context, id string, seq uint32, text string) error {
+			return session.LocalResult(handle, id, seq, text)
+		},
+	}
+	if err := task.Run(login, func(ctx context.Context, call mcp.Call) error {
+		return call("find_files", "downloads", func(text string) error {
+			if text != `{"status":"local_only"}` {
+				t.Error("unexpected tool reply")
+			}
+			return nil
+		})
+	}); err != nil {
 		t.Fatal(err)
 	}
 	if err := server.Emit(path, iface+".Barrier"); err != nil {
@@ -109,7 +129,7 @@ func TestLocalResultOnlyReachesCurrentClient(t *testing.T) {
 		t.Fatalf("unexpected event %v", sig)
 	}
 	fields := sig.Body[3].(map[string]dbus.Variant)
-	if fields["local_only"].Value() != true || fields["text"].Value() != "fixture-only" {
+	if fields["local_only"].Value() != true || fields["text"].Value() != `{"name":"fixture-only","bytes":17}` {
 		t.Fatal("invalid local result")
 	}
 	if got := receive(observer); got.Name != iface+".Barrier" {
@@ -117,6 +137,12 @@ func TestLocalResultOnlyReachesCurrentClient(t *testing.T) {
 	}
 	if err := obj.Call(iface+".Logout", 0, handle).Err; err != nil {
 		t.Fatal(err)
+	}
+	if login.Err() != context.Canceled {
+		t.Fatal("login context survived logout")
+	}
+	if _, err := session.LoginContext(handle); err == nil {
+		t.Fatal("stale handle accepted")
 	}
 	if err := session.LocalResult(handle, "task", 2, "late"); err == nil {
 		t.Fatal("late event accepted")
@@ -141,6 +167,10 @@ func TestRepeatedLoginInvalidatesPendingResults(t *testing.T) {
 	if err := obj.Call(iface+".SignIn", 0, handle, "profile-A").Store(&handle); err != nil {
 		t.Fatal(err)
 	}
+	login, err := s.LoginContext(handle)
+	if err != nil {
+		t.Fatal(err)
+	}
 	old := handle
 	if err := s.LocalResult(old, "read", 1, strings.Repeat("x", 32<<10)); err == nil {
 		t.Fatal("oversized signal")
@@ -151,7 +181,7 @@ func TestRepeatedLoginInvalidatesPendingResults(t *testing.T) {
 		t.Fatal(err)
 	}
 	<-done // Either ordering of the first send and the profile change is valid.
-	if old == handle || s.LocalResult(old, "read", 3, "late event") == nil {
+	if login.Err() != context.Canceled || old == handle || s.LocalResult(old, "read", 3, "late event") == nil {
 		t.Fatal("reused login generation")
 	}
 	if err := s.LocalResult(handle, "read", 1, "new event"); err != nil {

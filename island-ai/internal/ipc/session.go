@@ -4,6 +4,7 @@
 package ipc
 
 import (
+	"context"
 	"crypto/rand"
 	"errors"
 	"strings"
@@ -20,11 +21,33 @@ const (
 var denied = dbus.NewError(iface+".Denied", nil)
 
 type Session struct {
-	mu      sync.Mutex
-	conn    *dbus.Conn
-	peer    dbus.Sender
-	handle  string
-	profile string
+	mu         sync.Mutex
+	conn       *dbus.Conn
+	peer       dbus.Sender
+	handle     string
+	profile    string
+	login      context.Context
+	invalidate context.CancelFunc
+}
+
+// LoginContext is the parent for tasks belonging to this login generation.
+// Derive individual cancellation contexts for Stop and grant revocation.
+func (s *Session) LoginContext(handle string) (context.Context, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.login == nil || handle != s.handle || s.login.Err() != nil {
+		return nil, errors.New("expired session")
+	}
+	return s.login, nil
+}
+
+// Caller holds s.mu. Reusing the same profile must still rotate the login.
+func (s *Session) endLogin() {
+	if s.invalidate != nil {
+		s.invalidate()
+	}
+	s.login, s.invalidate = nil, nil
+	s.profile, s.handle = "", ""
 }
 
 func Export(conn *dbus.Conn, peer string) (*Session, error) {
@@ -54,7 +77,7 @@ func (s *Session) open(peer dbus.Sender, version uint32, request string) (string
 	if peer != s.peer || version != 1 || len(request) == 0 || len(request) > 128 {
 		return "", nil, denied
 	}
-	s.profile = ""
+	s.endLogin()
 	s.handle = rand.Text()
 	return s.handle, map[string]dbus.Variant{"fixture": dbus.MakeVariant(true)}, nil
 }
@@ -65,6 +88,8 @@ func (s *Session) signIn(peer dbus.Sender, handle, profile string) (string, *dbu
 	if peer != s.peer || handle == "" || handle != s.handle || (profile != "profile-A" && profile != "profile-B") {
 		return "", denied
 	}
+	s.endLogin()
+	s.login, s.invalidate = context.WithCancel(s.conn.Context())
 	s.profile = profile
 	s.handle = rand.Text()
 	return s.handle, nil
@@ -76,7 +101,7 @@ func (s *Session) logout(peer dbus.Sender, handle string) (bool, *dbus.Error) {
 	if peer != s.peer || handle == "" || handle != s.handle {
 		return false, denied
 	}
-	s.handle, s.profile = "", ""
+	s.endLogin()
 	return true, nil
 }
 

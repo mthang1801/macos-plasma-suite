@@ -47,6 +47,8 @@ func check() int {
 	}
 	args := []string{"/bin/agy"}
 	switch os.Args[2] {
+	case "local", "denied", "shared", "revoked":
+		return checkMCP(os.Args[2])
 	case "egress", "missing":
 		if err := exerciseBridge(os.Args[2] == "missing"); err != nil {
 			fmt.Println("ISLAND_ACP worker-failed", err)

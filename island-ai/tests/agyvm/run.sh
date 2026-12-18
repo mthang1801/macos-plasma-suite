@@ -3,7 +3,7 @@
 set -euo pipefail
 umask 077
 export LC_ALL=C
-[[ $# == 0 || ( $# == 1 && $1 == --egress ) ]] || exit 2
+[[ $# == 0 || ( $# == 1 && ( $1 == --egress || $1 == --mcp ) ) ]] || exit 2
 [[ $EUID != 0 && $(uname -m) == x86_64 ]] || exit 2
 cd -- "$(dirname -- "$0")/../.."
 kernel=/boot/vmlinuz-$(uname -r)
@@ -20,7 +20,7 @@ if [[ $# == 0 ]]; then
     cp -L -- "$cli" "$work/root/bin/agy"
     echo "ISLAND_ACP kernel=$(uname -r) sha256=$(sha256sum < "$work/root/bin/agy" | cut -d' ' -f1)"
 else
-    touch "$work/root/egress"
+    touch "$work/root/${1#--}"
     echo "ISLAND_ACP kernel=$(uname -r) synthetic-only"
 fi
 cp -L /usr/bin/bwrap "$work/root/bin/"
@@ -41,3 +41,8 @@ timeout -k 3 60 nice -n 10 qemu-system-x86_64 -no-user-config -nodefaults -no-re
 tr -d '\r' < console.log | grep -a '^ISLAND_ACP ' > result || :
 cat result
 [[ $(grep -cx 'ISLAND_ACP PASS' result) == 1 && $(tail -1 result) == 'ISLAND_ACP PASS' ]]
+case ${1-} in
+    --mcp) [[ $(grep -c '^ISLAND_ACP mcp=.* verified$' result) == 10 ]] ;;
+    --egress) grep -q '^ISLAND_ACP resolutions=.*proxy_absent=blocked$' result ;;
+    '') grep -qx 'ISLAND_ACP session=new sign-in-required' result ;;
+esac

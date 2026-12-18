@@ -48,12 +48,13 @@ ISLAND_HOST_CANARY=1 bwrap "${args[@]}" -- /bin/bash -eu <<'SANDBOX'
     if command -v agy; then exit 1; fi
     echo "test:x:$UID:$(id -g):Test:/home/test:/bin/bash" >/etc/passwd
     dbus-uuidgen --ensure=/etc/machine-id
-    exec dbus-run-session -- bash -euc "
+    exec dbus-run-session -- bash -o pipefail -euc "
         go version
         go mod download all
         go mod verify
         go vet ./...
-        go test -timeout=30s -coverpkg=./internal/... -count=1 ./tests
+        go test -timeout=30s -coverpkg=./internal/... -coverprofile=/tmp/island.out -count=1 ./tests ./internal/mcp
+        go tool cover -func=/tmp/island.out | tail -1
         go test -timeout=60s -race -count=1 ./...
         CGO_ENABLED=0 go build -trimpath ./...
         go test -run ^$ -bench . -benchmem -benchtime=200ms -count=5 ./tests
