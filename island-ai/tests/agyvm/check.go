@@ -5,6 +5,7 @@ import (
 	"os"
 	"strings"
 	"syscall"
+	"time"
 )
 
 // A test input, not proof that the runtime honors its permission settings.
@@ -47,6 +48,11 @@ func check() int {
 	}
 	args := []string{"/bin/agy"}
 	switch os.Args[2] {
+	case "stream":
+		if streamFixture(os.Stdin, os.Stdout, loadTurns, 40*time.Millisecond) != nil {
+			return 15
+		}
+		return 0
 	case "local", "denied", "shared", "revoked":
 		return checkMCP(os.Args[2])
 	case "egress", "missing":

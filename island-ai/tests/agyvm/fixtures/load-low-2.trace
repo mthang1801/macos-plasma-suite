@@ -1,0 +1,71 @@
+ISLAND_ACP mode=--load-low ram_mib=2048
+ISLAND_ACP kernel=7.3.6-100.fc43.x86_64 synthetic-only
+ISLAND_ACP available_kib=1834604 headroom_kib=1048320 psi_full=0.00
+ISLAND_ACP sample_us=1001228 cpu_us=28261 memory=4849664 tasks=10
+ISLAND_ACP sample_us=2001276 cpu_us=57509 memory=5533696 tasks=10
+ISLAND_ACP sample_us=3001345 cpu_us=85413 memory=7028736 tasks=10
+ISLAND_ACP sample_us=4001183 cpu_us=114489 memory=8232960 tasks=10
+ISLAND_ACP sample_us=5001149 cpu_us=144374 memory=8134656 tasks=10
+ISLAND_ACP sample_us=6001613 cpu_us=177214 memory=8298496 tasks=10
+ISLAND_ACP sample_us=7001185 cpu_us=206863 memory=8241152 tasks=10
+ISLAND_ACP sample_us=8001097 cpu_us=236037 memory=8687616 tasks=11
+ISLAND_ACP sample_us=9001156 cpu_us=261602 memory=9404416 tasks=11
+ISLAND_ACP sample_us=10001002 cpu_us=287546 memory=9330688 tasks=11
+ISLAND_ACP sample_us=11000990 cpu_us=318757 memory=9494528 tasks=11
+ISLAND_ACP sample_us=12001298 cpu_us=346738 memory=9416704 tasks=12
+ISLAND_ACP sample_us=13001111 cpu_us=370954 memory=9596928 tasks=12
+ISLAND_ACP sample_us=14001118 cpu_us=399021 memory=9523200 tasks=12
+ISLAND_ACP sample_us=15001290 cpu_us=425425 memory=9420800 tasks=12
+ISLAND_ACP sample_us=16001281 cpu_us=455548 memory=9891840 tasks=12
+ISLAND_ACP sample_us=17001145 cpu_us=482372 memory=10072064 tasks=12
+ISLAND_ACP sample_us=18001042 cpu_us=507693 memory=9973760 tasks=12
+ISLAND_ACP sample_us=19001333 cpu_us=532225 memory=9879552 tasks=12
+ISLAND_ACP sample_us=20001015 cpu_us=563702 memory=10223616 tasks=12
+ISLAND_ACP sample_us=21001317 cpu_us=591377 memory=10178560 tasks=12
+ISLAND_ACP sample_us=22001150 cpu_us=620799 memory=9822208 tasks=12
+ISLAND_ACP sample_us=23001035 cpu_us=648324 memory=10014720 tasks=12
+ISLAND_ACP sample_us=24001446 cpu_us=671959 memory=9932800 tasks=12
+ISLAND_ACP sample_us=25001028 cpu_us=695801 memory=10129408 tasks=12
+ISLAND_ACP sample_us=26001659 cpu_us=726635 memory=10051584 tasks=12
+ISLAND_ACP sample_us=27000983 cpu_us=755092 memory=10227712 tasks=12
+ISLAND_ACP sample_us=28001001 cpu_us=782149 memory=10362880 tasks=12
+ISLAND_ACP sample_us=29001547 cpu_us=808660 memory=10272768 tasks=12
+ISLAND_ACP sample_us=30001596 cpu_us=837233 memory=10203136 tasks=12
+ISLAND_ACP sample_us=31001879 cpu_us=868093 memory=10612736 tasks=12
+ISLAND_ACP sample_us=32001008 cpu_us=895822 memory=10526720 tasks=12
+ISLAND_ACP sample_us=33001156 cpu_us=920799 memory=10698752 tasks=12
+ISLAND_ACP sample_us=34000962 cpu_us=946060 memory=10625024 tasks=12
+ISLAND_ACP sample_us=35001033 cpu_us=973715 memory=10792960 tasks=12
+ISLAND_ACP sample_us=36001507 cpu_us=1005975 memory=10969088 tasks=12
+ISLAND_ACP sample_us=37000988 cpu_us=1032043 memory=10936320 tasks=12
+ISLAND_ACP sample_us=38001083 cpu_us=1055769 memory=10838016 tasks=12
+ISLAND_ACP sample_us=39000998 cpu_us=1086433 memory=11022336 tasks=12
+ISLAND_ACP sample_us=40001042 cpu_us=1117541 memory=11177984 tasks=12
+ISLAND_ACP sample_us=41001120 cpu_us=1147817 memory=11067392 tasks=12
+ISLAND_ACP sample_us=42001465 cpu_us=1176195 memory=10960896 tasks=12
+ISLAND_ACP sample_us=43000980 cpu_us=1202613 memory=11137024 tasks=12
+ISLAND_ACP sample_us=44001170 cpu_us=1224873 memory=11038720 tasks=12
+ISLAND_ACP sample_us=45000994 cpu_us=1248215 memory=11194368 tasks=12
+ISLAND_ACP sample_us=46001007 cpu_us=1277845 memory=11374592 tasks=12
+ISLAND_ACP sample_us=47001500 cpu_us=1311490 memory=11300864 tasks=12
+ISLAND_ACP sample_us=48001509 cpu_us=1347311 memory=11210752 tasks=12
+ISLAND_ACP sample_us=49001698 cpu_us=1380698 memory=11366400 tasks=12
+ISLAND_ACP sample_us=50001303 cpu_us=1415414 memory=11300864 tasks=12
+ISLAND_ACP sample_us=51001713 cpu_us=1448739 memory=11497472 tasks=12
+ISLAND_ACP sample_us=52002041 cpu_us=1478664 memory=11411456 tasks=12
+ISLAND_ACP sample_us=53001500 cpu_us=1511274 memory=11235328 tasks=12
+ISLAND_ACP sample_us=54001511 cpu_us=1538144 memory=11403264 tasks=12
+ISLAND_ACP sample_us=55001229 cpu_us=1567421 memory=11591680 tasks=12
+ISLAND_ACP sample_us=56001219 cpu_us=1597409 memory=11767808 tasks=12
+ISLAND_ACP sample_us=57001194 cpu_us=1627803 memory=11968512 tasks=12
+ISLAND_ACP sample_us=58001149 cpu_us=1656174 memory=12152832 tasks=12
+ISLAND_ACP sample_us=59001537 cpu_us=1686440 memory=12062720 tasks=12
+ISLAND_ACP sample_us=60001585 cpu_us=1716392 memory=12488704 tasks=12
+ISLAND_ACP chunks=96000 first_us_p50=153 p95=340 p99=739 max=739 stop_us=74
+ISLAND_ACP mode=load elapsed_us=60050786 samples=60
+ISLAND_ACP adopted_exit=0
+ISLAND_ACP drain_us=254
+ISLAND_ACP group=service cpu.stat.usage_usec=1316185 cpu.stat.nr_throttled=0 cpu.stat.throttled_usec=0 memory.peak=7405568 pids.peak=6 pids.current=0 memory.events.high=0 memory.events.max=0 memory.events.oom=0 memory.events.oom_kill=0
+ISLAND_ACP group=worker cpu.stat.usage_usec=403800 cpu.stat.nr_throttled=0 cpu.stat.throttled_usec=0 memory.peak=4853760 pids.peak=6 pids.current=0 memory.events.high=0 memory.events.max=0 memory.events.oom=0 memory.events.oom_kill=0
+ISLAND_ACP group=ai cpu.stat.usage_usec=1719985 cpu.stat.nr_throttled=0 cpu.stat.throttled_usec=0 memory.peak=12521472 pids.peak=12 pids.current=0 memory.events.high=0 memory.events.max=0 memory.events.oom=0 memory.events.oom_kill=0
+ISLAND_ACP PASS

@@ -1,0 +1,11 @@
+ISLAND_ACP mode=--cold ram_mib=4096
+ISLAND_ACP kernel=7.3.6-100.fc43.x86_64 sha256=46f8a7a8ecf450c1beab8af0efc0de1093f910f87eb057f650952a74ded674df
+ISLAND_ACP available_kib=3419412 headroom_kib=1048320 psi_full=0.00
+ISLAND_ACP cold=sign-in-required
+ISLAND_ACP mode=cold elapsed_us=943153 samples=0
+ISLAND_ACP adopted_exit=0
+ISLAND_ACP drain_us=5725
+ISLAND_ACP group=service cpu.stat.usage_usec=5307 cpu.stat.nr_throttled=0 cpu.stat.throttled_usec=0 memory.peak=1572864 pids.peak=4 pids.current=0 memory.events.high=0 memory.events.max=0 memory.events.oom=0 memory.events.oom_kill=0
+ISLAND_ACP group=worker cpu.stat.usage_usec=499632 cpu.stat.nr_throttled=9 cpu.stat.throttled_usec=681068 memory.peak=106090496 pids.peak=10 pids.current=0 memory.events.high=0 memory.events.max=0 memory.events.oom=0 memory.events.oom_kill=0
+ISLAND_ACP group=ai cpu.stat.usage_usec=504940 cpu.stat.nr_throttled=0 cpu.stat.throttled_usec=0 memory.peak=107454464 pids.peak=14 pids.current=0 memory.events.high=0 memory.events.max=0 memory.events.oom=0 memory.events.oom_kill=0
+ISLAND_ACP PASS

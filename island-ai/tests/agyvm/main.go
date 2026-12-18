@@ -33,6 +33,12 @@ func main() {
 		os.Exit(check())
 	}
 	if os.Args[0] == "/init" && os.Getuid() == 1000 && inGuest() {
+		if len(os.Args) == 2 && (os.Args[1] == "load" || os.Args[1] == "cold") {
+			if err := loadClient(os.Args[1] == "cold"); err != nil {
+				os.Exit(1)
+			}
+			return
+		}
 		fixture := runEgress
 		if _, err := os.Stat("/mcp"); err == nil {
 			fixture = runMCP
@@ -62,10 +68,13 @@ func main() {
 			return cmd.Run()
 		}
 	}
-	if run() == nil {
+	if _, err := os.Stat("/load"); err == nil {
+		run = func() error { _, err := os.Stat("/bin/agy"); return runLoad(err == nil) }
+	}
+	if err := run(); err == nil {
 		fmt.Println("ISLAND_ACP PASS")
 	} else {
-		fmt.Println("ISLAND_ACP BLOCKED")
+		fmt.Println("ISLAND_ACP BLOCKED", err)
 	}
 	syscall.Reboot(syscall.LINUX_REBOOT_CMD_POWER_OFF)
 	select {}

@@ -1,0 +1,16 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Id": "org.example.islandprobe",
+        "Name": "Island window probe",
+        "Description": "Offline guest fixture",
+        "Icon": "dialog-information",
+        "License": "MIT",
+        "Category": "Utilities",
+        "EnabledByDefault": true,
+        "Version": "1.0",
+        "NoDisplay": true
+    },
+    "NoDisplay": true,
+    "X-Plasma-API-Minimum-Version": "6.0"
+}

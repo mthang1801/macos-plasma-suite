@@ -897,3 +897,319 @@ Full MCP negotiation, routing by a real agent, persistent grants, history
 replay, caches, telemetry and the QML client remain unverified. The ordering
 check covers the initial reply only. Other timing channels and behavior
 under sustained load still need testing.
+
+## P0.5D
+
+### Offline startup and stream load · 2026-12-18
+
+The [KVM launcher](tests/agyvm/run.sh) runs two distinct workloads. Keep
+the 2 GiB and 4 GiB profiles separate. Both use the P0.5A host, two vCPUs,
+an ephemeral initramfs, no disk and no NIC. Neither uses a desktop session.
+
+- **Cold start** uses the P0.5A CLI pinned by SHA-256. The ACP client
+  initializes a fresh session and stops at the sign-in requirement.
+  Elapsed time starts before spawning bubblewrap and ends after both direct
+  children exit. This includes teardown and excludes VM boot. No prompt
+  or account is involved.
+- **Stream** omits the CLI. A [synthetic worker](tests/agyvm/load.go)
+  serves 60 sequential turns through pipes to the prototype Go ACP client.
+  Each turn sends 25 bursts of 64 ordered UTF-8 chunks spaced 40 ms apart.
+  Each chunk has 512 payload bytes. The receiver verifies all 96,000 chunks
+  (46.875 MiB) without retaining the response. A final separate prompt
+  cancels on the first delta. The worker must observe `session/cancel`.
+  First-chunk latency runs from the prompt call to the first callback.
+  Stop latency runs from local cancellation to the call returning.
+
+### Reproduction
+
+Run as a normal user from `island-ai/` with the P0.5A prerequisites.
+The first command validates the saved measurements using GNU awk. The
+loop runs fresh guests one at a time and stores traces outside the repo.
+
+```bash
+./tests/agyvm/verify-load.sh
+(
+    set -eu
+    dir=$(mktemp -d)
+    echo "$dir"
+    for boot in 1 2 3; do
+        for profile in load-low load cold-low cold; do
+            trace="$dir/$profile-$boot.trace"
+            ./tests/agyvm/run.sh "--$profile" >"$trace"
+            LC_ALL=C gawk -v profile="$profile" -f tests/agyvm/summary.awk "$trace"
+        done
+    done
+)
+```
+
+The [guest supervisor](tests/agyvm/groups.go) mounts cgroup v2 inside
+the VM. It sets and reads back a parent memory high watermark of 640 MiB,
+a 1 GiB memory limit and 256 tasks. Only the worker group has a CPU quota
+(50 ms per 100 ms). The service and worker weights are 100 and 50.
+The service uses `GOMAXPROCS=2`. Both children start as UID 1000 directly
+in their groups. The supervisor checks each PID and measures available
+memory, ancestor headroom and memory PSI before launch. The fixture uses
+512 MiB each for startup and reserve, with PSI thresholds of 1% and 5%.
+These are provisional inputs for this experiment only.
+
+The archived traces include per-group peak memory, thread counts,
+throttling and memory events. CPU is cumulative parent usage divided by
+elapsed time, as a percentage of one logical CPU. One-second intervals
+also yield p50/p95/p99/max CPU and memory samples. Peak memory uses
+`memory.peak` on the parent, without adding its children a second time.
+The guest root already holds the initramfs, including the CLI binary in
+cold runs. Cgroup charges exclude that initial footprint and do not
+predict desktop PSS or total machine RAM requirements.
+
+A pilot boot left one exited descendant counted against the task limit.
+Waiting alone still showed that task after three seconds. The guest init
+now collects orphan exit statuses after waiting for the two direct children.
+It requires every group to drain to zero within three seconds. Neither
+pilot contributes to the results below.
+
+### Results
+
+Each row represents one boot. The [trace checks](tests/agyvm/verify-load.sh)
+reject incomplete, mismatched or interrupted runs and resource violations.
+The 25% CPU check applies to the full stream interval. The short cold run
+can use more CPU while the worker is subject to its own quota.
+
+| VM GiB | Boot | Elapsed ms | Group CPU ms | Peak MiB | Peak tasks | Worker throttled periods | Throttled ms |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 2 | 1 | 408.2 | 215.6 | 100.38 | 14 | 4 | 278.2 |
+| 2 | 2 | 347.0 | 204.8 | 104.05 | 14 | 3 | 245.7 |
+| 2 | 3 | 406.2 | 209.9 | 105.04 | 14 | 4 | 290.4 |
+| 4 | 1 | 939.1 | 499.9 | 102.52 | 15 | 9 | 607.0 |
+| 4 | 2 | 943.2 | 504.9 | 102.48 | 14 | 9 | 681.1 |
+| 4 | 3 | 907.3 | 477.6 | 104.61 | 14 | 9 | 593.5 |
+
+| VM GiB | Boot | Mean CPU % | Peak MiB | Peak tasks | First chunk p50/p95/p99 µs | Stop µs | Drain µs |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 2 | 1 | 2.61 | 11.41 | 11 | 116/263/334 | 76 | 5938 |
+| 2 | 2 | 2.86 | 11.94 | 12 | 153/340/739 | 74 | 254 |
+| 2 | 3 | 2.91 | 11.45 | 11 | 169/346/556 | 106 | 614 |
+| 4 | 1 | 2.68 | 10.92 | 11 | 150/280/353 | 197 | 504 |
+| 4 | 2 | 2.83 | 11.21 | 11 | 166/324/422 | 70 | 328 |
+| 4 | 3 | 2.74 | 11.34 | 11 | 134/345/472 | 223 | 5931 |
+
+Across six synthetic streams the client verified 576,000 payloads. The
+highest observed p95 to the first callback was 346 µs. No stream hit the
+worker CPU limit. All six real CLI starts did. The 4 GiB cold runs also
+used more CPU time than the 2 GiB runs. The experiment does not establish
+the cause. Keep the quota unchanged and investigate startup separately.
+Worker throttling is accumulated across CPUs and can overlap elapsed time.
+
+All twelve [traces](tests/agyvm/fixtures/) ended with zero tasks, no memory
+high or max events and no OOM kills. No parent or client throttling was
+observed. There are 60 first-chunk samples per boot, so nearest-rank p99
+equals the maximum. This short test cannot rule out long-term memory growth.
+
+**G0 remains blocked.** The offline client measures ACP decoding, content
+verification and cancellation. No live provider, CONNECT traffic, database,
+UI delivery or rendering is present in the stream test. Repeat with a
+packaged service and user slice in the target desktop VM, including pressure,
+IME, frame times and the long runs in [section 06](../docs/specs/2026-12-16-island-ai.html#s6).
+
+## P0.5E
+
+### Window ownership and review handoff · 2026-12-18
+
+This is a [guest-only experiment](tests/windowvm/) with synthetic approvals.
+It opens test windows and checks their identities. No model receives
+access to tools, files or network services. Use the verified Fedora 43 ISO and the dedicated test disk from
+[P0.2D](#p02d). The disk has a disposable autologin account. Keep it private.
+From `island-ai/`, run the following as an unprivileged user.
+
+```bash
+./test-offline.sh
+./tests/windowvm/run.sh "$iso43" "$ISLAND_F43_DISK"
+```
+
+The launcher requires at least 10 GiB of available host memory for one 8 GiB
+guest. It boots a temporary KVM snapshot with two vCPUs and no NIC, clipboard
+or host filesystem share. The overlay installs a fixture into the guest
+account only. The test adds a second panel and compares the hidden applet
+with a visible control in the widget explorer model.
+
+The [Go tests](tests/windowvm/gate_test.go) cover a wrong process, another
+D-Bus connection, a forged challenge, cgroup loss, expiry at five seconds,
+profile and epoch changes, cancellation and replay. Sixteen concurrent
+submissions must yield one successful proof. The nonce is generated for a
+single challenge and retained in memory. The applet pins the unique D-Bus
+service owner before requesting it. A method reply carries the challenge
+back to the calling connection. The test never supplies it via argv, the
+environment, a file or a broadcast.
+
+### What the guest verifies
+
+- The applet fixture is present before the shell starts. A preliminary
+  installation after login missed both entries in the widget list. The
+  positive control prevents an empty or stale catalog from passing.
+- Each managed launch uses its own user scope with CPU weight 200.
+  A temporary KWin observer reports window PIDs. The probe checks its
+  sender against the current owner of `org.kde.KWin`. For both issue and
+  redemption, Go compares the requesting connection's PID with its
+  unreaped child, executable, scope, weight and observed window.
+- The QML client submits a forgery, the correct value and a replay.
+  Only the middle request can succeed. The client uses the Plasma D-Bus
+  module's argument list signature `(s)` for the string. See the KDE
+  [signature builder](https://raw.githubusercontent.com/KDE/plasma-workspace/v6.7.6/components/dbus/dbusconnection.cpp)
+  and [encoder call](https://raw.githubusercontent.com/KDE/plasma-workspace/v6.7.6/components/dbus/dbuspendingreply.cpp).
+- On the desktop bus, the second launch exits without establishing a
+  separately verifiable owner. The test requires denial. It never promotes
+  the existing process to a new trusted client.
+- The alternative uses a temporary guest `dbus-daemon` with no activation
+  directories and a separate config directory. The systemd launcher still
+  runs on the desktop bus. Only the managed applet receives the private bus
+  address. Go exposes the proof methods only on that bus. The independent
+  control on the desktop must get `UnknownMethod` and stay open across the
+  two additional test window launches.
+- A separate test kills the owned window with a valid proof in flight and
+  attempts to redeem it after exit. Another uses an intentionally invalid
+  QML import. The missing binary test uses a nonexistent path. No system
+  file is moved, masked or removed.
+
+Run `./tests/windowvm/verify.sh` to replay the sanitized traces and their
+negative controls without starting a VM. PSS is in MiB from a single
+`smaps_rollup` reading about 1.2 seconds after the proof sequence.
+
+| Boot | Shared bus, default | Private bus, default | Private bus, software | Software with control | Reopened with control |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | 105.19 | 104.63 | 23.95 | 22.93 | 22.94 |
+| 2 | 104.27 | 103.83 | 24.30 | 22.74 | 22.78 |
+| 3 | 104.31 | 103.79 | 24.30 | 22.77 | 22.87 |
+
+All three [saved boots](tests/windowvm/fixtures/) ran Fedora 43, Plasma
+Workspace/Desktop and KWin 6.7.6, Qt Quick 6.10.3, Wayland and enforcing
+SELinux. The default renderer crossed the 100 MiB warning threshold even
+on the private bus. Only the software trials met the 60 MiB window target
+in this experiment. The order was fixed. Shared libraries, warm caches
+and the control process can affect the readings. PSS excludes the service,
+broker, compositor and other processes.
+
+**Decision for the next experiment.** Keep sensitive actions blocked on
+the shared desktop bus. Evaluate a single managed private-bus window with
+software rendering for the full chat view. Reuse an existing window only
+while its identity remains verifiable. Fail closed if the separate bus
+cannot start. Never override the desktop renderer or restart other applets.
+
+**G0 remains blocked.** This test uses a minimal text view and a guest-only
+KWin observer. It proves neither human consent nor protection against all
+same-UID processes. The private bus isolates service names. Its fixture
+policy allows other clients of the guest user. A production design still
+needs a trusted way to confirm window ownership, safe bus and profile
+lifecycle, lock-screen invalidation, live task continuity on reopen, and
+frame-time, IME and memory measurements with the real chat and diff views.
+No renderer or bus change has been applied to the installed suite.
+
+## P0.5F
+
+### Chat rendering and Vietnamese composition · 2026-12-19
+
+The [offline chat fixture](tests/chatvm/) runs in a private-bus
+`plasmawindowed` process. Each cold boot runs the same scroll and typing
+sequence twice per renderer. OpenGL goes first, then Qt Quick software.
+Each control opens all 192 rows before measurement. Its paired trial starts
+with 96 rows and requests 128 more batches over D-Bus. A repeating QML
+timer uses a nominal 40 ms interval with at most one request in flight.
+Fence markers produce empty batches. Scheduling can make delivery slower.
+
+Go decodes the fixture's headings, lists, fenced Go code and unified diff
+lines. Tests split the input at every byte boundary and reject invalid
+UTF-8 and oversized partial lines. QML uses plain text, fixed-height
+delegates and a recycling ListView. The fixture checks the final ordered
+block types and content against a known checksum. It covers a small
+Markdown subset and a bounded synthetic conversation.
+
+The 640 × 720 view scrolls 5,120 logical pixels over eight seconds.
+During that interval the guest feeds 60 ASCII keys to the m17n Vietnamese
+Telex engine. A test plugin passes its preedit and commit output as Qt
+input method events to the focused TextArea. The test requires 52 composing
+states, the exact phrase `tiếng Việt ` four times and no pending preedit.
+This exercises the engine and editor together. Physical keyboard delivery,
+Wayland input protocols and Fcitx/IBus integration remain separate checks.
+
+### Reproduce
+
+Use the [P0.2D](#p02d) Fedora 43 disk, verified ISO and Qt build environment.
+The build also uses Fedora 43 m17n-lib 1.8.7, m17n-db 1.8.19 and
+m17n-lib-devel headers. The latter can be extracted into the same SDK root.
+The launcher verifies the installed m17n files with RPM and stages the two
+libraries and data inside the ephemeral guest. Run from `island-ai/`.
+
+```bash
+./tests/chatvm/verify.sh
+./tests/windowvm/run.sh --chat "$iso43" "$ISLAND_F43_DISK" > "$scratch/chat.trace"
+```
+
+Discard the temporary autologin disk after the experiment. Only numeric
+measurements, workload identifiers and fixture checksums belong in the
+[saved traces](tests/chatvm/fixtures/). No authentication, provider, desktop
+data or system-wide input method configuration is involved.
+
+### Reading the evidence
+
+The guest's test-only Qt plugin collects monotonic timestamps on
+`QQuickWindow::frameSwapped` in a fixed buffer. A QML FrameAnimation drives
+the scroll from the same clock. The first pilot was rejected because a
+nominal eight-second NumberAnimation ended after 7.73 seconds on one run
+and journal output crossed a trial boundary. The revised harness leaves
+time between windows to drain the journal. A second pilot series caught a
+500 × 500 control window on its third boot. All three measured boots use
+the revised size check before starting and on every animation tick.
+Replays reject reordered,
+incomplete, mistimed or mismatched trials.
+
+Each `CHAT_SWAPS` row contains the detected API, interval count, window
+PSS in KiB, and gaps before the first swap and after the last swap in µs.
+`CHAT_US` stores the starting index followed by raw intervals in µs.
+Percentiles use nearest rank. The maximum also includes the two boundary
+gaps. PSS comes from one end-of-trial read of the window's
+`smaps_rollup`, including the test plugin and Telex engine. It excludes
+the Go process, broker and compositor. These intervals measure Qt swap
+signals. They do not measure monitor presentation or key-to-display latency.
+
+The verifier marks `OVER_TARGET` for a gap above 250 ms, window PSS above
+60 MiB or a streaming p95 more than 10% above the corresponding control.
+This keeps valid measurements available even when performance falls short.
+The static chat control measures the extra cost of streaming. The separate
+comparison against the unmodified desktop in section 06 is still required.
+
+### Results
+
+All 12 windows passed the content and composition checks on Fedora 43,
+Plasma Workspace/Desktop and KWin 6.7.6, Qt Quick 6.10.3, Wayland and
+enforcing SELinux. Each boot used two vCPUs, 8 GiB of RAM, virtio-vga
+and no network. Times are in milliseconds. Δ compares streaming p95
+with the preloaded control in the same boot and renderer.
+
+| Boot | Renderer | Feed | Intervals | p50 | p95 | p99 | Max | PSS MiB | Δ p95 |
+| ---: | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | OpenGL | static | 606 | 8.283 | 26.768 | 30.628 | 52.584 | 119.07 | — |
+| 1 | OpenGL | stream | 576 | 13.149 | 22.654 | 27.296 | 50.773 | 107.56 | -15.37% |
+| 1 | software | static | 504 | 15.911 | 21.471 | 25.071 | 35.798 | 30.78 | — |
+| 1 | software | stream | 562 | 15.628 | 21.882 | 26.119 | 29.872 | 30.92 | +1.91% |
+| 2 | OpenGL | static | 568 | 8.633 | 27.499 | 56.490 | 228.071 | 120.18 | — |
+| 2 | OpenGL | stream | 609 | 11.777 | 22.156 | 28.031 | 33.751 | 108.81 | -19.43% |
+| 2 | software | static | 514 | 15.950 | 17.570 | 23.893 | 27.242 | 30.81 | — |
+| 2 | software | stream | 565 | 15.509 | 21.173 | 25.811 | 28.242 | 31.21 | +20.51% |
+| 3 | OpenGL | static | 576 | 8.255 | 27.733 | 38.801 | 149.259 | 119.29 | — |
+| 3 | OpenGL | stream | 590 | 12.698 | 21.198 | 25.476 | 27.207 | 107.65 | -23.56% |
+| 3 | software | static | 511 | 15.909 | 17.534 | 23.897 | 33.539 | 30.85 | — |
+| 3 | software | stream | 563 | 15.549 | 21.616 | 24.222 | 26.637 | 30.93 | +23.28% |
+
+**G0 remains blocked.** Software met the 60 MiB memory budget in every
+trial. Streaming p95 rose by more than 10% on two of three boots. Its
+absolute streaming p95 varied less than the control. OpenGL exceeded
+the 100 MiB warning level in all six trials. No gap exceeded 250 ms.
+The worst gap was 228.071 ms during the second OpenGL control.
+The fixed order puts the OpenGL control first on a newly started desktop.
+Cache warming and competing startup work may explain some of the apparent
+improvement during streaming. These results cannot establish a speedup
+or predict behavior on the host GPU.
+
+**Next experiment.** Keep software as the low-memory candidate. Alternate
+trial order and test batching incoming rows at frame boundaries against
+immediate append. Hold the data, scroll, typing and memory limits constant.
+Measure time to visible text as well as swap intervals so buffering cannot
+hide latency. Keep the installed renderer unchanged.

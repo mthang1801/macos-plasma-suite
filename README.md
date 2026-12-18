@@ -66,7 +66,10 @@ Press `Meta` or click Launchpad to open the **App Grid**.
 
 ### 4. Dynamic Island & Phone Continuity (`com.macosglass.island` + `continuity/`)
 
-**Island AI is in offline testing.** The [Go + QML plan and release criteria](docs/specs/2026-12-16-island-ai.html) are available in Vietnamese as standalone HTML. See the [READ and SHARE checks](island-ai/README.md#p05c), [network isolation tests](island-ai/README.md#p05b), [offline ACP handshake](island-ai/README.md#p05a), [Qt Quick measurements](island-ai/README.md#p02d), [opening benchmarks](island-ai/README.md#p02c) and [low-memory checks](island-ai/README.md#p02b) for the current evidence. The suite installer does not install an AI service. The planned AI tab will stay visible and support local drafts. The optional backend will start only for setup, sending a prompt, or another action that needs it.
+**Island AI is in offline testing.** The [Go + QML plan and release criteria](docs/specs/2026-12-16-island-ai.html) are available in Vietnamese as standalone HTML. The suite installer does not install an AI service. The planned AI tab will stay visible and support local drafts. The optional backend will start only for setup, sending a prompt, or another action that needs it.
+
+- **Desktop** · [Chat, streaming and Vietnamese input](island-ai/README.md#p05f), [Wayland window ownership](island-ai/README.md#p05e), [Qt Quick measurements](island-ai/README.md#p02d), [opening benchmarks](island-ai/README.md#p02c) and [low-memory checks](island-ai/README.md#p02b).
+- **Agent** · [Offline CPU and memory measurements](island-ai/README.md#p05d), [READ and SHARE checks](island-ai/README.md#p05c), [network isolation](island-ai/README.md#p05b) and [offline ACP handshake](island-ai/README.md#p05a).
 
 Click the capsule at the top of the screen to expand the **macOS 27 Dynamic Island** in place on Wayland (`LayerShell` Monolithic Morph). The five clips below were recorded in a Plasma sandbox with simulated media, phone, transfer, Bluetooth and privacy events.
 
