@@ -782,3 +782,79 @@ The CLI declarations do not establish working image upload or session
 restoration. P0.5B starts with a private network and synthetic endpoints.
 Keep the online review and account authorization requirements in the
 [VM plan](../docs/specs/2026-12-16-island-ai.html#p05).
+
+## P0.5B
+
+### Network isolation with a synthetic TLS origin · 2026-12-18
+
+**Six independent offline KVM boots passed. G0 remains blocked.** The
+[guest launcher](tests/agyvm/run.sh) uses the same kernel, two vCPUs,
+3 GiB RAM and no NIC or disk as P0.5A. With `--egress` it omits the CLI.
+Run from `island-ai/` on the P0.5A host. No Google session is involved.
+
+```bash
+./test-offline.sh
+./tests/agyvm/run.sh --egress
+```
+
+The [synthetic client](tests/agyvm/egress.go) and loopback bridge run in
+a fresh bubblewrap network namespace under UID 1000. The outer guest
+process runs under the same UID. Only the temporary public certificate
+and a worker-specific Unix socket cross this boundary for the test.
+The host has no listening socket. All test code lives under `tests/agyvm`.
+
+```text
+Go HTTPS client → HTTPS_PROXY on the worker's private 127.0.0.1
+                → Unix socket → CONNECT handler in the outer VM namespace
+                              → in-memory pipe → synthetic TLS 1.3 origin
+```
+
+The [handler](tests/agyvm/connect.go) accepts one narrow HTTP/1.1 CONNECT
+format for `model.test:443`. Only the single synthetic DNS answer
+`192.0.2.1` matches the pin. The handler has no system DNS or internet
+dialer. TLS connects the client and origin directly through the relay.
+The client checks the fresh certificate, status and four-byte reply.
+The private key stays with the fixture origin in the outer process.
+
+| Scenario per boot | Required observation |
+| --- | --- |
+| Allowed destination | CONNECT 200, verified TLS 1.3 and exact reply |
+| Direct TCP attempt from the worker | Kernel returns ENETUNREACH |
+| Other hostname | CONNECT 403 before resolution |
+| Same hostname resolves to loopback | CONNECT 502 before opening an upstream |
+| Listener lost during the second TLS request | Both ends close, listener error observed, socket removed |
+| Fresh worker after shutdown | Unix dial returns ENOENT, no tunnel or fallback |
+
+Each boot recorded three synthetic lookups, two tunnels and two TLS
+requests, including the interrupted one. Each listener admits at most
+two concurrent connections. The relay has a five-second lifetime limit.
+[Tests](tests/agyvm/connect_test.go) also exercise malformed headers,
+ambiguous addresses, IPv4 and IPv6, cancellation during an incomplete
+header, buffered payloads, saturation and shutdown under the race detector.
+
+### Measurements
+
+All times below are microseconds. Ready times start in the corresponding
+Go function. Outer setup includes generating the test certificate.
+Reply measures worker setup through reading the entire first response,
+including CONNECT and TLS. CPU is process CPU sampled during the scenario.
+Peak RSS is KiB per process. Worker includes the client and bridge. Outer
+includes the supervisor, CONNECT handler and fake origin. These figures
+exclude VM boot and cannot isolate proxy overhead or predict real API latency.
+
+| Boot | Outer ready | Bridge ready | Reply | Worker CPU | Outer CPU | Worker peak RSS | Outer peak RSS |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 1279 | 250 | 2521 | 5556 | 5794 | 8228 | 8036 |
+| 2 | 1048 | 306 | 2328 | 5243 | 5430 | 8100 | 8036 |
+| 3 | 989 | 300 | 2440 | 5510 | 5615 | 8100 | 8036 |
+| 4 | 1004 | 257 | 2151 | 5342 | 4673 | 8228 | 8164 |
+| 5 | 1049 | 325 | 2299 | 5144 | 5996 | 8100 | 8036 |
+| 6 | 1026 | 335 | 2494 | 4547 | 4320 | 7972 | 8164 |
+
+**Still unverified** — whether the unmodified CLI honors the bridge,
+provider host and CDN changes, live DNS and connected peer validation,
+authentication and keyring behavior, effective tool policy, streaming
+and cancellation with a real provider, and resource limits under load.
+The fixture cannot check data inside TLS. Keep READ and SHARE enforcement
+upstream of ACP/MCP. Do not enable host networking on failure. Next test
+the data boundary offline with synthetic sources in P0.5C.

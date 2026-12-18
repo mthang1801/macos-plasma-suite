@@ -3,18 +3,26 @@
 set -euo pipefail
 umask 077
 export LC_ALL=C
-[[ $# == 0 && $EUID != 0 && $(uname -m) == x86_64 ]] || exit 2
+[[ $# == 0 || ( $# == 1 && $1 == --egress ) ]] || exit 2
+[[ $EUID != 0 && $(uname -m) == x86_64 ]] || exit 2
 cd -- "$(dirname -- "$0")/../.."
 kernel=/boot/vmlinuz-$(uname -r)
-cli=$(type -P agy)
-[[ -f $cli && -x $cli && -r $kernel && -w /dev/kvm ]]
+[[ -r $kernel && -w /dev/kvm ]]
 awk '/^MemAvailable:/ {ok=$2>=6291456} END {exit !ok}' /proc/meminfo
 work=$(mktemp -d /var/tmp/island-acp.XXXXXXXX)
 trap 'rm -r -- "$work"' EXIT
 mkdir -p "$work/root"/{bin,lib64,etc,proc,dev,tmp}
 export GOWORK=off GOPROXY=off GONOPROXY=none CGO_ENABLED=0 GOMAXPROCS=2
 go build -trimpath -buildvcs=false -o "$work/root/init" ./tests/agyvm
-cp -L -- "$cli" "$work/root/bin/agy"
+if [[ $# == 0 ]]; then
+    cli=$(type -P agy)
+    [[ -f $cli && -x $cli ]]
+    cp -L -- "$cli" "$work/root/bin/agy"
+    echo "ISLAND_ACP kernel=$(uname -r) sha256=$(sha256sum < "$work/root/bin/agy" | cut -d' ' -f1)"
+else
+    touch "$work/root/egress"
+    echo "ISLAND_ACP kernel=$(uname -r) synthetic-only"
+fi
 cp -L /usr/bin/bwrap "$work/root/bin/"
 cp -L /lib64/{ld-linux-x86-64.so.2,libc.so.6,libdl.so.2,libm.so.6,libpthread.so.0,librt.so.1,libresolv.so.2,libselinux.so.1,libcap.so.2,libgcc_s.so.1,libpcre2-8.so.0} "$work/root/lib64/"
 cd "$work"
@@ -22,7 +30,6 @@ chmod 755 root root/{bin,lib64,etc} root/bin/* root/lib64/* root/init
 chmod 1777 root/tmp
 echo 'probe:x:1000:1000:Probe:/home/probe:/bin/false' > root/etc/passwd
 chmod 644 root/etc/passwd
-echo "ISLAND_ACP kernel=$(uname -r) sha256=$(sha256sum < root/bin/agy | cut -d' ' -f1)"
 (cd root && find . -print0 | cpio --null --quiet -o -H newc --owner=0:0) > initrd
 ulimit -c 0
 ulimit -f 4096

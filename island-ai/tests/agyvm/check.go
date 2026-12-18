@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"strings"
 	"syscall"
@@ -46,6 +47,12 @@ func check() int {
 	}
 	args := []string{"/bin/agy"}
 	switch os.Args[2] {
+	case "egress", "missing":
+		if err := exerciseBridge(os.Args[2] == "missing"); err != nil {
+			fmt.Println("ISLAND_ACP worker-failed", err)
+			return 11
+		}
+		return 0
 	case "version":
 		args = append(args, "--version")
 	case "acp":

@@ -1,4 +1,4 @@
-// Linux guest init for the offline P0.5A probe. No disk or network device.
+// Linux guest init for the offline P0.5 probes. No disk or network device.
 package main
 
 import (
@@ -32,6 +32,13 @@ func main() {
 	if os.Args[0] == "/check" && inGuest() {
 		os.Exit(check())
 	}
+	if os.Args[0] == "/init" && os.Getuid() == 1000 && inGuest() {
+		if err := runEgress(); err != nil {
+			fmt.Println("ISLAND_ACP fixture-failed", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if os.Getpid() != 1 || os.Getuid() != 0 || os.Args[0] != "/init" {
 		os.Exit(2)
 	}
@@ -41,7 +48,17 @@ func main() {
 	if syscall.Mount("devtmpfs", "/dev", "devtmpfs", 0, "") != nil {
 		panic("guest devices")
 	}
-	if probe() == nil {
+	run := probe
+	if _, err := os.Stat("/egress"); err == nil {
+		run = func() error {
+			cmd := exec.Command("/init")
+			cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: 1000, Gid: 1000}}
+			cmd.Env = []string{"GOMAXPROCS=2"}
+			cmd.Stdout = os.Stdout
+			return cmd.Run()
+		}
+	}
+	if run() == nil {
 		fmt.Println("ISLAND_ACP PASS")
 	} else {
 		fmt.Println("ISLAND_ACP BLOCKED")
@@ -72,10 +89,15 @@ func namespaces() string {
 func sandbox(ctx context.Context, control bool, action string) *exec.Cmd {
 	flags := []string{
 		"--unshare-all", "--die-with-parent", "--new-session", "--cap-drop", "ALL",
-		"--ro-bind", "/lib64", "/lib64", "--ro-bind", "/bin/agy", "/bin/agy",
+		"--ro-bind", "/lib64", "/lib64",
 		"--ro-bind", "/etc/passwd", "/etc/passwd", "--proc", "/proc", "--dev", "/dev",
 		"--tmpfs", "/tmp", "--dir", home, "--dir", "/workspace", "--chdir", "/workspace",
 		"--ro-bind", "/init", "/check",
+	}
+	if action == "egress" || action == "missing" {
+		flags = append(flags, "--ro-bind", bridgeDir, "/link")
+	} else {
+		flags = append(flags, "--ro-bind", "/bin/agy", "/bin/agy")
 	}
 	if control {
 		flags = append(flags, "--ro-bind", "/canary", "/outside")
@@ -83,7 +105,9 @@ func sandbox(ctx context.Context, control bool, action string) *exec.Cmd {
 	flags = append(flags, "--", "/check", namespaces(), action)
 	cmd := exec.CommandContext(ctx, "/bin/bwrap", flags...)
 	cmd.Env = []string{"HOME=" + home, "PATH=/bin", "USER=probe", "LANG=C", "XDG_CONFIG_HOME=" + home + "/.config"}
-	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: 1000, Gid: 1000}}
+	if os.Getuid() == 0 {
+		cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: 1000, Gid: 1000}}
+	}
 	return cmd
 }
 
