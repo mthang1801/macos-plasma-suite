@@ -6,7 +6,8 @@ No desktop install, autostart, real assistant, account access or release.
 ## P0.0 · Integration record · 2026-12-17
 
 The reference in the plan is agy 1.5.32 on Fedora 43. This stage exercises
-synthetic ACP v1 transcripts only. Recheck the runtime version, capabilities,
+synthetic ACP v1 transcripts only. See [P0.5A](#p05a) for the later
+offline CLI handshake. Recheck the runtime version, capabilities,
 account plan and terms in a disposable VM before any online test.
 
 - [Google terms §§3–8](https://antigravity.google/terms/) permit an ACP UI
@@ -723,3 +724,61 @@ with representative graphics. Compare input and visual behavior under
 the same load before considering changes. Do not prewarm an invisible
 window or start AI work in the background. P0.2, P0.2B, P0.2C and G0 remain
 open pending the long runs, regression checks and isolation evidence.
+
+## P0.5A
+
+### Offline ACP handshake · 2026-12-18
+
+Three independent KVM boots passed with the installed, unmodified Antigravity
+CLI **1.6.0**. The original planning reference was 1.5.32. This is a
+headless transport test using the Fedora 43 kernel
+`7.3.6-100.fc43.x86_64`, bubblewrap 0.12.0 and Go 1.27.4. It does not boot
+Plasma, authenticate, send a prompt or test an online service.
+
+Run from `island-ai/` as a normal user on Fedora 43 x86_64. Use a trusted,
+locally installed `agy` on PATH. The [launcher](tests/agyvm/run.sh) requires
+Go 1.27, cpio, bubblewrap, the listed runtime libraries, QEMU/KVM, a readable
+kernel matching the running system and at least 6 GiB available RAM.
+No module downloads are enabled. The test aborts on version or capability
+drift. Review the new runtime before updating expectations.
+
+```bash
+./tests/agyvm/run.sh
+```
+
+The launcher builds a private initramfs containing the test executable, CLI,
+bubblewrap, libraries and a synthetic passwd entry. It removes the temporary
+tree on exit. The VM has two vCPUs, 3 GiB RAM, no disk, NIC, host filesystem
+mount or desktop connection. Its root init starts bubblewrap as UID 1000.
+A [preflight check](tests/agyvm/check.go) compares mount, PID, IPC and
+network namespaces with the parent, requires loopback only, checks the
+empty HOME and workspace and rejects inherited desktop or account variables.
+A negative control deliberately mounts a synthetic guest file outside the
+permitted paths. The check must detect it and exit before executing the CLI.
+The clean check replaces itself with the CLI in the same namespaces.
+
+| Check | Observed in each accepted boot |
+| --- | --- |
+| Negative control | Synthetic file detected before CLI execution |
+| Version | 1.6.0, SHA-256 `46f8a7a8ecf450c1beab8af0efc0de1093f910f87eb057f650952a74ded674df` |
+| ACP initialize | Protocol 1, image and session loading advertised |
+| Authentication | `oauth-personal` advertised. No `terminal-login` in this client configuration |
+| New session | `/workspace`, empty MCP list, sign-in required, no authentication attempt |
+| Shutdown | Stdio closed and CLI exited successfully within the 25 s guest timeout |
+
+An earlier trial using an absolute `--app-data-dir` failed at session creation
+with JSON-RPC error `-32603`. The successful configuration used
+`--app-data-dir=island --gemini-dir=.gemini --include-default-customizations=false`
+inside a fresh guest-only HOME. The diagnostic run returned `-32000`.
+The client maps that response to `ErrSignIn`. The
+[transcript tests](tests/acp_test.go) check both outcomes, including that the
+startup error cannot trigger authentication. Only fixed status fields are
+reported by the final launcher.
+
+**G0 stays blocked.** The settings file is synthetic. The probe has not
+verified its effective location, tool denial, account isolation after
+login, quota settings, keyring fallback or outgoing traffic through CONNECT.
+The CLI declarations do not establish working image upload or session
+restoration. P0.5B starts with a private network and synthetic endpoints.
+Keep the online review and account authorization requirements in the
+[VM plan](../docs/specs/2026-12-16-island-ai.html#p05).

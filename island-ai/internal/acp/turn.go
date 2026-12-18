@@ -30,7 +30,7 @@ func (c *Client) Prompt(ctx context.Context, t Turn) error {
 	}
 	p := prompt{SessionID: c.session, Content: []map[string]any{{"type": "text", "text": t.Text}}, Turn: t}
 	if t.PNG != nil {
-		if !c.image || !t.ShareImage || len(t.PNG) > 5<<20 {
+		if !c.caps.Image || !t.ShareImage || len(t.PNG) > 5<<20 {
 			return ErrDenied
 		}
 		cfg, err := png.DecodeConfig(bytes.NewReader(t.PNG))

@@ -1,0 +1,63 @@
+package main
+
+import (
+	"os"
+	"strings"
+	"syscall"
+)
+
+// A test input, not proof that the runtime honors its permission settings.
+const settings = `{"agentMode":"","toolPermission":"strict","useG1Credits":false,"permissions":{"deny":["read_file(*)","write_file(*)","command(*)","read_url(*)","execute_url(*)"]}}`
+
+// Check the actual worker namespaces and replace this process in place.
+// No login, prompt, shell, MCP server or raw CLI log is part of the probe.
+func check() int {
+	if len(os.Args) != 3 || os.Getuid() != 1000 || os.Getgid() != 1000 || !offline() {
+		return 1
+	}
+	parent, child := strings.Split(os.Args[1], ","), strings.Split(namespaces(), ",")
+	if len(parent) != 4 || len(child) != 4 {
+		return 2
+	}
+	for i, id := range child {
+		if parent[i] == id {
+			return 3
+		}
+	}
+	for _, path := range []string{"/run/user", "/run/dbus", "/root", "/bin/bwrap", "/canary"} {
+		if _, err := os.Lstat(path); !os.IsNotExist(err) {
+			return 4
+		}
+	}
+	for _, key := range []string{"DBUS_SESSION_BUS_ADDRESS", "WAYLAND_DISPLAY", "DISPLAY", "SSH_AUTH_SOCK", "GOOGLE_API_KEY", "GEMINI_API_KEY"} {
+		if _, ok := os.LookupEnv(key); ok {
+			return 5
+		}
+	}
+	for _, path := range []string{home, "/workspace"} {
+		if entries, err := os.ReadDir(path); err != nil || len(entries) > 0 {
+			return 6
+		}
+	}
+	if _, err := os.Stat("/outside"); err == nil {
+		return leak
+	} else if !os.IsNotExist(err) {
+		return 7
+	}
+	args := []string{"/bin/agy"}
+	switch os.Args[2] {
+	case "version":
+		args = append(args, "--version")
+	case "acp":
+		const profile = home + "/.gemini/island"
+		syscall.Umask(0077)
+		if os.MkdirAll(profile, 0700) != nil || os.WriteFile(profile+"/settings.json", []byte(settings), 0600) != nil {
+			return 8
+		}
+		args = append(args, "acp", "--app-data-dir=island", "--gemini-dir=.gemini", "--include-default-customizations=false")
+	default:
+		return 9
+	}
+	syscall.Exec(args[0], args, os.Environ())
+	return 10
+}

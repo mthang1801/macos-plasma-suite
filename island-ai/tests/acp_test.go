@@ -402,3 +402,41 @@ func TestRejectMalformedResponseWithoutLeakingIt(t *testing.T) {
 		}
 	}
 }
+
+func TestEmptyProfileStopsAfterSessionRequest(t *testing.T) {
+	c := worker(t, initOK+newChat+`<{"jsonrpc":"2.0","id":2,"error":{"code":-32000,"message":"private-marker"}}
+`)
+	if err := c.Open(t.Context(), ""); err != acp.ErrSignIn {
+		t.Fatalf("open: %v", err)
+	}
+	if got := c.Capabilities(); !got.Image || !got.LoadSession || !got.OAuthPersonal || got.TerminalLogin {
+		t.Fatal("expected only the advertised capabilities")
+	}
+}
+
+func TestSessionStartupFailureDoesNotOfferLogin(t *testing.T) {
+	// agy 1.6.0 rejected an absolute app-data-dir with an internal error.
+	c := worker(t, initOK+newChat+`<{"jsonrpc":"2.0","id":2,"error":{"code":-32603,"message":"private-marker"}}
+`)
+	if err := c.Open(t.Context(), ""); err != acp.ErrProtocol {
+		t.Fatalf("open: %v", err)
+	}
+	if err := c.SignIn(t.Context()); err != acp.ErrSignIn {
+		t.Fatal("unexpected authentication after startup failure")
+	}
+}
+
+func TestTerminalMethodDoesNotEnableBrowserLogin(t *testing.T) {
+	init := strings.Replace(initOK, "oauth-personal", "terminal-login", 1)
+	c := worker(t, init+newChat+`<{"jsonrpc":"2.0","id":2,"error":{"code":-32000,"message":"Authentication required"}}
+`)
+	if err := c.Open(t.Context(), ""); err != acp.ErrSignIn {
+		t.Fatalf("open: %v", err)
+	}
+	if got := c.Capabilities(); got.OAuthPersonal || !got.TerminalLogin {
+		t.Fatal("misidentified login method")
+	}
+	if err := c.SignIn(t.Context()); err != acp.ErrSignIn {
+		t.Fatal("unexpected browser login")
+	}
+}

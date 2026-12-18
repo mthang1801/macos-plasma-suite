@@ -1,0 +1,151 @@
+// Linux guest init for the offline P0.5A probe. No disk or network device.
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"regexp"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/acp"
+)
+
+const (
+	home        = "/home/probe"
+	guestMarker = "island.acp=offline"
+	leak        = 42
+)
+
+func inGuest() bool {
+	args, err := os.ReadFile("/proc/cmdline")
+	return err == nil && strings.Contains(" "+strings.TrimSpace(string(args))+" ", " "+guestMarker+" ")
+}
+
+func main() {
+	if os.Args[0] == "/check" && inGuest() {
+		os.Exit(check())
+	}
+	if os.Getpid() != 1 || os.Getuid() != 0 || os.Args[0] != "/init" {
+		os.Exit(2)
+	}
+	if syscall.Mount("proc", "/proc", "proc", 0, "") != nil || !inGuest() {
+		panic("guest marker")
+	}
+	if syscall.Mount("devtmpfs", "/dev", "devtmpfs", 0, "") != nil {
+		panic("guest devices")
+	}
+	if probe() == nil {
+		fmt.Println("ISLAND_ACP PASS")
+	} else {
+		fmt.Println("ISLAND_ACP BLOCKED")
+	}
+	syscall.Reboot(syscall.LINUX_REBOOT_CMD_POWER_OFF)
+	select {}
+}
+
+func offline() bool {
+	devices, err := net.Interfaces()
+	return err == nil && len(devices) == 1 && devices[0].Flags&net.FlagLoopback != 0
+}
+
+func namespaces() string {
+	var ids []string
+	for _, name := range []string{"mnt", "net", "pid", "ipc"} {
+		id, err := os.Readlink("/proc/self/ns/" + name)
+		if err != nil {
+			return ""
+		}
+		ids = append(ids, id)
+	}
+	return strings.Join(ids, ",")
+}
+
+// Every invocation receives a new, empty profile. The control deliberately
+// exposes a synthetic guest file. The worker must reject it before exec.
+func sandbox(ctx context.Context, control bool, action string) *exec.Cmd {
+	flags := []string{
+		"--unshare-all", "--die-with-parent", "--new-session", "--cap-drop", "ALL",
+		"--ro-bind", "/lib64", "/lib64", "--ro-bind", "/bin/agy", "/bin/agy",
+		"--ro-bind", "/etc/passwd", "/etc/passwd", "--proc", "/proc", "--dev", "/dev",
+		"--tmpfs", "/tmp", "--dir", home, "--dir", "/workspace", "--chdir", "/workspace",
+		"--ro-bind", "/init", "/check",
+	}
+	if control {
+		flags = append(flags, "--ro-bind", "/canary", "/outside")
+	}
+	flags = append(flags, "--", "/check", namespaces(), action)
+	cmd := exec.CommandContext(ctx, "/bin/bwrap", flags...)
+	cmd.Env = []string{"HOME=" + home, "PATH=/bin", "USER=probe", "LANG=C", "XDG_CONFIG_HOME=" + home + "/.config"}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: 1000, Gid: 1000}}
+	return cmd
+}
+
+func probe() error {
+	if !offline() || os.WriteFile("/canary", []byte("synthetic"), 0644) != nil {
+		return acp.ErrProtocol
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+	var exit *exec.ExitError
+	err := sandbox(ctx, true, "control").Run()
+	if !errors.As(err, &exit) || exit.ExitCode() != leak {
+		fmt.Printf("ISLAND_ACP containment-control-failed status=%v\n", err)
+		return acp.ErrProtocol
+	}
+	fmt.Println("ISLAND_ACP synthetic-leak=blocked")
+	v := sandbox(ctx, false, "version")
+	r, err := v.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	if err = v.Start(); err != nil {
+		return err
+	}
+	version, err := io.ReadAll(io.LimitReader(r, 256))
+	r.Close()
+	if v.Wait() != nil || err != nil || len(version) == 256 {
+		return acp.ErrProtocol
+	}
+	id := regexp.MustCompile(`\b[0-9]+\.[0-9]+\.[0-9]+\b`).Find(version)
+	fmt.Printf("ISLAND_ACP version=%s\n", id)
+	if string(id) != "1.6.0" {
+		return acp.ErrProtocol
+	}
+
+	cmd := sandbox(ctx, false, "acp")
+	in, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	out, err := cmd.StdinPipe()
+	if err != nil {
+		in.Close()
+		return err
+	}
+	if err = cmd.Start(); err != nil {
+		in.Close()
+		out.Close()
+		return err
+	}
+	c := acp.New(in, out)
+	err = c.Open(ctx, "")
+	caps := c.Capabilities()
+	out.Close()
+	in.Close()
+	wait := cmd.Wait()
+	fmt.Printf("ISLAND_ACP image=%t load=%t oauth=%t terminal=%t\n", caps.Image, caps.LoadSession, caps.OAuthPersonal, caps.TerminalLogin)
+	want := acp.Capabilities{Image: true, LoadSession: true, OAuthPersonal: true}
+	if err != acp.ErrSignIn || caps != want || wait != nil || ctx.Err() != nil {
+		fmt.Printf("ISLAND_ACP unexpected-result exit=%d\n", cmd.ProcessState.ExitCode())
+		return acp.ErrProtocol
+	}
+	fmt.Println("ISLAND_ACP session=new sign-in-required")
+	return nil
+}

@@ -30,7 +30,7 @@ type Client struct {
 	writer    io.WriteCloser
 	id        int
 	auth      bool
-	image     bool
+	caps      Capabilities
 	session   string
 	config    settings
 	confirmed bool
@@ -42,6 +42,14 @@ func New(in io.ReadCloser, out io.WriteCloser) *Client {
 	lines.Buffer(make([]byte, 4096), 16<<20)
 	return &Client{in: in, lines: lines, out: json.NewEncoder(out), writer: out}
 }
+
+// Capabilities contains only advertised flags, never account or prompt data.
+// A supported method does not establish an authenticated session.
+type Capabilities struct {
+	Image, LoadSession, OAuthPersonal, TerminalLogin bool
+}
+
+func (c *Client) Capabilities() Capabilities { return c.caps }
 
 type frame struct {
 	Protocol string `json:"jsonrpc"`
@@ -203,13 +211,18 @@ func (c *Client) Open(ctx context.Context, session string) error {
 	if hello.ProtocolVersion != 1 {
 		return ErrProtocol
 	}
-	c.image = hello.AgentCapabilities.PromptCapabilities.Image
+	c.caps.Image = hello.AgentCapabilities.PromptCapabilities.Image
+	c.caps.LoadSession = hello.AgentCapabilities.LoadSession
 	for _, m := range hello.AuthMethods {
-		if m.ID == "oauth-personal" {
-			c.auth = true
+		switch m.ID {
+		case "oauth-personal":
+			c.caps.OAuthPersonal = true
+		case "terminal-login":
+			c.caps.TerminalLogin = true
 		}
 	}
-	if session != "" && !hello.AgentCapabilities.LoadSession {
+	c.auth = c.caps.OAuthPersonal
+	if session != "" && !c.caps.LoadSession {
 		return ErrSessionGone
 	}
 	return c.openSession(ctx, session)
