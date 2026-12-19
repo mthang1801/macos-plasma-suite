@@ -19,10 +19,29 @@ struct Frames {
     size_t count = 0;
     bool active = false;
 
+    // One visible preview at a time. An earlier render already in flight
+    // cannot acknowledge a new row until the scene graph has synchronized.
+    std::array<qint64, 96> latency{};
+    size_t published = 0, synced = 0, displayed = 0;
+    bool publish(int arrivalUs) {
+        std::lock_guard lock(mutex);
+        if (!active || published != displayed || published >= latency.size()) return false;
+        latency[published++] = arrivalUs;
+        return true;
+    }
+    void sync() {
+        std::lock_guard lock(mutex);
+        synced = published;
+    }
     void swap() {
         std::lock_guard lock(mutex);
         if (!active) return;
-        if (count < times.size()) times[count] = steady_clock::now();
+        const auto now = steady_clock::now();
+        if (count < times.size()) times[count] = now;
+        if (synced > displayed) {
+            latency[displayed] = duration_cast<microseconds>(now - start).count() - latency[displayed];
+            ++displayed;
+        }
         ++count;
     }
 };
@@ -54,11 +73,45 @@ public:
     Q_INVOKABLE bool begin(QQuickWindow *w) {
         if (!ic || !w || window) return false;
         window = w;
+        if (!mode().isEmpty())
+            connect(w, &QQuickWindow::afterSynchronizing, this, [f = frames] { f->sync(); }, Qt::DirectConnection);
         connect(w, &QQuickWindow::frameSwapped, this, [f = frames] { f->swap(); }, Qt::DirectConnection);
         std::lock_guard lock(frames->mutex);
         frames->start = steady_clock::now();
         frames->active = true;
         return true;
+    }
+
+    Q_INVOKABLE QString mode() const {
+        return qEnvironmentVariable("ISLAND_CHAT_MODE");
+    }
+
+    Q_INVOKABLE int elapsedUs() const {
+        return duration_cast<microseconds>(steady_clock::now() - frames->start).count();
+    }
+
+    Q_INVOKABLE bool ready() const {
+        std::lock_guard lock(frames->mutex);
+        return frames->published == frames->displayed;
+    }
+
+    Q_INVOKABLE bool publish(int arrivalUs, QQuickItem *preview, const QString &body) {
+        return preview && preview->window() == window && preview->isVisible() &&
+               preview->width() > 0 && preview->height() > 0 &&
+               preview->property("text").toString() == body && frames->publish(arrivalUs);
+    }
+
+    Q_INVOKABLE void reportText() const {
+        if (frames->active || frames->displayed != frames->latency.size()) {
+            qWarning("CHAT_FAIL latency");
+            return;
+        }
+        for (size_t i = 0; i < frames->displayed; i += 32) {
+            QStringList values;
+            for (size_t j = i; j < i + 32; ++j)
+                values << QString::number(frames->latency[j]);
+            qWarning().noquote() << "CHAT_TEXT" << i << values.join(' ');
+        }
     }
 
     Q_INVOKABLE int elapsedMs() const {

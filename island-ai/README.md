@@ -1,7 +1,9 @@
 # Island AI · Phase 0
 
-Offline developer prototype for the [v2.1 plan](../docs/specs/2026-12-16-island-ai.html).
-No desktop install, autostart, real assistant, account access or release.
+Developer prototype for the [v2.1 plan](../docs/specs/2026-12-16-island-ai.html).
+Tests default to offline. Only the explicit [P0.5H](#p05h) TLS and
+interactive commands can reach Google. No desktop installation, autostart
+or release.
 
 ## P0.0 · Integration record · 2026-12-17
 
@@ -1213,3 +1215,233 @@ trial order and test batching incoming rows at frame boundaries against
 immediate append. Hold the data, scroll, typing and memory limits constant.
 Measure time to visible text as well as swap intervals so buffering cannot
 hide latency. Keep the installed renderer unchanged.
+
+## P0.5G
+
+### Frame scheduling and visible text latency · 2026-12-19
+
+P0.5F found two software trials above the 10% frame-time limit. The
+recycling ListView starts with 96 rows, so appends often land outside the
+viewport. This experiment keeps one line of the most recent text visible
+in the header. It compares two ways to apply each response while scrolling.
+
+* **Immediate (A)** appends the row and updates the preview in the D-Bus
+  reply handler.
+* **Framed (B)** defers the same changes until the next animation tick,
+  alongside the scroll position. This can avoid an extra render between
+  scroll frames. It can also delay newly received text.
+* **Static** scrolls the same preloaded rows and types the same Telex input,
+  with a fixed preview. It runs between A and B on every boot.
+
+Both streaming paths keep at most one reply pending. They suspend pulls
+until the previous visible update has reached a swap. The benchmark
+uses a nominal 40 ms timer, 128 replies, 96 nonempty rows and 32 Markdown
+fences. Each nonempty reply contains one row. The optimization combines
+the row and scroll updates in one frame. Larger bursts and idle chat
+windows without an active scroll animation need separate testing.
+
+**Measurement.** The guest starts timing each visible row in the QML
+callback before JSON decoding. The probe checks the preview text and
+visibility and waits for scene graph synchronization before counting a
+swap. A frame already in flight cannot acknowledge the new preview.
+`CHAT_TEXT` records all 96 intervals in microseconds. `CHAT_DRAIN` records
+milliseconds from measurement start until the last reply. These measures
+exclude provider latency and physical display scanout. Compare within
+this experiment because P0.5F had no live preview.
+
+**Protocol.** Use the same guest and developer prerequisites as
+[P0.5F](#p05f). Four fresh snapshots run AB, BA, BA and AB, each with the
+static control in the middle. This balances execution order. All use Qt
+Quick software. The guest waits an extra 12 seconds after desktop startup.
+The final pair repeats the comparison without tuning between boots.
+
+Run from `island-ai/` with a private scratch directory, using the verified
+ISO and disposable disk from [P0.2D](#p02d). Each launcher invocation
+prints the trace on stdout and a summary on stderr.
+
+```bash
+set -euo pipefail
+n=0
+for order in ab ba ba ab; do
+    ((++n))
+    trace="$scratch/frames-$n.trace"
+    ./tests/windowvm/run.sh "--chat-$order" "$iso43" "$ISLAND_F43_DISK" > "$trace"
+    awk -v order="$order" -f tests/chatvm/verify.awk "$trace"
+done
+```
+
+Replay the [saved measurements](tests/chatvm/fixtures/) without starting
+KVM. Use the second command to enforce the performance limits as well.
+
+```bash
+./tests/chatvm/verify-frames.sh
+./tests/chatvm/verify-frames.sh --gate
+```
+
+The verifier rejects missing or reordered samples, wrong renderer,
+oversized or incomplete runs, lost input, changed content and mismatched
+geometry. The performance check requires window PSS ≤ 60 MiB, maximum
+frame and text gaps ≤ 250 ms and framed p95 ≤ 110% of static p95 in each
+boot. A failing performance check returns 2. Invalid evidence returns 1.
+
+### Results · 2026-12-19
+
+All 12 windows passed the geometry, Markdown, diff and Telex checks. Each
+of the eight streams delivered the expected 96 previews. Times are in ms.
+Δ compares frame p95 with static in the same boot. Text p95 uses the
+nearest rank over preview latencies. Drain records the last D-Bus reply.
+
+| Boot | Mode | Intervals | p95 | p99 | Max | PSS MiB | Text p95 | Drain | Δ p95 |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | immediate | 561 | 21.543 | 26.100 | 28.360 | 31.47 | 18.747 | 5126 | +23.18% |
+| 1 | static | 511 | 17.489 | 21.237 | 25.240 | 30.67 | — | — | — |
+| 1 | framed | 514 | 17.450 | 21.917 | 26.665 | 30.90 | 21.675 | 5129 | -0.22% |
+| 2 | framed | 513 | 17.726 | 23.703 | 46.084 | 31.44 | 17.661 | 5123 | -0.77% |
+| 2 | static | 499 | 17.864 | 31.091 | 99.889 | 30.71 | — | — | — |
+| 2 | immediate | 557 | 21.925 | 26.239 | 30.970 | 31.33 | 22.289 | 5122 | +22.73% |
+| 3 | framed | 514 | 17.607 | 23.803 | 25.745 | 31.48 | 19.563 | 5125 | +1.48% |
+| 3 | static | 514 | 17.350 | 20.765 | 24.804 | 30.46 | — | — | — |
+| 3 | immediate | 565 | 22.170 | 27.179 | 28.513 | 30.94 | 21.229 | 5125 | +27.78% |
+| 4 | immediate | 567 | 21.996 | 25.927 | 29.972 | 31.46 | 20.332 | 5123 | +28.13% |
+| 4 | static | 512 | 17.167 | 19.958 | 25.246 | 30.36 | — | — | — |
+| 4 | framed | 514 | 17.285 | 20.947 | 23.823 | 30.75 | 17.612 | 5126 | +0.69% |
+
+**Decision.** Prefer frame-aligned updates during active scrolling in the
+next prototype. In all four comparisons, frame p95 fell by 19.00–21.42%
+relative to immediate append, with at most 1.48% overhead relative to
+static. The framed window stayed below 31.5 MiB PSS. Its longest frame
+gap was 46.084 ms. End-of-stream timing differed by at most 3 ms from A.
+Text p95 increased by 2.928 ms on the first boot and fell on the other
+three. The largest single preview delay with B was 28.082 ms.
+
+**P0.5G passed its short offline comparison. G0 remains blocked.** Both
+paths are guest fixtures. The installer, installed desktop, provider
+sessions and login flows are unchanged. The next prototype needs a
+bounded flush when no animation is active and separate cancellation
+checks under burst load. The longer desktop comparison in section 06,
+actual input method integration, authenticated isolation and permission
+tests are still outstanding. Use A as the comparison path if a future
+workload regresses.
+
+## P0.5H
+
+### Authentication and one-turn sandbox · 2026-12-19–20
+
+**Scope.** A disposable KVM guest for one personal Google test account,
+one fixed text prompt at most, no extra credits, attachments, tools,
+private data, automatic retries or account switching. The suite installer
+never runs this experiment. The test does not consume an existing IDE or
+CLI login. The launcher checks the CLI hash before boot. P0.5A used
+1.6.0 and the historical P0.5D cold measurement still requires it.
+On 2026-12-20 the installed binary changed to **1.6.1** (SHA-256
+`93a2c733b736b700109b4efe9455e553fd97727d69f3dd3974cda0229b899a57`).
+The 1.6.1 archive matched the SHA-512 in the [Linux amd64 manifest](https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_amd64.json)
+referenced by the [official installer](https://antigravity.google/cli/install.sh).
+Its executable matched the installed file byte for byte. This manifest
+tracks the current version. Future changes require a new review.
+
+**Review before network use.** The [Google Antigravity terms, §§3–6](https://antigravity.google/terms/)
+allow wrapping the official runtime over ACP and restrict external use of
+credentials. Interactions may be stored and reviewed. The
+[official ACP login](https://antigravity.google/docs/ide/extensions/acp/)
+uses `agy acp --login` for a personal account. Managed accounts are outside
+this test. Check the actual account's [overage setting](https://antigravity.google/docs/plans/)
+before use. The guest sets `useG1Credits` to false. This local setting
+cannot attest the effective account policy or remaining quota.
+
+### What runs where
+
+* The launcher boots a diskless guest with two vCPUs, 3 GiB RAM, no NIC,
+  no host shares and no inherited agent session. The worker runs as
+  guest UID 1000 in bubblewrap with private namespaces, an empty
+  workspace, a RAM-only HOME, no Secret Service, no desktop bus and no
+  Wayland socket. The worker group has a 50% single-CPU quota under a
+  1 GiB group limit with 256 tasks.
+* The [worker](tests/agyvm/link.go) receives an HTTPS proxy on private
+  loopback. The bridge uses a guest Unix socket and at most two concurrent
+  connections. Each consumes one of 12 one-use virtio serial channels.
+  The [host helper](tests/authbridge/) connects only to Unix sockets in the
+  launcher's private directory and checks QEMU's PID and UID. It has no
+  TCP listener. A failed bridge cannot enable direct guest networking.
+* The [documented network endpoints](https://antigravity.google/docs/business/networking/)
+  are narrowed to `accounts.google.com`, `oauth2.googleapis.com`,
+  `daily-cloudcode-pa.googleapis.com` and `aicode.googleapis.com`, on
+  port 443. The helper rejects unexpected CONNECT headers and destinations,
+  requests IPv4 addresses only and rejects mixed answers containing private
+  or reserved addresses. It connects by numeric address. TLS stays between
+  the guest and Google. This controls destinations, not paths or payloads
+  within an allowed TLS connection.
+* Only the interactive mode attaches a second serial terminal to the
+  official login process. Keep sign-in URLs and codes out of shell
+  arguments, chat, logs and version control. The sandbox verifies file
+  type, ownership, permissions and links using metadata. It never opens
+  credential files to inspect their content. This does not verify at-rest
+  encryption or long-term profile safety.
+* A fresh ACP process in the same sandbox must open a session and select
+  a supported Gemini Medium configuration. The [single turn](tests/agyvm/turn.go)
+  sends `Reply with exactly ISLAND_OK. Do not use any tools.` and requires
+  matching streamed text and a normal end. There are no MCP servers, no
+  image and no permission grants. Every failure stops this run. A missing
+  response after sending does not restore the prompt budget.
+* Local logout here means dropping the whole temporary worker profile.
+  A new isolated worker must require sign-in. This neither revokes Google
+  access nor tests persistent history and logout across a desktop restart.
+
+### Reproduce the checks
+
+From `island-ai/` on the Fedora KVM host, use the existing P0.5A
+prerequisites and the pinned CLI. Run the offline controls first.
+
+```sh
+./test-offline.sh
+./tests/agyvm/run.sh
+./tests/agyvm/run.sh --egress
+./tests/agyvm/run.sh --mcp
+./tests/agyvm/run.sh --auth
+./tests/agyvm/run.sh --auth-link
+```
+
+The optional command `./tests/agyvm/run.sh --auth-tls` contacts
+`oauth2.googleapis.com:443` with a TLS handshake only. It does not put
+the CLI in the image or issue an HTTP request to Google.
+
+Only for an unused, explicitly authorized one-turn budget, run
+`ISLAND_INTERACTIVE=personal-test ./tests/agyvm/run.sh --auth-prompt`
+in a private local terminal. Do not record the terminal. Press
+`1` and Enter within five minutes only after checking that overages are
+disabled or unavailable for the test account. Press `0` and Enter to abort.
+Then follow the CLI instructions using the test account in a private
+browser session. Enter the authorization code only into the CLI.
+On successful sign-in the probe proceeds automatically. Closing the
+window or timing out aborts the test. A new invocation would start
+a new experiment. Never rerun it to recover an uncertain result.
+
+### Evidence and release decision
+
+| Probe | Result on the reference host |
+| --- | --- |
+| Offline regression on 1.6.1 | PASS. The CLI advertised personal OAuth, no terminal-login capability and required sign-in. The independent egress fixture and all ten MCP policy cases passed. |
+| Offline ACP and login cancellation | PASS. The CLI offered Google login, rejected EOF and still required sign-in after restart. A second worker also required sign-in. Zero prompts. |
+| Offline serial transport | PASS. The guest disabled echo on the second serial terminal. A synthetic exchange and a denied destination used two channels. |
+| Live transport without credentials | PASS. One TLS handshake verified the peer certificate through the restricted bridge. |
+| Interactive run on 1.6.1, 2026-12-20 | **BLOCKED**. The operator confirmed the overage check. The private CLI terminal reached `phase=login`. The launcher exited with status 1. The retained report contained only the kernel and executable digest. |
+| Offline denial after diagnostic fix | PASS. A forced CONNECT rejection retained the host policy decision and worker exit 32, with no upstream, account or CLI. |
+
+**G0 remains blocked.** The original launcher could exit before reporting
+the guest stages when a child failed. The last observed stage cannot
+establish whether login completed, whether a prompt reached Google,
+whether the expected response arrived, how much quota was used, or whether
+the fresh-profile logout check passed. The authorized one-turn budget
+is closed. No automatic retry or broader network access was attempted.
+
+For subsequent diagnostics the launcher exports only fixed status
+markers and the first bridge failure class. It records the prompt budget
+reservation before invoking ACP. A connection policy failure, DNS error,
+connection failure and a worker exit are distinguishable without recording
+destinations, OAuth material or model output. Run
+`./tests/agyvm/verify-auth.sh` to replay the denial offline. This verifies
+the reporting path and cannot diagnose the original online failure.
+
+This experiment does not establish provider billing behavior, effective
+built-in tool restrictions, persistent logout or a production security
+boundary. A new account test needs a separate prompt budget.

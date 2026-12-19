@@ -19,12 +19,26 @@ broker=$PRIVATE_BUS_PID
 trap 'kill "$broker" 2>/dev/null || :; wait "$broker" || :' EXIT
 read -r -t 5 address <&"${PRIVATE_BUS[0]}"
 [[ $address == unix:* ]]
-for api in opengl software; do
-    for mode in static stream; do
-        echo "CHAT_RUN $api $mode"
-        WINDOW_BUS="$address" /run/island/windowprobe "$api" "$mode"
-        # Let the guest journal drain this window before emitting the next marker.
-        sleep 1
+trial() {
+    echo "CHAT_RUN $1 $2"
+    WINDOW_BUS="$address" /run/island/windowprobe "$1" "$2"
+    # Let the journal drain this window before emitting the next marker.
+    sleep 1
+}
+if [[ -f /run/island/order ]]; then
+    order=$(< /run/island/order)
+    case $order in
+        ab) modes=(immediate static framed) ;;
+        ba) modes=(framed static immediate) ;;
+        *) echo CHAT_FAIL order; exit 1 ;;
+    esac
+    echo "CHAT_ORDER $order"
+    # Avoid measuring the desktop's initial welcome and package scans.
+    sleep 12
+    for mode in "${modes[@]}"; do trial software "$mode"; done
+else
+    for api in opengl software; do
+        for mode in static stream; do trial "$api" "$mode"; done
     done
-done
+fi
 echo CHAT_END

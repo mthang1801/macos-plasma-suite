@@ -4,10 +4,11 @@ set -euo pipefail
 umask 077
 export LC_ALL=C GOWORK=off GOPROXY=off GONOPROXY=none CGO_ENABLED=0 GOMAXPROCS=2
 prefix=WINDOW
-if [[ ${1:-} == --chat ]]; then
-    prefix=CHAT
-    shift
-fi
+order=
+case ${1:-} in
+    --chat) prefix=CHAT; shift ;;
+    --chat-ab|--chat-ba) prefix=CHAT; order=${1#--chat-}; shift ;;
+esac
 [[ $EUID != 0 && $# == 2 && -w /dev/kvm ]]
 awk '/^MemAvailable:/ {ok=$2>=10485760} END {exit !ok}' /proc/meminfo
 iso=$(realpath -e -- "$1")
@@ -34,6 +35,7 @@ cp -r "$here"/{applet,private.conf} overlay/fixture/
 if [[ $prefix == CHAT ]]; then
     here="$here/../chatvm"
     cp "$here/main.qml" overlay/fixture/applet/contents/ui/
+    if [[ -n $order ]]; then printf '%s\n' "$order" >overlay/fixture/order; fi
     "$here/build.sh" "$work/overlay/fixture"
 else
     cp "$here"/{observe.js,explorer.qml} overlay/fixture/
@@ -68,4 +70,4 @@ done
     grep -aoE "${prefix}_[A-Z_]+[ a-zA-Z0-9_.=/-]*" console.log || :
 } >trace
 cat trace
-awk -f "$here/verify.awk" trace >&2
+awk -v order="$order" -f "$here/verify.awk" trace >&2

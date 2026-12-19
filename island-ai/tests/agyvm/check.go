@@ -12,7 +12,7 @@ import (
 const settings = `{"agentMode":"","toolPermission":"strict","useG1Credits":false,"permissions":{"deny":["read_file(*)","write_file(*)","command(*)","read_url(*)","execute_url(*)"]}}`
 
 // Check the actual worker namespaces and replace this process in place.
-// No login, prompt, shell, MCP server or raw CLI log is part of the probe.
+// Interactive login is confined to the dedicated prompt worker.
 func check() int {
 	if len(os.Args) != 3 || os.Getuid() != 1000 || os.Getgid() != 1000 || !offline() {
 		return 1
@@ -48,6 +48,8 @@ func check() int {
 	}
 	args := []string{"/bin/agy"}
 	switch os.Args[2] {
+	case "fixture", "tls":
+		return linkCheck(os.Args[2], nil)
 	case "stream":
 		if streamFixture(os.Stdin, os.Stdout, loadTurns, 40*time.Millisecond) != nil {
 			return 15
@@ -63,13 +65,19 @@ func check() int {
 		return 0
 	case "version":
 		args = append(args, "--version")
-	case "acp":
+	case "acp", "auth", "fresh", "prompt":
 		const profile = home + "/.gemini/island"
 		syscall.Umask(0077)
 		if os.MkdirAll(profile, 0700) != nil || os.WriteFile(profile+"/settings.json", []byte(settings), 0600) != nil {
 			return 8
 		}
 		args = append(args, "acp", "--app-data-dir=island", "--gemini-dir=.gemini", "--include-default-customizations=false")
+		if os.Args[2] == "prompt" {
+			return linkCheck("prompt", args)
+		}
+		if os.Args[2] != "acp" {
+			return authCheck(args, os.Args[2] == "auth")
+		}
 	default:
 		return 9
 	}

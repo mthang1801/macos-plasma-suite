@@ -132,6 +132,9 @@ func run() error {
 	defer cancel()
 	args := []string{"--user", "--quiet", "--scope", "--unit=islandchat-" + renderer + "-" + mode, "--slice=islandprobe.slice", "--property=CPUWeight=200",
 		"/usr/bin/env", "DBUS_SESSION_BUS_ADDRESS=" + addr, "XDG_CONFIG_HOME=" + os.Getenv("XDG_RUNTIME_DIR") + "/chat-config", "QML_IMPORT_PATH=/run/island/modules", "M17NDIR=/run/island/m17n"}
+	if _, err := os.Stat("/run/island/order"); err == nil {
+		args = append(args, "ISLAND_CHAT_MODE="+mode)
+	}
 	if renderer == "software" {
 		args = append(args, "QT_QUICK_BACKEND=software")
 	}

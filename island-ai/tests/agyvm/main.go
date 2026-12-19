@@ -1,4 +1,4 @@
-// Linux guest init for the offline P0.5 probes. No disk or network device.
+// Linux guest init for the P0.5 probes. No disk or network device.
 package main
 
 import (
@@ -19,7 +19,7 @@ import (
 
 const (
 	home        = "/home/probe"
-	guestMarker = "island.acp=offline"
+	guestMarker = "island.acp=isolated"
 	leak        = 42
 )
 
@@ -68,6 +68,12 @@ func main() {
 			return cmd.Run()
 		}
 	}
+	if _, err := os.Stat("/link-mode"); err == nil {
+		run = runLink
+	}
+	if _, err := os.Stat("/auth"); err == nil {
+		run = runAuth
+	}
 	if _, err := os.Stat("/load"); err == nil {
 		run = func() error { _, err := os.Stat("/bin/agy"); return runLoad(err == nil) }
 	}
@@ -107,9 +113,15 @@ func sandbox(ctx context.Context, control bool, action string) *exec.Cmd {
 		"--tmpfs", "/tmp", "--dir", home, "--dir", "/workspace", "--chdir", "/workspace",
 		"--ro-bind", "/init", "/check",
 	}
-	if action == "egress" || action == "missing" {
+	switch action {
+	case "fixture", "tls", "prompt", "egress", "missing":
 		flags = append(flags, "--ro-bind", bridgeDir, "/link")
-	} else if action == "control" || action == "version" || action == "acp" {
+	}
+	if action == "tls" || action == "prompt" {
+		flags = append(flags, "--ro-bind", "/ca.pem", "/ca.pem")
+	}
+	switch action {
+	case "control", "version", "acp", "auth", "fresh", "prompt":
 		flags = append(flags, "--ro-bind", "/bin/agy", "/bin/agy")
 	}
 	if control {
@@ -152,7 +164,8 @@ func probe() error {
 	}
 	id := regexp.MustCompile(`\b[0-9]+\.[0-9]+\.[0-9]+\b`).Find(version)
 	fmt.Printf("ISLAND_ACP version=%s\n", id)
-	if string(id) != "1.6.0" {
+	expected, err := os.ReadFile("/cli-version")
+	if err != nil || len(id) == 0 || string(id) != string(expected) {
 		return acp.ErrProtocol
 	}
 
