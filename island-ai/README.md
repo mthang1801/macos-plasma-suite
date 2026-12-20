@@ -1,8 +1,8 @@
 # Island AI · Phase 0
 
 Developer prototype for the [v2.1 plan](../docs/specs/2026-12-16-island-ai.html).
-Tests default to offline. Only the explicit [P0.5H](#p05h) TLS and
-interactive commands can reach Google. No desktop installation, autostart
+Tests default to offline. The explicit [P0.5H](#p05h) TLS, interactive
+and [KDE Live](#p05h1) probes can reach Google. No desktop installation, autostart
 or release.
 
 ## P0.0 · Integration record · 2026-12-17
@@ -1363,15 +1363,15 @@ cannot attest the effective account policy or remaining quota.
   The [host helper](tests/authbridge/) connects only to Unix sockets in the
   launcher's private directory and checks QEMU's PID and UID. It has no
   TCP listener. A failed bridge cannot enable direct guest networking.
-* The [documented network endpoints](https://antigravity.google/docs/business/networking/)
-  are narrowed to `accounts.google.com`, `oauth2.googleapis.com`,
+* The original [network allowlist](https://antigravity.google/docs/business/networking/)
+  in P0.5H covered `accounts.google.com`, `oauth2.googleapis.com`,
   `daily-cloudcode-pa.googleapis.com` and `aicode.googleapis.com`, on
-  port 443. The helper rejects unexpected CONNECT headers and destinations,
+  port 443. [P0.5H.1](#p05h1) adds three named Google services. The helper rejects unexpected CONNECT headers and destinations,
   requests IPv4 addresses only and rejects mixed answers containing private
   or reserved addresses. It connects by numeric address. TLS stays between
   the guest and Google. This controls destinations, not paths or payloads
   within an allowed TLS connection.
-* Only the interactive mode attaches a second serial terminal to the
+* Only the interactive modes attach a second serial terminal to the
   official login process. Keep sign-in URLs and codes out of shell
   arguments, chat, logs and version control. The sandbox verifies file
   type, ownership, permissions and links using metadata. It never opens
@@ -1405,6 +1405,8 @@ The optional command `./tests/agyvm/run.sh --auth-tls` contacts
 `oauth2.googleapis.com:443` with a TLS handshake only. It does not put
 the CLI in the image or issue an HTTP request to Google.
 
+For an authentication-only test use
+`ISLAND_INTERACTIVE=personal-test ./tests/agyvm/run.sh --auth-login`.
 Only for an unused, explicitly authorized one-turn budget, run
 `ISLAND_INTERACTIVE=personal-test ./tests/agyvm/run.sh --auth-prompt`
 in a private local terminal. Do not record the terminal. Press
@@ -1412,7 +1414,9 @@ in a private local terminal. Do not record the terminal. Press
 disabled or unavailable for the test account. Press `0` and Enter to abort.
 Then follow the CLI instructions using the test account in a private
 browser session. Enter the authorization code only into the CLI.
-On successful sign-in the probe proceeds automatically. Closing the
+After sign-in the probe opens a new ACP session. Only `--auth-prompt`
+offers a second choice. Press `1` and Enter within 60 seconds to submit
+the fixed text once. Otherwise the session ends with no prompt. Closing the
 window or timing out aborts the test. A new invocation would start
 a new experiment. Never rerun it to recover an uncertain result.
 
@@ -1427,7 +1431,7 @@ a new experiment. Never rerun it to recover an uncertain result.
 | Interactive run on 1.6.1, 2026-12-20 | **BLOCKED**. The operator confirmed the overage check. The private CLI terminal reached `phase=login`. The launcher exited with status 1. The retained report contained only the kernel and executable digest. |
 | Offline denial after diagnostic fix | PASS. A forced CONNECT rejection retained the host policy decision and worker exit 32, with no upstream, account or CLI. |
 
-**G0 remains blocked.** The original launcher could exit before reporting
+**G0 remains blocked.** For the later successful isolated run see [P0.5H.1](#p05h1). The original launcher could exit before reporting
 the guest stages when a child failed. The last observed stage cannot
 establish whether login completed, whether a prompt reached Google,
 whether the expected response arrived, how much quota was used, or whether
@@ -1445,3 +1449,103 @@ the reporting path and cannot diagnose the original online failure.
 This experiment does not establish provider billing behavior, effective
 built-in tool restrictions, persistent logout or a production security
 boundary. A new account test needs a separate prompt budget.
+
+## P0.5H.1
+
+### Isolated sign-in and proxy diagnostics · 2026-12-20
+
+**PASS for one real text turn via host Konsole and an isolated CLI.**
+After the operator signed in again and separately approved sending,
+the client selected Gemini Medium, issued one fixed `session/prompt`
+and received the expected `ISLAND_OK` text via ACP with `end_turn`.
+The temporary profile was discarded and the clean worker required
+sign-in. The [one-turn trace](tests/agyvm/fixtures/h1-prompt.trace)
+does not record an exact model variant, account details or provider
+billing. The approved prompt budget is spent. Do not repeat online
+to check the result. Replay both traces offline with
+`./tests/agyvm/verify-auth.sh`.
+
+**Earlier [zero-prompt check](tests/agyvm/fixtures/h1-login.trace).** The pinned 1.6.1 CLI
+finished sign-in. The profile metadata check passed. A fresh ACP process
+opened a session, sent zero prompts and exited. After discarding the
+profile a second sandbox required sign-in. This verifies local disposal
+only. The browser account and server-side grants are outside this check.
+
+The [Google network requirements](https://antigravity.google/docs/business/networking/)
+identify client discovery and global sign-in services. The CLI proxy now
+also accepts exactly `www.googleapis.com`, `cloudcode-pa.googleapis.com`
+and `businessaicode.googleapis.com` on port 443. Only three destinations
+were requested in this run, in order, `oauth2.googleapis.com`,
+`www.googleapis.com` and `daily-cloudcode-pa.googleapis.com`. The old
+list would reject the second destination. The missing earlier trace
+prevents attributing the previous failure to it with certainty.
+
+The login-only path stops at `session/new`. The interactive path now
+requires a separate terminal choice after opening the session. A stale
+line, timeout, interrupted session or missing consent must never authorize
+a prompt. A reserved prompt is counted even if the response is lost.
+The status stream contains fixed stage names, failure categories, resource
+counters and exact allowlisted CLI hostnames. Never collect terminal
+output, raw HTTP headers, browser URLs, passwords or OAuth codes.
+
+### KDE Live frontend
+
+Use the pinned Fedora KDE Live 43-1.6 or 45-1.4 ISO from P0.2.
+The development launcher takes a read-only ISO path and either `login`
+or `prompt`. Run one VM at a time. Only use `prompt` with an unused,
+explicitly approved one-turn budget.
+
+```sh
+./tests/agyvm/kde/run.sh "$iso45" login
+./tests/agyvm/kde/run.sh "$iso43" login
+```
+
+Each launch uses a 5 GiB, two-vCPU KDE Live guest and a 15-minute
+deadline. Close the QEMU window to discard the desktop and its temporary
+browser profile. No virtual disk, NIC, host home, shared clipboard,
+guest agent or monitor is configured. This is a Konsole test harness.
+The production Dynamic Island assistant is not installed.
+
+The guest has its own Firefox profile and a loopback HTTPS proxy.
+The host checks a separate exact list of Google sign-in and static
+asset destinations for the browser, with up to 48 one-use serial
+channels. The isolated worker gets 12 independent CLI channels. The
+browser cannot request CLI inference endpoints through its proxy.
+Only the CLI receives the authorization code. Do not use a personal
+daily account or copy credentials to the host.
+
+
+The GUI preflight starts a signed-out CLI in bubblewrap and checks TLS
+through the CLI and browser transports before offering sign-in. The
+browser test uses the same proxy as Firefox. It cannot verify the
+interactive Google pages or any account-specific authentication step.
+Five virtio serial controllers expose 12 ports each. The guest resolves
+the device for each channel by its sysfs name. An earlier configuration
+stalled on the first browser channel when it shared a controller with the
+CLI. Keep the first controller dedicated to the worker.
+
+In the guest, switch to Konsole and wait for `Ready for sign-in`. After
+confirming the test-account overage setting, use the guest's Firefox
+window to open the CLI link. Use Ctrl+Shift+C in Konsole and Ctrl+V
+in Firefox. Paste the authorization code back into the official CLI
+with Ctrl+Shift+V. Enter the final prompt choice only at the separate
+ACP confirmation. If the browser is offline, stop and close the VM.
+Never disable certificate checks or grant unrestricted networking.
+
+The launcher prints filtered guest markers on exit. Closing the VM
+without an explicit completion marker does not count as a successful
+authentication or model test.
+
+On 2026-12-20 the KDE 45 Live test (Plasma 6.8.1) passed both TLS
+checks. The official login process subsequently exited unsuccessfully
+(worker status 43) before opening an authenticated session. KDE 43 Live
+(Plasma 6.4.5) also passed both TLS checks using the revised port layout.
+The additional Firefox preflight on this guest opened a tunnel to
+`accounts.google.com` with a new empty profile and a fixed public
+`/robots.txt` URL. This check observes CONNECT, not page contents.
+The interactive Firefox path on 43 did not complete login. The user
+switched to the host terminal flow described above. Starting the guest
+browser after the proxy socket appears is a follow-up change awaiting
+interactive verification. Neither Live desktop substitutes for the
+6.7.6 performance reference. G0 remains open for the wider isolation
+and resource requirements.

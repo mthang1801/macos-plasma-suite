@@ -16,10 +16,13 @@ case ${1-} in
     --cold-low|--load-low) ram=2048; limit=95; benchmark=true ;;
     --auth-link|--auth-fault) link=fixture; serial=(-serial null) ;;
     --auth-tls) link=tls ;;
-    --auth-prompt)
+    --auth-login|--auth-prompt)
         [[ -t 0 && -t 2 && ${ISLAND_INTERACTIVE:-} == personal-test ]] || exit 2
+        link=${1#--auth-}
+        scope='Login and fresh ACP session only. No prompt.'
+        if [[ $link == prompt ]]; then scope='After login, choose 1 for one synthetic prompt or 0 for none.'; fi
         printf '%s\n' 'Island AI | VM KVM | Google personal TEST account only' \
-            'One synthetic Gemini prompt: Reply with exactly ISLAND_OK. Do not use any tools.' \
+            "$scope" \
             'Google may retain interactions. No local files, tools, screenshots or real data.' \
             'Check that Settings > Models > Enable AI credit overages is OFF for the test account.' \
             '1 + Enter = I confirm extra credits are disabled or unavailable on my TEST account.' \
@@ -39,7 +42,6 @@ case ${1-} in
         done
         unset confirmation
         printf '%s\n' 'Starting isolated VM. Wait for the official agy login prompt...' >/dev/tty
-        link=prompt
         limit=600
         input=/dev/tty
         output=/dev/tty
@@ -88,7 +90,7 @@ if $benchmark; then
     touch "$work/root/load"
     echo "ISLAND_ACP mode=$1 ram_mib=$ram"
 fi
-if [[ $# == 0 || $1 == --auth || $link == prompt || $1 == --cold* ]]; then
+if [[ $# == 0 || $1 == --auth || $link == prompt || $link == login || $1 == --cold* ]]; then
     cli=$(type -P agy)
     [[ -f $cli && -x $cli ]]
     cp -L -- "$cli" "$work/root/bin/agy"
@@ -131,7 +133,7 @@ if [[ -n $link ]]; then
     # Never relay the login terminal, QEMU diagnostics or free-form errors.
     link_status() {
         [[ -f console.log ]] || return 0
-        tr -d '\r' < console.log | grep -aEx 'ISLAND_ACP (available_kib=[0-9]+ headroom_kib=[0-9]+ psi_full=[0-9]+[.][0-9]+|terminal=private echo=off|phase=(login|login-exited private=verified|prompt-budget-reserved)|model=gemini prompts=1 response=verified|lanes=[0-9]{1,2}|logout=discarded fresh=locked|BLOCKED exit status [0-9]{1,3})' || :
+        tr -d '\r' < console.log | grep -aEx 'ISLAND_ACP (available_kib=[0-9]+ headroom_kib=[0-9]+ psi_full=[0-9]+[.][0-9]+|terminal=private echo=off|phase=(login|login-exited private=verified|select-model|prompt-budget-reserved)|session_failure=(transport|sign-in|access|quota|model|protocol|timeout)|auth=session-open|prompts=0|model=gemini prompts=1 response=verified|lanes=[0-9]{1,2}|logout=discarded fresh=locked|BLOCKED exit status [0-9]{1,3})' || :
     }
     bridge_mode=$link
     if [[ $1 == --auth-fault ]]; then bridge_mode=reject; fi
@@ -153,9 +155,15 @@ if [[ -n $link ]]; then
     tr -d '\r' < console.log | grep -a '^ISLAND_ACP ' > result || :
     [[ $(grep -cx 'ISLAND_ACP PASS' result) == 1 && $(tail -1 result) == 'ISLAND_ACP PASS' ]]
     grep -qx "ISLAND_ACP link=$link verified" result
-    if [[ $link == prompt ]]; then
-        grep -qx 'ISLAND_ACP model=gemini prompts=1 response=verified' result
+    if [[ $link == prompt || $link == login ]]; then
+        grep -qx 'ISLAND_ACP auth=session-open' result
         grep -qx 'ISLAND_ACP logout=discarded fresh=locked' result
+        if grep -qx 'ISLAND_ACP prompts=0' result; then
+            ! grep -qE 'prompt-budget-reserved|prompts=1' result || exit 1
+        else
+            [[ $link == prompt && $(grep -cx 'ISLAND_ACP phase=prompt-budget-reserved' result) == 1 ]]
+            grep -qx 'ISLAND_ACP model=gemini prompts=1 response=verified' result
+        fi
     fi
     echo "ISLAND_ACP link=$link verified"
     echo 'ISLAND_ACP PASS'

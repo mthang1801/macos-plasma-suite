@@ -19,7 +19,7 @@ import (
 func runLink() error {
 	data, err := os.ReadFile("/link-mode")
 	mode := string(data)
-	if err != nil || !offline() || (mode != "fixture" && mode != "tls" && mode != "prompt") {
+	if err != nil || !offline() || (mode != "fixture" && mode != "tls" && mode != "login" && mode != "prompt") {
 		return errors.New("invalid guest")
 	}
 	if err := prepareGroups(); err != nil {
@@ -46,22 +46,12 @@ func runLink() error {
 			if i > 12 {
 				return
 			}
-			port, err := os.OpenFile(fmt.Sprintf("/dev/vport0p%d", i), os.O_RDWR|syscall.O_NONBLOCK, 0)
-			if err != nil {
-				return
-			}
-			defer port.Close()
-			c.SetDeadline(time.Now().Add(80 * time.Second))
-			closed := make(chan struct{})
-			go func() { defer close(closed); io.Copy(port, c); port.Close() }()
-			io.Copy(c, port)
-			c.Close()
-			<-closed
+			serialRelay(c, i, "")
 		})
 	}()
 	cmd := sandbox(ctx, false, mode)
 	cmd.Stdout = os.Stdout
-	if mode == "prompt" || mode == "fixture" {
+	if mode == "login" || mode == "prompt" || mode == "fixture" {
 		term, err := os.OpenFile("/dev/ttyS1", os.O_RDWR|syscall.O_NOCTTY, 0)
 		if err != nil {
 			return errors.New("private terminal unavailable")
@@ -82,7 +72,7 @@ func runLink() error {
 	if serverErr != nil || used.Load() < 1 || used.Load() > 12 {
 		return errors.New("transport")
 	}
-	if mode == "prompt" {
+	if mode == "login" || mode == "prompt" {
 		// A local logout drops the entire tmpfs and its ACLs with the worker.
 		// A new namespace receives neither that profile nor a serial link.
 		freshCtx, stop := context.WithTimeout(context.Background(), 15*time.Second)
@@ -125,8 +115,8 @@ func linkCheck(mode string, args []string) int {
 	}()
 	defer func() { cancel(); <-done }()
 	addr := l.Addr().String()
-	if mode == "prompt" {
-		return personal(ctx, addr, args)
+	if mode == "login" || mode == "prompt" {
+		return personal(ctx, addr, args, mode == "prompt")
 	}
 	if mode == "fixture" {
 		if !setupTerminal() {
@@ -171,10 +161,24 @@ func probeLane(ctx context.Context, addr, mode, host string) bool {
 		_, err = io.ReadFull(r, b[:])
 		return err == nil && string(b[:]) == "pong"
 	}
-	if os.Setenv("SSL_CERT_FILE", "/ca.pem") != nil {
+	if os.Args[0] != kdeRunner && os.Setenv("SSL_CERT_FILE", "/ca.pem") != nil {
 		return false
 	}
+	fmt.Println("ISLAND_ACP probe=connected")
 	client := tls.Client(c, &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12})
 	defer client.Close()
-	return client.HandshakeContext(ctx) == nil
+	if err := client.HandshakeContext(ctx); err != nil {
+		var ne net.Error
+		var ce *tls.CertificateVerificationError
+		switch {
+		case errors.As(err, &ce):
+			fmt.Println("ISLAND_ACP probe=certificate")
+		case errors.As(err, &ne) && ne.Timeout():
+			fmt.Println("ISLAND_ACP probe=timeout")
+		default:
+			fmt.Println("ISLAND_ACP probe=interrupted")
+		}
+		return false
+	}
+	return true
 }

@@ -29,6 +29,9 @@ func inGuest() bool {
 }
 
 func main() {
+	if os.Args[0] == kdeRunner && len(os.Args) == 2 {
+		os.Exit(kde(os.Args[1]))
+	}
 	if os.Args[0] == "/check" && inGuest() {
 		os.Exit(check())
 	}
@@ -106,23 +109,27 @@ func namespaces() string {
 // Every invocation receives a new, empty profile. The control deliberately
 // exposes a synthetic guest file. The worker must reject it before exec.
 func sandbox(ctx context.Context, control bool, action string) *exec.Cmd {
+	probe, cli, ca := "/init", "/bin/agy", "/ca.pem"
+	if os.Args[0] == kdeRunner {
+		probe, cli, ca = kdeRunner, "/run/island/agy", "/run/island/ca.pem"
+	}
 	flags := []string{
 		"--unshare-all", "--die-with-parent", "--new-session", "--cap-drop", "ALL",
 		"--ro-bind", "/lib64", "/lib64",
 		"--ro-bind", "/etc/passwd", "/etc/passwd", "--proc", "/proc", "--dev", "/dev",
 		"--tmpfs", "/tmp", "--dir", home, "--dir", "/workspace", "--chdir", "/workspace",
-		"--ro-bind", "/init", "/check",
+		"--ro-bind", probe, "/check",
 	}
 	switch action {
-	case "fixture", "tls", "prompt", "egress", "missing":
+	case "fixture", "tls", "login", "prompt", "egress", "missing":
 		flags = append(flags, "--ro-bind", bridgeDir, "/link")
 	}
-	if action == "tls" || action == "prompt" {
-		flags = append(flags, "--ro-bind", "/ca.pem", "/ca.pem")
+	if action == "tls" || action == "prompt" || action == "login" {
+		flags = append(flags, "--ro-bind", ca, "/ca.pem")
 	}
 	switch action {
-	case "control", "version", "acp", "auth", "fresh", "prompt":
-		flags = append(flags, "--ro-bind", "/bin/agy", "/bin/agy")
+	case "control", "version", "acp", "auth", "fresh", "login", "prompt":
+		flags = append(flags, "--ro-bind", cli, "/bin/agy")
 	}
 	if control {
 		flags = append(flags, "--ro-bind", "/canary", "/outside")

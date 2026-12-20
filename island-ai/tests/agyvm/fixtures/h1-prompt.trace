@@ -1,0 +1,15 @@
+ISLAND_ACP kernel=7.3.6-100.fc43.x86_64 sha256=93a2c733b736b700109b4efe9455e553fd97727d69f3dd3974cda0229b899a57
+ISLAND_ACP connect=oauth2.googleapis.com
+ISLAND_ACP connect=www.googleapis.com
+ISLAND_ACP connect=daily-cloudcode-pa.googleapis.com
+ISLAND_ACP available_kib=2375196 headroom_kib=1048320 psi_full=0.00
+ISLAND_ACP phase=login
+ISLAND_ACP phase=login-exited private=verified
+ISLAND_ACP auth=session-open
+ISLAND_ACP phase=select-model
+ISLAND_ACP phase=prompt-budget-reserved
+ISLAND_ACP model=gemini prompts=1 response=verified
+ISLAND_ACP lanes=3
+ISLAND_ACP logout=discarded fresh=locked
+ISLAND_ACP link=prompt verified
+ISLAND_ACP PASS

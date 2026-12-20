@@ -13,11 +13,17 @@ import (
 // attachments, local tools, MCP servers or follow-up prompts.
 const testPrompt = "Reply with exactly ISLAND_OK. Do not use any tools."
 
-func oneTurn(ctx context.Context, in io.ReadCloser, out io.WriteCloser) error {
+func verifySession(ctx context.Context, in io.ReadCloser, out io.WriteCloser, ask func() bool) error {
 	client := acp.New(in, out)
 	if err := client.Open(ctx, ""); err != nil {
 		return err
 	}
+	fmt.Println("ISLAND_ACP auth=session-open")
+	if ask == nil || !ask() {
+		fmt.Println("ISLAND_ACP prompts=0")
+		return nil
+	}
+	fmt.Println("ISLAND_ACP phase=select-model")
 	model, err := client.Select(ctx, "")
 	if err != nil {
 		return err
@@ -45,5 +51,6 @@ func oneTurn(ctx context.Context, in io.ReadCloser, out io.WriteCloser) error {
 	if permissionRequested || strings.TrimSpace(reply.String()) != "ISLAND_OK" {
 		return acp.ErrProtocol
 	}
+	fmt.Println("ISLAND_ACP model=gemini prompts=1 response=verified")
 	return nil
 }

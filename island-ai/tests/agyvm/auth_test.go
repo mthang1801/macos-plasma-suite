@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestIsolatedProfileMetadata(t *testing.T) {
@@ -60,10 +61,56 @@ func TestSandboxSingleTurn(t *testing.T) {
 	} {
 		var out strings.Builder
 		in := io.NopCloser(strings.NewReader(helloFrame + tc.input))
-		err := oneTurn(t.Context(), in, nopSink{&out})
+		err := verifySession(t.Context(), in, nopSink{&out}, func() bool { return true })
 		if (err == nil) != tc.success || strings.Count(out.String(), `"session/prompt"`) != tc.prompts || strings.Contains(out.String(), "private") || strings.Count(out.String(), testPrompt) != tc.prompts ||
 			(strings.Contains(tc.input, request) && !strings.Contains(out.String(), `"optionId":"no"`)) {
 			t.Fatal("unexpected live decision", err)
+		}
+	}
+}
+
+func TestLoginOnlyNeverPrompts(t *testing.T) {
+	for _, ask := range []func() bool{nil, func() bool { return false }} {
+		var out strings.Builder
+		in := io.NopCloser(strings.NewReader(helloFrame + sessionFrame))
+		err := verifySession(t.Context(), in, nopSink{&out}, ask)
+		if err != nil || strings.Count(out.String(), "\n") != 2 || !strings.Contains(out.String(), "session/new") || strings.Contains(out.String(), "session/prompt") {
+			t.Fatalf("login should stop after opening the session: %v", err)
+		}
+	}
+}
+
+func TestTerminalConsent(t *testing.T) {
+	for _, tc := range []struct {
+		line string
+		want bool
+	}{{"1\n", true}, {"0\n", false}, {"11\n", false}, {"1", false}, {"\n", false}} {
+		r, w, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.WriteString(tc.line); err != nil {
+			t.Fatal(err)
+		}
+		got := readConsent(r, time.Now().Add(50*time.Millisecond))
+		r.Close()
+		w.Close()
+		if got != tc.want {
+			t.Fatalf("unexpected choice for %q", tc.line)
+		}
+	}
+}
+
+func TestBrowserCONNECTOnly(t *testing.T) {
+	for _, tc := range []struct{ req, want string }{
+		{"CONNECT accounts.google.com:443 HTTP/1.1\r\nHost: accounts.google.com:443\r\nUser-Agent: test\r\n", "accounts.google.com:443"},
+		{"GET / HTTP/1.1\r\nHost: accounts.google.com\r\n", ""},
+		{"CONNECT localhost:443 HTTP/1.1\r\n", ""},
+		{"CONNECT accounts.google.com:80 HTTP/1.1\r\n", ""},
+		{"CONNECT accounts.google.com:443 HTTP/1.1\r\nContent-Length: 3\r\n", ""},
+	} {
+		if got := browserTarget(strings.NewReader(tc.req + "\r\n")); got != tc.want {
+			t.Errorf("browser tunnel %q, want %q", got, tc.want)
 		}
 	}
 }

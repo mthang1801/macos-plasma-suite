@@ -12,19 +12,19 @@ import (
 )
 
 func TestConnectPolicy(t *testing.T) {
-	for _, host := range []string{"oauth2.googleapis.com:443", "accounts.google.com:443", "daily-cloudcode-pa.googleapis.com:443", "aicode.googleapis.com:443"} {
+	for _, host := range []string{"oauth2.googleapis.com:443", "accounts.google.com:443", "daily-cloudcode-pa.googleapis.com:443", "aicode.googleapis.com:443", "cloudcode-pa.googleapis.com:443", "businessaicode.googleapis.com:443", "www.googleapis.com:443"} {
 		for _, agent := range []string{"", "User-Agent: Go-http-client/1.1\r\n"} {
 			header := "CONNECT " + host + " HTTP/1.1\r\nHost: " + host + "\r\n" + agent
 			for _, extra := range []string{"", "Host: " + host + "\r\n", "Authorization: marker\r\n", "Transfer-Encoding: chunked\r\n"} {
 				r := bufio.NewReader(strings.NewReader(header + extra + "\r\n"))
-				if got := target(r); (got == strings.TrimSuffix(host, ":443")) != (extra == "") {
+				if got := target(r, false); (got == strings.TrimSuffix(host, ":443")) != (extra == "") {
 					t.Fatal("unexpected decision", host)
 				}
 			}
 		}
 	}
 	for _, host := range []string{"localhost:443", "10.1.2.3:443", "oauth2.googleapis.com:80", "accounts.google.com.attacker.test:443", "oauth2.googleapis.com@other.test:443", "storage.googleapis.com:443", "[::1]:443"} {
-		if target(bufio.NewReader(strings.NewReader("CONNECT "+host+" HTTP/1.1\r\nHost: "+host+"\r\n\r\n"))) != "" {
+		if target(bufio.NewReader(strings.NewReader("CONNECT "+host+" HTTP/1.1\r\nHost: "+host+"\r\n\r\n")), false) != "" {
 			t.Fatal("unexpected destination")
 		}
 	}
@@ -56,6 +56,18 @@ func TestOfflineChannelDoesNotDial(t *testing.T) {
 		b.Close()
 		if err != nil || string(data) != tc.want || <-done != "" {
 			t.Fatal("bridge control failed")
+		}
+	}
+}
+
+func TestBrowserScope(t *testing.T) {
+	for _, tc := range []struct {
+		host string
+		ok   bool
+	}{{"accounts.google.com", true}, {"www.gstatic.com", true}, {"accounts.google.com.invalid", false}, {"daily-cloudcode-pa.googleapis.com", false}, {"localhost", false}} {
+		r := bufio.NewReader(strings.NewReader("CONNECT " + tc.host + ":443 HTTP/1.1\r\nHost: " + tc.host + ":443\r\n\r\n"))
+		if (target(r, true) != "") != tc.ok {
+			t.Errorf("bad browser scope for %s", tc.host)
 		}
 	}
 }

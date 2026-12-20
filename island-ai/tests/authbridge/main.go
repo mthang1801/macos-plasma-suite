@@ -17,7 +17,7 @@ import (
 	"time"
 )
 
-func target(r *bufio.Reader) string {
+func target(r *bufio.Reader, browser bool) string {
 	line := func() string {
 		b, err := r.ReadSlice('\n')
 		if err != nil {
@@ -34,10 +34,19 @@ func target(r *bufio.Reader) string {
 	if !ok {
 		return ""
 	}
-	switch host {
-	case "oauth2.googleapis.com", "accounts.google.com", "daily-cloudcode-pa.googleapis.com", "aicode.googleapis.com":
-	default:
-		return ""
+	if browser {
+		switch host {
+		case "accounts.google.com", "www.google.com", "ssl.gstatic.com", "www.gstatic.com", "fonts.gstatic.com", "fonts.googleapis.com", "lh3.googleusercontent.com", "antigravity.google", "oauth2.googleapis.com", "codeassist.google.com":
+		default:
+			return ""
+		}
+	} else {
+		switch host {
+		case "oauth2.googleapis.com", "accounts.google.com", "daily-cloudcode-pa.googleapis.com", "aicode.googleapis.com",
+			"cloudcode-pa.googleapis.com", "businessaicode.googleapis.com", "www.googleapis.com":
+		default:
+			return ""
+		}
 	}
 	if line() != "Host: "+host+":443\r\n" {
 		return ""
@@ -86,7 +95,7 @@ func channel(ctx context.Context, c net.Conn, mode string) string {
 		return "serial"
 	}
 	c.SetDeadline(time.Now().Add(5 * time.Second))
-	host := target(r)
+	host := target(r, mode == "browser")
 	if host == "" || mode == "reject" {
 		io.WriteString(c, "HTTP/1.1 403 Forbidden\r\n\r\n")
 		if mode == "fixture" {
@@ -109,11 +118,15 @@ func channel(ctx context.Context, c net.Conn, mode string) string {
 		}
 		return ""
 	}
-	if mode != "tls" && mode != "prompt" {
+	if mode != "browser" && mode != "tls" && mode != "login" && mode != "prompt" {
 		return "mode"
 	}
 	if mode == "tls" && host != "oauth2.googleapis.com" {
 		return "policy"
+	}
+	// host has passed the exact-name allowlist. Never log unparsed input.
+	if mode != "browser" {
+		fmt.Println("ISLAND_ACP connect=" + host)
 	}
 	dial, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -127,6 +140,9 @@ func channel(ctx context.Context, c net.Conn, mode string) string {
 		return "dial"
 	}
 	defer up.Close()
+	if mode == "browser" && host == "accounts.google.com" {
+		fmt.Println("ISLAND_ACP browser=accounts-connected")
+	}
 	if _, err = io.WriteString(c, ok); err != nil {
 		return "serial"
 	}
@@ -161,16 +177,24 @@ func peer(c *net.UnixConn, pid int) bool {
 }
 
 func run(pid int, mode string) bool {
-	if mode != "fixture" && mode != "reject" && mode != "tls" && mode != "prompt" {
+	if mode != "kde" && mode != "fixture" && mode != "reject" && mode != "tls" && mode != "login" && mode != "prompt" {
 		return false
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 11*time.Minute)
+	limit := 11 * time.Minute
+	if mode == "kde" {
+		limit = 16 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
 	ready, stop := context.WithTimeout(ctx, 20*time.Second)
 	defer stop()
 	var group sync.WaitGroup
 	var first sync.Once
-	for i := 1; i <= 12; i++ {
+	ports := 12
+	if mode == "kde" {
+		ports = 60
+	}
+	for i := 1; i <= ports; i++ {
 		path := fmt.Sprintf("lane%d", i)
 		var c *net.UnixConn
 		for {
@@ -189,7 +213,17 @@ func run(pid int, mode string) bool {
 			return false
 		}
 		group.Go(func() {
-			if failure := channel(ctx, c, mode); failure != "" {
+			kind := mode
+			if mode == "kde" {
+				if i > 12 {
+					if failure := channel(ctx, c, "browser"); failure != "" && i == 13 {
+						fmt.Println("ISLAND_ACP browser_probe=" + failure)
+					}
+					return
+				}
+				kind = "prompt"
+			}
+			if failure := channel(ctx, c, kind); failure != "" {
 				first.Do(func() {
 					fmt.Println("ISLAND_ACP bridge_failure=" + failure)
 					cancel()

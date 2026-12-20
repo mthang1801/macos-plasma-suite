@@ -65,15 +65,15 @@ func check() int {
 		return 0
 	case "version":
 		args = append(args, "--version")
-	case "acp", "auth", "fresh", "prompt":
+	case "acp", "auth", "fresh", "login", "prompt":
 		const profile = home + "/.gemini/island"
 		syscall.Umask(0077)
 		if os.MkdirAll(profile, 0700) != nil || os.WriteFile(profile+"/settings.json", []byte(settings), 0600) != nil {
 			return 8
 		}
 		args = append(args, "acp", "--app-data-dir=island", "--gemini-dir=.gemini", "--include-default-customizations=false")
-		if os.Args[2] == "prompt" {
-			return linkCheck("prompt", args)
+		if os.Args[2] == "prompt" || os.Args[2] == "login" {
+			return linkCheck(os.Args[2], args)
 		}
 		if os.Args[2] != "acp" {
 			return authCheck(args, os.Args[2] == "auth")

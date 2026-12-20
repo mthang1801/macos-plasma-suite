@@ -1,0 +1,12 @@
+user_pref("network.proxy.type", 1);
+user_pref("network.proxy.ssl", "127.0.0.1");
+user_pref("network.proxy.ssl_port", 18983);
+user_pref("network.manage-offline-status", false);
+user_pref("network.captive-portal-service.enabled", false);
+user_pref("network.connectivity-service.enabled", false);
+user_pref("network.http.http3.enable", false);
+user_pref("network.trr.mode", 5);
+user_pref("signon.rememberSignons", false);
+user_pref("browser.shell.checkDefaultBrowser", false);
+user_pref("browser.startup.firstrunSkipsHomepage", true);
+user_pref("browser.aboutwelcome.enabled", false);
