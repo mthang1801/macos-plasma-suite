@@ -153,33 +153,10 @@ func runLoad(cold bool) error {
 	client.Env = []string{"GOMAXPROCS=2"}
 	client.Stderr = os.Stdout
 	worker := sandbox(ctx, false, action)
-	input, requests, err := os.Pipe()
-	if err != nil {
-		return err
-	}
-	defer input.Close()
-	defer requests.Close()
-	output, replies, err := os.Pipe()
-	if err != nil {
-		return err
-	}
-	defer output.Close()
-	defer replies.Close()
-	worker.Stdin, worker.Stdout = input, replies
-	client.Stdin, client.Stdout = output, requests
 	start := time.Now()
-	if err = startIn(worker, "worker"); err != nil {
+	if err := startPair(client, worker); err != nil {
 		return err
 	}
-	if err = startIn(client, "service"); err != nil {
-		cancel()
-		worker.Wait()
-		return err
-	}
-	input.Close()
-	requests.Close()
-	output.Close()
-	replies.Close()
 	finished := make(chan error, 1)
 	go func() { finished <- errors.Join(client.Wait(), worker.Wait()) }()
 	ticker := time.NewTicker(time.Second)
@@ -187,7 +164,7 @@ func runLoad(cold bool) error {
 	var samples int
 	for {
 		select {
-		case err = <-finished:
+		case err := <-finished:
 			if err != nil {
 				return err
 			}
@@ -195,35 +172,9 @@ func runLoad(cold bool) error {
 			if mode != "cold" && samples < 60 {
 				return errors.New("short trace")
 			}
-			// The kernel may still account an exiting task after wait(2).
-			drained := time.Now()
-			for {
-				// Reap orphaned grandchildren adopted by this guest init only
-				// after both direct children have been waited for.
-				for {
-					var status syscall.WaitStatus
-					pid, err := syscall.Wait4(-1, &status, syscall.WNOHANG, nil)
-					if err == syscall.ECHILD || pid == 0 {
-						break
-					}
-					if err != nil {
-						return err
-					}
-					fmt.Printf("ISLAND_ACP adopted_exit=%d\n", status.ExitStatus())
-				}
-				n, err := counter(groupRoot, "pids.current", "")
-				if err != nil {
-					return err
-				}
-				if n == 0 {
-					break
-				}
-				if time.Since(drained) >= 3*time.Second {
-					return errors.New("tasks remain after exit")
-				}
-				time.Sleep(5 * time.Millisecond)
+			if err := drainGroup(); err != nil {
+				return err
 			}
-			fmt.Printf("ISLAND_ACP drain_us=%d\n", time.Since(drained).Microseconds())
 			for _, g := range []string{"service", "worker", "ai"} {
 				if err := reportGroup(g); err != nil {
 					return err
@@ -259,4 +210,65 @@ func workerPresent() bool {
 		}
 	}
 	return false
+}
+
+// Start the two unprivileged peers with private ACP pipes. PID 1 must not
+// retain a pipe end that masks EOF when either peer exits.
+func startPair(client, worker *exec.Cmd) error {
+	input, requests, err := os.Pipe()
+	if err != nil {
+		return err
+	}
+	defer input.Close()
+	defer requests.Close()
+	output, replies, err := os.Pipe()
+	if err != nil {
+		return err
+	}
+	defer output.Close()
+	defer replies.Close()
+	worker.Stdin, worker.Stdout = input, replies
+	client.Stdin, client.Stdout = output, requests
+	if err = startIn(worker, "worker"); err != nil {
+		return err
+	}
+	if err = startIn(client, "service"); err != nil {
+		worker.Process.Kill()
+		worker.Wait()
+		return err
+	}
+	return nil
+}
+
+func drainGroup() error {
+	// The kernel may still account an exiting task after wait(2).
+	drained := time.Now()
+	for {
+		// Reap orphaned grandchildren adopted by this guest init only
+		// after both direct children have been waited for.
+		for {
+			var status syscall.WaitStatus
+			pid, err := syscall.Wait4(-1, &status, syscall.WNOHANG, nil)
+			if err == syscall.ECHILD || pid == 0 {
+				break
+			}
+			if err != nil {
+				return err
+			}
+			fmt.Printf("ISLAND_ACP adopted_exit=%d\n", status.ExitStatus())
+		}
+		n, err := counter(groupRoot, "pids.current", "")
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			break
+		}
+		if time.Since(drained) >= 3*time.Second {
+			return errors.New("tasks remain after exit")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	fmt.Printf("ISLAND_ACP drain_us=%d\n", time.Since(drained).Microseconds())
+	return nil
 }

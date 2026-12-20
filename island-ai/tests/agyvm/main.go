@@ -39,6 +39,18 @@ func main() {
 		os.Exit(check())
 	}
 	if os.Args[0] == "/init" && os.Getuid() == 1000 && inGuest() {
+		if len(os.Args) == 2 && os.Args[1] == "guard" {
+			if _, err := io.Copy(os.Stdout, os.Stdin); err != nil {
+				os.Exit(1)
+			}
+			return
+		}
+		if len(os.Args) == 3 && os.Args[1] == "recover" {
+			if faultClient(os.Args[2]) != nil {
+				os.Exit(1)
+			}
+			return
+		}
 		if len(os.Args) == 2 && (os.Args[1] == "load" || os.Args[1] == "cold" || os.Args[1] == "hold") {
 			if err := loadClient(os.Args[1]); err != nil {
 				os.Exit(1)
@@ -76,6 +88,9 @@ func main() {
 	}
 	if _, err := os.Stat("/link-mode"); err == nil {
 		run = runLink
+	}
+	if _, err := os.Stat("/recovery"); err == nil {
+		run = runRecovery
 	}
 	if _, err := os.Stat("/tools"); err == nil {
 		run = runTools

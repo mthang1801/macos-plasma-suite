@@ -12,6 +12,8 @@ serial=()
 input=/dev/null
 output=/dev/null
 case ${1-} in
+    --recovery) ram=4096 ;;
+    --recovery-low) ram=2048 ;;
     --cold|--load|--hold) ram=4096; limit=95; benchmark=true ;;
     --cold-low|--load-low|--hold-low) ram=2048; limit=95; benchmark=true ;;
     --pressure-ram) ram=1536; benchmark=true ;;
@@ -111,7 +113,12 @@ if [[ $# == 0 || $1 == --auth || $1 == --tools || $link == prompt || $link == lo
     if [[ ${1-} == --tools || ${1-} == --hold* || ${1-} == --pressure-* ]]; then [[ $version == 1.6.1 ]]; fi
     printf '%s' "$version" > "$work/root/cli-version"
 else
-    if ! $benchmark && [[ -z $link ]]; then touch "$work/root/${1#--}"; fi
+    if [[ $1 == --recovery* ]]; then
+        touch "$work/root/recovery"
+        echo "ISLAND_ACP mode=$1 ram_mib=$ram"
+    elif ! $benchmark && [[ -z $link ]]; then
+        touch "$work/root/${1#--}"
+    fi
     if [[ $link == tls ]]; then
         echo "ISLAND_ACP kernel=$(uname -r) tls-only"
     else
@@ -180,6 +187,8 @@ tr -d '\r' < console.log | grep -a '^ISLAND_ACP ' > result || :
 cat result
 [[ $(grep -cx 'ISLAND_ACP PASS' result) == 1 && $(tail -1 result) == 'ISLAND_ACP PASS' ]]
 case ${1-} in
+    --recovery*) grep -qx "ISLAND_ACP hung=cancel-received" result
+        [[ $(grep -c "^ISLAND_ACP fault=.* remaining=0 recovered=1$" result) == 5 ]] ;;
     --tools) grep -qx 'ISLAND_ACP cli=sign-in-required prompts=0 builtins=unverified' result ;;
     --auth) grep -qx 'ISLAND_ACP auth=cancelled restart=locked second=clean keyring=absent prompts=0' result ;;
     --hold*) grep -qx 'ISLAND_ACP hold=sign-in-required prompts=0' result ;;

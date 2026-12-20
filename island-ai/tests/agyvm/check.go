@@ -50,6 +50,15 @@ func check() int {
 	switch os.Args[2] {
 	case "fixture", "tls":
 		return linkCheck(os.Args[2], nil)
+	case "pressure", "worker-crash", "service-crash", "timeout", "hung", "recovered":
+		mode := os.Args[2]
+		if mode == "recovered" {
+			mode = "fresh"
+		}
+		if faultWorker(mode) != nil {
+			return 45
+		}
+		return 0
 	case "stream":
 		if streamFixture(os.Stdin, os.Stdout, loadTurns, 40*time.Millisecond) != nil {
 			return 15

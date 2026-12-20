@@ -1705,3 +1705,66 @@ MCP clients. The two guest paths never connect to one another.
 G0 still requires a separately authorized, isolated test of authenticated
 tool routing, actual built-in denials and local-only data handling across
 history, caches and telemetry. The previous one-prompt budget is spent.
+
+## P0.5K
+
+Runtime memory pressure, crash, timeout and recovery. Measured on
+2026-12-20 against `b4d634f` plus the [recovery harness](tests/agyvm/recovery.go).
+Run from `island-ai/` with the offline toolchain and KVM prerequisites of
+[P0.5D](#p05d). Recovery guests do not need an Antigravity binary.
+
+```bash
+./tests/agyvm/verify-recovery.sh --replay
+./tests/agyvm/verify-recovery.sh
+./test-offline.sh
+```
+
+Replay checks the six [recorded traces](tests/agyvm/fixtures/) named
+`k-recovery[-low]-{1,2,3}.trace` and rejects ten intentionally corrupted
+variants. The second command boots a 2 GiB guest followed by a 4 GiB
+guest. The table covers three such pairs on Fedora kernel
+`7.3.6-100.fc43.x86_64`, two vCPUs and Go 1.27.4. Each diskless guest
+has no NIC, CLI, account, desktop or shared home. Its own AI cgroup has
+a 640 MiB soft limit, 1 GiB hard limit and 256-task cap. Only the worker
+has a CPU quota of half a logical CPU.
+
+| Injected event | Runs | Pair elapsed (ms) | Cleanup (ms) | Required observation |
+| --- | ---: | ---: | ---: | --- |
+| Memory pressure after one chunk | 6 | 25.015–110.724 | 14.248–55.754 | Kernel high counter advances, client cancels, worker exits |
+| Worker exits after one chunk | 6 | 4.553–10.116 | 0.485–1.187 | Exit 43, client rejects incomplete turn |
+| Service exits after one chunk | 6 | 5.080–15.468 | 1.307–7.158 | Exit 44, worker sees EOF |
+| Timeout before first chunk | 6 | 509.215–515.542 | 2.626–7.158 | 500 ms test deadline, worker accepts cancel |
+| Worker ignores cancel after one chunk | 6 | 3512.390–3518.117 | 3006.435–3010.398 | Cancel received, only worker subtree killed after 3 s |
+| Fresh synthetic request after each fault | 30 | 4.666–17.863 | 0.563–8.286 | Clean home, one expected chunk, end of turn |
+
+Elapsed time starts before launching both peers and ends when their
+cgroup drains. Cleanup starts when the supervisor finishes waiting for
+the client. It excludes the subsequent 100 ms quiet period and resource
+preflight. Each pair must finish within 5 s. The test uses short deadlines
+to verify behavior independently of production timeout settings.
+
+Only the first case lowers the guest worker's `memory.high` to 16 MiB,
+then touches at most 24 MiB of private pages. The client checks
+`memory.events` every 5 ms during this injection. The supervisor restores
+the worker threshold before the fresh turn. Each boot registered 17–18
+high events, with a parent peak of 18,833,408–19,107,840 bytes and zero
+max, OOM or OOM-kill events. This probes throttling without exhausting RAM.
+
+All 30 faults left zero AI tasks. The same unprivileged echo process
+outside the AI group answered before the series and after every fault
+and fresh request. The supervisor's open descriptor count stayed flat.
+A surviving client rejects reuse of the broken session. The supervisor
+starts a new pair explicitly after the quiet period and preflight.
+The test never retries the failed request.
+
+Two pilot failures exposed blocking in the harness. The worker now
+accepts cancellation while a separate goroutine touches pages under
+throttling. The client wraps its inherited input as a pollable pipe so
+cancellation interrupts a pending read. A separate 2 GiB synthetic
+load control passed the existing 60 s checks after the shared process
+launch and cleanup changes.
+
+**G0 remains blocked.** These are synthetic ACP and guest supervisor
+results. The echo process cannot establish Plasma or KWin responsiveness.
+Real service restart policy, authenticated agent load, persistent history
+and desktop recovery still need independent verification.

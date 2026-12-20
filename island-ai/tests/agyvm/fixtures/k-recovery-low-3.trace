@@ -1,0 +1,41 @@
+ISLAND_ACP mode=--recovery-low ram_mib=2048
+ISLAND_ACP kernel=7.3.6-100.fc43.x86_64 synthetic-only
+ISLAND_ACP available_kib=1832608 headroom_kib=1048320 psi_full=0.00
+ISLAND_ACP adopted_exit=0
+ISLAND_ACP drain_us=5537
+ISLAND_ACP pair=pressure elapsed_us=25015 cleanup_us=14498 forced=false
+ISLAND_ACP adopted_exit=0
+ISLAND_ACP drain_us=5963
+ISLAND_ACP pair=fresh elapsed_us=12247 cleanup_us=6970 forced=false
+ISLAND_ACP fault=pressure remaining=0 recovered=1
+ISLAND_ACP adopted_exit=43
+ISLAND_ACP drain_us=640
+ISLAND_ACP pair=worker-crash elapsed_us=6482 cleanup_us=1162 forced=false
+ISLAND_ACP adopted_exit=0
+ISLAND_ACP drain_us=5317
+ISLAND_ACP pair=fresh elapsed_us=12317 cleanup_us=6040 forced=false
+ISLAND_ACP fault=worker-crash remaining=0 recovered=1
+ISLAND_ACP adopted_exit=0
+ISLAND_ACP drain_us=5300
+ISLAND_ACP pair=service-crash elapsed_us=11600 cleanup_us=6000 forced=false
+ISLAND_ACP adopted_exit=0
+ISLAND_ACP drain_us=6157
+ISLAND_ACP pair=fresh elapsed_us=13120 cleanup_us=7402 forced=false
+ISLAND_ACP fault=service-crash remaining=0 recovered=1
+ISLAND_ACP adopted_exit=0
+ISLAND_ACP drain_us=6017
+ISLAND_ACP pair=timeout elapsed_us=513323 cleanup_us=6966 forced=false
+ISLAND_ACP adopted_exit=0
+ISLAND_ACP drain_us=122
+ISLAND_ACP pair=fresh elapsed_us=6562 cleanup_us=831 forced=false
+ISLAND_ACP fault=timeout remaining=0 recovered=1
+ISLAND_ACP hung=cancel-received
+ISLAND_ACP adopted_exit=-1
+ISLAND_ACP drain_us=6042
+ISLAND_ACP pair=hung elapsed_us=3514812 cleanup_us=3007576 forced=true
+ISLAND_ACP adopted_exit=0
+ISLAND_ACP drain_us=6505
+ISLAND_ACP pair=fresh elapsed_us=15269 cleanup_us=7895 forced=false
+ISLAND_ACP fault=hung remaining=0 recovered=1
+ISLAND_ACP guard=alive fd_delta=0 high=17 peak_bytes=18833408 oom=0 remaining=0
+ISLAND_ACP PASS
