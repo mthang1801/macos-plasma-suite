@@ -28,6 +28,17 @@ trial() {
 if [[ -f /run/island/order ]]; then
     order=$(< /run/island/order)
     case $order in
+        pilot|soak)
+            export WINDOW_BUS="$address"
+            # At session startup the PowerDevil D-Bus name can still be absent.
+            for _ in {1..20}; do
+                systemctl --user is-active --quiet plasma-powerdevil.service && break
+                sleep 1
+            done
+            systemctl --user is-active --quiet plasma-powerdevil.service
+            /usr/bin/kde-inhibit --power --screenSaver /usr/bin/bash /run/island/soak.sh "$order"
+            echo CHAT_END
+            exit 0 ;;
         ab) modes=(immediate static framed) ;;
         ba) modes=(framed static immediate) ;;
         *) echo CHAT_FAIL order; exit 1 ;;

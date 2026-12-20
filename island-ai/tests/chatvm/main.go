@@ -122,13 +122,23 @@ func run() error {
 	defer conn.Close()
 	renderer, mode := os.Args[1], os.Args[2]
 	const name = "org.example.IslandChat"
-	if err = conn.Export(&feed{static: mode == "static"}, "/Feed", name); err != nil {
+	length := 22 * time.Second
+	soak := mode == "cycle" || mode == "pilot" || mode == "soak" || mode == "control"
+	if soak {
+		if err = conn.Export(&burstFeed{}, "/Burst", name); err != nil {
+			return err
+		}
+		if mode == "soak" {
+			length = 61 * time.Minute
+		}
+	}
+	if err = conn.Export(&feed{static: mode == "static" || soak}, "/Feed", name); err != nil {
 		return err
 	}
 	if reply, err := conn.RequestName(name, dbus.NameFlagDoNotQueue); err != nil || reply != dbus.RequestNameReplyPrimaryOwner {
 		return errors.New("private bus unavailable")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 22*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), length)
 	defer cancel()
 	args := []string{"--user", "--quiet", "--scope", "--unit=islandchat-" + renderer + "-" + mode, "--slice=islandprobe.slice", "--property=CPUWeight=200",
 		"/usr/bin/env", "DBUS_SESSION_BUS_ADDRESS=" + addr, "XDG_CONFIG_HOME=" + os.Getenv("XDG_RUNTIME_DIR") + "/chat-config", "QML_IMPORT_PATH=/run/island/modules", "M17NDIR=/run/island/m17n"}

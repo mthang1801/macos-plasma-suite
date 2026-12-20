@@ -63,3 +63,28 @@ func TestControlAndStreamMatch(t *testing.T) {
 		t.Fatal("control differs")
 	}
 }
+
+// Each pull is a synthetic turn. Stop after delta 13, discard the rest,
+// and verify that the next turn begins with a fresh sequence.
+func TestBurstStopAndResume(t *testing.T) {
+	var f burstFeed
+	for i, want := range []int{64, 13, 64} {
+		pull := f.Burst
+		if i == 1 {
+			pull = f.StopBurst
+		}
+		data, err := pull()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []int
+		if json.Unmarshal([]byte(data), &got) != nil || len(got) != want {
+			t.Fatalf("turn %d: %s", i, data)
+		}
+		for j, n := range got {
+			if n != 64*i+j {
+				t.Fatalf("turn %d delta %d: %d", i, j, n)
+			}
+		}
+	}
+}

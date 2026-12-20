@@ -1768,3 +1768,93 @@ launch and cleanup changes.
 results. The echo process cannot establish Plasma or KWin responsiveness.
 Real service restart policy, authenticated agent load, persistent history
 and desktop recovery still need independent verification.
+
+## P0.5L
+
+### KDE window lifetime and sustained streaming · 2026-12-20
+
+**Passed the offline prototype checks in one complete run.** The
+[recorded trial](tests/chatvm/fixtures/soak.trace) covers 100 window
+lifetimes, an eight-second scroll without incoming data, 60 minutes of
+synthetic streaming and a final minute at rest. The starting revision
+was `3d93011` plus the P0.5L harness. The guest used Fedora 43, Plasma
+and KWin 6.7.6, Qt 6.10.3, Wayland, Qt Quick software, 2 vCPUs and
+8 GiB RAM. It had no NIC, provider, credentials or shared home.
+
+From `island-ai/`, replay the evidence and its 14 negative controls.
+The second command enforces the same thresholds on a separate full trace.
+
+```bash
+./tests/chatvm/verify-soak.sh
+LC_ALL=C gawk -v order=soak -v gate=1 -f tests/chatvm/soak.awk tests/chatvm/fixtures/soak.trace
+```
+
+For fresh measurements, use the verified ISO and dedicated disposable
+disk from [P0.2D](#p02d) and the SDK with m17n headers from [P0.5F](#p05f).
+Keep the scratch directory private. The host requires at least 10 GiB
+available before launch and stops the guest below 2 GiB available.
+Allow about 68 minutes for the full run. Each command starts a fresh
+snapshot. The pilot checks the wiring in two opens and 12 seconds of
+streaming. It cannot satisfy the full gate.
+
+```bash
+set -euo pipefail
+./tests/windowvm/run.sh --chat-pilot "$iso43" "$ISLAND_F43_DISK" > "$scratch/pilot.trace"
+./tests/windowvm/run.sh --chat-soak "$iso43" "$ISLAND_F43_DISK" > "$scratch/full.trace"
+LC_ALL=C gawk -v order=soak -v gate=1 -f tests/chatvm/soak.awk "$scratch/full.trace"
+```
+
+The [guest script](tests/chatvm/soak.sh) warms the desktop for two
+minutes and measures one minute of idle CPU on either side of the trial.
+It starts a Go feed and a 640 × 720 plasmawindowed test applet for
+each cycle. Each must exit before the next launch. The AI slice has
+640 MiB memory.high, 1 GiB memory.max and 256 tasks. The observer and
+private bus run separately. An unchanged guest user must be able to
+read the counters. The sampler records the selected memory source for
+each desktop process, using RSS when PSS is unavailable.
+
+The [Go fixture](tests/chatvm/burst.go) sends the ACP client a fixed
+in-memory transcript per pull. One turn has 64 ordered synthetic IDs.
+Every 250th turn starting at turn 126 cancels after ID 13 of that turn.
+The client must send one cancel, reject reuse and begin a fresh turn.
+The [QML fixture](tests/chatvm/Soak.qml) checks every delivered ID,
+including the expected jump over the 51 cancelled IDs. It displays one
+preview per batch above 192 preloaded rows. With one outstanding reply,
+a nominal 40 ms timer waits for a synchronized swap before pulling
+again. The first eight seconds of each minute scroll the diff and
+exercise 60 Telex keys. For the remainder, the preview updates without
+a scroll animation. The swap buffer holds at most 2,048 timestamps.
+The probe uses 64-bit microseconds throughout the hour.
+
+| Observation | Result |
+| --- | --- |
+| Open/close | 100/100 drained. Mean UI PSS for first and last ten opens was 30.15 and 30.04 MiB. |
+| Streaming | 3,600,005 ms, 89,994 batches, 5,741,256 expected IDs delivered, 360 cancellations and no sequence errors. |
+| Scroll | 30,741 swap intervals across 60 windows of eight seconds, 64.03 swaps/s. Control p95 18.211 ms. Highest window p95 19.672 ms (+8.02%), highest p99 28.159 ms. All 60 within +10%. |
+| Delays | Largest scroll gap 54.519 ms, longest interval between replies 90 ms, longest observed receipt-to-swap 49 ms at millisecond resolution. |
+| AI group | Peak 38.88 MiB and 14 tasks. No hard-limit or OOM events. CPU averaged 6.39% of one logical CPU, with a maximum of 7.75% across approximately 60 s rolling windows. |
+| Memory trend | UI PSS 31.13 MiB at minute 1, 31.90 MiB at minute 60. Median group memory 38.33 MiB in the first ten minutes and 38.55 MiB in the last ten. |
+| Desktop | Plasma averaged 0.07% and KWin 14.09% of one CPU during streaming. Plasma idle CPU measured 0.083% before and after. |
+| Shutdown | Zero AI tasks and unchanged group CPU usage across the final 60 s. The empty slice still accounted for about 4.84 MiB. |
+
+**Interpretation.** These are chat window swaps, not physical display
+FPS or a measurement of all compositor frames. Plasma PSS finished
+8,058 KiB above its initial idle value and KWin RSS 8,136 KiB higher.
+KWin denied access to smaps_rollup. Its RSS includes shared pages.
+Neither difference can be attributed to the AI alone from a single
+boot. The measurements do not establish zero desktop cost or exclude
+slow leaks. Compare repeated clean boots with an unmodified desktop
+before setting release budgets.
+
+**Earlier failures.** An initial run stopped making progress around
+guest second 620. The harness now waits for PowerDevil before requesting
+idle inhibition inside the guest and aborts after 90 seconds without a
+streaming checkpoint. A single QML Connections target releases the last
+reply instead of retaining a new closure per call. These changes were
+tested together. The incomplete run is excluded from the table.
+
+**G0 remains blocked.** The exercise covers the separate chat window.
+It does not exercise production Island open/close, real agent memory,
+MCP routing, permission enforcement, a real Stop button or daemon idle
+timers. The fixture exits immediately after a trial. Full comparative
+desktop testing and authenticated isolation remain separate work.

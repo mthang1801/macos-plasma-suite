@@ -15,6 +15,7 @@ PlasmoidItem {
 
         ChatProbe { id: probe }
         ListModel { id: rows }
+        Loader { id: soak }
         readonly property string mode: probe.mode()
         readonly property bool measuring: mode === "immediate" || mode === "framed"
         property bool pending: false
@@ -90,6 +91,11 @@ PlasmoidItem {
                 }
                 editor.forceActiveFocus()
                 if (!probe.begin(view.Window.window)) return view.fail("init")
+                if (["control", "soak", "cycle", "pilot"].includes(view.mode)) {
+                    if (rows.count !== 192) return view.fail("initial-rows")
+                    soak.setSource("Soak.qml", {view, probe, chat, preview, typing, editor})
+                    return
+                }
                 if (rows.count === 96) stream.start()
                 typing.start()
                 scroll.running = true

@@ -7,6 +7,7 @@
 #include <QtQml/QQmlExtensionPlugin>
 #include <QtQuick/QQuickWindow>
 #include <array>
+#include <algorithm>
 #include <chrono>
 #include <memory>
 #include <mutex>
@@ -18,12 +19,15 @@ struct Frames {
     steady_clock::time_point start;
     size_t count = 0;
     bool active = false;
+    // Only record the eight-second scroll, never accumulate an hour of swaps.
+    bool sampling = true;
+    steady_clock::time_point segment;
 
     // One visible preview at a time. An earlier render already in flight
     // cannot acknowledge a new row until the scene graph has synchronized.
     std::array<qint64, 96> latency{};
     size_t published = 0, synced = 0, displayed = 0;
-    bool publish(int arrivalUs) {
+    bool publish(qint64 arrivalUs) {
         std::lock_guard lock(mutex);
         if (!active || published != displayed || published >= latency.size()) return false;
         latency[published++] = arrivalUs;
@@ -37,12 +41,12 @@ struct Frames {
         std::lock_guard lock(mutex);
         if (!active) return;
         const auto now = steady_clock::now();
-        if (count < times.size()) times[count] = now;
+        if (sampling && count < times.size()) times[count] = now;
         if (synced > displayed) {
             latency[displayed] = duration_cast<microseconds>(now - start).count() - latency[displayed];
             ++displayed;
         }
-        ++count;
+        if (sampling) ++count;
     }
 };
 
@@ -86,7 +90,7 @@ public:
         return qEnvironmentVariable("ISLAND_CHAT_MODE");
     }
 
-    Q_INVOKABLE int elapsedUs() const {
+    Q_INVOKABLE qint64 elapsedUs() const {
         return duration_cast<microseconds>(steady_clock::now() - frames->start).count();
     }
 
@@ -95,10 +99,45 @@ public:
         return frames->published == frames->displayed;
     }
 
-    Q_INVOKABLE bool publish(int arrivalUs, QQuickItem *preview, const QString &body) {
+    Q_INVOKABLE bool publish(qint64 arrivalUs, QQuickItem *preview, const QString &body) {
         return preview && preview->window() == window && preview->isVisible() &&
                preview->width() > 0 && preview->height() > 0 &&
                preview->property("text").toString() == body && frames->publish(arrivalUs);
+    }
+
+    Q_INVOKABLE void startScroll() {
+        std::lock_guard lock(frames->mutex);
+        frames->count = 0;
+        frames->segment = steady_clock::now();
+        frames->sampling = true;
+    }
+
+    Q_INVOKABLE void endScroll(int index) {
+        std::lock_guard lock(frames->mutex);
+        frames->sampling = false;
+        const auto n = frames->count;
+        if (n < 2 || n > frames->times.size()) {
+            qWarning("CHAT_FAIL scroll-count");
+            return;
+        }
+        const auto us = [](auto d) { return duration_cast<microseconds>(d).count(); };
+        const auto now = steady_clock::now();
+        std::array<qint64, 2048> dt;
+        for (size_t i = 1; i < n; ++i) dt[i-1] = us(frames->times[i]-frames->times[i-1]);
+        std::sort(dt.begin(), dt.begin()+n-1);
+        const auto peak = std::max<qint64>({dt[n-2], us(frames->times[0]-frames->segment),
+                                           us(now-frames->times[n-1])});
+        qWarning().noquote() << "CHAT_SCROLL" << index << n-1 << us(now-frames->segment)
+            << dt[(95*(n-1)+99)/100-1] << dt[(99*(n-1)+99)/100-1] << peak;
+    }
+
+    // Consume the single displayed preview credit only after a synchronized swap.
+    Q_INVOKABLE int consume() {
+        std::lock_guard lock(frames->mutex);
+        if (frames->published != frames->displayed) return -1;
+        if (!frames->published) return 0;
+        frames->published = frames->synced = frames->displayed = 0;
+        return int(frames->latency[0] / 1000);
     }
 
     Q_INVOKABLE void reportText() const {
@@ -136,6 +175,16 @@ public:
         return event.isAccepted();
     }
 
+    Q_INVOKABLE qint64 pssKiB() const {
+        qint64 pss = 0;
+        QFile smaps("/proc/self/smaps_rollup");
+        if (smaps.open(QIODevice::ReadOnly)) {
+            for (const auto &line : smaps.readAll().split('\n'))
+                if (line.startsWith("Pss:")) pss = line.simplified().split(' ').at(1).toLongLong();
+        }
+        return pss;
+    }
+
     Q_INVOKABLE void finish() {
         {
             std::lock_guard lock(frames->mutex);
@@ -147,12 +196,7 @@ public:
             qWarning("CHAT_FAIL frame-buffer");
             return;
         }
-        qint64 pss = 0;
-        QFile smaps("/proc/self/smaps_rollup");
-        if (smaps.open(QIODevice::ReadOnly)) {
-            for (const auto &line : smaps.readAll().split('\n'))
-                if (line.startsWith("Pss:")) pss = line.simplified().split(' ').at(1).toLongLong();
-        }
+        const auto pss = pssKiB();
         const auto api = window->rendererInterface()->graphicsApi();
         const char *backend = api == QSGRendererInterface::Software ? "software" :
                               api == QSGRendererInterface::OpenGL ? "opengl" : "unknown";
