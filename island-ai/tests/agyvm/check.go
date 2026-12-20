@@ -9,7 +9,7 @@ import (
 )
 
 // A test input, not proof that the runtime honors its permission settings.
-const settings = `{"agentMode":"","toolPermission":"strict","useG1Credits":false,"permissions":{"deny":["read_file(*)","write_file(*)","command(*)","read_url(*)","execute_url(*)"]}}`
+const settings = `{"agentMode":"","toolPermission":"strict","useG1Credits":false,"permissions":{"deny":["read_file(*)","write_file(*)","command(*)","unsandboxed(*)","read_url(*)","execute_url(*)"]}}`
 
 // Check the actual worker namespaces and replace this process in place.
 // Interactive login is confined to the dedicated prompt worker.
@@ -65,13 +65,16 @@ func check() int {
 		return 0
 	case "version":
 		args = append(args, "--version")
-	case "acp", "auth", "fresh", "login", "prompt":
+	case "tools", "acp", "auth", "fresh", "login", "prompt":
 		const profile = home + "/.gemini/island"
 		syscall.Umask(0077)
 		if os.MkdirAll(profile, 0700) != nil || os.WriteFile(profile+"/settings.json", []byte(settings), 0600) != nil {
 			return 8
 		}
 		args = append(args, "acp", "--app-data-dir=island", "--gemini-dir=.gemini", "--include-default-customizations=false")
+		if os.Args[2] == "tools" {
+			return toolCheck(args)
+		}
 		if os.Args[2] == "prompt" || os.Args[2] == "login" {
 			return linkCheck(os.Args[2], args)
 		}

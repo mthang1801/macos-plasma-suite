@@ -894,7 +894,7 @@ both completion orders. An independent bus observer checks that only the
 current client receives the local result. Logout and repeat sign-in
 invalidate the previous login context.
 
-**G0 remains blocked.** This fixture models one pre-negotiated call.
+**G0 remains blocked.** The original fixture modeled one pre-negotiated call. [P0.5J](#p05j) now negotiates before each case.
 Full MCP negotiation, routing by a real agent, persistent grants, history
 replay, caches, telemetry and the QML client remain unverified. The ordering
 check covers the initial reply only. Other timing channels and behavior
@@ -1658,3 +1658,50 @@ tool restrictions, data replay or impact on Plasma and KWin. Before
 P0.6, complete the remaining isolation and desktop comparisons in
 [sections 05–07](../docs/specs/2026-12-16-island-ai.html#p05), including
 resource loss during work, repeated open/close and sustained usage.
+
+## P0.5J
+
+### Tool permissions and stdio discovery · 2026-12-20
+
+**Offline probes passed. Authenticated MCP and built-in enforcement remain
+BLOCKED.** The [Ask Review / Auto selector](../docs/specs/2026-12-16-island-ai.html#modes)
+is a mockup. Neither mode grants desktop access in this prototype.
+
+From `island-ai/`, run `./tests/agyvm/verify-tools.sh` with the same host
+requirements and pinned 1.6.1 binary as [P0.5I](#p05i). Each invocation
+boots two separate diskless, offline KVM guests with 3 GiB and two vCPUs.
+No account, prompt, real source files or host sockets are required.
+The three pairs used Go 1.27.4, the Fedora 43 kernel recorded in each
+trace and the harness changes on top of `c7c99dc`. No desktop was loaded.
+See [pair 1](tests/agyvm/fixtures/j-1.trace), [pair 2](tests/agyvm/fixtures/j-2.trace)
+and [pair 3](tests/agyvm/fixtures/j-3.trace).
+
+| Boundary | Observation across three pairs |
+| --- | --- |
+| Settings | Inotify observed access to Island's private settings and no access to the sibling Auto settings. Both files were synthetic. The Island file still matched the fixture after exit. |
+| Discovery control | The exact stdio helper offered to the CLI initialized and listed one tool when started by the control. |
+| Signed-out CLI | The probe sent ACP initialize and session/new with one fixed local MCP server. All three returned sign-in required. No helper marker was observed during the exchange. |
+| Synthetic MCP | All 30 READ/SHARE cases negotiated before dispatch and checked the exact output through EOF, including the zero-byte response after revocation. |
+
+The [worker configuration](tests/agyvm/check.go) adds `unsandboxed(*)`
+to the deny rules for file, command and URL access, following the
+[CLI permission categories](https://antigravity.google/docs/permissions.md).
+The read observation cannot establish which rules the CLI enforces.
+The [signed-out probe](tests/agyvm/tools.go) uses the
+[ACP session setup](https://agentclientprotocol.com/protocol/session-setup)
+field for stdio servers. It accepts only the expected sign-in error and
+never answers tool requests. A missing marker does not establish whether
+the CLI supports this server after sign-in.
+
+The second guest contains no CLI. Its [discovery fixture](tests/agyvm/discovery.go)
+uses a bounded subset of the [MCP lifecycle](https://modelcontextprotocol.io/specification/2025-06-18/basic/lifecycle)
+with integer IDs, a 32 KiB line limit and a fixed tool list. Only the
+exact synthetic `find_files` call can reach the existing policy handler.
+Tests reject out-of-order discovery, oversized input, an alternate tool
+or source, duplicate source keys, a caller-supplied share flag and a
+truncated request. This deliberately narrow fixture cannot serve arbitrary
+MCP clients. The two guest paths never connect to one another.
+
+G0 still requires a separately authorized, isolated test of authenticated
+tool routing, actual built-in denials and local-only data handling across
+history, caches and telemetry. The previous one-prompt budget is spent.

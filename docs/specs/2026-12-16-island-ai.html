@@ -183,7 +183,7 @@ figure:before{display:block;content:'Vuốt ngang để xem phần còn lại �
 <div class="layout">
 <nav aria-label="Mục lục"><a class="brand" href="#top"><i>✦</i> Island AI</a>
 <label>Đặc tả hiện hành</label><a href="#s1"><span>01</span> Phạm vi v1</a><a href="#s2"><span>02</span> Kiến trúc & luồng</a><a href="#s3"><span>03</span> Đặc tả chức năng</a><a href="#s4"><span>04</span> Quyền thao tác</a><a href="#s5"><span>05</span> Kế hoạch TDD</a><a href="#s6"><span>06</span> CPU, RAM & đĩa</a><a href="#s7"><span>07</span> Kiểm thử sandbox</a><a href="#s8"><span>08</span> Phát hành & khôi phục</a>
-<a href="#mockup">↗ Mockup giao diện</a><a href="#policy">↗ Điều khoản Google</a><a class="sub" href="#original">Đánh giá ban đầu</a><a href="#a1"><span>01</span> Tính khả thi</a><a href="#a2"><span>02</span> Antigravity ACP</a><a href="#a3"><span>03</span> UI và wireframe</a><a href="#a4"><span>04</span> Kiến trúc ban đầu</a><a href="#a5"><span>05</span> Mã hiện có</a><a href="#a6"><span>06</span> Permission</a><a href="#a7"><span>07</span> Tình huống sử dụng</a><a href="#a8"><span>08</span> Roadmap</a><a href="#a9"><span>09</span> Kết luận grill-me</a>
+<a href="#mockup">↗ Mockup giao diện</a><a href="#policy">↗ Điều khoản Google</a><a class="sub" href="#original">Đánh giá ban đầu</a><a href="#a1"><span>01</span> Tính khả thi</a><a href="#a2"><span>02</span> Antigravity ACP</a><a href="#a3"><span>03</span> UI và wireframe</a><a href="#a4"><span>04</span> Kiến trúc ban đầu</a><a href="#a5"><span>05</span> Mã hiện có</a><a href="#a6"><span>06</span> Quyền</a><a href="#a7"><span>07</span> Tình huống sử dụng</a><a href="#a8"><span>08</span> Roadmap</a><a href="#a9"><span>09</span> Kết luận grill-me</a>
 </nav>
 <main>
 <header>
@@ -192,7 +192,7 @@ figure:before{display:block;content:'Vuốt ngang để xem phần còn lại �
 <p>Trợ lý KDE theo yêu cầu với Go và QML. Mục ✦ AI luôn hiện trên Dynamic Island. Bạn có thể mở tab và soạn nháp mà không khởi chạy dịch vụ nền.</p>
 <div class="status"><b>Phase 0 · Thử nghiệm ngoại tuyến</b><span>Chạy theo yêu cầu</span><span>Chưa phát hành</span></div>
 </header>
-<div class="quick"><a href="#review21">Quyết định v2.1</a><a href="#activation">Khi nào AI chạy?</a><a href="#mockup">Xem mockup</a><a href="#modes">Permission / Auto</a><a href="#policy">Điều khoản Google</a><a href="#s2">Kiến trúc</a><a href="#logout">Đăng xuất</a><a href="#model">Model mặc định</a><a href="#s5">32 đầu việc</a><a href="#p02b">P0.2B · Máy ít RAM</a><a href="#p02c">P0.2C · Độ trễ mở</a><a href="#p02d">P0.2D · Qt Quick</a><a href="#s7">31 ca kiểm thử</a><a href="#original">Bản đánh giá</a></div>
+<div class="quick"><a href="#review21">Quyết định v2.1</a><a href="#activation">Khi nào AI chạy?</a><a href="#mockup">Xem mockup</a><a href="#modes">Ask Review / Auto</a><a href="#policy">Điều khoản Google</a><a href="#s2">Kiến trúc</a><a href="#logout">Đăng xuất</a><a href="#model">Model mặc định</a><a href="#s5">32 đầu việc</a><a href="#p02b">P0.2B · Máy ít RAM</a><a href="#p02c">P0.2C · Độ trễ mở</a><a href="#p02d">P0.2D · Qt Quick</a><a href="#s7">31 ca kiểm thử</a><a href="#original">Bản đánh giá</a></div>
 <h2 id="s1">01 · Phạm vi phát hành</h2>
 <p><strong>Island AI là một trợ lý ảo có thể thao tác trên máy.</strong> Người dùng giao mục tiêu qua Dynamic Island. Agent Antigravity chính thức lập kế hoạch, thực hiện từng bước, kiểm tra kết quả và báo lại những gì đã làm. Agent chỉ bắt đầu công việc khi người dùng gửi yêu cầu. Bản đầu dành cho KDE Plasma 6 trên Wayland, với backend Go độc lập và giao diện QML nạp theo yêu cầu.</p>
 <blockquote>
@@ -213,7 +213,7 @@ figure:before{display:block;content:'Vuốt ngang để xem phần còn lại �
 </tr>
 <tr>
 <td data-heading="Quyết định">02 · Controlled Edit</td>
-<td data-heading="Hành vi của bản đầu">Permission duyệt từng lần ghi. Auto duyệt phạm vi một lần cho tác vụ. Sao lưu, ghi nguyên tử, kiểm tra kết quả và cho phép Undo.</td>
+<td data-heading="Hành vi của bản đầu">Ask Review duyệt từng lần ghi. Auto duyệt phạm vi một lần cho tác vụ. Sao lưu, ghi nguyên tử, kiểm tra kết quả và cho phép Undo.</td>
 </tr>
 <tr>
 <td data-heading="Quyết định">03 · Model</td>
@@ -318,7 +318,7 @@ figure:before{display:block;content:'Vuốt ngang để xem phần còn lại �
 <td data-heading="Giới hạn">Không cấp shell tổng quát, không lấy log hệ thống đặc quyền, không đọc toàn bộ HOME.</td>
 </tr>
 <tr>
-<td data-heading="Có trong v1"><a href="#modes">Permission / Auto</a> cho phép sửa tệp và chạy lệnh đã cấp trong tác vụ.</td>
+<td data-heading="Có trong v1"><a href="#modes">Ask Review / Auto</a> cho phép sửa tệp và chạy lệnh đã cấp trong tác vụ.</td>
 <td data-heading="Giới hạn">Không xóa file, cài gói, chỉnh khởi động, thao tác thiết bị, đổi chính sách hệ thống, restart dịch vụ hay tự commit/push.</td>
 </tr>
 <tr>
@@ -403,7 +403,7 @@ figure:before{display:block;content:'Vuốt ngang để xem phần còn lại �
 <div class="who"><span class="spark">✦</span> Đang kiểm tra bản sửa</div>
 <div class="files"><div>✓ Đã sao lưu src/main.go</div><div>✓ Đã định dạng tệp</div><div>● go test ./src/...</div></div>
 <div class="local">Chỉ trên máy · Chưa chia sẻ đầu ra</div>
-<div class="end"><label for="talk" class="red">Dừng và về Permission</label></div>
+<div class="end"><label for="talk" class="red">Dừng và về Ask Review</label></div>
 </div>
 <div class="thread mock-ask">
 <div class="bubble">Vì sao Dynamic Island thỉnh thoảng bị giật?</div>
@@ -454,7 +454,7 @@ figure:before{display:block;content:'Vuốt ngang để xem phần còn lại �
 <div class="thread mock-signin"><span class="spark">✦</span><strong>Đăng nhập vào Island AI</strong>
 <p>Kết nối lại để tiếp tục. Hồ sơ cũ vẫn khóa nếu chưa xác minh được phiên.</p>
 <label class="blue" for="talk">Đăng nhập với Google ↗</label><div class="fine">Đăng nhập qua Antigravity chính thức · Hồ sơ riêng khi cần</div></div>
-<div class="compose"><div class="mode-strip"><label for="talk">Permission</label><label for="scope">Auto</label></div><div class="prompt">Nhập yêu cầu hoặc dán ảnh…</div>
+<div class="compose"><div class="mode-strip"><label for="talk">Ask Review</label><label for="scope">Auto</label></div><div class="prompt">Nhập yêu cầu hoặc dán ảnh…</div>
 <div class="tools"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18M3 12h18"/></svg><label for="choose"><span class="spark">✦</span> Hydrogen · Medium<span></span> ⌄</label><span class="spacer"></span><label class="send first-send" for="setup" aria-label="Gửi lần đầu khi chưa thiết lập">↑</label><span class="send">↑</span></div>
 </div>
 </div>
@@ -670,7 +670,7 @@ scripts/setup-island-ai.sh
 <ol>
 <li><strong>Khóa đường truy cập mặc định.</strong> Theo <a href="https://antigravity.google/docs/permissions/">Google Permissions</a>, CLI từ 1.5.7 có thể mặc định chọn Auto và từ 1.5.14 Auto có thể đọc ngoài workspace. <a href="https://antigravity.google/docs/sandbox/">Terminal sandbox</a> mô tả giới hạn lệnh shell. Chưa thể suy ra cấu hình thực tế của mọi phiên ACP. Không dựa vào workspace trống, cờ <code>--sandbox</code> hoặc việc luôn nhận được <code>session/request_permission</code>.</li>
 <li><strong>Chặn ở cấp tiến trình.</strong> Thử namespace riêng bằng bubblewrap trong VM. Chỉ gắn tài nguyên tối thiểu và hồ sơ riêng. Không chia sẻ HOME thật, keyring chung, session bus, Wayland, socket của desktop, biến môi trường bí mật hoặc thư mục người dùng với worker hay tiến trình con. Giới hạn mạng cho dịch vụ chính thức. Kiểm tra đường đọc trực tiếp, hook, cấu hình kế thừa và lưu vết trước prompt đầu.</li>
-<li><strong>Cấu hình phòng vệ bổ sung.</strong> Thử <code>--app-data-dir</code>, <code>--gemini-dir</code>, <code>--include-default-customizations=false</code> với <code>agentMode=&quot;&quot;</code>, <code>toolPermission=&quot;strict&quot;</code> và deny cho <code>read_file(*)</code>, <code>write_file(*)</code>, <code>command(*)</code>, <code>read_url(*)</code>, <code>execute_url(*)</code>. Kiểm tra hiệu lực và công cụ phát sinh trên từng phiên bản. Chặn mọi đường bỏ qua Go. Không dùng <code>--dangerously-skip-permissions</code>. Không bật <code>--process-per-session</code> trong cấu hình thử ban đầu.</li>
+<li><strong>Cấu hình phòng vệ bổ sung.</strong> Thử <code>--app-data-dir</code>, <code>--gemini-dir</code>, <code>--include-default-customizations=false</code> với <code>agentMode=&quot;&quot;</code>, <code>toolPermission=&quot;strict&quot;</code> và deny cho <code>read_file(*)</code>, <code>write_file(*)</code>, <code>command(*)</code>, <code>unsandboxed(*)</code>, <code>read_url(*)</code>, <code>execute_url(*)</code>. Kiểm tra hiệu lực và công cụ phát sinh trên từng phiên bản. Chặn mọi đường bỏ qua Go. Không dùng <code>--dangerously-skip-permissions</code>. Không bật <code>--process-per-session</code> trong cấu hình thử ban đầu.</li>
 <li><strong>Đăng nhập.</strong> Chỉ dùng lại phiên CLI nếu runtime chính thức tự xác thực an toàn trong môi trường cô lập và đúng hồ sơ. Chuẩn bị đường đăng nhập riêng một lần khi không dùng lại được. Tách việc mở trình duyệt khỏi worker. Theo <a href="https://antigravity.google/docs/ide/extensions/acp/">Google ACP</a>, cả <code>terminal-login</code> và <code>agy acp --login</code> đều dành cho tài khoản cá nhân. Chỉ đề xuất <code>terminal-login</code> nếu client hỗ trợ và agent công bố phương thức này. Với Workspace hoặc Enterprise, kiểm chứng <code>oauth-personal</code> qua trình duyệt theo gói và chính sách quản trị. Không suy ra loại tài khoản từ đuôi email.</li>
 </ol>
 <p><strong>Thử khi thiếu keyring.</strong> P0.5 chạy trong VM không có <code>org.freedesktop.secrets</code> trong sandbox. Quan sát lỗi, vị trí, quyền file, phạm vi lưu và khả năng đăng nhập lại sau khi khởi động lại hồ sơ. Xác minh việc dùng <code>--app-data-dir</code> thay vì giả định CLI sẽ lưu an toàn. Không mở hoặc ghi vào báo cáo nội dung token. Nếu không xác minh được lưu trữ và phân tách hồ sơ, khóa đường đăng nhập đó. Không mở HOME, bus hay keyring chung để khắc phục.</p>
@@ -805,7 +805,7 @@ scripts/setup-island-ai.sh
 <tr>
 <td data-heading="Phương thức hoặc signal">ResolveReview / Revoke</td>
 <td data-heading="Đối số theo thứ tự"><code>(s session, s ticket, s decision, b remember)</code> / <code>(s session, s grantId)</code></td>
-<td data-heading="Kết quả"><code>(b accepted)</code>. Từ chối remember khi ghi.</td>
+<td data-heading="Kết quả"><code>(b accepted)</code>. Từ chối remember khi ghi, chạy lệnh hoặc cấp Auto.</td>
 </tr>
 <tr>
 <td data-heading="Phương thức hoặc signal">Cancel</td>
@@ -873,15 +873,16 @@ scripts/setup-island-ai.sh
 <li><strong>Dữ liệu.</strong> Thư mục riêng 0700, file 0600, tệp tạm ở XDG_RUNTIME_DIR và dọn khi kết thúc hoặc sau lỗi. Khóa bí mật do cơ chế đăng nhập quản lý. Cho xem, thu hồi quyền và xóa lịch sử độc lập. Nhật ký chỉ ghi ID mờ, loại thao tác, kết quả, thời gian và số byte. Giới hạn dung lượng ở mục 06.</li>
 </ul>
 <h2 id="s4">04 · Quyền và thao tác trên máy</h2>
-<h3 id="modes">Permission / Auto · Quyền cho một tác vụ</h3>
-<p><strong>Đã chốt phạm vi, chưa triển khai.</strong> Nút hai lựa chọn trong composer Quick Chat và Expanded luôn hiện chế độ hiệu lực. Mặc định <strong>Permission</strong>. Có thể chọn bằng bàn phím và trình đọc màn hình. Chọn chế độ chỉ sửa nháp, chưa mở worker. Xem <a href="#mockup">Chọn quyền → Auto</a> trong mô phỏng.</p>
+<h3 id="modes">Ask Review / Auto · Quyền cho một tác vụ</h3>
+<p><strong>Đã chốt phạm vi, chưa triển khai.</strong> Nút hai lựa chọn trong composer Quick Chat và Expanded luôn hiện chế độ hiệu lực. Mặc định <strong>Ask Review</strong>. Có thể chọn bằng bàn phím và trình đọc màn hình. Chọn chế độ chỉ sửa nháp, chưa mở worker. Xem <a href="#mockup">Chọn quyền → Auto</a> trong mô phỏng.</p>
 <ul>
-<li><strong>Permission.</strong> Áp dụng quyền đã lưu đúng phạm vi. Duyệt từng diff và từng lệnh với đối số, thư mục làm việc và tác động dự kiến. Thiếu quyền thì hỏi trước thao tác.</li>
+<li><strong>Ask Review.</strong> Áp dụng quyền đã lưu đúng phạm vi. Duyệt từng diff và từng lệnh với đối số, thư mục làm việc và tác động dự kiến. Thiếu quyền thì hỏi trước thao tác.</li>
 <li><strong>Auto.</strong> Khi gửi, duyệt một lần trong cửa sổ tin cậy cho mục tiêu, thư mục, nhóm tệp, thao tác và lệnh được phép. Trong phạm vi đó agent toàn quyền thực hiện nhiều bước, tự sửa tệp và chạy lệnh mà không hỏi lại. Hiện nhãn Auto, phạm vi, nhật ký bước và Stop khi mở hoặc thu nhỏ. Yêu cầu chỉ đề xuất không được tự ghi. Nếu thiếu quyền, dừng bước và xin duyệt riêng. Không tự mở rộng phạm vi.</li>
 <li><strong>Thực thi tại Go.</strong> Gắn quyền tạm với hồ sơ, epoch, taskId, mục tiêu, nguồn, tập thao tác, chương trình và đối số đã duyệt, hạn tối đa 12 bước hoặc 5 phút. Go kiểm tra từng lệnh dưới dạng argv, chạy trong sandbox con chỉ có bản sao tệp đã cấp, không mạng, bí mật, HOME thật, socket, shell tùy ý hay đặc quyền. Kể cả mã do bài test khởi chạy cũng phải nằm trong giới hạn này. Chỉ đưa thay đổi văn bản được phép ra ngoài qua Controlled Edit, kiểm tra lại danh tính và hash, backup, ghi nguyên tử và hỗ trợ Undo. Lệnh và tiến trình con dùng chung ngân sách worker.</li>
 <li><strong>Quyền gửi độc lập.</strong> Auto không cấp SHARE. Tên file, diff, stdout, stderr, trạng thái và dữ liệu suy ra đều ở máy khi chưa có quyền gửi. Kết quả cục bộ đi thẳng tới QML. Không cho công cụ, prompt hay nội dung file thay đổi chế độ. Vẫn cấm đụng system core và các dịch vụ đang hoạt động.</li>
-<li><strong>Kết thúc.</strong> Không nâng quyền khi tác vụ đang chạy. Chuyển về Permission hoặc Stop sẽ thu hồi Auto, hủy nhóm lệnh, chặn ghi mới, báo các thay đổi đã áp dụng. Sau hoàn tất, hết hạn, khóa phiên, đăng xuất, đổi hồ sơ hoặc crash, trở về Permission. Không khôi phục Auto từ lịch sử. Undo vẫn cần xác nhận riêng.</li>
+<li><strong>Kết thúc.</strong> Không nâng quyền khi tác vụ đang chạy. Chuyển về Ask Review hoặc Stop sẽ thu hồi Auto, hủy nhóm lệnh, chặn ghi mới, báo các thay đổi đã áp dụng. Sau hoàn tất, hết hạn, khóa phiên, đăng xuất, đổi hồ sơ hoặc crash, trở về Ask Review. Không khôi phục Auto từ lịch sử. Undo vẫn cần xác nhận riêng.</li>
 </ul>
+<p><strong>Hợp đồng D-Bus dự kiến.</strong> <code>StartTask.input.reviewMode</code> nhận <code>ask_review</code> (mặc định) hoặc <code>auto</code>. Giá trị lạ bị từ chối. Yêu cầu Auto chỉ mở bước xác nhận. Go chỉ tạo quyền tạm sau khi <code>ResolveReview</code> nhận phiếu hợp lệ từ cửa sổ tin cậy. <code>GetState</code> và <code>TaskEvent</code> phản ánh chế độ hiệu lực. Không lưu vào <code>preference.mode</code> của bộ chọn model.</p>
 <p><strong>Đối chiếu CLI.</strong> Trải nghiệm mong muốn lấy cảm hứng từ <code>agy-full</code>. Theo <a href="https://antigravity.google/docs/cli/modes.md">chế độ CLI</a>, <code>accept-edits</code> tự duyệt sửa trong workspace nhưng vẫn hỏi lệnh. <a href="https://antigravity.google/docs/cli/reference.md">Cờ bỏ duyệt</a> áp dụng rộng hơn phạm vi tác vụ. Island giữ runtime chính thức và chính sách deny ở cả hai chế độ, không truyền alias hoặc cờ bỏ duyệt. Nếu chưa chứng minh được cô lập và đường kiểm soát duy nhất qua Go, khóa Auto và báo lý do.</p>
 <p><strong>Quyền đã cấp không tự sinh nhiệm vụ.</strong> Kiểm tra theo hồ sơ đang mở × loại tác vụ × loại thao tác × nguồn thật × phạm vi × đích chia sẻ × loại dữ liệu. Ngoại trừ ghi và Undo, lưu theo lựa chọn rõ ràng của người dùng đến khi thu hồi. Quyết định một lần chỉ áp dụng đúng bước đã xem. Không mở rộng quyền từ thư mục con ra cha, từ đọc sang ghi hay từ đọc sang gửi.</p>
 <div class="table" tabindex="0"><table>
@@ -931,10 +932,10 @@ scripts/setup-island-ai.sh
 </tbody>
 </table></div>
 <p>Thứ tự quyết định là cấm tuyệt đối → kiểm tra mục tiêu, hạn mức và giới hạn của lượt → quyền đã lưu đúng phạm vi → hỏi nếu còn thiếu. Khi đã cấp READ nhưng chưa có SHARE, áp dụng <a href="#local-only">luồng tại máy</a>. Chỉ hỏi thêm nếu bước sau cần chia sẻ. Thao tác không có trong danh sách bị chặn. Lúc đang chờ mà màn hình khóa, client biến mất hoặc quyền bị thu hồi, hủy yêu cầu cũ. Sau khi mở khóa phải kiểm tra lại. Không thể thu hồi dữ liệu đã gửi hoặc mặc định đảo ngược mọi thao tác. Cho phép hoàn tác bản sửa nếu file chưa bị thay đổi tiếp và quyền còn hợp lệ.</p>
-<p><strong>Controlled Edit.</strong> Permission duyệt từng diff trong cửa sổ riêng. Auto cho phép Go duyệt diff khớp đúng ủy quyền của tác vụ, lưu diff để xem lại. Gắn phiếu với hồ sơ, task, định danh file, hash bản gốc và patch. Ngay trước ghi, kiểm tra lại đích, liên kết, quyền, dung lượng và nội dung. File đổi thì tạo diff mới và hỏi lại. Chặn symlink, hardlink và đường dẫn thoát phạm vi. Sao lưu riêng và xác minh bản sao trước khi ghi tệp tạm cùng filesystem, đồng bộ và thay thế nguyên tử. Nếu không bảo đảm chống ghi đè cạnh tranh thì dừng. Kiểm tra hash sau ghi. Lỗi sau thay thế phải báo trạng thái thật và đề xuất khôi phục. Undo cần duyệt diff ngược một lần và chỉ thực hiện khi hash hiện tại khớp bản đã áp dụng.</p>
+<p><strong>Controlled Edit.</strong> Ask Review duyệt từng diff trong cửa sổ riêng. Auto cho phép Go duyệt diff khớp đúng ủy quyền của tác vụ, lưu diff để xem lại. Gắn phiếu với hồ sơ, task, định danh file, hash bản gốc và patch. Ngay trước ghi, kiểm tra lại đích, liên kết, quyền, dung lượng và nội dung. File đổi thì tạo diff mới và hỏi lại. Chặn symlink, hardlink và đường dẫn thoát phạm vi. Sao lưu riêng và xác minh bản sao trước khi ghi tệp tạm cùng filesystem, đồng bộ và thay thế nguyên tử. Nếu không bảo đảm chống ghi đè cạnh tranh thì dừng. Kiểm tra hash sau ghi. Lỗi sau thay thế phải báo trạng thái thật và đề xuất khôi phục. Undo cần duyệt diff ngược một lần và chỉ thực hiện khi hash hiện tại khớp bản đã áp dụng.</p>
 <p><strong>Ví dụ kiểm thử.</strong> Cấp quyền đọc <code>project-a</code>, không cấp quyền gửi. Kết quả tìm file xuất hiện tại máy, số byte từ nguồn này tới agent bằng 0. Cấp thêm quyền gửi một đoạn đã xem, chỉ đoạn đó qua được. Chuyển qua <code>project-b</code> hoặc đổi tài khoản thì phải xét lại. Thu hồi giữa hai bước làm bước kế tiếp dừng trước khi mở file hay gửi byte nào.</p>
 <h2 id="s5">05 · Kế hoạch công việc theo TDD</h2>
-<p><strong>Tiến độ Phase 0</strong> — Đã có nguyên mẫu Go 1.27 với ACP giả, D-Bus riêng và bộ đo VM. P0.2D đã hoàn tất phần đo nhanh. <a href="#p05a">P0.5A</a> đã kiểm chứng bắt tay ngoại tuyến với CLI 1.6.0 trong VM. <a href="#p05b">P0.5B</a> đã đạt phần kiểm thử mạng với đích giả. <a href="#p05c">P0.5C</a> đã qua 10 ca READ và SHARE với nguồn giả. <a href="#p05d">P0.5D</a> đã có phép đo tải ACP ngoại tuyến. <a href="#p05e">P0.5E</a> đã thử xác minh cửa sổ Wayland và phát hiện xung đột khi mở lần hai trên bus chung. <a href="#p05f">P0.5F</a> đã đo luồng chat khi cuộn diff và gõ Telex trong VM. <a href="#p05g">P0.5G</a> đã đạt ngưỡng thử ngắn khi cập nhật theo khung hình trong lúc cuộn. <a href="#p05h">P0.5H</a> đã kiểm tra hủy đăng nhập và TLS. <a href="#p05h1">P0.5H.1</a> đã xác minh đăng nhập riêng, sau đó nhận đúng phản hồi Gemini trong lượt thử một prompt. <a href="#p05i">P0.5I</a> đã đo CLI ngoại tuyến và kiểm tra từ chối khởi chạy khi thiếu RAM. P0.2, P0.2B, P0.2C và kiểm thử dài còn mở. G0 vẫn bị chặn. Mỗi dòng là một kết quả bàn giao có thể kiểm tra riêng. Làm lần lượt theo phụ thuộc. Không thay đổi code ngoài phạm vi để đạt bài test.</p>
+<p><strong>Tiến độ Phase 0</strong> — Đã có nguyên mẫu Go 1.27 với ACP giả, D-Bus riêng và bộ đo VM. P0.2D đã hoàn tất phần đo nhanh. <a href="#p05a">P0.5A</a> đã kiểm chứng bắt tay ngoại tuyến với CLI 1.6.0 trong VM. <a href="#p05b">P0.5B</a> đã đạt phần kiểm thử mạng với đích giả. <a href="#p05c">P0.5C</a> đã qua 10 ca READ và SHARE với nguồn giả. <a href="#p05d">P0.5D</a> đã có phép đo tải ACP ngoại tuyến. <a href="#p05e">P0.5E</a> đã thử xác minh cửa sổ Wayland và phát hiện xung đột khi mở lần hai trên bus chung. <a href="#p05f">P0.5F</a> đã đo luồng chat khi cuộn diff và gõ Telex trong VM. <a href="#p05g">P0.5G</a> đã đạt ngưỡng thử ngắn khi cập nhật theo khung hình trong lúc cuộn. <a href="#p05h">P0.5H</a> đã kiểm tra hủy đăng nhập và TLS. <a href="#p05h1">P0.5H.1</a> đã xác minh đăng nhập riêng, sau đó nhận đúng phản hồi Gemini trong lượt thử một prompt. <a href="#p05i">P0.5I</a> đã đo CLI ngoại tuyến và kiểm tra từ chối khởi chạy khi thiếu RAM. <a href="#p05j">P0.5J</a> kiểm tra cấu hình riêng và bắt tay MCP ngoại tuyến. P0.2, P0.2B, P0.2C và kiểm thử dài còn mở. G0 vẫn bị chặn. Mỗi dòng là một kết quả bàn giao có thể kiểm tra riêng. Làm lần lượt theo phụ thuộc. Không thay đổi code ngoài phạm vi để đạt bài test.</p>
 <h3>Cách làm</h3>
 <p>Áp dụng <code>karpathy-guidelines</code> để ghi rõ giả định, thay đổi tối thiểu và tiêu chí nghiệm thu. Với <code>tdd</code>, thống nhất các giao diện kiểm thử trước khi viết test. Đề xuất quan sát qua cài đặt và UI, IPC công khai, stdio của ACP giả, công cụ KDE trong môi trường giả, đầu ra tại đích nhận dữ liệu và số liệu tiến trình. Không dựa vào phương thức nội bộ hay truy vấn bảng dữ liệu để suy ra kết quả người dùng.</p>
 <p><strong>Tiêu chuẩn cho từng thay đổi.</strong> Áp dụng <a href="https://github.com/dietrichgebert/ponytail/tree/c01848810e995f356b91dfcf5d1d24fa8c5dda67/skills/ponytail">ponytail · full</a> cùng <code>karpathy-guidelines</code> và <code>tdd</code>. Kiểm tra nơi gọi, fixture, cấu hình và nguy cơ mất dữ liệu. Ưu tiên thành phần sẵn có, API nền tảng và thư viện chuẩn. Chỉ thêm phụ thuộc khi có hành vi cần thiết và đã đánh giá chi phí. Không rút gọn kiểm tra quyền, phục hồi lỗi, hỗ trợ tiếp cận hay hiệu chuẩn phần cứng. Skill chỉ phục vụ phát triển, không cài lên máy người dùng.</p>
@@ -1077,7 +1078,7 @@ CGO_ENABLED=0 go build -trimpath -o ./out/island-ai ./cmd/island-ai
 <tr>
 <td data-heading="ID">P2.2</td>
 <td data-heading="Phụ thuộc">P2.1, P1.3</td>
-<td data-heading="Việc cần làm">Quick Chat gọn và cửa sổ QML riêng, composer, nút Permission / Auto và thẻ xác nhận phạm vi S32, model, Markdown dạng block, ghim</td>
+<td data-heading="Việc cần làm">Quick Chat gọn và cửa sổ QML riêng, composer, nút Ask Review / Auto và thẻ xác nhận phạm vi S32, model, Markdown dạng block, ghim</td>
 <td data-heading="Hành vi phải kiểm chứng">Không chiếm phím hệ thống. Gõ IME, thu nhỏ, đổi tab và đổi màn hình giữ đúng bản nháp.</td>
 </tr>
 <tr>
@@ -1125,7 +1126,7 @@ CGO_ENABLED=0 go build -trimpath -o ./out/island-ai ./cmd/island-ai
 <tr>
 <td data-heading="ID">P4.4</td>
 <td data-heading="Phụ thuộc">P4.3</td>
-<td data-heading="Việc cần làm">Áp dụng quy tắc Permission / Auto cho diff, kiểm tra hash, backup, áp dụng nguyên tử, verify và Undo có duyệt</td>
+<td data-heading="Việc cần làm">Áp dụng quy tắc Ask Review / Auto cho diff, kiểm tra hash, backup, áp dụng nguyên tử, verify và Undo có duyệt</td>
 <td data-heading="Hành vi phải kiểm chứng">Chỉ đề xuất thì file giữ nguyên. File đã đổi, thiếu dung lượng hoặc mất quyền thì không ghi.</td>
 </tr>
 <tr>
@@ -1326,6 +1327,10 @@ CGO_ENABLED=0 go build -trimpath -o ./out/island-ai ./cmd/island-ai
 <li><strong>Luồng giả.</strong> Hai lượt 2 và 4 GiB xử lý đúng 192.000 chunk, hủy thành công, dùng trung bình 3,83% và 3,73% một CPU logic trên toàn lượt. Đỉnh nhóm lần lượt 11,30 và 11,49 MiB. Không cộng vào số đo CLI vì chạy ở hai VM riêng không có CLI.</li>
 </ul>
 <p><strong>G0 vẫn bị chặn.</strong> Cả tám lượt đều kết thúc với 0 tác vụ AI và không có sự kiện OOM. Số đo cgroup chưa gồm bộ nhớ tạo hệ thống tệp tạm, desktop hay phiên AI đã đăng nhập. Chưa chốt ngân sách phát hành. Xem <a href="../../island-ai/README.md#p05i">điều kiện đo, trace và cách chạy lại</a>.</p>
+<h4 id="p05j">P0.5J · Quyền công cụ và MCP ngoại tuyến · 20.12.2026</h4>
+<p><strong>CLI chưa đăng nhập.</strong> Bổ sung <code>unsandboxed(*)</code> vào danh sách cấm theo <a href="https://antigravity.google/docs/permissions.md">quyền CLI</a>. Trong VM, trình theo dõi chỉ quan sát hai tệp cấu hình giả. Có sự kiện đọc tệp riêng của Island, không thấy đọc tệp Auto đối chứng. Tiến trình MCP đối chứng trả danh sách công cụ. Khi gửi <code>session/new.mcpServers</code> tới CLI 1.6.1, ACP trả yêu cầu đăng nhập. Không quan sát được MCP do CLI khởi chạy.</p>
+<p><strong>MCP giả lập.</strong> Trong VM riêng không có CLI, kiểm tra khởi tạo, thông báo sẵn sàng và danh sách chỉ có <code>find_files</code> trước mỗi ca READ/SHARE. So sánh phản hồi đến cuối luồng. Khi chỉ được đọc tại máy, chỉ mã cố định đến worker, không có dữ liệu nguồn. Xem <a href="../../island-ai/README.md#p05j">bằng chứng và cách chạy lại</a>.</p>
+<p><strong>G0 vẫn bị chặn.</strong> Chưa chứng minh hiệu lực của deny khi agent đã đăng nhập, kết nối MCP thật hoặc không rò dữ liệu qua lịch sử và telemetry. Không kích hoạt Auto hay công cụ thật trên máy. <a href="#modes">Ask Review / Auto</a> mới là đặc tả và mockup.</p>
 <h2 id="s6">06 · Ngân sách tài nguyên</h2>
 <p><strong>Balanced vẫn là cấu hình tài nguyên của v1. Ba mức tự động bên dưới là giả thuyết thử trong P0.2B.</strong> Mọi con số dưới đây là mục tiêu thử, chưa phải số đo hoặc cấu hình phát hành. G0 phải đo với CLI thật trong VM, G2 phải xác nhận bản đóng gói. Chưa triển khai Eco, Performance hay chuyển chế độ theo pin.</p>
 <div class="table" tabindex="0"><table>
@@ -1656,8 +1661,8 @@ CGO_ENABLED=0 go build -trimpath -o ./out/island-ai ./cmd/island-ai
 </tr>
 <tr>
 <td data-heading="Mã">S32</td>
-<td data-heading="Tình huống thử">Permission, xác nhận và hủy Auto, sửa tệp, chạy lệnh, đổi argv hoặc nguồn, mất SHARE, Stop, hết hạn, khôi phục và đổi hồ sơ.</td>
-<td data-heading="Kết quả bắt buộc">Không khởi chạy khi chỉ chọn chế độ. Permission hỏi từng lần. Auto không hỏi lại trong phạm vi. Chặn ngoài phạm vi, không rò đầu ra, không có tiến trình sót hoặc quyền tồn tại qua tác vụ. Xác minh backup và Undo.</td>
+<td data-heading="Tình huống thử">Ask Review, xác nhận và hủy Auto, sửa tệp, chạy lệnh, đổi argv hoặc nguồn, mất SHARE, Stop, hết hạn, khôi phục và đổi hồ sơ.</td>
+<td data-heading="Kết quả bắt buộc">Không khởi chạy khi chỉ chọn chế độ. Ask Review hỏi từng lần. Auto không hỏi lại trong phạm vi. Chặn ngoài phạm vi, không rò đầu ra, không có tiến trình sót hoặc quyền tồn tại qua tác vụ. Xác minh backup và Undo.</td>
 </tr>
 </tbody>
 </table></div>
@@ -2023,7 +2028,7 @@ CGO_ENABLED=0 go build -trimpath -o ./out/island-ai ./cmd/island-ai
 │  ╭────────────────────────────────────────────╮  │
 │  │ Ask anything, @ to mention, / for actions  │  │
 │  │                                            │  │
-│  │ ＋ Hydrogen       ▾   Medium ▾  Auto ▾   ↑ │  │
+│  │ ＋ Hydrogen       ▾   Medium ▾ Ask Review ▾ ↑ │  │
 │  ╰────────────────────────────────────────────╯  │
 ╰──────────────────────────────────────────────────╯
 </code></pre>
@@ -2066,8 +2071,8 @@ CGO_ENABLED=0 go build -trimpath -o ./out/island-ai ./cmd/island-ai
 <td data-heading="Chức năng">Low, Medium, High, XHigh tùy model</td>
 </tr>
 <tr>
-<td data-heading="Khu vực">Permission picker</td>
-<td data-heading="Chức năng">Permission / Auto theo phạm vi tác vụ</td>
+<td data-heading="Khu vực">Chọn chế độ</td>
+<td data-heading="Chức năng">Ask Review / Auto theo phạm vi tác vụ</td>
 </tr>
 <tr>
 <td data-heading="Khu vực">Stop button</td>
@@ -2267,7 +2272,7 @@ CGO_ENABLED=0 go build -trimpath -o ./out/island-ai ./cmd/island-ai
 </ul>
 <p><strong>4. Quản lý trạng thái AI</strong></p>
 <p>Trạng thái conversation nên tồn tại độc lập với vòng đời của popup. Khi đổi tab, thu nhỏ hoặc mở lại Island, nội dung chat và bản nháp phải được giữ nguyên.</p>
-<h2 id="a6">6. Permission — Thành phần quan trọng nhất</h2>
+<h2 id="a6">6. Quyền — Thành phần quan trọng nhất</h2>
 <p>Theo các quyết định bạn vừa đưa ra, mình đề xuất hệ thống quyền có thể <strong>ghi nhớ theo tác vụ, nguồn dữ liệu và thư mục cho đến khi thu hồi</strong>.</p>
 <h3>6.1. Phân tách quyền</h3>
 <p>Ví dụ với thư mục <code>~/Repositories/KDE/</code>.</p>
@@ -2315,7 +2320,7 @@ CGO_ENABLED=0 go build -trimpath -o ./out/island-ai ./cmd/island-ai
 </table></div>
 <h3>6.2. Giao diện yêu cầu quyền</h3>
 <pre><code>╭─────────────────────────────────────────────────╮
-│  🛡  Permission required                        │
+│  🛡  Review required                            │
 │                                                 │
 │  Gemini wants to analyze Plasma logs            │
 │                                                 │
@@ -2330,7 +2335,7 @@ CGO_ENABLED=0 go build -trimpath -o ./out/island-ai ./cmd/island-ai
 │                 [ Deny ]  [ Allow once ]        │
 ╰─────────────────────────────────────────────────╯
 </code></pre>
-<p>Quyền đọc, gửi và mở app có thể ghi nhớ riêng. Permission duyệt mỗi lần ghi. Auto áp dụng trong phạm vi một tác vụ. Undo luôn cần duyệt. Người dùng có thể vào <strong>Settings → AI → Permissions</strong> để xem và thu hồi.</p>
+<p>Quyền đọc, gửi và mở app có thể ghi nhớ riêng. Ask Review duyệt mỗi lần ghi. Auto áp dụng trong phạm vi một tác vụ. Undo luôn cần duyệt. Người dùng có thể vào <strong>Settings → AI → Permissions</strong> để xem và thu hồi.</p>
 <h3>6.3. Giới hạn kỹ thuật cần lưu ý</h3>
 <p>Đây là điểm khiến mình chưa đánh giá tính khả thi ở mức 10/10.</p>
 <p>Antigravity ACP có cơ chế yêu cầu quyền tích hợp. Tuy nhiên, Google xác nhận những thao tác đã được cho phép bởi cấu hình CLI có thể thực hiện mà không phát sinh yêu cầu duyệt.</p>
@@ -2516,8 +2521,8 @@ CGO_ENABLED=0 go build -trimpath -o ./out/island-ai ./cmd/island-ai
 <td data-heading="Phương án đã chọn">Trợ lý KDE và thư mục đã chọn</td>
 </tr>
 <tr>
-<td data-heading="Quyết định">Permission</td>
-<td data-heading="Phương án đã chọn">Permission mặc định, Auto một tác vụ, SHARE độc lập và Undo cần duyệt</td>
+<td data-heading="Quyết định">Chế độ duyệt</td>
+<td data-heading="Phương án đã chọn">Ask Review mặc định, Auto một tác vụ, SHARE độc lập và Undo cần duyệt</td>
 </tr>
 <tr>
 <td data-heading="Quyết định">Data privacy</td>

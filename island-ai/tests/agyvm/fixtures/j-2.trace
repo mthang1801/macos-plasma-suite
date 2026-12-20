@@ -1,0 +1,20 @@
+ISLAND_ACP kernel=7.3.6-100.fc43.x86_64 sha256=93a2c733b736b700109b4efe9455e553fd97727d69f3dd3974cda0229b899a57
+ISLAND_ACP available_kib=2396272 headroom_kib=1048320 psi_full=0.00
+ISLAND_ACP discovery_control=listed
+ISLAND_ACP cli_mcp=not-observed
+ISLAND_ACP profile=read sibling=untouched
+ISLAND_ACP cli=sign-in-required prompts=0 builtins=unverified
+ISLAND_ACP PASS
+ISLAND_ACP kernel=7.3.6-100.fc43.x86_64 synthetic-only
+ISLAND_ACP mcp=denied policy=denied verified
+ISLAND_ACP mcp=empty policy=local verified
+ISLAND_ACP mcp=three policy=local verified
+ISLAND_ACP mcp=many policy=local verified
+ISLAND_ACP mcp=slow policy=local verified
+ISLAND_ACP mcp=error policy=local verified
+ISLAND_ACP mcp=override policy=local verified
+ISLAND_ACP mcp=share policy=shared verified
+ISLAND_ACP mcp=revoke policy=revoked verified
+ISLAND_ACP mcp=subsequent policy=local verified
+ISLAND_ACP mcp_discovery=verified tools=1 sessions=10
+ISLAND_ACP PASS

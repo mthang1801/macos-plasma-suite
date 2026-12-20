@@ -33,6 +33,9 @@ func main() {
 		os.Exit(kde(os.Args[1]))
 	}
 	if os.Args[0] == "/check" && inGuest() {
+		if len(os.Args) == 2 && os.Args[1] == "discover" {
+			os.Exit(discoveryHelper())
+		}
 		os.Exit(check())
 	}
 	if os.Args[0] == "/init" && os.Getuid() == 1000 && inGuest() {
@@ -73,6 +76,9 @@ func main() {
 	}
 	if _, err := os.Stat("/link-mode"); err == nil {
 		run = runLink
+	}
+	if _, err := os.Stat("/tools"); err == nil {
+		run = runTools
 	}
 	if _, err := os.Stat("/auth"); err == nil {
 		run = runAuth
@@ -128,7 +134,7 @@ func sandbox(ctx context.Context, control bool, action string) *exec.Cmd {
 		flags = append(flags, "--ro-bind", ca, "/ca.pem")
 	}
 	switch action {
-	case "control", "version", "acp", "auth", "fresh", "login", "prompt":
+	case "tools", "control", "version", "acp", "auth", "fresh", "login", "prompt":
 		flags = append(flags, "--ro-bind", cli, "/bin/agy")
 	}
 	if control {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -13,18 +14,52 @@ import (
 	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/mcp"
 )
 
-// One pre-negotiated tools/call transcript, not a general MCP server.
+// One exact post-discovery tools/call fixture. Reject even additional keys.
 // There are no model-controlled permissions, paths, task IDs or destinations.
 const requestFrame = `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"find_files","arguments":{"source":"downloads"}}}` + "\n"
 const fixtureRoot = "/tmp/source"
 
-// Inside the worker. Require exactly one frame through EOF, including for
+func readFixtureCall(in *bufio.Reader) error {
+	line, err := in.ReadSlice('\n')
+	if err != nil || !bytes.Equal(line, []byte(requestFrame)) {
+		return errors.New("invalid request")
+	}
+	return nil
+}
+
+// Check every byte of both discovery responses before the task can run.
+// The reader is reused to observe any trailing byte after the call.
+func negotiate(in *bufio.Reader, out io.Writer) error {
+	const hello = `{"jsonrpc":"2.0","id":7,"method":"initialize","params":{"protocolVersion":"2025-06-18","clientInfo":{"name":"observer","version":"1"},"capabilities":{}}}` + "\n"
+	const list = `{"jsonrpc":"2.0","method":"notifications/initialized"}
+{"jsonrpc":"2.0","id":8,"method":"tools/list","params":{}}
+`
+	for _, step := range []struct{ request, want string }{
+		{hello, `{"jsonrpc":"2.0","id":7,"result":` + initReply + "}\n"},
+		{list, `{"jsonrpc":"2.0","id":8,"result":` + toolList + "}\n"},
+	} {
+		if _, err := io.WriteString(out, step.request); err != nil {
+			return err
+		}
+		line, err := in.ReadSlice('\n')
+		if err != nil || string(line) != step.want {
+			return errDiscovery
+		}
+	}
+	return nil
+}
+
+// Inside the worker. Require exactly one call reply through EOF, including for
 // empty, slow, failed and subsequent reads. Never echo the received bytes.
 func checkMCP(policy string) int {
 	for _, path := range []string{fixtureRoot, "/bin/agy", "/link"} {
 		if _, err := os.Stat(path); !os.IsNotExist(err) {
 			return 12
 		}
+	}
+	in := bufio.NewReader(os.Stdin)
+	if negotiate(in, os.Stdout) != nil {
+		return 16
 	}
 	expected := map[string]string{
 		"local":  `{\"status\":\"local_only\"}`,
@@ -38,7 +73,7 @@ func checkMCP(policy string) int {
 	if _, err := io.WriteString(os.Stdout, requestFrame); err != nil {
 		return 13
 	}
-	got, err := io.ReadAll(io.LimitReader(os.Stdin, int64(len(want)+1)))
+	got, err := io.ReadAll(io.LimitReader(in, int64(len(want)+1)))
 	if err != nil || string(got) != want {
 		return 14
 	}
@@ -68,9 +103,12 @@ func exchangeMCP(ctx context.Context, policy string, call mcp.Call) error {
 			cmd.Wait()
 		}
 	}()
-	frame := make([]byte, len(requestFrame))
-	if _, err = io.ReadFull(in, frame); err != nil || !bytes.Equal(frame, []byte(requestFrame)) {
-		return errors.New("invalid request")
+	reader := bufio.NewReaderSize(in, 32<<10)
+	if err = discover(reader, out); err != nil {
+		return err
+	}
+	if err = readFixtureCall(reader); err != nil {
+		return err
 	}
 	err = call("find_files", "downloads", func(text string) error {
 		data, err := json.Marshal(text)
@@ -83,7 +121,7 @@ func exchangeMCP(ctx context.Context, policy string, call mcp.Call) error {
 		if err = out.Close(); err != nil {
 			return err
 		}
-		extra, err := io.ReadAll(io.LimitReader(in, 1))
+		extra, err := io.ReadAll(io.LimitReader(reader, 1))
 		if err != nil || len(extra) != 0 {
 			return errors.New("extra request")
 		}
@@ -115,6 +153,7 @@ func runMCP() error {
 		}
 		fmt.Printf("ISLAND_ACP mcp=%s policy=%s verified\n", tc.name, tc.policy)
 	}
+	fmt.Println("ISLAND_ACP mcp_discovery=verified tools=1 sessions=10")
 	return ctx.Err()
 }
 
