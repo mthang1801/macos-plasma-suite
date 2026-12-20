@@ -137,7 +137,8 @@ figure:before{display:block;content:'Vuốt ngang để xem phần còn lại �
 .desk .amber{color:#ffcd85}
 .log{border-radius:10px;background:#090e1a9e;font:12px/1.8 monospace;padding:12px;color:#afd8ff;margin:14px 0}
 .end{justify-content:flex-end;margin-top:17px}
-.end label,.mock-signin label{display:inline-block;padding:8px 13px;border-radius:12px;font-size:13px;background-color:#ffffff14}
+.end button{border:0;font:inherit;cursor:pointer}
+.end :is(label,button),.mock-signin label{display:inline-block;padding:8px 13px;border-radius:12px;font-size:13px;background-color:#ffffff14}
 .desk .red{background:#a33446;color:white}
 .heading{font-size:18px;font-weight:650;margin:3px 0 14px}
 .heading label{color:#95ceff}
@@ -149,7 +150,7 @@ figure:before{display:block;content:'Vuốt ngang để xem phần còn lại �
 .mock-signin .spark{display:block;font-size:52px;margin-bottom:20px}
 .mock-signin strong{font-size:23px}
 .mock-signin p{max-width:290px;margin:14px auto 24px;color:#d1daeb}
-@media(max-width:650px){.glass{padding:0 9px 10px}.desk{font-size:13px;min-height:630px}.modules{gap:3px}.tools label>span:not(.spark){display:none}.tools{gap:8px;font-size:12px}.compose,.approve,.selection{padding:10px}.rowitem{flex-wrap:wrap}.bubble{max-width:94%}.end label{padding:8px;font-size:12px}.demo>label{font-size:12px;padding:5px 9px}.desk .fine{font-size:11px}}
+@media(max-width:650px){.glass{padding:0 9px 10px}.desk{font-size:13px;min-height:630px}.modules{gap:3px}.tools{gap:8px;font-size:12px}.compose,.approve,.selection{padding:10px}.rowitem{flex-wrap:wrap}.bubble{max-width:94%}.end :is(label,button){padding:8px;font-size:12px}.demo>label{font-size:12px;padding:5px 9px}.desk .fine{font-size:11px}}
 
 #patch:checked~.desk .mock-patch,#ready:checked~.desk .mock-ready,#setup:checked~.desk .mock-setup{display:block}
 :is(#patch,#setup):checked~.desk .compose,#ready:checked~.desk .tools label[for="choose"]{display:none}
@@ -168,13 +169,22 @@ figure:before{display:block;content:'Vuốt ngang để xem phần còn lại �
 @media print{.demo>label,.demo input,.demo .desk .pill,.demo .desk .thread{display:none!important}.demo .desk .mock-talk,.demo .desk .glass,.demo .desk .compose{display:block!important}.desk{print-color-adjust:exact;-webkit-print-color-adjust:exact;min-height:650px;break-inside:avoid}.demo{display:block}.desk .bar{display:flex!important}}
 
 #scope:checked~.desk .mock-scope,#automatic:checked~.desk .mock-automatic{display:block}
-:is(#scope,#history,#choose):checked~.desk .mode-strip,#scope:checked~.desk .compose,#automatic:checked~.desk :is(.tools,.prompt){display:none}
-.mode-strip{display:inline-flex;gap:3px;background:#101727a6;padding:3px;border-radius:14px;margin-bottom:12px;font-size:12px;font-weight:600}
-.mode-strip label{cursor:pointer;padding:5px 12px;border-radius:12px;color:#dce3f3}
-#automatic:not(:checked)~.desk .mode-strip [for=talk]{background:#334e70;color:#e3f1ff}
-#automatic:checked~.desk .mode-strip [for=scope]{background:#704615;color:#ffe3ae}
-#automatic:checked~.desk .mode-strip{margin:0}
-#automatic:checked~.desk .mode-strip label{pointer-events:none}
+#scope:checked~.desk .compose,#automatic:checked~.desk :is(.prompt,.mode-choice,.tools>label,.tools>.send),.tools .active-mode,.tools .auto-send{display:none}
+#automatic:checked~.desk .active-mode{display:inline-block;color:#ffd9a3;opacity:1}
+.tools select{min-width:0;max-width:48%;font:inherit;font-weight:600;color:#e3f1ff;background:#2b405c;border:1px solid #a6cdf633;border-radius:10px;padding:5px 4px;cursor:pointer;color-scheme:dark}
+.tools select:focus-visible{outline:2px solid #91ccff;outline-offset:2px}
+.tools label[for=choose],.tools .model-static{min-width:0;white-space:nowrap}
+.tools .model-static{display:none;align-items:center;gap:5px}
+#ready:checked~.desk .model-pending,#automatic:checked~.desk .model-running{display:flex}
+.tools .model-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.tools .send{flex:none;text-align:center;justify-content:center}
+#talk:checked~.desk .tools:has(.mode-choice option[value=auto]:checked) .auto-send{display:flex}
+#talk:checked~.desk .tools:has(.mode-choice option[value=auto]:checked) span.send{display:none}
+.tools select:disabled{cursor:default}
+.tools{container-type:inline-size}
+@container (max-width:340px){.tools label[for=choose]{gap:3px;font-size:11px}}
+@container (max-width:303px){.tools .level{display:none}}
+@container (max-width:260px){.tools .model-name{display:none}}
 .mock-scope .log{overflow-wrap:anywhere}
 </style>
 </head>
@@ -335,7 +345,7 @@ figure:before{display:block;content:'Vuốt ngang để xem phần còn lại �
 <section id="mockup" aria-label="Mô phỏng Island AI">
 <h3>Island AI trên màn hình KDE</h3>
 <p>Chọn trạng thái để xem trước. Tất cả nội dung, tên tệp, số đo và trạng thái trong hình là giả lập. Không kết nối tài khoản hoặc thực hiện tác vụ.</p>
-<div class="demo" role="group" aria-label="Chọn màn hình minh họa">
+<form class="demo" role="group" aria-label="Chọn màn hình minh họa">
 <input id="ready" name="view" type="radio" checked aria-label="Mở tab AI"><label for="ready">Mở tab AI</label>
 <input id="setup" name="view" type="radio" aria-label="Thiết lập"><label for="setup">Thiết lập</label>
 <input id="mini" name="view" type="radio" aria-label="Thu gọn"><label for="mini">Thu gọn</label>
@@ -403,7 +413,7 @@ figure:before{display:block;content:'Vuốt ngang để xem phần còn lại �
 <div class="who"><span class="spark">✦</span> Đang kiểm tra bản sửa</div>
 <div class="files"><div>✓ Đã sao lưu src/main.go</div><div>✓ Đã định dạng tệp</div><div>● go test ./src/...</div></div>
 <div class="local">Chỉ trên máy · Chưa chia sẻ đầu ra</div>
-<div class="end"><label for="talk" class="red">Dừng và về Ask Review</label></div>
+<div class="end"><button type="reset" class="red">Dừng và về Ask Review</button></div>
 </div>
 <div class="thread mock-ask">
 <div class="bubble">Vì sao Dynamic Island thỉnh thoảng bị giật?</div>
@@ -454,12 +464,18 @@ figure:before{display:block;content:'Vuốt ngang để xem phần còn lại �
 <div class="thread mock-signin"><span class="spark">✦</span><strong>Đăng nhập vào Island AI</strong>
 <p>Kết nối lại để tiếp tục. Hồ sơ cũ vẫn khóa nếu chưa xác minh được phiên.</p>
 <label class="blue" for="talk">Đăng nhập với Google ↗</label><div class="fine">Đăng nhập qua Antigravity chính thức · Hồ sơ riêng khi cần</div></div>
-<div class="compose"><div class="mode-strip"><label for="talk">Ask Review</label><label for="scope">Auto</label></div><div class="prompt">Nhập yêu cầu hoặc dán ảnh…</div>
-<div class="tools"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18M3 12h18"/></svg><label for="choose"><span class="spark">✦</span> Hydrogen · Medium<span></span> ⌄</label><span class="spacer"></span><label class="send first-send" for="setup" aria-label="Gửi lần đầu khi chưa thiết lập">↑</label><span class="send">↑</span></div>
+<div class="compose"><div class="prompt">Nhập yêu cầu hoặc dán ảnh…</div>
+<div class="tools"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18M3 12h18"/></svg>
+<label for="choose" title="Gemini 4 Hydrogen · Medium" aria-label="Chọn model, Hydrogen Medium"><span class="spark">✦</span><span class="model-name">Hydrogen<span class="level"> · Medium</span></span>▾</label>
+<span class="model-static model-pending" title="Chọn model sau khi thiết lập"><span class="spark">✦</span>Model</span>
+<span class="model-static model-running" title="Gemini 4 Hydrogen · Medium"><span class="spark">✦</span><span class="model-name">Hydrogen<span class="level"> · Medium</span></span></span>
+<select class="mode-choice" aria-label="Chế độ duyệt"><option value="ask_review" selected>Ask Review</option><option value="auto">Auto</option></select>
+<select class="active-mode" aria-label="Chế độ đang chạy" disabled><option>Auto</option></select>
+<span class="spacer"></span><label class="send first-send" for="setup" aria-label="Gửi lần đầu khi chưa thiết lập">↑</label><label class="send auto-send" for="scope" aria-label="Xem phạm vi Auto">↑</label><span class="send">↑</span></div>
 </div>
 </div>
 </div>
-</div>
+</form>
 <p class="legend">Bản minh họa giao diện · Các nút chuyển giữa những hình mẫu độc lập. Màn hình đầu mô phỏng lần mở tab khi chưa thiết lập. Bản in hiển thị hội thoại. Nền lấy từ <a href="../media/preview-dark.png">ảnh desktop của dự án</a>.</p>
 </section>
 
@@ -874,13 +890,13 @@ scripts/setup-island-ai.sh
 </ul>
 <h2 id="s4">04 · Quyền và thao tác trên máy</h2>
 <h3 id="modes">Ask Review / Auto · Quyền cho một tác vụ</h3>
-<p><strong>Đã chốt phạm vi, chưa triển khai.</strong> Nút hai lựa chọn trong composer Quick Chat và Expanded luôn hiện chế độ hiệu lực. Mặc định <strong>Ask Review</strong>. Có thể chọn bằng bàn phím và trình đọc màn hình. Chọn chế độ chỉ sửa nháp, chưa mở worker. Xem <a href="#mockup">Chọn quyền → Auto</a> trong mô phỏng.</p>
+<p><strong>Đã chốt phạm vi, chưa triển khai.</strong> Dropdown <strong>Ask Review / Auto</strong> ở footer trình soạn của Quick Chat và Expanded, ngay sau bộ chọn model và mức suy luận. Thứ tự từ trái sang phải là <strong>＋ ✦ Hydrogen · Medium ▾ Ask Review ▾</strong> rồi đến nút gửi. Giữ nhãn chế độ khi hẹp, thu gọn model trước. Khi đang chạy, khóa dropdown và hiển thị chế độ hiệu lực. Dùng Stop để hủy rồi chuyển chế độ. Mặc định <strong>Ask Review</strong>. Có thể chọn bằng bàn phím và trình đọc màn hình. Chọn chế độ chỉ sửa nháp, chưa mở worker. Xem <a href="#mockup">Hội thoại → Auto sau model → Gửi</a> để xem mô phỏng bước duyệt phạm vi.</p>
 <ul>
 <li><strong>Ask Review.</strong> Áp dụng quyền đã lưu đúng phạm vi. Duyệt từng diff và từng lệnh với đối số, thư mục làm việc và tác động dự kiến. Thiếu quyền thì hỏi trước thao tác.</li>
 <li><strong>Auto.</strong> Khi gửi, duyệt một lần trong cửa sổ tin cậy cho mục tiêu, thư mục, nhóm tệp, thao tác và lệnh được phép. Trong phạm vi đó agent toàn quyền thực hiện nhiều bước, tự sửa tệp và chạy lệnh mà không hỏi lại. Hiện nhãn Auto, phạm vi, nhật ký bước và Stop khi mở hoặc thu nhỏ. Yêu cầu chỉ đề xuất không được tự ghi. Nếu thiếu quyền, dừng bước và xin duyệt riêng. Không tự mở rộng phạm vi.</li>
 <li><strong>Thực thi tại Go.</strong> Gắn quyền tạm với hồ sơ, epoch, taskId, mục tiêu, nguồn, tập thao tác, chương trình và đối số đã duyệt, hạn tối đa 12 bước hoặc 5 phút. Go kiểm tra từng lệnh dưới dạng argv, chạy trong sandbox con chỉ có bản sao tệp đã cấp, không mạng, bí mật, HOME thật, socket, shell tùy ý hay đặc quyền. Kể cả mã do bài test khởi chạy cũng phải nằm trong giới hạn này. Chỉ đưa thay đổi văn bản được phép ra ngoài qua Controlled Edit, kiểm tra lại danh tính và hash, backup, ghi nguyên tử và hỗ trợ Undo. Lệnh và tiến trình con dùng chung ngân sách worker.</li>
 <li><strong>Quyền gửi độc lập.</strong> Auto không cấp SHARE. Tên file, diff, stdout, stderr, trạng thái và dữ liệu suy ra đều ở máy khi chưa có quyền gửi. Kết quả cục bộ đi thẳng tới QML. Không cho công cụ, prompt hay nội dung file thay đổi chế độ. Vẫn cấm đụng system core và các dịch vụ đang hoạt động.</li>
-<li><strong>Kết thúc.</strong> Không nâng quyền khi tác vụ đang chạy. Chuyển về Ask Review hoặc Stop sẽ thu hồi Auto, hủy nhóm lệnh, chặn ghi mới, báo các thay đổi đã áp dụng. Sau hoàn tất, hết hạn, khóa phiên, đăng xuất, đổi hồ sơ hoặc crash, trở về Ask Review. Không khôi phục Auto từ lịch sử. Undo vẫn cần xác nhận riêng.</li>
+<li><strong>Kết thúc.</strong> Không nâng quyền khi tác vụ đang chạy. Stop và trở về Ask Review sẽ thu hồi Auto, hủy nhóm lệnh, chặn ghi mới, báo các thay đổi đã áp dụng. Sau hoàn tất, hết hạn, khóa phiên, đăng xuất, đổi hồ sơ hoặc crash, trở về Ask Review. Không khôi phục Auto từ lịch sử. Undo vẫn cần xác nhận riêng.</li>
 </ul>
 <p><strong>Hợp đồng D-Bus dự kiến.</strong> <code>StartTask.input.reviewMode</code> nhận <code>ask_review</code> (mặc định) hoặc <code>auto</code>. Giá trị lạ bị từ chối. Yêu cầu Auto chỉ mở bước xác nhận. Go chỉ tạo quyền tạm sau khi <code>ResolveReview</code> nhận phiếu hợp lệ từ cửa sổ tin cậy. <code>GetState</code> và <code>TaskEvent</code> phản ánh chế độ hiệu lực. Không lưu vào <code>preference.mode</code> của bộ chọn model.</p>
 <p><strong>Đối chiếu CLI.</strong> Trải nghiệm mong muốn lấy cảm hứng từ <code>agy-full</code>. Theo <a href="https://antigravity.google/docs/cli/modes.md">chế độ CLI</a>, <code>accept-edits</code> tự duyệt sửa trong workspace nhưng vẫn hỏi lệnh. <a href="https://antigravity.google/docs/cli/reference.md">Cờ bỏ duyệt</a> áp dụng rộng hơn phạm vi tác vụ. Island giữ runtime chính thức và chính sách deny ở cả hai chế độ, không truyền alias hoặc cờ bỏ duyệt. Nếu chưa chứng minh được cô lập và đường kiểm soát duy nhất qua Go, khóa Auto và báo lý do.</p>
@@ -1078,7 +1094,7 @@ CGO_ENABLED=0 go build -trimpath -o ./out/island-ai ./cmd/island-ai
 <tr>
 <td data-heading="ID">P2.2</td>
 <td data-heading="Phụ thuộc">P2.1, P1.3</td>
-<td data-heading="Việc cần làm">Quick Chat gọn và cửa sổ QML riêng, composer, nút Ask Review / Auto và thẻ xác nhận phạm vi S32, model, Markdown dạng block, ghim</td>
+<td data-heading="Việc cần làm">Quick Chat gọn và cửa sổ QML riêng, composer, model rồi dropdown Ask Review / Auto ở footer và thẻ xác nhận phạm vi S32, Markdown dạng block, ghim</td>
 <td data-heading="Hành vi phải kiểm chứng">Không chiếm phím hệ thống. Gõ IME, thu nhỏ, đổi tab và đổi màn hình giữ đúng bản nháp.</td>
 </tr>
 <tr>
@@ -1665,7 +1681,7 @@ CGO_ENABLED=0 go build -trimpath -o ./out/island-ai ./cmd/island-ai
 </tr>
 <tr>
 <td data-heading="Mã">S32</td>
-<td data-heading="Tình huống thử">Ask Review, xác nhận và hủy Auto, sửa tệp, chạy lệnh, đổi argv hoặc nguồn, mất SHARE, Stop, hết hạn, khôi phục và đổi hồ sơ.</td>
+<td data-heading="Tình huống thử">Thứ tự + → model và mức suy luận → dropdown chế độ → gửi ở 300–440 px, bàn phím, Ask Review, xác nhận và hủy Auto, sửa tệp, chạy lệnh, đổi argv hoặc nguồn, mất SHARE, Stop, hết hạn, khôi phục và đổi hồ sơ.</td>
 <td data-heading="Kết quả bắt buộc">Không khởi chạy khi chỉ chọn chế độ. Ask Review hỏi từng lần. Auto không hỏi lại trong phạm vi. Chặn ngoài phạm vi, không rò đầu ra, không có tiến trình sót hoặc quyền tồn tại qua tác vụ. Xác minh backup và Undo.</td>
 </tr>
 </tbody>
@@ -2032,7 +2048,7 @@ CGO_ENABLED=0 go build -trimpath -o ./out/island-ai ./cmd/island-ai
 │  ╭────────────────────────────────────────────╮  │
 │  │ Ask anything, @ to mention, / for actions  │  │
 │  │                                            │  │
-│  │ ＋ Hydrogen       ▾   Medium ▾ Ask Review ▾ ↑ │  │
+│  │ ＋ ✦ Hydrogen · Medium ▾   Ask Review ▾   ↑ │  │
 │  ╰────────────────────────────────────────────╯  │
 ╰──────────────────────────────────────────────────╯
 </code></pre>
@@ -2076,7 +2092,7 @@ CGO_ENABLED=0 go build -trimpath -o ./out/island-ai ./cmd/island-ai
 </tr>
 <tr>
 <td data-heading="Khu vực">Chọn chế độ</td>
-<td data-heading="Chức năng">Ask Review / Auto theo phạm vi tác vụ</td>
+<td data-heading="Chức năng">Dropdown Ask Review / Auto ngay sau bộ chọn model ở footer trình soạn</td>
 </tr>
 <tr>
 <td data-heading="Khu vực">Stop button</td>
