@@ -1,0 +1,5 @@
+ISLAND_ACP mode=--pressure-ram ram_mib=1536
+ISLAND_ACP kernel=7.3.6-100.fc43.x86_64 sha256=93a2c733b736b700109b4efe9455e553fd97727d69f3dd3974cda0229b899a57
+ISLAND_ACP available_kib=928980 headroom_kib=1048320 psi_full=0.00
+ISLAND_ACP group=ai cpu.stat.usage_usec=0 cpu.stat.nr_throttled=0 cpu.stat.throttled_usec=0 memory.peak=262144 pids.peak=0 pids.current=0 memory.events.high=0 memory.events.max=0 memory.events.oom=0 memory.events.oom_kill=0
+ISLAND_ACP BLOCKED insufficient headroom

@@ -1549,3 +1549,112 @@ browser after the proxy socket appears is a follow-up change awaiting
 interactive verification. Neither Live desktop substitutes for the
 6.7.6 performance reference. G0 remains open for the wider isolation
 and resource requirements.
+
+## P0.5I
+
+### Offline resource checks after authentication testing · 2026-12-20
+
+Base revision `5cbf9b6` plus this test harness. These checks exercise
+the worker boundary and the admission decision in S12, S24, S26, S28 and
+S29. They do not complete the desktop portions of those cases. The
+[filtered traces](tests/agyvm/fixtures/) use the `i-` prefix.
+
+Run from `island-ai/` with GNU awk. The first two commands only replay
+files. The last command needs the [P0.5A prerequisites](#p05a) and the
+P0.5H.1 CLI binary. It runs eight fresh offline guests sequentially.
+Allow about seven minutes. No interactive login, Google traffic, user
+profile, API key or prompt budget is needed.
+
+```bash
+./tests/agyvm/verify-load.sh
+./tests/agyvm/verify-headroom.sh
+./tests/agyvm/verify-headroom.sh --run
+```
+
+Each guest runs the Fedora 43 kernel `7.3.6-100.fc43.x86_64`, two vCPUs
+and a disposable initramfs built with Go 1.27.4. No disk, NIC, Plasma or
+Qt session is present. The real CLI modes pin `agy 1.6.1` to SHA-256
+`93a2c733b736b700109b4efe9455e553fd97727d69f3dd3974cda0229b899a57`.
+[The original cold runs](#p05d) still require 1.6.0.
+
+- **Hold** keeps the ACP pipes open for 60 seconds after a fresh client
+  gets the sign-in requirement. Every one-second sample requires a live
+  `/bin/agy` in the worker cgroup. The handshake clock starts at the client
+  call and stops at the sign-in response. Total CPU includes process launch
+  and cleanup. The second pair reverses guest order.
+- **Stream** uses the P0.5D synthetic workload with no CLI. It validates
+  ordered UTF-8 deltas and a separate stop request. The first low-memory
+  run lost its result when the launcher changed mid-run. It was excluded.
+  The measurements below used fixed source copies for the running guests.
+- **Admission** runs the same preflight with too little available guest RAM
+  or too little space under the parent cgroup. The launcher must exit 1
+  with `BLOCKED insufficient headroom`. A generic boot failure, unexpected
+  success or any AI task, CPU charge or memory event fails verification.
+  No memory stressor runs on the host.
+
+The 512 MiB startup allowance and separate 512 MiB guest reserve are
+test inputs. The replay checks the 25% single-core CPU target over the
+first 60 samples and the full interval, parent peak ≤ 512 MiB, worker
+peak ≤ 350 MiB, client peak ≤ 25 MiB and cleanup within three seconds.
+The parent peak already includes both children. It excludes the guest
+initramfs, CLI binary staged at boot, host QEMU and desktop. These short
+measurements cannot set the minimum RAM for a user's computer.
+
+### Admission, cancellation and containment
+
+| Control | Guest available KiB | Parent headroom KiB | AI tasks at peak | CPU µs | Result |
+| --- | ---: | ---: | ---: | ---: | --- |
+| 1536 MiB VM, 1 GiB parent | 928980 | 1048320 | 0 | 0 | Blocked before launch |
+| 2 GiB VM, 384 MiB parent | 1414368 | 392960 | 0 | 0 | Blocked before launch |
+
+Both groups already accounted for 256 KiB before admission. The initial
+validator incorrectly required a zero peak. The replay now requires the
+peak to equal the starting charge computed from the configured parent
+limit minus measured headroom. It also rejects a transient PID, CPU usage,
+memory events, the wrong limiting resource and missing refusal evidence.
+This tests admission under fixed constraints. It does not exercise reclaim
+or a system losing RAM after startup.
+
+| Synthetic stream | Mean CPU | First 60 samples | Peak MiB | Peak tasks | First delta p50/p95/p99 µs | Stop µs |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 2 GiB | 3.83% | 3.82% | 11.30 | 11 | 186/451/843 | 45 |
+| 4 GiB | 3.73% | 3.72% | 11.49 | 12 | 201/362/800 | 66 |
+
+Two boots delivered 192,000 verified deltas, with no throttling. Stop
+measures local return from cancellation. The worker also had to receive
+the cancellation message. No UI or real model was on this path.
+
+Separate offline regression boots passed the synthetic mount leak control,
+the sign-in requirement, the synthetic TLS origin (including direct
+connection denial, DNS change and proxy loss), all ten READ/SHARE
+fixtures, cancelled sign-in, the two-lane fixture and the denied bridge.
+To reproduce those checks use `tests/agyvm/run.sh` with no arguments,
+then individually with `--egress`, `--mcp`, `--auth` and `--auth-link`.
+Run `tests/agyvm/verify-auth.sh` for the denied bridge and P0.5H.1 replay.
+
+### Signed-out worker
+
+| VM | Order | Handshake ms | Mean CPU | First 60 samples | Peak MiB | Peak tasks | Worker throttled periods / ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 2 GiB | 1 | 789.8 | 0.89% | 0.87% | 114.73 | 15 | 8 / 539.3 |
+| 4 GiB | 2 | 2244.6 | 2.15% | 2.19% | 114.16 | 15 | 23 / 1462.9 |
+| 4 GiB | 3 | 1750.9 | 1.63% | 1.66% | 112.21 | 14 | 18 / 1076.4 |
+| 2 GiB | 4 | 452.7 | 0.53% | 0.50% | 109.72 | 14 | 4 / 359.8 |
+
+**Eight offline checks passed. G0 remains blocked.** The four signed-out
+boots stayed below the group budgets. The worker was throttled on all four.
+Neither the parent nor the client was throttled. Both 4 GiB boots took
+longer to reach sign-in than either 2 GiB boot, including after reversing
+the order. Two observations per guest size do not establish a cause.
+Keep the worker quota and the provisional startup allowance unchanged.
+In the six runs with tasks, the longest wait for the group to drain after
+the direct children exited was 6.441 ms. All eight runs ended with zero
+AI tasks and no high, max or OOM events.
+
+The harness samples an intentionally open signed-out CLI. The future
+desktop must still start with zero AI processes. These results do not
+cover a logged-in worker under load, live proxy costs, actual built-in
+tool restrictions, data replay or impact on Plasma and KWin. Before
+P0.6, complete the remaining isolation and desktop comparisons in
+[sections 05–07](../docs/specs/2026-12-16-island-ai.html#p05), including
+resource loss during work, repeated open/close and sustained usage.

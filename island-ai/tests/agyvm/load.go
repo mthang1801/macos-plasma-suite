@@ -125,14 +125,25 @@ func streamClient(ctx context.Context, in io.ReadCloser, out io.WriteCloser, tur
 
 // The unprivileged client has only the two pipes to the worker. Diagnostics
 // use a separate descriptor and contain numeric measurements only.
-func loadClient(cold bool) error {
+func loadClient(mode string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 75*time.Second)
 	defer cancel()
-	if cold {
+	if mode == "cold" || mode == "hold" {
+		start := time.Now()
 		if acp.New(os.Stdin, os.Stdout).Open(ctx, "") != acp.ErrSignIn {
 			return acp.ErrProtocol
 		}
-		fmt.Fprintln(os.Stderr, "ISLAND_ACP cold=sign-in-required")
+		if mode == "hold" {
+			fmt.Fprintf(os.Stderr, "ISLAND_ACP handshake_us=%d\n", time.Since(start).Microseconds())
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(time.Minute):
+			}
+			fmt.Fprintln(os.Stderr, "ISLAND_ACP hold=sign-in-required prompts=0")
+		} else {
+			fmt.Fprintln(os.Stderr, "ISLAND_ACP cold=sign-in-required")
+		}
 		return nil
 	}
 	stats, err := streamClient(ctx, os.Stdin, os.Stdout, loadTurns)

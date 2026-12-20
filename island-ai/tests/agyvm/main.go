@@ -36,8 +36,8 @@ func main() {
 		os.Exit(check())
 	}
 	if os.Args[0] == "/init" && os.Getuid() == 1000 && inGuest() {
-		if len(os.Args) == 2 && (os.Args[1] == "load" || os.Args[1] == "cold") {
-			if err := loadClient(os.Args[1] == "cold"); err != nil {
+		if len(os.Args) == 2 && (os.Args[1] == "load" || os.Args[1] == "cold" || os.Args[1] == "hold") {
+			if err := loadClient(os.Args[1]); err != nil {
 				os.Exit(1)
 			}
 			return

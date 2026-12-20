@@ -39,8 +39,16 @@ func prepareGroups() error {
 			return err
 		}
 	}
+	// A negative control tightens only the disposable parent. Both
+	// children still have memory.max=max, as in the positive control.
+	maxBytes := "1073741824"
+	if _, err := os.Stat("/pressure-parent"); err == nil {
+		maxBytes = "402653184"
+	} else if !os.IsNotExist(err) {
+		return err
+	}
 	for file, value := range map[string]string{
-		"memory.high": "671088640", "memory.max": "1073741824", "pids.max": "256",
+		"memory.high": "671088640", "memory.max": maxBytes, "pids.max": "256",
 		"service/cpu.weight": "100", "worker/cpu.weight": "50", "worker/cpu.max": "50000 100000",
 	} {
 		if err := os.WriteFile(groupRoot+file, []byte(value), 0); err != nil {
@@ -62,6 +70,11 @@ func prepareGroups() error {
 	fmt.Printf("ISLAND_ACP available_kib=%d headroom_kib=%d psi_full=%.2f\n", snap.Available>>10, snap.Remaining>>10, snap.FullAvg10)
 	// Conservative fixture preflight only. No production calibration implied.
 	if (resource.Budget{Startup: 512 << 20, Reserve: 512 << 20, LimitedPSI: 1, CriticalPSI: 5}).Decide(snap) == resource.Critical {
+		// The parent peak captures even a short-lived child that exited
+		// before the refusal. Collect evidence before returning the error.
+		if err := reportGroup("ai"); err != nil {
+			return err
+		}
 		return errors.New("insufficient headroom")
 	}
 	return nil
@@ -132,6 +145,9 @@ func runLoad(cold bool) error {
 	mode, action := "load", "stream"
 	if cold {
 		mode, action = "cold", "acp"
+		if _, err := os.Stat("/hold"); err == nil {
+			mode = "hold"
+		}
 	}
 	client := exec.CommandContext(ctx, "/init", mode)
 	client.Env = []string{"GOMAXPROCS=2"}
@@ -176,7 +192,7 @@ func runLoad(cold bool) error {
 				return err
 			}
 			fmt.Printf("ISLAND_ACP mode=%s elapsed_us=%d samples=%d\n", mode, time.Since(start).Microseconds(), samples)
-			if !cold && samples < 60 {
+			if mode != "cold" && samples < 60 {
 				return errors.New("short trace")
 			}
 			// The kernel may still account an exiting task after wait(2).
@@ -215,6 +231,9 @@ func runLoad(cold bool) error {
 			}
 			return nil
 		case <-ticker.C:
+			if mode == "hold" && !workerPresent() {
+				return errors.New("CLI missing during hold")
+			}
 			cpu, e1 := counter(groupRoot, "cpu.stat", "usage_usec ")
 			mem, e2 := counter(groupRoot, "memory.current", "")
 			tasks, e3 := counter(groupRoot, "pids.current", "")
@@ -225,4 +244,19 @@ func runLoad(cold bool) error {
 			fmt.Printf("ISLAND_ACP sample_us=%d cpu_us=%d memory=%d tasks=%d\n", time.Since(start).Microseconds(), cpu, mem, tasks)
 		}
 	}
+}
+
+// A sleeping client or surviving bwrap supervisor alone is not an idle CLI.
+// Inspect executable identity in the guest, never arguments or environment.
+func workerPresent() bool {
+	pids, err := os.ReadFile(groupRoot + "worker/cgroup.procs")
+	if err != nil {
+		return false
+	}
+	for pid := range strings.FieldsSeq(string(pids)) {
+		if exe, err := os.Readlink("/proc/" + pid + "/exe"); err == nil && exe == "/bin/agy" {
+			return true
+		}
+	}
+	return false
 }

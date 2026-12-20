@@ -69,7 +69,7 @@ Press `Meta` or click Launchpad to open the **App Grid**.
 **Island AI is a sandbox prototype.** The [Go + QML plan and release criteria](docs/specs/2026-12-16-island-ai.html) are available in Vietnamese as standalone HTML. The suite installer does not install an AI service. The planned AI tab will stay visible and support local drafts. The optional backend will start only for setup, sending a prompt, or another action that needs it.
 
 - **Desktop** · [Frame scheduling and text latency](island-ai/README.md#p05g), [Chat and Vietnamese input](island-ai/README.md#p05f), [Wayland window ownership](island-ai/README.md#p05e), [Qt Quick measurements](island-ai/README.md#p02d), [opening benchmarks](island-ai/README.md#p02c) and [low-memory checks](island-ai/README.md#p02b).
-- **Agent** · [Authentication and KDE Live sandbox](island-ai/README.md#p05h1), [Offline CPU and memory measurements](island-ai/README.md#p05d), [READ and SHARE checks](island-ai/README.md#p05c), [network isolation](island-ai/README.md#p05b) and [offline ACP handshake](island-ai/README.md#p05a).
+- **Agent** · [CLI memory, CPU and low-RAM checks](island-ai/README.md#p05i), [Authentication and KDE Live sandbox](island-ai/README.md#p05h1), [Offline CPU and memory measurements](island-ai/README.md#p05d), [READ and SHARE checks](island-ai/README.md#p05c), [network isolation](island-ai/README.md#p05b) and [offline ACP handshake](island-ai/README.md#p05a).
 
 Click the capsule at the top of the screen to expand the **macOS 27 Dynamic Island** in place on Wayland (`LayerShell` Monolithic Morph). The five clips below were recorded in a Plasma sandbox with simulated media, phone, transfer, Bluetooth and privacy events.
 

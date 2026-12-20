@@ -12,8 +12,10 @@ serial=()
 input=/dev/null
 output=/dev/null
 case ${1-} in
-    --cold|--load) ram=4096; limit=95; benchmark=true ;;
-    --cold-low|--load-low) ram=2048; limit=95; benchmark=true ;;
+    --cold|--load|--hold) ram=4096; limit=95; benchmark=true ;;
+    --cold-low|--load-low|--hold-low) ram=2048; limit=95; benchmark=true ;;
+    --pressure-ram) ram=1536; benchmark=true ;;
+    --pressure-parent) ram=2048; benchmark=true ;;
     --auth-link|--auth-fault) link=fixture; serial=(-serial null) ;;
     --auth-tls) link=tls ;;
     --auth-login|--auth-prompt)
@@ -88,9 +90,11 @@ if [[ -n $link ]]; then
 fi
 if $benchmark; then
     touch "$work/root/load"
+    if [[ $1 == --hold* ]]; then touch "$work/root/hold"; fi
+    if [[ $1 == --pressure-parent ]]; then touch "$work/root/pressure-parent"; fi
     echo "ISLAND_ACP mode=$1 ram_mib=$ram"
 fi
-if [[ $# == 0 || $1 == --auth || $link == prompt || $link == login || $1 == --cold* ]]; then
+if [[ $# == 0 || $1 == --auth || $link == prompt || $link == login || $1 == --cold* || $1 == --hold* || $1 == --pressure-* ]]; then
     cli=$(type -P agy)
     [[ -f $cli && -x $cli ]]
     cp -L -- "$cli" "$work/root/bin/agy"
@@ -103,7 +107,8 @@ if [[ $# == 0 || $1 == --auth || $link == prompt || $link == login || $1 == --co
         *) echo 'Unreviewed CLI binary' >&2; exit 1 ;;
     esac
     # P0.5D cold-start traces compare only the original binary.
-    if $benchmark; then [[ $version == 1.6.0 ]]; fi
+    if [[ ${1-} == --cold* ]]; then [[ $version == 1.6.0 ]]; fi
+    if [[ ${1-} == --hold* || ${1-} == --pressure-* ]]; then [[ $version == 1.6.1 ]]; fi
     printf '%s' "$version" > "$work/root/cli-version"
 else
     if ! $benchmark && [[ -z $link ]]; then touch "$work/root/${1#--}"; fi
@@ -176,6 +181,7 @@ cat result
 [[ $(grep -cx 'ISLAND_ACP PASS' result) == 1 && $(tail -1 result) == 'ISLAND_ACP PASS' ]]
 case ${1-} in
     --auth) grep -qx 'ISLAND_ACP auth=cancelled restart=locked second=clean keyring=absent prompts=0' result ;;
+    --hold*) grep -qx 'ISLAND_ACP hold=sign-in-required prompts=0' result ;;
     --cold*) grep -qx 'ISLAND_ACP cold=sign-in-required' result ;;
     --load*) grep -q '^ISLAND_ACP chunks=96000 ' result ;;
     --mcp) [[ $(grep -c '^ISLAND_ACP mcp=.* verified$' result) == 10 ]] ;;
