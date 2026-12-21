@@ -42,14 +42,53 @@ Window {
     property int anchorLeftX: 400
 
     readonly property bool popupSettled: morphWin.visible && morphWin.isExpanded && morphWin.morphSettled
+    readonly property bool aiResizable: resolvedTab === "ai"
     readonly property int clampedPopupWidth: Math.max(300, Math.min(440, popupWidth))
-    readonly property int clampedExpandedWidth: clampedPopupWidth + (Glass.GlassTokens.paddingMenu * 2) + 8
+    readonly property int naturalExpandedWidth: clampedPopupWidth + (Glass.GlassTokens.paddingMenu * 2) + 8
+    readonly property int naturalExpandedHeight: Math.max(156, Math.round(contentCol.implicitHeight) + 28)
+    readonly property int clampedExpandedWidth: aiResizable ? Math.round(aiResizeModel.effectiveWidth) : naturalExpandedWidth
     readonly property int shadowPad: 16
-    readonly property int targetExpandedHeight: Math.max(156, Math.round(contentCol.implicitHeight) + 28)
+    readonly property int targetExpandedHeight: aiResizable ? Math.round(aiResizeModel.effectiveHeight) : naturalExpandedHeight
     readonly property bool fileDialogOpen: shelfModule.fileDialogOpen
     readonly property int targetWindowWidth: clampedExpandedWidth + (shadowPad * 2)
     readonly property int targetWindowHeight: Math.max(400, targetExpandedHeight + (shadowPad * 2))
+    property rect availableScreenRect: Qt.rect(0, 0, 0, 0)
+    readonly property bool hasAvailableScreenRect: availableScreenRect.width > 0 && availableScreenRect.height > 0
+    readonly property int availableScreenLeft: hasAvailableScreenRect ? Math.max(0, Math.round(availableScreenRect.x)) : 0
+    readonly property int availableScreenWidth: {
+        if (hasAvailableScreenRect) {
+            return Math.round(availableScreenRect.width);
+        }
+        if (morphWin.screen) {
+            const sw = morphWin.screen.width;
+            const daw = morphWin.screen.desktopAvailableWidth;
+            return daw > 0 ? Math.min(sw, daw) : sw;
+        }
+        return 1280;
+    }
+    readonly property int availableScreenBottomY: {
+        if (hasAvailableScreenRect) {
+            return Math.round(availableScreenRect.y + availableScreenRect.height);
+        }
+        if (morphWin.screen) {
+            const sh = morphWin.screen.height;
+            const dah = morphWin.screen.desktopAvailableHeight;
+            return dah > 0 ? Math.min(sh, dah) : sh;
+        }
+        return 800;
+    }
     readonly property bool effectiveObsidian: pillStyle === 0 && Glass.GlassTokens.isDark
+
+    property real lastPillCenterX: 640
+    property bool hasPillCenter: false
+    property real lastScreenW: 1280
+    property var _lastScreenRef: null
+    property int _committedWindowWidth: 0
+    property int _committedWindowHeight: 0
+    readonly property int _aiWindowWidth: _committedWindowWidth > 0 ? _committedWindowWidth : targetWindowWidth
+    readonly property int _aiWindowHeight: _committedWindowHeight > 0 ? _committedWindowHeight : targetWindowHeight
+    property bool _sizeCommitPending: false
+    property Item _aiLoaderItem: null
 
     readonly property var tabSpecs: {
         const tabs = [];
@@ -75,10 +114,132 @@ Window {
     signal closed()
 
     visible: false
-    width: targetWindowWidth
-    height: targetWindowHeight
+    width: aiResizable ? _aiWindowWidth : targetWindowWidth
+    height: aiResizable ? _aiWindowHeight : targetWindowHeight
     color: "transparent"
     flags: Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint
+
+    AiResizeModel {
+        id: aiResizeModel
+        minWidth: morphWin.naturalExpandedWidth
+        minHeight: morphWin.naturalExpandedHeight
+        maxWidth: 600
+        maxHeight: 800
+        availableWidth: Math.max(0, morphWin.availableScreenWidth - (morphWin.shadowPad * 2))
+        availableHeight: Math.max(0, morphWin.availableScreenBottomY - morphWin.anchorTopY - (morphWin.shadowPad * 2))
+    }
+
+    function syncAiLoaderLayout() {
+        let found = null;
+        const kids = contentCol.children;
+        for (let i = 0; i < kids.length; ++i) {
+            if (kids[i] && kids[i].objectName === "aiTrialLoader") {
+                found = kids[i];
+                break;
+            }
+        }
+        _aiLoaderItem = found;
+        if (found) {
+            found.Layout.fillHeight = morphWin.aiResizable;
+        }
+    }
+
+    function computeAnchorLeftX(winW) {
+        const minLeft = morphWin.hasAvailableScreenRect ? morphWin.availableScreenLeft : 0;
+        const effScreenW = morphWin.hasAvailableScreenRect
+            ? morphWin.availableScreenWidth
+            : (morphWin.lastScreenW > 0 ? morphWin.lastScreenW : morphWin.availableScreenWidth);
+        const maxLeft = Math.max(minLeft, Math.round(minLeft + effScreenW - winW));
+        const centerX = morphWin.hasPillCenter ? morphWin.lastPillCenterX : (morphWin.anchorLeftX + (morphWin.width / 2));
+        return Math.max(minLeft, Math.min(maxLeft, Math.round(centerX - (winW / 2))));
+    }
+
+    function applyPendingWindowGeometry() {
+        _sizeCommitPending = false;
+        if (!aiResizable) {
+            return;
+        }
+        const nextW = Math.round(aiResizeModel.effectiveWidth) + (shadowPad * 2);
+        const nextH = Math.max(400, Math.round(aiResizeModel.effectiveHeight) + (shadowPad * 2));
+        if (nextW !== _committedWindowWidth) {
+            _committedWindowWidth = nextW;
+        }
+        if (nextH !== _committedWindowHeight) {
+            _committedWindowHeight = nextH;
+        }
+        if (hasPillCenter) {
+            const nextLeft = computeAnchorLeftX(nextW);
+            if (nextLeft !== anchorLeftX) {
+                anchorLeftX = nextLeft;
+                collapsedCenterOffsetX = computeCenterOffset(lastPillCenterX, collapsedWidth, nextW);
+            }
+        }
+    }
+
+    function scheduleWindowGeometryCommit() {
+        if (!aiResizable) {
+            return;
+        }
+        if (!morphWin.visible) {
+            applyPendingWindowGeometry();
+            return;
+        }
+        _sizeCommitPending = true;
+        morphWin.update();
+    }
+
+    onTargetWindowWidthChanged: scheduleWindowGeometryCommit()
+    onTargetWindowHeightChanged: scheduleWindowGeometryCommit()
+    onAiResizableChanged: {
+        syncAiLoaderLayout();
+        if (aiResizable) {
+            applyPendingWindowGeometry();
+        } else {
+            _sizeCommitPending = false;
+            if (aiResizeModel.dragging) {
+                aiResizeModel.end();
+            }
+            if (hasPillCenter) {
+                const nonAiWinW = naturalExpandedWidth + (shadowPad * 2);
+                const maxLeft = Math.max(0, Math.round((lastScreenW || 1280) - nonAiWinW));
+                anchorLeftX = Math.max(0, Math.min(maxLeft, Math.round(lastPillCenterX - (nonAiWinW / 2))));
+                collapsedCenterOffsetX = computeCenterOffset(lastPillCenterX, collapsedWidth, nonAiWinW);
+            }
+        }
+    }
+    onVisibleChanged: {
+        if (!morphWin.visible) {
+            if (aiResizeModel.dragging) {
+                aiResizeModel.end();
+            }
+            if (_sizeCommitPending) {
+                applyPendingWindowGeometry();
+            }
+        }
+    }
+    onAfterAnimating: {
+        if (_sizeCommitPending) {
+            applyPendingWindowGeometry();
+        }
+    }
+    onScreenChanged: {
+        if (_lastScreenRef !== null && _lastScreenRef !== morphWin.screen) {
+            aiResizeModel.reset();
+            _committedWindowWidth = 0;
+            _committedWindowHeight = 0;
+            if (aiResizable) {
+                applyPendingWindowGeometry();
+            }
+        }
+        _lastScreenRef = morphWin.screen;
+    }
+    Component.onCompleted: {
+        _lastScreenRef = morphWin.screen;
+        syncAiLoaderLayout();
+        if (aiResizable) {
+            applyPendingWindowGeometry();
+        }
+    }
 
     LayerShell.Window.layer: LayerShell.Window.LayerOverlay
     LayerShell.Window.anchors: LayerShell.Window.AnchorTop | LayerShell.Window.AnchorLeft
@@ -89,9 +250,10 @@ Window {
     LayerShell.Window.margins.top: anchorTopY
     LayerShell.Window.margins.left: anchorLeftX
 
-    function computeCenterOffset(pillCenterX, pillW) {
-        const winCenterX = anchorLeftX + (targetWindowWidth / 2);
-        const maxOffset = Math.max(0, Math.floor((targetWindowWidth - Math.max(54, pillW)) / 2) - 4);
+    function computeCenterOffset(pillCenterX, pillW, winW) {
+        const w = (winW !== undefined && winW > 0) ? winW : targetWindowWidth;
+        const winCenterX = anchorLeftX + (w / 2);
+        const maxOffset = Math.max(0, Math.floor((w - Math.max(54, pillW)) / 2) - 4);
         const raw = Math.round((pillCenterX || winCenterX) - winCenterX);
         return Math.max(-maxOffset, Math.min(maxOffset, raw));
     }
@@ -99,6 +261,10 @@ Window {
     function updateCollapsedMetrics(pillCenterX, pillTopY, pillW, pillH) {
         collapsedWidth = Math.max(54, Math.round(pillW || collapsedWidth || 68));
         collapsedHeight = Math.max(22, Math.round(pillH || collapsedHeight || 24));
+        if (pillCenterX !== undefined && pillCenterX !== null && isFinite(pillCenterX)) {
+            lastPillCenterX = pillCenterX;
+            hasPillCenter = true;
+        }
         collapsedCenterOffsetX = computeCenterOffset(pillCenterX, collapsedWidth);
     }
 
@@ -168,9 +334,18 @@ Window {
         }
         collapsedWidth = Math.max(54, Math.round(pillW || 68));
         collapsedHeight = Math.max(22, Math.round(pillH || 24));
-        const maxLeft = Math.max(0, Math.round((screenW || 1280) - morphWin.targetWindowWidth));
+        const effScreenW = screenW || 1280;
+        lastScreenW = Math.round(effScreenW);
+        lastPillCenterX = pillCenterX;
+        hasPillCenter = true;
         anchorTopY = Math.max(0, Math.round(pillTopY || 0));
-        anchorLeftX = Math.max(0, Math.min(maxLeft, Math.round(pillCenterX - (morphWin.targetWindowWidth / 2))));
+        if (aiResizable) {
+            anchorLeftX = computeAnchorLeftX(morphWin.targetWindowWidth);
+            applyPendingWindowGeometry();
+        } else {
+            const maxLeft = Math.max(0, Math.round(effScreenW - morphWin.targetWindowWidth));
+            anchorLeftX = Math.max(0, Math.min(maxLeft, Math.round(pillCenterX - (morphWin.targetWindowWidth / 2))));
+        }
         collapsedCenterOffsetX = computeCenterOffset(pillCenterX, collapsedWidth);
 
         if (!morphWin.visible) {
@@ -351,7 +526,7 @@ Window {
                 clip: true
 
                 Behavior on width {
-                    enabled: morphWin.animEnabled
+                    enabled: morphWin.animEnabled && !aiResizeModel.dragging
                     NumberAnimation {
                         id: widthAnim
                         duration: 250
@@ -360,7 +535,7 @@ Window {
                     }
                 }
                 Behavior on height {
-                    enabled: morphWin.animEnabled
+                    enabled: morphWin.animEnabled && !aiResizeModel.dragging
                     NumberAnimation {
                         id: heightAnim
                         duration: 260
@@ -475,7 +650,11 @@ Window {
                     anchors.leftMargin: 12
                     anchors.rightMargin: 12
                     anchors.topMargin: 6
+                    height: (morphWin.aiResizable && morphWin._aiLoaderItem !== null)
+                        ? Math.max(contentCol.implicitHeight, contentWrapper.height - 28)
+                        : contentCol.implicitHeight
                     spacing: 8
+                    onChildrenChanged: morphWin.syncAiLoaderLayout()
 
                     // Subtle top Island grip pill (click to spring-collapse back into top bar)
                     Item {
@@ -640,6 +819,24 @@ Window {
                 }
             }
         }
+
+            // Resize handles sit in the 16 px shadowPad margin outside islandBody.
+            Item {
+                anchors.left: islandBody.left
+                anchors.leftMargin: -8
+                anchors.right: islandBody.right
+                anchors.rightMargin: -8
+                anchors.top: islandBody.top
+                anchors.bottom: islandBody.bottom
+                anchors.bottomMargin: -8
+
+                AiResizeHandles {
+                    id: aiResizeHandles
+                    model: aiResizeModel
+                    active: morphWin.aiResizable && morphWin.popupSettled
+                    windowOriginX: morphWin.anchorLeftX
+                }
+            }
         }
     }
 }

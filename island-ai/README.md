@@ -1980,6 +1980,7 @@ text and requires no network, agent or login.
 ```bash
 QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_QUICK_CONTROLS_STYLE=Basic \
   dbus-run-session -- qmltestrunner -input tests/agyvm/kde/interactive/tst_TrialGeometry.qml
+python3 tests/agyvm/kde/interactive/test_morph_geometry.py
 ```
 
 * The fixture uses a Loader in an implicitly sized ColumnLayout. Forcing

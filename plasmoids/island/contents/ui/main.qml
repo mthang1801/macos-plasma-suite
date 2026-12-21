@@ -307,6 +307,7 @@ PlasmoidItem {
         popupOpacity: Plasmoid.configuration.popupOpacity / 100.0
         popupWidth: Plasmoid.configuration.popupWidth
         keepOpen: root.keepPopupOpen
+        availableScreenRect: root.availableScreenRect
 
         onTabSelected: function(tabId) { root.activeTab = tabId; }
         onCollapseAnchorRequested: root.syncMorphAnchorMetrics()
