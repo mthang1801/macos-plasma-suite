@@ -1,5 +1,6 @@
 import QtQuick
 import org.kde.plasma.plasma5support as Plasma5Support
+import "shared/CommandSlots.js" as CommandSlots
 
 Item {
     id: shelfCtrl
@@ -13,7 +14,7 @@ Item {
     property string statusMessage: ""
 
     property int reqSeq: 0
-    property var pendingCommands: ({})
+    property var pendingCommands: new Map()
 
     signal shelfJsonUpdated(string jsonText)
     signal runCommandRequested(string command)
@@ -28,9 +29,9 @@ Item {
         connectedSources: []
 
         onNewData: function(sourceName, data) {
-            const meta = shelfCtrl.pendingCommands[sourceName];
+            const meta = shelfCtrl.pendingCommands.get(sourceName);
             if (meta) {
-                delete shelfCtrl.pendingCommands[sourceName];
+                shelfCtrl.pendingCommands.delete(sourceName);
             }
             disconnectSource(sourceName);
             if (!meta) {
@@ -56,6 +57,10 @@ Item {
             } else if (meta.kind === "copy") {
                 shelfCtrl.showStatus(i18n("Copied path to clipboard"));
             }
+        }
+
+        onSourceRemoved: function(sourceName) {
+            CommandSlots.release(sourceName);
         }
     }
 
@@ -233,12 +238,12 @@ Item {
             return;
         }
         const seq = ++reqSeq;
-        let cmd = "python3 -B " + shQuote(probePath) + " --stat";
+        let base = "python3 -B " + shQuote(probePath) + " --stat";
         for (let i = 0; i < uriList.length; ++i) {
-            cmd += " " + shQuote(uriList[i]);
+            base += " " + shQuote(uriList[i]);
         }
-        cmd += " #stat=" + seq;
-        pendingCommands[cmd] = { kind: "stat", seq: seq };
+        const cmd = CommandSlots.acquire(base, "stat");
+        pendingCommands.set(cmd, { kind: "stat", seq: seq });
         shelfEngine.connectSource(cmd);
     }
 
@@ -314,8 +319,8 @@ Item {
             return;
         }
         const seq = ++reqSeq;
-        const cmd = "python3 -B " + shQuote(probePath) + " --copy " + shQuote(item.path) + " #copy=" + seq;
-        pendingCommands[cmd] = { kind: "copy", seq: seq };
+        const cmd = CommandSlots.acquire("python3 -B " + shQuote(probePath) + " --copy " + shQuote(item.path), "copy");
+        pendingCommands.set(cmd, { kind: "copy", seq: seq });
         shelfEngine.connectSource(cmd);
     }
 

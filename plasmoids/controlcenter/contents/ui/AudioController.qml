@@ -1,5 +1,6 @@
 import QtQuick
 import org.kde.plasma.plasma5support as Plasma5Support
+import "shared/CommandSlots.js" as CommandSlots
 
 Item {
     id: audioCtrl
@@ -18,7 +19,7 @@ Item {
     property int pendingVolume: -1
     property int reqSeq: 0
     property int latestStatusSeq: 0
-    property var pendingCommands: ({})
+    property var pendingCommands: new Map()
 
     signal nightLightToggled(bool enabled)
 
@@ -32,9 +33,9 @@ Item {
         connectedSources: []
 
         onNewData: function(sourceName, data) {
-            const meta = audioCtrl.pendingCommands[sourceName];
+            const meta = audioCtrl.pendingCommands.get(sourceName);
             if (meta) {
-                delete audioCtrl.pendingCommands[sourceName];
+                audioCtrl.pendingCommands.delete(sourceName);
             }
             disconnectSource(sourceName);
             if (!meta) {
@@ -61,6 +62,10 @@ Item {
                 audioCtrl.applyStatus(parsed);
             }
         }
+
+        onSourceRemoved: function(sourceName) {
+            CommandSlots.release(sourceName);
+        }
     }
 
     function shQuote(val) {
@@ -72,12 +77,12 @@ Item {
         if (kind !== "nightlight") {
             latestStatusSeq = seq;
         }
-        let cmd = "python3 -B " + shQuote(bridgePath);
+        let base = "python3 -B " + shQuote(bridgePath);
         for (let i = 0; i < args.length; ++i) {
-            cmd += " " + shQuote(args[i]);
+            base += " " + shQuote(args[i]);
         }
-        cmd += " #audio=" + seq;
-        pendingCommands[cmd] = { seq: seq, kind: kind };
+        const cmd = CommandSlots.acquire(base, "audio");
+        pendingCommands.set(cmd, { seq: seq, kind: kind });
         audioEngine.connectSource(cmd);
     }
 

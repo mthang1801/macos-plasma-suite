@@ -2,6 +2,7 @@ import QtQuick
 import org.kde.plasma.private.mpris as Mpris
 import org.kde.plasma.plasma5support as Plasma5Support
 import org.kde.taskmanager as TaskManager
+import "shared/CommandSlots.js" as CommandSlots
 
 Item {
     id: mediaCtrl
@@ -19,7 +20,7 @@ Item {
     property string lastUrlProbeKey: ""
     property int urlReqSeq: 0
     property int latestUrlSeq: 0
-    property var pendingUrlCmds: ({})
+    property var pendingUrlCmds: new Map()
     property var pendingRaiseFallback: null
 
     signal playerActivated()
@@ -32,7 +33,7 @@ Item {
     property int pendingVolume: -1
     property int volumeReqSeq: 0
     property int latestVolSeq: 0
-    property var pendingVolCmds: ({})
+    property var pendingVolCmds: new Map()
 
     readonly property string volumeIcon: {
         if (volumeMuted || volumePercent <= 0) {
@@ -373,9 +374,9 @@ Item {
         connectedSources: []
 
         onNewData: function(sourceName, data) {
-            const seq = mediaCtrl.pendingUrlCmds[sourceName];
+            const seq = mediaCtrl.pendingUrlCmds.get(sourceName);
             if (seq !== undefined) {
-                delete mediaCtrl.pendingUrlCmds[sourceName];
+                mediaCtrl.pendingUrlCmds.delete(sourceName);
             }
             disconnectSource(sourceName);
             if (seq === undefined || seq < mediaCtrl.latestUrlSeq) {
@@ -395,6 +396,10 @@ Item {
                 mediaCtrl.trackUrl = "";
                 mediaCtrl.trackHost = "";
             }
+        }
+
+        onSourceRemoved: function(sourceName) {
+            CommandSlots.release(sourceName);
         }
     }
 
@@ -423,15 +428,15 @@ Item {
         lastUrlProbeKey = key;
         const seq = ++urlReqSeq;
         latestUrlSeq = seq;
-        const cmd = "python3 "
+        const base = "python3 "
             + shellQuote(urlProbePath) + " "
             + shellQuote(playerDesktopEntry) + " "
             + shellQuote(playerIdentity) + " "
             + String(playerInstancePid) + " "
             + String(playerKdePid) + " "
-            + shellQuote(trackTitle)
-            + " #islandUrl=" + seq;
-        pendingUrlCmds[cmd] = seq;
+            + shellQuote(trackTitle);
+        const cmd = CommandSlots.acquire(base, "islandUrl");
+        pendingUrlCmds.set(cmd, seq);
         urlProbeEngine.connectSource(cmd);
     }
 
@@ -607,9 +612,9 @@ Item {
         connectedSources: []
 
         onNewData: function(sourceName, data) {
-            const meta = mediaCtrl.pendingVolCmds[sourceName];
+            const meta = mediaCtrl.pendingVolCmds.get(sourceName);
             if (meta) {
-                delete mediaCtrl.pendingVolCmds[sourceName];
+                mediaCtrl.pendingVolCmds.delete(sourceName);
             }
             disconnectSource(sourceName);
             if (!meta || meta.seq < mediaCtrl.latestVolSeq) {
@@ -628,13 +633,17 @@ Item {
             mediaCtrl.volumePercent = pct;
             mediaCtrl.volumeMuted = stdoutStr.indexOf("[MUTED]") !== -1;
         }
+
+        onSourceRemoved: function(sourceName) {
+            CommandSlots.release(sourceName);
+        }
     }
 
     function runVolumeCmd(shellCmd) {
         const seq = ++volumeReqSeq;
         latestVolSeq = seq;
-        const tagged = shellCmd + " #islandVol=" + seq;
-        pendingVolCmds[tagged] = { seq: seq };
+        const tagged = CommandSlots.acquire(shellCmd, "islandVol");
+        pendingVolCmds.set(tagged, { seq: seq });
         volumeEngine.connectSource(tagged);
     }
 

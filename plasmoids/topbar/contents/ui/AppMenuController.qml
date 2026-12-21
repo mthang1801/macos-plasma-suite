@@ -1,5 +1,6 @@
 import QtQuick
 import org.kde.plasma.plasma5support as Plasma5Support
+import "shared/CommandSlots.js" as CommandSlots
 
 Item {
     id: controller
@@ -57,7 +58,7 @@ Item {
     property int activeToplevelSeq: 0
     property int activeSubmenuSeq: 0
     property int activeFindSettingsSeq: 0
-    property var pendingCommands: ({})
+    property var pendingCommands: new Map()
     property var desktopMetaCache: ({})
     property string currentDesktopFile: ""
     property string currentDesktopComment: ""
@@ -88,9 +89,9 @@ Item {
         connectedSources: []
 
         onNewData: function(sourceName, data) {
-            const meta = controller.pendingCommands[sourceName];
+            const meta = controller.pendingCommands.get(sourceName);
             if (meta) {
-                delete controller.pendingCommands[sourceName];
+                controller.pendingCommands.delete(sourceName);
             }
             disconnectSource(sourceName);
 
@@ -109,6 +110,10 @@ Item {
             }
 
             controller.handleBridgeReply(meta, parsed);
+        }
+
+        onSourceRemoved: function(sourceName) {
+            CommandSlots.release(sourceName);
         }
     }
 
@@ -313,12 +318,12 @@ Item {
 
     function runBridgeWithSeq(args, meta, seq) {
         meta.seq = seq;
-        let cmd = "python3 " + shQuote(bridgePath);
+        let base = "python3 " + shQuote(bridgePath);
         for (let i = 0; i < args.length; ++i) {
-            cmd += " " + shQuote(args[i]);
+            base += " " + shQuote(args[i]);
         }
-        cmd += " #req=" + seq;
-        pendingCommands[cmd] = meta;
+        const cmd = CommandSlots.acquire(base, "req");
+        pendingCommands.set(cmd, meta);
         bridgeEngine.connectSource(cmd);
         return seq;
     }
