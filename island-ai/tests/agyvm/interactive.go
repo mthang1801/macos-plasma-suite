@@ -1,0 +1,277 @@
+// P0.5N.2. Guest-only test broker, no host D-Bus, disk or prompt logs.
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net"
+	"os"
+	"strings"
+	"sync"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/godbus/dbus/v5"
+	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/acp"
+	"github.com/mthang1801/macos-plasma-suite/island-ai/tests/internal/tunnel"
+	"golang.org/x/sys/unix"
+)
+
+const trialName = "org.example.IslandTrial"
+
+type trialView struct {
+	State, Model string
+	Used         int
+}
+type trial struct {
+	mu     sync.Mutex
+	view   trialView
+	bus    *dbus.Conn
+	pipe   *os.File
+	cancel context.CancelFunc
+	panel  trialPanel
+}
+
+func (t *trial) Dispatch(sender dbus.Sender, request string) (string, *dbus.Error) {
+	var owner string
+	if t.bus.BusObject().Call("org.freedesktop.DBus.GetNameOwner", 0, "org.kde.plasmashell").Store(&owner) != nil || owner != string(sender) {
+		return "", dbus.NewError("org.freedesktop.DBus.Error.AccessDenied", nil)
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	v := &t.view
+	switch {
+	case strings.HasPrefix(request, "poll:"):
+		n, k, ok := parseCursor(strings.TrimPrefix(request, "poll:"))
+		if !ok {
+			return "", dbus.NewError("org.example.InvalidAction", nil)
+		}
+		data, ok := t.page(n, k)
+		if !ok {
+			return "", dbus.NewError("org.example.InvalidAction", nil)
+		}
+		return string(data), nil
+	case request == "verified" && v.Model == "fixture" && v.Used == 3 && v.State == "ready":
+		fmt.Println("ISLAND_TRIAL smoke-pass")
+	case request == "reset" && v.State == "interrupted" && v.Used < trialLimit:
+		v.State = "connecting"
+		if json.NewEncoder(t.pipe).Encode(nil) != nil {
+			v.State = "failed"
+			t.appendNotice("[Không gửi được yêu cầu đặt lại.]")
+			t.cancel()
+		}
+	case request == "logout" || request == "stop":
+		*v = trialView{State: "closed", Used: v.Used}
+		t.panel.clear()
+		t.cancel()
+	case strings.HasPrefix(request, "send:"):
+		text := strings.TrimPrefix(request, "send:")
+		if v.State != "ready" || v.Used >= trialLimit || !validText(text) {
+			return "", dbus.NewError("org.example.InvalidTurn", nil)
+		}
+		v.Used++
+		v.State = "streaming"
+		t.panel.appendMessage("user", "text", text, "")
+		fmt.Printf("ISLAND_TRIAL reserved=%d\n", v.Used)
+		if json.NewEncoder(t.pipe).Encode(text) != nil {
+			v.State = "failed"
+			t.appendNotice("[Không gửi được yêu cầu.]")
+			t.cancel()
+		}
+	default:
+		return "", dbus.NewError("org.example.InvalidAction", nil)
+	}
+	data, _ := json.Marshal(v)
+	return string(data), nil
+}
+
+func (t *trial) event(e trialEvent) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	v := &t.view
+	switch {
+	case e.Kind == "ready" && (v.State == "login" || v.State == "connecting"):
+		if len(e.Value) > 128 || !utf8.ValidString(e.Value) || strings.IndexFunc(e.Value, unicode.IsControl) >= 0 {
+			return false
+		}
+		if v.State == "connecting" {
+			t.panel.newConversation()
+		}
+		v.State = "ready"
+		v.Model = e.Value
+		fmt.Println("ISLAND_TRIAL ready")
+	case e.Kind == "delta" && v.State == "streaming":
+		if !t.panel.appendPreview(e.Value) {
+			return false
+		}
+	case e.Kind == "interrupted" && v.State == "streaming":
+		switch e.Value {
+		case "timeout", "session", "protocol", "event", "result", "frame", "response-id", "eof", "rpc", "rpc-internal", "max_tokens", "max_turn_requests", "refusal", "cancelled", "stop-reason":
+		default:
+			return false
+		}
+		t.finishReply()
+		v.State = "interrupted"
+		t.appendNotice("[Lượt bị ngắt · " + e.Value + " · Đã tính lượt, không tự gửi lại.]")
+		fmt.Println("ISLAND_TRIAL interrupted=" + e.Value)
+		if v.Used >= trialLimit {
+			v.State = "limit"
+		}
+	case (e.Kind == "done" || e.Kind == "empty") && v.State == "streaming":
+		t.finishReply()
+		if e.Kind == "empty" {
+			t.panel.appendMessage("notice", "text", "[Gemini không trả về văn bản.]", "")
+		}
+		v.State = "ready"
+		fmt.Printf("ISLAND_TRIAL done=%d\n", v.Used)
+		if v.Used == trialLimit {
+			v.State = "limit"
+		}
+	default:
+		return false
+	}
+	return true
+}
+
+func interactive() int {
+	args, _ := os.ReadFile("/proc/cmdline")
+	if !inGuest() || os.Getuid() != 1000 || !strings.Contains(" "+strings.TrimSpace(string(args))+" ", " island.interactive=1 ") {
+		return 70
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Minute)
+	defer cancel()
+	if os.Mkdir(bridgeDir, 0700) != nil {
+		return 71
+	}
+	defer os.RemoveAll(bridgeDir)
+	l, err := net.Listen("unix", bridgeDir+"/proxy")
+	if err != nil {
+		return 72
+	}
+	defer l.Close()
+	go serveLimited(ctx, l, 4, func(parent context.Context, c net.Conn) {
+		if reason := tunnel.Channel(parent, c, "interactive"); reason != "" {
+			fmt.Println("ISLAND_TRIAL tunnel=" + reason)
+		}
+	})
+	check, stop := context.WithTimeout(ctx, 35*time.Second)
+	defer stop()
+	for _, mode := range []string{"fresh", "tls"} {
+		if err := sandbox(check, false, mode).Run(); err != nil {
+			fmt.Println("ISLAND_TRIAL failed=" + mode)
+			return 73
+		}
+		fmt.Println("ISLAND_TRIAL " + mode)
+	}
+	mode := "manual"
+	if _, err := os.Stat("/run/island/smoke"); err == nil {
+		mode = "echo"
+	}
+	bus, err := dbus.ConnectSessionBus()
+	if err != nil {
+		return 74
+	}
+	defer bus.Close()
+	pair, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
+	if err != nil {
+		return 75
+	}
+	pipe := os.NewFile(uintptr(pair[0]), "ui")
+	defer pipe.Close()
+	child := os.NewFile(uintptr(pair[1]), "worker")
+	defer child.Close()
+	used := initialUsed()
+	if used >= trialLimit {
+		return 80
+	}
+	fmt.Printf("ISLAND_TRIAL used=%d\n", used)
+	broker := &trial{view: trialView{State: "login", Used: used}, bus: bus, pipe: pipe, cancel: cancel}
+	if bus.Export(broker, "/Chat", trialName) != nil {
+		return 76
+	}
+	if result, err := bus.RequestName(trialName, dbus.NameFlagDoNotQueue); err != nil || result != dbus.RequestNameReplyPrimaryOwner {
+		return 77
+	}
+	cmd := sandbox(ctx, false, mode)
+	cmd.Stdin, cmd.Stdout = os.Stdin, child
+	if cmd.Start() != nil {
+		return 78
+	}
+	child.Close()
+	failure := "transport"
+	scanner := bufio.NewScanner(pipe)
+	for scanner.Scan() {
+		if strings.HasPrefix(scanner.Text(), "ISLAND_ACP ") {
+			switch scanner.Text() {
+			case "ISLAND_ACP phase=login":
+				fmt.Println("ISLAND_TRIAL login")
+			case "ISLAND_ACP phase=login-exited private=verified":
+				fmt.Println("ISLAND_TRIAL authenticated")
+			case "ISLAND_ACP session_failure=quota", "ISLAND_ACP session_failure=access", "ISLAND_ACP session_failure=model", "ISLAND_ACP session_failure=timeout", "ISLAND_ACP session_failure=protocol", "ISLAND_ACP session_failure=transport", "ISLAND_ACP session_failure=sign-in":
+				failure = strings.TrimPrefix(scanner.Text(), "ISLAND_ACP session_failure=")
+				fmt.Println("ISLAND_TRIAL session_failure=" + failure)
+			}
+			continue
+		}
+		var event trialEvent
+		if json.Unmarshal(scanner.Bytes(), &event) != nil || !broker.event(event) {
+			cancel()
+			break
+		}
+	}
+	pipe.Close()
+	err = cmd.Wait()
+	broker.mu.Lock()
+	complete := broker.view.State == "limit"
+	broker.mu.Unlock()
+	if ctx.Err() == nil && (err != nil || !complete) {
+		fmt.Printf("ISLAND_TRIAL failed=worker exit=%d\n", cmd.ProcessState.ExitCode())
+		broker.mu.Lock()
+		broker.view.State = "failed"
+		broker.finishReply()
+		broker.appendNotice("[Phiên đã dừng · " + failure + " · Không tự gửi lại.]")
+		broker.mu.Unlock()
+		<-ctx.Done()
+		return 79
+	}
+	fmt.Println("ISLAND_TRIAL discarded")
+	if complete {
+		<-ctx.Done()
+	}
+	return 0
+}
+
+// Only the headless fixture can start this action. No CLI or link mounted.
+type smokeEcho struct{ interrupted bool }
+
+func (s smokeEcho) Prompt(_ context.Context, t acp.Turn) error {
+	if t.Text != "Kiểm tra 43" {
+		return acp.ErrDenied
+	}
+	if s.interrupted {
+		if err := t.Delta("Một phần"); err != nil {
+			return err
+		}
+		return acp.ErrProtocol
+	}
+	return t.Delta("Đã nhận 43")
+}
+
+func echoSession() int {
+	first := true
+	err := dialog(context.Background(), os.Stdout, os.Stdout, initialUsed(), func(ctx context.Context, send func(prompter) error) error {
+		if err := json.NewEncoder(os.Stdout).Encode(trialEvent{"ready", "fixture"}); err != nil {
+			return err
+		}
+		fake := smokeEcho{first}
+		first = false
+		return send(fake)
+	})
+	if err != nil {
+		return 81
+	}
+	return 0
+}

@@ -91,7 +91,11 @@ func runLink() error {
 }
 
 func linkCheck(mode string, args []string) int {
-	ctx, cancel := context.WithTimeout(context.Background(), 9*time.Minute)
+	limit := 9 * time.Minute
+	if mode == "manual" {
+		limit = 40 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
 	l, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
@@ -105,7 +109,13 @@ func linkCheck(mode string, args []string) int {
 				return
 			}
 			defer up.Close()
-			c.SetDeadline(time.Now().Add(80 * time.Second))
+			if mode != "manual" {
+				c.SetDeadline(time.Now().Add(80 * time.Second))
+			} else {
+				deadline, _ := parent.Deadline()
+				c.SetDeadline(deadline)
+				up.SetDeadline(deadline)
+			}
 			closed := make(chan struct{})
 			go func() { defer close(closed); io.Copy(up, c); up.Close() }()
 			io.Copy(c, up)
@@ -115,8 +125,8 @@ func linkCheck(mode string, args []string) int {
 	}()
 	defer func() { cancel(); <-done }()
 	addr := l.Addr().String()
-	if mode == "login" || mode == "prompt" {
-		return personal(ctx, addr, args, mode == "prompt")
+	if mode == "login" || mode == "prompt" || mode == "manual" {
+		return personal(ctx, addr, args, mode)
 	}
 	if mode == "fixture" {
 		if !setupTerminal() {

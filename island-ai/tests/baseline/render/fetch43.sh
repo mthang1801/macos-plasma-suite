@@ -3,8 +3,12 @@
 set -euo pipefail
 umask 077
 export LC_ALL=C
-[[ $# == 1 ]] || { echo "Usage: $0 rpm-directory" >&2; exit 2; }
-manifest=$(dirname -- "$(realpath "$0")")/f43.sha256
+[[ $# == 1 || ($# == 2 && $2 == --trial-browser) ]] || { echo "Usage: $0 rpm-directory [--trial-browser]" >&2; exit 2; }
+here=$(dirname -- "$(realpath "$0")")
+manifest=$here/f43.sha256
+if [[ ${2:-} == --trial-browser ]]; then
+    manifest=$here/../../agyvm/kde/interactive/browser.sha256
+fi
 mkdir -p -- "$1"
 cd -- "$1"
 fetch() {

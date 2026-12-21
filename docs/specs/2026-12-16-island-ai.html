@@ -186,6 +186,31 @@ figure:before{display:block;content:'Vuốt ngang để xem phần còn lại �
 @container (max-width:303px){.tools .level{display:none}}
 @container (max-width:260px){.tools .model-name{display:none}}
 .mock-scope .log{overflow-wrap:anywhere}
+/* Bản xem trước Agent panel, độc lập với mockup toàn bộ Island. */
+.ap-preview:before{display:none}
+.ap-preview{max-width:550px;padding:14px;container-type:inline-size}
+.ap-preview>label{display:inline-flex;align-items:center;gap:6px;font-weight:600;font-size:14px;cursor:pointer;margin-bottom:12px}
+.ap-panel{--bg:#191e27;--fg:#f5f7fc;--sub:#c4cedf;--card:#272f3c;--accent:#96e8da;--line:#8492a6;
+  display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:472px;border:1px solid var(--line);border-radius:18px;
+  background:var(--bg);color:var(--fg);padding:14px;gap:10px;font:14px/1.5 system-ui,sans-serif;overflow-wrap:anywhere}
+.ap-preview:has(input:checked) .ap-panel{--bg:#f8fafc;--fg:#182230;--sub:#425267;--card:#e6ecf4;--accent:#006351;--line:#68768a}
+.ap-panel>*{min-width:0}
+.ap-head,.ap-tools{display:flex;align-items:center;gap:12px;color:var(--sub);flex-wrap:wrap}
+.ap-head b{margin-right:auto;color:var(--fg);font-size:16px}
+.ap-body{min-height:0;overflow:auto;overscroll-behavior:contain;padding:3px 6px 3px 0;scrollbar-width:thin}
+.ap-body:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.ap-question{background:var(--card);padding:9px 12px;border-radius:14px 14px 3px 14px;margin:0 0 12px auto;width:fit-content;max-width:85%}
+.ap-panel strong{color:var(--accent)}
+.ap-info{border-left:3px solid var(--accent);border-radius:3px 12px 12px 3px;background:var(--card);margin:12px 0;padding:10px 12px}
+.ap-info span{display:block;color:var(--sub);font-size:13px;margin:4px 0}
+.ap-input{background:var(--card);color:var(--sub);border:1px solid var(--line);border-radius:14px;padding:10px 12px}
+.ap-tools{margin-top:16px;color:var(--fg);font-size:13px;gap:8px}
+.ap-tools span:first-child{font-size:18px}
+.ap-tools span:last-child{margin-left:auto;text-align:center;width:26px;line-height:26px;border-radius:50%;background:var(--accent);color:var(--bg);font-weight:bold}
+.ap-tools span:nth-child(2){white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:0 1 auto}
+@container (max-width:400px){.ap-panel{padding:10px}.ap-tools{flex-wrap:nowrap;gap:5px}.ap-tools span:not(:nth-child(2)){flex:none}.ap-head{gap:6px}.ap-head b{font-size:14px}}
+@container (max-width:260px){.ap-head span:last-child{display:none}.ap-input{padding:8px}.ap-tools{gap:4px}}
+@media print{.ap-panel{height:auto;display:block;print-color-adjust:exact}.ap-body{overflow:visible}.ap-preview>label{display:none}}
 </style>
 </head>
 <body id="top">
@@ -193,16 +218,16 @@ figure:before{display:block;content:'Vuốt ngang để xem phần còn lại �
 <div class="layout">
 <nav aria-label="Mục lục"><a class="brand" href="#top"><i>✦</i> Island AI</a>
 <label>Đặc tả hiện hành</label><a href="#s1"><span>01</span> Phạm vi v1</a><a href="#s2"><span>02</span> Kiến trúc & luồng</a><a href="#s3"><span>03</span> Đặc tả chức năng</a><a href="#s4"><span>04</span> Quyền thao tác</a><a href="#s5"><span>05</span> Kế hoạch TDD</a><a href="#s6"><span>06</span> CPU, RAM & đĩa</a><a href="#s7"><span>07</span> Kiểm thử sandbox</a><a href="#s8"><span>08</span> Phát hành & khôi phục</a>
-<a href="#mockup">↗ Mockup giao diện</a><a href="#policy">↗ Điều khoản Google</a><a class="sub" href="#original">Đánh giá ban đầu</a><a href="#a1"><span>01</span> Tính khả thi</a><a href="#a2"><span>02</span> Antigravity ACP</a><a href="#a3"><span>03</span> UI và wireframe</a><a href="#a4"><span>04</span> Kiến trúc ban đầu</a><a href="#a5"><span>05</span> Mã hiện có</a><a href="#a6"><span>06</span> Quyền</a><a href="#a7"><span>07</span> Tình huống sử dụng</a><a href="#a8"><span>08</span> Roadmap</a><a href="#a9"><span>09</span> Kết luận grill-me</a>
+<a href="#agent-panel">↗ Agent panel</a><a href="#mockup">↗ Mockup giao diện</a><a href="#policy">↗ Điều khoản Google</a><a class="sub" href="#original">Đánh giá ban đầu</a><a href="#a1"><span>01</span> Tính khả thi</a><a href="#a2"><span>02</span> Antigravity ACP</a><a href="#a3"><span>03</span> UI và wireframe</a><a href="#a4"><span>04</span> Kiến trúc ban đầu</a><a href="#a5"><span>05</span> Mã hiện có</a><a href="#a6"><span>06</span> Quyền</a><a href="#a7"><span>07</span> Tình huống sử dụng</a><a href="#a8"><span>08</span> Roadmap</a><a href="#a9"><span>09</span> Kết luận grill-me</a>
 </nav>
 <main>
 <header>
-<small>macOS Plasma Suite &nbsp; / &nbsp; Dynamic Island &nbsp; / &nbsp; Đặc tả v2.1 &nbsp; / &nbsp; Cập nhật 17.12.2026</small>
+<small>macOS Plasma Suite &nbsp; / &nbsp; Dynamic Island &nbsp; / &nbsp; Đặc tả v2.1 &nbsp; / &nbsp; Cập nhật 21.12.2026</small>
 <h1>Island AI</h1>
 <p>Trợ lý KDE theo yêu cầu với Go và QML. Mục ✦ AI luôn hiện trên Dynamic Island. Bạn có thể mở tab và soạn nháp mà không khởi chạy dịch vụ nền.</p>
-<div class="status"><b>Phase 0 · Thử nghiệm ngoại tuyến</b><span>Chạy theo yêu cầu</span><span>Chưa phát hành</span></div>
+<div class="status"><b>Phase 0 · Kiểm thử sandbox</b><span>Chạy theo yêu cầu</span><span>Chưa phát hành</span></div>
 </header>
-<div class="quick"><a href="#review21">Quyết định v2.1</a><a href="#activation">Khi nào AI chạy?</a><a href="#mockup">Xem mockup</a><a href="#modes">Ask Review / Auto</a><a href="#policy">Điều khoản Google</a><a href="#s2">Kiến trúc</a><a href="#logout">Đăng xuất</a><a href="#model">Model mặc định</a><a href="#s5">32 đầu việc</a><a href="#p02b">P0.2B · Máy ít RAM</a><a href="#p02c">P0.2C · Độ trễ mở</a><a href="#p02d">P0.2D · Qt Quick</a><a href="#s7">31 ca kiểm thử</a><a href="#original">Bản đánh giá</a></div>
+<div class="quick"><a href="#review21">Quyết định v2.1</a><a href="#activation">Khi nào AI chạy?</a><a href="#agent-panel">Kế hoạch Agent panel</a><a href="#mockup">Xem mockup</a><a href="#modes">Ask Review / Auto</a><a href="#policy">Điều khoản Google</a><a href="#s2">Kiến trúc</a><a href="#logout">Đăng xuất</a><a href="#model">Model mặc định</a><a href="#s5">Kế hoạch TDD</a><a href="#p02b">P0.2B · Máy ít RAM</a><a href="#p02c">P0.2C · Độ trễ mở</a><a href="#p02d">P0.2D · Qt Quick</a><a href="#s7">Kiểm thử sandbox</a><a href="#original">Bản đánh giá</a></div>
 <h2 id="s1">01 · Phạm vi phát hành</h2>
 <p><strong>Island AI là một trợ lý ảo có thể thao tác trên máy.</strong> Người dùng giao mục tiêu qua Dynamic Island. Agent Antigravity chính thức lập kế hoạch, thực hiện từng bước, kiểm tra kết quả và báo lại những gì đã làm. Agent chỉ bắt đầu công việc khi người dùng gửi yêu cầu. Bản đầu dành cho KDE Plasma 6 trên Wayland, với backend Go độc lập và giao diện QML nạp theo yêu cầu.</p>
 <blockquote>
@@ -888,6 +913,46 @@ scripts/setup-island-ai.sh
 <li><strong>Lịch sử.</strong> Dùng ID riêng gắn với hồ sơ và ACP session ID. Chỉ giữ nội dung chat được phép lưu, không giữ ảnh gốc, log thô, token và đầu ra công cụ nhạy cảm theo mặc định. Trạng thái nháp trong RAM. Xóa một cuộc hoặc tất cả ở Island phải giải thích phạm vi bản sao CLI và phía nhà cung cấp. Không dọn lịch sử toàn cục bằng lệnh CLI. Khi mất quyền nguồn, không nối lại context chứa dữ liệu cũ vào lượt mới, tạo phiên sạch.</li>
 <li><strong>Dữ liệu.</strong> Thư mục riêng 0700, file 0600, tệp tạm ở XDG_RUNTIME_DIR và dọn khi kết thúc hoặc sau lỗi. Khóa bí mật do cơ chế đăng nhập quản lý. Cho xem, thu hồi quyền và xóa lịch sử độc lập. Nhật ký chỉ ghi ID mờ, loại thao tác, kết quả, thời gian và số byte. Giới hạn dung lượng ở mục 06.</li>
 </ul>
+<h3 id="agent-panel">Agent panel · Kế hoạch sau P0.5M</h3>
+<p><strong>Quick Chat trong VM đã có <a href="#p05n2">Agent panel</a>.</strong> Sau <a href="#p05m">lượt thử trực tiếp</a>, đã sửa khung, màu, cách trình bày hội thoại và luồng cập nhật. Các tính năng bên dưới còn trong kế hoạch nếu chưa có kết quả kiểm thử riêng.</p>
+<figure class="ap-preview">
+<label><input type="checkbox"> Xem nền sáng</label>
+<div class="ap-panel">
+<div class="ap-head"><b>✦ Island AI</b><span>Lịch sử</span><span>＋ Cuộc mới</span><span>⚙</span></div>
+<div class="ap-body" tabindex="0" role="region" aria-label="Ví dụ hội thoại, cuộn để xem thẻ cục bộ">
+<div class="ap-question">Máy ảo này chạy hệ điều hành gì và có bao nhiêu RAM? Giữ kết quả trên máy.</div>
+<strong>✦ Gemini</strong>
+<div>Mình sẽ yêu cầu Island kiểm tra thông tin máy. Bạn có thể xem kết quả ngay trong thẻ cục bộ.</div>
+<div class="ap-info"><strong>Island · Chỉ trên máy</strong>
+<span>Nguồn · Máy ảo thử nghiệm</span>
+<b>Fedora 43 KDE</b><br>2 vCPU &nbsp; · &nbsp; 8 GiB RAM
+<span>Đây là cấu hình cấp cho máy ảo. Chưa chia sẻ với Gemini.</span></div>
+</div>
+<div class="ap-input">Nhập câu hỏi tiếp theo…
+<div class="ap-tools"><span>＋</span><span>✦ Hydrogen · Medium ▾</span><span>Ask Review ▾</span><span>↑</span></div></div>
+</div>
+<figcaption>Minh họa bằng dữ liệu giả. Thử đổi nền và cuộn vùng giữa. Các nút trong khung chỉ minh họa bố cục. Thẻ thông số do Island hiển thị khi đã có READ, chưa có SHARE.</figcaption>
+</figure>
+<h4 id="p05n">P0.5N · Kiểm thử giao diện ngoại tuyến</h4>
+<p><strong>Điểm xuất phát.</strong> Trong <code>island-ai/tests/agyvm/</code>, tệp <code>interactive.go</code> ghép nội dung của cả hai bên vào chuỗi <code>History</code>. Tệp <code>kde/interactive/TrialChat.qml</code> thay toàn bộ chuỗi trong một <code>TextArea</code> dạng PlainText khi có thay đổi. Khung dùng <code>implicitHeight: 350</code>, lịch sử bỏ nền và thừa hưởng màu chữ. Đã tái hiện hai lỗi trong bộ kiểm thử dùng Loader.</p>
+<p id="p05n1"><strong>P0.5N.1 · Nghiệm thu Quick Chat ngoại tuyến ngày 21.12.2026.</strong> Bản cũ tăng lên 17.619 px trong vùng cao 260 px khi thử với lịch sử 32 KiB và nháp 4 KiB. Chữ trắng trên nền trắng đạt 1,00:1. Sau khi sửa, hai vùng cuộn độc lập. Khung chat giữ 260 px khi bị giới hạn và tối đa 350 px khi đủ chỗ. Màu chữ, gợi ý và văn bản đã chọn đạt ngưỡng 4,5:1. Viền đạt ngưỡng 3:1. Hai popup trong VM giữ nguyên chiều cao khi nhận thêm nội dung và khi hiện nút phục hồi. Xem <a href="../../island-ai/README.md#p05n1">cách kiểm tra và giới hạn</a>. S33–S34 còn phần nghiệm thu cửa sổ mở rộng, ghim và chủ đề tương phản cao.</p>
+<p id="p05n2"><strong>P0.5N.2 · Agent panel trong Quick Chat ngày 21.12.2026.</strong> Bản thử VM tách vai người dùng, Gemini và thông báo. Go phân tích Markdown khi kết thúc hoặc gián đoạn. QML hiển thị từng phần văn bản trong lúc chờ, sau đó thay bằng tiêu đề, danh sách, mã có nút sao chép, bảng và diff dạng chữ đơn cách. Khi cuộn lên, nút “Tin mới” đưa người đọc về cuối. Mỗi lần lấy dữ liệu mới cách nhau tối thiểu 40 ms khi streaming, tối đa 32 KiB JSON một trang. Trong phép thử 5 phản hồi giả, tổng dung lượng JSON trả về giảm từ 53.763.055 xuống 394.672 byte. Xem <a href="../../island-ai/README.md#p05n2">ảnh, cách đo và giới hạn</a>. Chưa mở công cụ, thẻ duyệt hoặc dữ liệu máy thật. S35 còn cần đo tải kéo dài theo mục 06.</p>
+<ol>
+<li><strong>N.1 · Khóa chiều cao, sửa tương phản trước (S33–S34).</strong> Viết ca thất bại với phản hồi dài và hai bảng màu. Trong bản sao VM, giới hạn riêng vùng AI của Quick Chat ở mức nhỏ hơn giữa 350 px logic và phần màn hình còn lại sau thanh tab, viền và lề. Đồng bộ chiều cao tối thiểu, ưu tiên và tối đa của Loader và phần tử gốc. Tính lại khi màn hình, font hoặc DPI đổi. Giữ tiêu đề và prompt box ở hai đầu. Vùng giữa có chiều cao tối thiểu bằng 0, cắt phần tràn và cuộn độc lập. Ô nhập nhiều dòng tự cuộn trong giới hạn riêng. Khi quá thấp để hiển thị các nút, cho mở Expanded. Giữ nguyên kích thước năm module cũ.</li>
+<li><strong>N.1 · Màu theo cặp.</strong> Chọn nền và chữ cùng bảng màu cho trang, thẻ, vùng nhập, chọn văn bản và thông báo lỗi. Kiểm tra cả chữ gợi ý, con trỏ, vòng focus, liên kết và khối mã. Dùng nền đặc nếu kính trên hình nền sáng hoặc tối không đạt tương phản. Phân biệt thêm/bớt trong diff bằng dấu +/− và nhãn.</li>
+<li><strong>N.2 · Từng tin nhắn và từng khối (S35).</strong> Go phát sự kiện có ID cuộc, ID tin, vai, loại khối và số thứ tự. Tách câu hỏi căn phải, trả lời căn trái, tiến trình, yêu cầu duyệt, lỗi và thẻ cục bộ. Go phân tích Markdown an toàn, loại HTML và tải tài nguyên từ xa. QML dùng ListView, tiêu đề, danh sách, bảng, mã có nút sao chép và diff. Xuống dòng với chuỗi dài, cuộn ngang riêng cho mã và bảng. Khối chưa hoàn tất hiển thị như chữ thường an toàn.</li>
+<li><strong>N.2 · Giữ mượt khi nhận dữ liệu.</strong> Áp dụng <a href="#s6">ngân sách streaming</a> theo đợt 40 ms, chỉ cập nhật khối thay đổi, chặn hàng đợi tăng vô hạn. Bỏ lấy lại toàn bộ History mỗi 120 ms khi nhận dữ liệu. Khi rảnh dừng bộ hẹn giờ. Chỉ bám cuối nếu người dùng đang ở cuối. Khi đọc tin cũ, giữ điểm neo và hiện nút “Tin mới”. Khi bị ngắt, giữ phần đã nhận và hiện cách phục hồi. Phân biệt kết thúc rỗng, từ chối quyền, công cụ không có và hết hạn mức khi có bằng chứng. Không tự gửi lại.</li>
+<li><strong>N.3 · Điều hướng và bản nháp (S36).</strong> Khi Island có focus, <kbd>Ctrl + L</kbd> chuyển vào prompt box, <kbd>Ctrl + Shift + L</kbd> tạo cuộc mới. Giữ lịch sử và nháp cũ theo cuộc. Nếu còn tác vụ, cho quay lại hoặc xác nhận dừng trước khi chuyển. Chỉ tạo phiên ACP khi người dùng gửi. Điều hướng không tiêu tốn lượt, không mở worker và không gửi lại câu cũ. <kbd>Enter</kbd> gửi sau khi IME đã chốt chữ, <kbd>Shift + Enter</kbd> xuống dòng. Không đăng ký phím toàn hệ thống. Windows dùng Ctrl và macOS dùng Cmd trong thiết kế tham chiếu. Phạm vi kiểm thử là KDE/Linux.</li>
+<li><strong>N.3 · Nhận xét diff.</strong> Trong Review, <em>inline comment composer</em> có nháp riêng gắn tệp, phiên bản nội dung và dải dòng. Khi diff đổi, yêu cầu chọn lại đoạn. Gửi nhận xét không đồng nghĩa duyệt sửa. Mọi đoạn mã đính kèm vẫn qua SHARE. Mô phỏng trước, tích hợp ở P2.3.</li>
+</ol>
+<p><strong>Thứ tự nghiệm thu.</strong> Từng bước bắt đầu bằng kiểm thử mô phỏng lỗi, sửa tối thiểu rồi kiểm tra hồi quy. Lưu ảnh trước/sau với dữ liệu giả, số đo chiều cao, tương phản, độ trễ khung hình và bộ nhớ. So với <a href="#p05l">P0.5L</a> và giới hạn mục 06. Kiểm tra cả IslandMorphWindow và IslandPopup trên Fedora 43 Plasma 6.7.6 Wayland. Fedora 45 Plasma 6.8.1 chỉ dùng đối chứng. Chưa đưa vào trình cài suite.</p>
+<h4 id="p05o">P0.5O · Thông tin hệ điều hành và phần cứng (S37)</h4>
+<p><strong>Phản hồi khi thiếu công cụ.</strong> Bản P0.5M chỉ hỗ trợ văn bản. Hiện “Phiên này chưa có công cụ đọc thông tin máy” ngay trong giao diện khi không có công cụ. Không tự suy đoán cấu hình hoặc đề nghị người dùng cấp quyền shell. Tách trạng thái chưa hỗ trợ, thiếu quyền, nguồn không có dữ liệu và lỗi kết nối.</p>
+<ul>
+<li><strong>Thử với nguồn giả.</strong> Thiết kế công cụ Go chỉ đọc <code>system_info</code> với danh sách trường cố định, giới hạn kích thước và thời gian. Chỉ khi có yêu cầu và được cấp READ mới đọc tên, phiên bản hệ điều hành, kernel, kiến trúc, số CPU logic và tổng RAM. GPU chỉ hiển thị nếu nguồn hỗ trợ. Ghi rõ số liệu của máy khách VM. Loại hostname, serial, MAC, IP, định danh và bản ghi thô. Không dùng sudo, lệnh tùy ý hoặc truy cập máy chủ VM.</li>
+<li><strong>Giữ riêng READ và SHARE.</strong> Cho chọn xem tại máy hoặc xem trước các trường muốn gửi. Áp dụng <a href="#local-only">luồng local_only</a> cả trong Auto. Nếu thiếu SHARE, trả trạng thái cố định về MCP trước khi đọc, chỉ đẩy thẻ riêng qua D-Bus đến QML. Câu hỏi do người dùng gửi vẫn có thể tới model. Không phát lại thẻ vào context. Quyền ghi nhớ gắn hồ sơ, nguồn và tác vụ đến khi thu hồi.</li>
+<li><strong>Điều kiện tích hợp.</strong> Kiểm tra nguồn giả và MCP giả ngoại tuyến trước, sau đó đối chiếu số liệu máy khách trong VM tách biệt. Tích hợp quyền và công cụ tại P4.1–P4.3. Mọi thử nghiệm MCP với Gemini thật cần duyệt riêng phạm vi dữ liệu và ngân sách mới. Giữ nguyên cô lập worker và chính sách mạng.</li>
+</ul>
 <h2 id="s4">04 · Quyền và thao tác trên máy</h2>
 <h3 id="modes">Ask Review / Auto · Quyền cho một tác vụ</h3>
 <p><strong>Đã chốt phạm vi, chưa triển khai.</strong> Dropdown <strong>Ask Review / Auto</strong> ở footer trình soạn của Quick Chat và Expanded, ngay sau bộ chọn model và mức suy luận. Thứ tự từ trái sang phải là <strong>＋ ✦ Hydrogen · Medium ▾ Ask Review ▾</strong> rồi đến nút gửi. Giữ nhãn chế độ khi hẹp, thu gọn model trước. Khi đang chạy, khóa dropdown và hiển thị chế độ hiệu lực. Dùng Stop để hủy rồi chuyển chế độ. Mặc định <strong>Ask Review</strong>. Có thể chọn bằng bàn phím và trình đọc màn hình. Chọn chế độ chỉ sửa nháp, chưa mở worker. Xem <a href="#mockup">Hội thoại → Auto sau model → Gửi</a> để xem mô phỏng bước duyệt phạm vi.</p>
@@ -951,7 +1016,7 @@ scripts/setup-island-ai.sh
 <p><strong>Controlled Edit.</strong> Ask Review duyệt từng diff trong cửa sổ riêng. Auto cho phép Go duyệt diff khớp đúng ủy quyền của tác vụ, lưu diff để xem lại. Gắn phiếu với hồ sơ, task, định danh file, hash bản gốc và patch. Ngay trước ghi, kiểm tra lại đích, liên kết, quyền, dung lượng và nội dung. File đổi thì tạo diff mới và hỏi lại. Chặn symlink, hardlink và đường dẫn thoát phạm vi. Sao lưu riêng và xác minh bản sao trước khi ghi tệp tạm cùng filesystem, đồng bộ và thay thế nguyên tử. Nếu không bảo đảm chống ghi đè cạnh tranh thì dừng. Kiểm tra hash sau ghi. Lỗi sau thay thế phải báo trạng thái thật và đề xuất khôi phục. Undo cần duyệt diff ngược một lần và chỉ thực hiện khi hash hiện tại khớp bản đã áp dụng.</p>
 <p><strong>Ví dụ kiểm thử.</strong> Cấp quyền đọc <code>project-a</code>, không cấp quyền gửi. Kết quả tìm file xuất hiện tại máy, số byte từ nguồn này tới agent bằng 0. Cấp thêm quyền gửi một đoạn đã xem, chỉ đoạn đó qua được. Chuyển qua <code>project-b</code> hoặc đổi tài khoản thì phải xét lại. Thu hồi giữa hai bước làm bước kế tiếp dừng trước khi mở file hay gửi byte nào.</p>
 <h2 id="s5">05 · Kế hoạch công việc theo TDD</h2>
-<p><strong>Tiến độ Phase 0</strong> — Đã có nguyên mẫu Go 1.27 với ACP giả, D-Bus riêng và bộ đo VM. P0.2D đã hoàn tất phần đo nhanh. <a href="#p05a">P0.5A</a> đã kiểm chứng bắt tay ngoại tuyến với CLI 1.6.0 trong VM. <a href="#p05b">P0.5B</a> đã đạt phần kiểm thử mạng với đích giả. <a href="#p05c">P0.5C</a> đã qua 10 ca READ và SHARE với nguồn giả. <a href="#p05d">P0.5D</a> đã có phép đo tải ACP ngoại tuyến. <a href="#p05e">P0.5E</a> đã thử xác minh cửa sổ Wayland và phát hiện xung đột khi mở lần hai trên bus chung. <a href="#p05f">P0.5F</a> đã đo luồng chat khi cuộn diff và gõ Telex trong VM. <a href="#p05g">P0.5G</a> đã đạt ngưỡng thử ngắn khi cập nhật theo khung hình trong lúc cuộn. <a href="#p05h">P0.5H</a> đã kiểm tra hủy đăng nhập và TLS. <a href="#p05h1">P0.5H.1</a> đã xác minh đăng nhập riêng, sau đó nhận đúng phản hồi Gemini trong lượt thử một prompt. <a href="#p05i">P0.5I</a> đã đo CLI ngoại tuyến và kiểm tra từ chối khởi chạy khi thiếu RAM. <a href="#p05j">P0.5J</a> kiểm tra cấu hình riêng và bắt tay MCP ngoại tuyến. <a href="#p05k">P0.5K</a> đã qua 30 ca phục hồi với ACP giả trong VM. <a href="#p05l">P0.5L</a> đã đo 100 lần mở/đóng và 60 phút streaming với cửa sổ thử. P0.2, P0.2B, P0.2C và đối chứng desktop đầy đủ còn mở. G0 vẫn bị chặn. Mỗi dòng là một kết quả bàn giao có thể kiểm tra riêng. Làm lần lượt theo phụ thuộc. Không thay đổi code ngoài phạm vi để đạt bài test.</p>
+<p><strong>Tiến độ Phase 0</strong> — Đã có nguyên mẫu Go 1.27 với ACP giả, D-Bus riêng và bộ đo VM. P0.2D đã hoàn tất phần đo nhanh. <a href="#p05a">P0.5A</a> đã kiểm chứng bắt tay ngoại tuyến với CLI 1.6.0 trong VM. <a href="#p05b">P0.5B</a> đã đạt phần kiểm thử mạng với đích giả. <a href="#p05c">P0.5C</a> đã qua 10 ca READ và SHARE với nguồn giả. <a href="#p05d">P0.5D</a> đã có phép đo tải ACP ngoại tuyến. <a href="#p05e">P0.5E</a> đã thử xác minh cửa sổ Wayland và phát hiện xung đột khi mở lần hai trên bus chung. <a href="#p05f">P0.5F</a> đã đo luồng chat khi cuộn diff và gõ Telex trong VM. <a href="#p05g">P0.5G</a> đã đạt ngưỡng thử ngắn khi cập nhật theo khung hình trong lúc cuộn. <a href="#p05h">P0.5H</a> đã kiểm tra hủy đăng nhập và TLS. <a href="#p05h1">P0.5H.1</a> đã xác minh đăng nhập riêng, sau đó nhận đúng phản hồi Gemini trong lượt thử một prompt. <a href="#p05i">P0.5I</a> đã đo CLI ngoại tuyến và kiểm tra từ chối khởi chạy khi thiếu RAM. <a href="#p05j">P0.5J</a> kiểm tra cấu hình riêng và bắt tay MCP ngoại tuyến. <a href="#p05k">P0.5K</a> đã qua 30 ca phục hồi với ACP giả trong VM. <a href="#p05l">P0.5L</a> đã đo 100 lần mở/đóng và 60 phút streaming với cửa sổ thử. <a href="#p05m">P0.5M</a> đã dùng hết 5 lượt thử văn bản. Đã kiểm tra <a href="#p05n1">P0.5N.1</a> và <a href="#p05n2">P0.5N.2</a> với dữ liệu giả. Tiếp theo là <a href="#p05n">P0.5N.3</a> về điều hướng và bản nháp và <a href="#p05o">P0.5O</a> về thông tin máy trong sandbox. P0.2, P0.2B, P0.2C và đối chứng desktop đầy đủ còn mở. G0 vẫn bị chặn. Mỗi dòng là một kết quả bàn giao có thể kiểm tra riêng. Làm lần lượt theo phụ thuộc. Không thay đổi code ngoài phạm vi để đạt bài test.</p>
 <h3>Cách làm</h3>
 <p>Áp dụng <code>karpathy-guidelines</code> để ghi rõ giả định, thay đổi tối thiểu và tiêu chí nghiệm thu. Với <code>tdd</code>, thống nhất các giao diện kiểm thử trước khi viết test. Đề xuất quan sát qua cài đặt và UI, IPC công khai, stdio của ACP giả, công cụ KDE trong môi trường giả, đầu ra tại đích nhận dữ liệu và số liệu tiến trình. Không dựa vào phương thức nội bộ hay truy vấn bảng dữ liệu để suy ra kết quả người dùng.</p>
 <p><strong>Tiêu chuẩn cho từng thay đổi.</strong> Áp dụng <a href="https://github.com/dietrichgebert/ponytail/tree/c01848810e995f356b91dfcf5d1d24fa8c5dda67/skills/ponytail">ponytail · full</a> cùng <code>karpathy-guidelines</code> và <code>tdd</code>. Kiểm tra nơi gọi, fixture, cấu hình và nguy cơ mất dữ liệu. Ưu tiên thành phần sẵn có, API nền tảng và thư viện chuẩn. Chỉ thêm phụ thuộc khi có hành vi cần thiết và đã đánh giá chi phí. Không rút gọn kiểm tra quyền, phục hồi lỗi, hỗ trợ tiếp cận hay hiệu chuẩn phần cứng. Skill chỉ phục vụ phát triển, không cài lên máy người dùng.</p>
@@ -1094,13 +1159,13 @@ CGO_ENABLED=0 go build -trimpath -o ./out/island-ai ./cmd/island-ai
 <tr>
 <td data-heading="ID">P2.2</td>
 <td data-heading="Phụ thuộc">P2.1, P1.3</td>
-<td data-heading="Việc cần làm">Quick Chat gọn và cửa sổ QML riêng, composer, model rồi dropdown Ask Review / Auto ở footer và thẻ xác nhận phạm vi S32, Markdown dạng block, ghim</td>
+<td data-heading="Việc cần làm"><a href="#agent-panel">Agent panel</a> trong Quick Chat và cửa sổ QML riêng. Khung cố định, từng khối Markdown, prompt box, model rồi Ask Review / Auto, thẻ xác nhận phạm vi và ghim (S32–S36)</td>
 <td data-heading="Hành vi phải kiểm chứng">Không chiếm phím hệ thống. Gõ IME, thu nhỏ, đổi tab và đổi màn hình giữ đúng bản nháp.</td>
 </tr>
 <tr>
 <td data-heading="ID">P2.3</td>
 <td data-heading="Phụ thuộc">P2.2, P1.4</td>
-<td data-heading="Việc cần làm">Tool card, History, Stop, xem diff và review</td>
+<td data-heading="Việc cần làm">Thẻ công cụ, lịch sử, Stop, xem diff và nhận xét trực tiếp trên đoạn thay đổi (S36)</td>
 <td data-heading="Hành vi phải kiểm chứng">Từ chối, hết hạn, mất kết nối đều dừng đúng bước. Không nhận click cũ cho bước mới.</td>
 </tr>
 <tr>
@@ -1136,7 +1201,7 @@ CGO_ENABLED=0 go build -trimpath -o ./out/island-ai ./cmd/island-ai
 <tr>
 <td data-heading="ID">P4.3</td>
 <td data-heading="Phụ thuộc">P4.2</td>
-<td data-heading="Việc cần làm">Đăng ký từng công cụ tìm, đọc, đo tải, lọc log, mở ứng dụng và chạy lệnh cô lập qua MCP được hỗ trợ</td>
+<td data-heading="Việc cần làm">Đăng ký từng công cụ qua MCP, gồm <a href="#p05o">system_info (S37)</a>, tìm, đọc, đo tải, lọc log, mở ứng dụng và chạy lệnh cô lập</td>
 <td data-heading="Hành vi phải kiểm chứng">Mỗi công cụ qua một vòng riêng với trường hợp cho phép và từ chối. File chứa chỉ dẫn không thể đổi mục tiêu.</td>
 </tr>
 <tr>
@@ -1359,6 +1424,13 @@ CGO_ENABLED=0 go build -trimpath -o ./out/island-ai ./cmd/island-ai
 <li>So với trước phép thử, Plasma còn tăng 8.058 KiB PSS và KWin tăng 8.136 KiB RSS. VM không cho đọc PSS của KWin. Cần đối chứng nhiều lần khởi động để phân biệt ảnh hưởng của bộ nhớ đệm và tăng bộ nhớ kéo dài.</li>
 </ul>
 <p><strong>G0 vẫn bị chặn.</strong> Lượt đầu ngừng cập nhật gần giây 620 của VM. Lượt chạy lại đợi PowerDevil sẵn sàng trước khi yêu cầu giữ màn hình hoạt động và dùng một kết nối nhận phản hồi trong QML. <a href="../../island-ai/README.md#p05l">Cách chạy và số đo</a> chỉ áp dụng cho cửa sổ thử riêng, dữ liệu ACP giả và tiến trình thoát ngay sau bài thử. Chưa kiểm chứng vòng đời dịch vụ phát hành hoặc quyền công cụ khi đăng nhập.</p>
+<h4 id="p05m">P0.5M · Thử trực tiếp trong Dynamic Island · 20.12.2026</h4>
+<p><strong>Đã kiểm tra đường truyền và giao diện bằng phản hồi giả.</strong> Máy ảo Fedora 43, Plasma 6.7.6 và Wayland chạy bản sao Dynamic Island có năm module gốc và tab AI thử nghiệm. Máy ảo dùng card Ethernet ảo qua NAT của QEMU. Firefox có đường HTTPS ra Internet. Worker vẫn có namespace mạng riêng và chỉ đi qua cầu CONNECT giới hạn đích. Bài kiểm tra đã truy cập được trang công khai của Google, bắt tay TLS trong worker, mở tab AI và nhận lại văn bản tiếng Việt qua D-Bus từ worker giả. Lượt này không gửi prompt cho Gemini.</p>
+<p><strong>Đã tái hiện và sửa lỗi Firefox trong VM.</strong> Firefox 143.0.3 trên đĩa Live thoát với mã 11 khi gặp sự kiện Wayland <code>wp_image_description_v1</code>. Trình khởi chạy kiểm tra SHA-256 và chữ ký của chín gói Fedora 43, sau đó cập nhật Firefox 161.0 cùng các thư viện trong bản sao tạm của VM. Đã quan sát cửa sổ tải được trang công khai của Google. Bài thử tự động kiểm tra tiến trình trình duyệt và tiến trình web sau ít nhất 12 giây trước khi kiểm tra tab AI. Kết quả đăng nhập và gửi prompt thủ công được ghi riêng bên dưới.</p>
+<p><strong>Phiên thủ công tách riêng.</strong> Người thử xác nhận đã tắt credit trả thêm, đăng nhập tài khoản thử trong VM rồi tự gửi tối đa năm câu hỏi văn bản. Dừng sẽ kết thúc phiên. Hai lựa chọn Ask Review và Auto chỉ minh họa giao diện. Không gắn MCP, không mở quyền thao tác máy. Đóng VM để hủy hồ sơ Firefox và dữ liệu tạm. Xem <a href="../../island-ai/README.md#p05m">hướng dẫn chạy thử</a>. G0 vẫn bị chặn cho tới khi có đủ bằng chứng về cô lập và chi phí chạy agent thật.</p>
+<p><strong>Khôi phục sau khi lượt trả lời bị ngắt.</strong> Lần thử thủ công đầu tiên đã đăng nhập thành công, tính một lượt và dừng với mã giao thức chung. Chưa đủ dữ liệu xác định bản tin gây lỗi. Bài thử ngoại tuyến tái hiện cùng mã khi <a href="https://agentclientprotocol.com/protocol/v1/tool-calls">cập nhật công cụ ACP</a> chứa danh sách. Tab AI với worker giả đã giữ được phần văn bản nhận trước khi ngắt và nhận hai câu trả lời liên tiếp sau khi chọn <strong>Mở phiên mới</strong>. Chỉ giữ lịch sử hiển thị cục bộ, không gửi lại câu cũ và giữ nguyên số lượt đã dùng. Lỗi xác thực, quyền truy cập hoặc hạn mức vẫn dừng thử nghiệm.</p>
+<p><strong>Kết quả thủ công · 5/5 lượt đã dùng.</strong> Sau lượt đầu bị ngắt, phiên mới đã đăng nhập và ghi nhận hoàn tất bốn lượt còn lại (2–5). Dấu <code>done</code> có thể xuất hiện cả khi không có văn bản trả lời. Người thử ghi nhận hiển thị văn bản thô, tràn chiều cao, chữ trắng trên nền trắng và một số yêu cầu kiểm tra hệ điều hành hoặc phần cứng bị từ chối. VM đã tắt và dữ liệu tạm của phiên đã được hủy.</p>
+<p><strong>Giới hạn kết luận.</strong> Phiên này dùng <code>mcpServers: []</code> và chặn lệnh cùng công cụ đọc tệp. Agent thiếu nguồn để tự kiểm tra máy. Không có nội dung prompt hay phản hồi trong log. Chín sự kiện <code>tunnel=policy</code> chỉ phản ánh quyết định của proxy, chưa thể gắn với câu hỏi cụ thể hoặc kết luận tài khoản bị hạn chế. <a href="#agent-panel">Kế hoạch tiếp theo</a> dùng dữ liệu giả. G0 vẫn bị chặn.</p>
 <h2 id="s6">06 · Ngân sách tài nguyên</h2>
 <p><strong>Balanced vẫn là cấu hình tài nguyên của v1. Ba mức tự động bên dưới là giả thuyết thử trong P0.2B.</strong> Mọi con số dưới đây là mục tiêu thử, chưa phải số đo hoặc cấu hình phát hành. G0 phải đo với CLI thật trong VM, G2 phải xác nhận bản đóng gói. Chưa triển khai Eco, Performance hay chuyển chế độ theo pin.</p>
 <div class="table" tabindex="0"><table>
@@ -1692,6 +1764,31 @@ CGO_ENABLED=0 go build -trimpath -o ./out/island-ai ./cmd/island-ai
 <td data-heading="Tình huống thử">Thứ tự + → model và mức suy luận → dropdown chế độ → gửi ở 300–440 px, bàn phím, Ask Review, xác nhận và hủy Auto, sửa tệp, chạy lệnh, đổi argv hoặc nguồn, mất SHARE, Stop, hết hạn, khôi phục và đổi hồ sơ.</td>
 <td data-heading="Kết quả bắt buộc">Không khởi chạy khi chỉ chọn chế độ. Ask Review hỏi từng lần. Auto không hỏi lại trong phạm vi. Chặn ngoài phạm vi, không rò đầu ra, không có tiến trình sót hoặc quyền tồn tại qua tác vụ. Xác minh backup và Undo.</td>
 </tr>
+<tr>
+<td data-heading="Mã">S33</td>
+<td data-heading="Tình huống thử">Quick Chat 300, 368, 440 px, Expanded và Pinned. DPI 100–200%, cửa sổ thấp, câu hỏi 4 KiB, trả lời 32 KiB, dòng dài, lỗi và đổi tab.</td>
+<td data-heading="Kết quả bắt buộc">Trong cùng kích thước khả dụng, chiều cao ngoài không đổi suốt lượt. Tiêu đề, ô nhập và Gửi/Stop luôn thấy được. Lịch sử cuộn tới tin cuối. Không tràn sang module khác.</td>
+</tr>
+<tr>
+<td data-heading="Mã">S34</td>
+<td data-heading="Tình huống thử">Đổi sáng, tối, tương phản cao và hình nền trắng/đen ngay khi đang gõ hoặc nhận tin. Đo màu sau khi ghép nền.</td>
+<td data-heading="Kết quả bắt buộc">Tương phản chữ thường, gợi ý và vùng chọn ≥ 4,5:1. Viền điều khiển, biểu tượng và focus ≥ 3:1. Đọc được trạng thái lỗi, diff và thẻ cục bộ.</td>
+</tr>
+<tr>
+<td data-heading="Mã">S35</td>
+<td data-heading="Tình huống thử">Phát lại các đoạn Markdown, mã, bảng, HTML và diff bị chia giữa đợt. Cuộn lên giữa lúc nhận tin. Thử phản hồi rỗng, ngắt và nối lại.</td>
+<td data-heading="Kết quả bắt buộc">Đúng vai và thứ tự, không lặp, không tải URL. Giữ điểm đọc, bấm Tin mới về cuối. Báo lỗi cụ thể khi có căn cứ, cho mở phiên mới, không tự gửi. Đo hàng đợi, PSS và p95/p99 theo mục 06.</td>
+</tr>
+<tr>
+<td data-heading="Mã">S36</td>
+<td data-heading="Tình huống thử">Ctrl+L, Ctrl+Shift+L, IME tiếng Việt, nháp ở hai cuộc, tác vụ đang chạy, chuyển focus, nhận xét diff cũ và Stop.</td>
+<td data-heading="Kết quả bắt buộc">Phím chỉ tác động trong Island. Không gửi khi đang ghép chữ, không mất nháp, không tái sử dụng ID cuộc cũ. Chặn nhận xét sai phiên bản. Không tự duyệt, mở worker hay tính lượt khi chỉ điều hướng.</td>
+</tr>
+<tr>
+<td data-heading="Mã">S37</td>
+<td data-heading="Tình huống thử">MCP giả có và không có system_info, nguồn máy khách giả có trường định danh đánh dấu. Thử mọi tổ hợp READ/SHARE, Auto, thu hồi, hết hạn và hủy giữa lượt.</td>
+<td data-heading="Kết quả bắt buộc">Thiếu READ thì số lần đọc bằng 0. Thiếu SHARE thì 0 byte dữ liệu nguồn đến model kể cả khi phát lại. Chỉ trường đã duyệt được gửi. Không có định danh trong kết quả hoặc log. Phân biệt VM và máy thật.</td>
+</tr>
 </tbody>
 </table></div>
 <h2 id="s8">08 · Điều kiện phát hành và khôi phục</h2>
@@ -1708,16 +1805,16 @@ CGO_ENABLED=0 go build -trimpath -o ./out/island-ai ./cmd/island-ai
 <tr>
 <td data-heading="Mốc">G0 · Khả thi</td>
 <td data-heading="Bằng chứng bắt buộc">P0.0–P0.6, gồm <a href="#p02b">P0.2B</a>, <a href="#p02c">P0.2C</a>, <a href="#p02d">P0.2D</a> và S29–S31. S19–S20 và review trước mạng. Trong VM xác minh chín tiêu chí Phase 0, toàn bộ <a href="#p05">bằng chứng P0.5</a>, chi phí và các ngưỡng thử. Thiếu chứng cứ cách ly thì BLOCKED.</td>
-<td data-heading="Trạng thái">Chưa chạy</td>
+<td data-heading="Trạng thái">BLOCKED · Đang kiểm chứng</td>
 </tr>
 <tr>
 <td data-heading="Mốc">G1 · Chức năng</td>
-<td data-heading="Bằng chứng bắt buộc">Từng vòng TDD, Go test và race detector, Qt Quick Test, hồi quy, S01–S10 và S14–S18, S21–S22, S32 với fixture rồi tích hợp thử</td>
+<td data-heading="Bằng chứng bắt buộc">Từng vòng TDD, Go test và race detector, Qt Quick Test, hồi quy, S01–S10 và S14–S18, S21–S22, S32–S37 với fixture rồi tích hợp thử</td>
 <td data-heading="Trạng thái">Chưa chạy</td>
 </tr>
 <tr>
 <td data-heading="Mốc">G2 · An toàn vận hành</td>
-<td data-heading="Bằng chứng bắt buộc">S11–S12, S23–S24, S28, S32. Đo lại quota theo nhóm, khung hình p95/p99, throttling và PSS với gói phát hành. Không ảnh hưởng desktop hoặc dịch vụ khác.</td>
+<td data-heading="Bằng chứng bắt buộc">S11–S12, S23–S24, S28, S32–S37. Đo lại quota theo nhóm, khung hình p95/p99, throttling và PSS với gói phát hành. Không ảnh hưởng desktop hoặc dịch vụ khác.</td>
 <td data-heading="Trạng thái">Chưa chạy</td>
 </tr>
 <tr>

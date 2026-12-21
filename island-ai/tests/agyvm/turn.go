@@ -9,7 +9,7 @@ import (
 	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/acp"
 )
 
-// This is the entire live prompt surface. No caller-controlled text,
+// The original P0.5H verifier. No caller-controlled text,
 // attachments, local tools, MCP servers or follow-up prompts.
 const testPrompt = "Reply with exactly ISLAND_OK. Do not use any tools."
 

@@ -30,6 +30,9 @@ func inGuest() bool {
 
 func main() {
 	if os.Args[0] == kdeRunner && len(os.Args) == 2 {
+		if os.Args[1] == "interactive" {
+			os.Exit(interactive())
+		}
 		os.Exit(kde(os.Args[1]))
 	}
 	if os.Args[0] == "/check" && inGuest() {
@@ -142,14 +145,14 @@ func sandbox(ctx context.Context, control bool, action string) *exec.Cmd {
 		"--ro-bind", probe, "/check",
 	}
 	switch action {
-	case "fixture", "tls", "login", "prompt", "egress", "missing":
+	case "fixture", "tls", "login", "prompt", "manual", "egress", "missing":
 		flags = append(flags, "--ro-bind", bridgeDir, "/link")
 	}
-	if action == "tls" || action == "prompt" || action == "login" {
+	if action == "manual" || action == "tls" || action == "prompt" || action == "login" {
 		flags = append(flags, "--ro-bind", ca, "/ca.pem")
 	}
 	switch action {
-	case "tools", "control", "version", "acp", "auth", "fresh", "login", "prompt":
+	case "tools", "control", "version", "acp", "auth", "fresh", "login", "prompt", "manual":
 		flags = append(flags, "--ro-bind", cli, "/bin/agy")
 	}
 	if control {

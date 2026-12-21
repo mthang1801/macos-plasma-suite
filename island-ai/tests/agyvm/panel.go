@@ -1,0 +1,145 @@
+package main
+
+import (
+	"encoding/json"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+)
+
+const (
+	trialRowLimit  = 4096
+	trialPageRows  = 20
+	trialPageBytes = 20480
+)
+
+type trialBlock struct {
+	ID, Conversation           int
+	Role, Kind, Text, Language string
+}
+
+type trialPage struct {
+	trialView
+	Next   string
+	More   bool
+	Blocks []trialBlock
+	Delta  string
+}
+
+type trialPanel struct {
+	blocks       []trialBlock
+	preview      strings.Builder
+	nextID, conv int
+}
+
+func (p *trialPanel) clear() { *p = trialPanel{} }
+
+func (p *trialPanel) newConversation() {
+	p.conv++
+	p.appendMessage("notice", "text", "— Phiên mới · chưa gửi lại nội dung cũ —", "")
+}
+
+func (p *trialPanel) appendPreview(delta string) bool {
+	if !utf8.ValidString(delta) || len(delta) > trialOutput-p.preview.Len() {
+		return false
+	}
+	p.preview.WriteString(delta)
+	return true
+}
+
+func (p *trialPanel) takePreview() string {
+	s := p.preview.String()
+	p.preview.Reset()
+	return s
+}
+
+func (p *trialPanel) appendMessage(role, kind, text, lang string) {
+	if text == "" {
+		return
+	}
+	p.nextID++
+	for _, chunk := range splitUTF8(text, trialRowLimit) {
+		p.blocks = append(p.blocks, trialBlock{
+			ID: p.nextID, Conversation: p.conv + 1, Role: role, Kind: kind, Text: chunk, Language: lang,
+		})
+	}
+}
+
+// appendNotice appends a visible error notice row. Caller must hold t.mu.
+func (t *trial) appendNotice(text string) { t.panel.appendMessage("notice", "error", text, "") }
+
+func (t *trial) page(n, k int) ([]byte, bool) {
+	p := &t.panel
+	total, preview := len(p.blocks), p.preview.String()
+	if n < 0 || k < 0 || n > total ||
+		(n == total && (k > len(preview) || (k > 0 && k < len(preview) && !utf8.RuneStart(preview[k])))) {
+		return nil, false
+	}
+	if n < total {
+		k = 0
+	}
+	nextN := n
+	for limit, textBytes := min(total, n+trialPageRows), 0; nextN < limit; nextN++ {
+		if nextN > n && textBytes+len(p.blocks[nextN].Text) > trialPageBytes {
+			break
+		}
+		textBytes += len(p.blocks[nextN].Text)
+	}
+	res := trialPage{trialView: t.view}
+	if nextN > n {
+		res.Blocks = p.blocks[n:nextN]
+	}
+	nextK := 0
+	if nextN == total {
+		res.Delta = preview[k : k+cutUTF8(preview[k:], trialInput)]
+		nextK = k + len(res.Delta)
+	}
+	res.Next, res.More = formatCursor(nextN, nextK), nextN < total || nextK < len(preview)
+	data, err := json.Marshal(res)
+	if err == nil && len(data) > trialOutput && len(res.Blocks) > 0 && res.Delta != "" {
+		res.Delta, res.Next, res.More = "", formatCursor(nextN, 0), true
+		data, err = json.Marshal(res)
+	}
+	for err == nil && len(data) > trialOutput && len(res.Blocks) > 1 {
+		keep := len(res.Blocks) / 2
+		res.Blocks, res.Next, res.More = res.Blocks[:keep], formatCursor(n+keep, 0), true
+		data, err = json.Marshal(res)
+	}
+	return data, err == nil && len(data) <= trialOutput
+}
+
+func formatCursor(n, k int) string { return strconv.Itoa(n) + ":" + strconv.Itoa(k) }
+
+func parseCursor(raw string) (int, int, bool) {
+	left, right, ok := strings.Cut(raw, ":")
+	n, err1 := strconv.ParseUint(left, 10, strconv.IntSize-1)
+	k, err2 := strconv.ParseUint(right, 10, strconv.IntSize-1)
+	if !ok || err1 != nil || err2 != nil {
+		return 0, 0, false
+	}
+	return int(n), int(k), true
+}
+
+func splitUTF8(s string, maxBytes int) []string {
+	var out []string
+	for maxBytes > 0 && s != "" {
+		cut := cutUTF8(s, maxBytes)
+		out, s = append(out, s[:cut]), s[cut:]
+	}
+	return out
+}
+
+func cutUTF8(s string, maxBytes int) int {
+	if len(s) <= maxBytes {
+		return len(s)
+	}
+	for cut := maxBytes; cut > 0 && maxBytes-cut < utf8.UTFMax; cut-- {
+		if utf8.RuneStart(s[cut]) {
+			return cut
+		}
+	}
+	if maxBytes < utf8.UTFMax {
+		_, maxBytes = utf8.DecodeRuneInString(s)
+	}
+	return maxBytes
+}

@@ -48,6 +48,8 @@ func check() int {
 	}
 	args := []string{"/bin/agy"}
 	switch os.Args[2] {
+	case "echo":
+		return echoSession()
 	case "fixture", "tls":
 		return linkCheck(os.Args[2], nil)
 	case "pressure", "worker-crash", "service-crash", "timeout", "hung", "recovered":
@@ -74,7 +76,7 @@ func check() int {
 		return 0
 	case "version":
 		args = append(args, "--version")
-	case "tools", "acp", "auth", "fresh", "login", "prompt":
+	case "tools", "acp", "auth", "fresh", "login", "prompt", "manual":
 		const profile = home + "/.gemini/island"
 		syscall.Umask(0077)
 		if os.MkdirAll(profile, 0700) != nil || os.WriteFile(profile+"/settings.json", []byte(settings), 0600) != nil {
@@ -84,7 +86,7 @@ func check() int {
 		if os.Args[2] == "tools" {
 			return toolCheck(args)
 		}
-		if os.Args[2] == "prompt" || os.Args[2] == "login" {
+		if os.Args[2] == "manual" || os.Args[2] == "prompt" || os.Args[2] == "login" {
 			return linkCheck(os.Args[2], args)
 		}
 		if os.Args[2] != "acp" {

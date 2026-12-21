@@ -58,7 +58,7 @@ func readConsent(term *os.File, deadline time.Time) bool {
 	return false
 }
 
-func personal(ctx context.Context, addr string, args []string, interactiveTurn bool) int {
+func personal(ctx context.Context, addr string, args []string, mode string) int {
 	if !setupTerminal() {
 		return 40
 	}
@@ -70,11 +70,25 @@ func personal(ctx context.Context, addr string, args []string, interactiveTurn b
 	}
 	term := os.Stdin
 	io.WriteString(term, "\nIsland AI VM | Google personal test | Enter the authorization code ONLY in the official CLI below.\n")
-	fmt.Println("ISLAND_ACP phase=login")
-	login := exec.CommandContext(ctx, args[0], append(args[1:], "--login")...)
-	login.Stdin, login.Stdout, login.Stderr = term, term, term
-	if login.Run() != nil {
-		return 43
+	// Keep credentials on the CLI terminal. Only an explicit choice after
+	// a failed interactive login may start one new authorization flow.
+	for attempt := 0; ; attempt++ {
+		fmt.Println("ISLAND_ACP phase=login")
+		login := exec.CommandContext(ctx, args[0], append(args[1:], "--login")...)
+		login.Stdin, login.Stdout, login.Stderr = term, term, term
+		if login.Run() == nil {
+			break
+		}
+		if mode != "manual" || attempt != 0 || ctx.Err() != nil || !setupTerminal() ||
+			unix.IoctlSetInt(0, unix.TCFLSH, unix.TCIFLUSH) != nil {
+			return 43
+		}
+		io.WriteString(term, "\nIf the CLI reported invalid_grant, type 1 + Enter within 2 minutes for a NEW link. Input is hidden. For access or quota errors type 0 to stop.\n")
+		if !readConsent(term, time.Now().Add(2*time.Minute)) || ctx.Err() != nil ||
+			checkProfile(home) != nil || !locked(ctx, args) {
+			return 43
+		}
+		io.WriteString(term, "\nUse only the NEW link below. Paste its new code once with Ctrl+Shift+V, then Enter.\n")
 	}
 	if checkProfile(home) != nil {
 		return 44
@@ -82,31 +96,30 @@ func personal(ctx context.Context, addr string, args []string, interactiveTurn b
 	fmt.Println("ISLAND_ACP phase=login-exited private=verified")
 	io.WriteString(term, "\nChecking a new ACP session in the same private profile...\n")
 	var ask func() bool
-	if interactiveTurn {
+	if mode == "prompt" {
 		ask = func() bool { return confirmTurn(term) }
 	}
-	turnCtx, stop := context.WithTimeout(ctx, 130*time.Second)
+	limit := 130 * time.Second
+	if mode == "manual" {
+		limit = 40 * time.Minute
+	}
+	turnCtx, stop := context.WithTimeout(ctx, limit)
 	defer stop()
-	cmd := exec.CommandContext(turnCtx, args[0], args[1:]...)
-	in, err := cmd.StdoutPipe()
-	if err != nil {
-		return 45
+	run := func(ctx context.Context, send func(prompter) error) error {
+		return liveExchange(ctx, args, func(in io.ReadCloser, out io.WriteCloser) error {
+			if mode == "manual" {
+				return manualSession(ctx, acp.New(in, out), term, send)
+			}
+			return verifySession(ctx, in, out, ask)
+		})
 	}
-	out, err := cmd.StdinPipe()
-	if err != nil {
-		in.Close()
-		return 45
+	var turnErr error
+	if mode == "manual" {
+		turnErr = dialog(turnCtx, os.Stdout, os.Stdout, initialUsed(), run)
+	} else {
+		turnErr = run(turnCtx, nil)
 	}
-	if cmd.Start() != nil {
-		in.Close()
-		out.Close()
-		return 45
-	}
-	turnErr := verifySession(turnCtx, in, out, ask)
-	out.Close()
-	in.Close()
-	waitErr := cmd.Wait()
-	if turnErr != nil || waitErr != nil || turnCtx.Err() != nil {
+	if turnErr != nil || turnCtx.Err() != nil {
 		reason := "transport"
 		switch turnErr {
 		case acp.ErrSignIn:
@@ -131,4 +144,36 @@ func personal(ctx context.Context, addr string, args []string, interactiveTurn b
 	}
 	io.WriteString(term, "\nSession check complete. Discarding the VM profile...\n")
 	return 0
+}
+
+func liveExchange(ctx context.Context, args []string, exchange func(io.ReadCloser, io.WriteCloser) error) error {
+	turnCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	cmd := exec.CommandContext(turnCtx, args[0], args[1:]...)
+	in, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	out, err := cmd.StdinPipe()
+	if err != nil {
+		in.Close()
+		return err
+	}
+	if err := cmd.Start(); err != nil {
+		in.Close()
+		out.Close()
+		return err
+	}
+
+	err = exchange(in, out)
+	out.Close()
+	in.Close()
+	if err != nil {
+		cancel()
+	}
+	waitErr := cmd.Wait()
+	if err != nil {
+		return err
+	}
+	return waitErr
 }

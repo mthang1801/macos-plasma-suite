@@ -1858,3 +1858,236 @@ It does not exercise production Island open/close, real agent memory,
 MCP routing, permission enforcement, a real Stop button or daemon idle
 timers. The fixture exits immediately after a trial. Full comparative
 desktop testing and authenticated isolation remain separate work.
+
+## P0.5M
+
+**Interactive KDE sandbox**
+
+This is a temporary test of the Island entry and a manual ACP text session.
+It adds a sixth tab to a staged copy of the project plasmoid and syncs the
+shared QML. Only the guest receives the panel, applet and trial service.
+Use a clean Fedora 43 disk built by `tests/baseline/render/prepare43.sh`
+and the corresponding pinned live ISO. The launcher checks the ISO and
+local CLI digest. Only use your own trusted base disk.
+
+The original Firefox 143.0.3 in the Live image exited with code 11 on
+KWin 6.7.6 while processing a Wayland `wp_image_description_v1` event.
+The interactive launcher caches nine pinned Fedora 43 browser RPMs in
+`browser/` alongside the clean disk. It verifies their hashes and signatures,
+then upgrades Firefox to 161.0 and installs matching dependencies inside
+the disposable snapshot before Plasma starts. The original disk, host
+browser and offline benchmarks stay unchanged.
+
+From `island-ai/`, run the check before the interactive session.
+
+```bash
+tests/agyvm/kde/interactive/run.sh "$iso" "$disk" check
+tests/agyvm/kde/interactive/run.sh "$iso" "$disk" manual 0
+```
+
+The last argument to `manual` is the number of prompts already reserved
+in the approved trial, from 0 through 4. For example, use `manual 1`
+after a first attempt failed. Both the UI broker and worker start at
+one of five used, leaving four. This is a test operator input. No account
+state is read to infer how many prompts have already been sent.
+
+Both modes use a disposable KVM snapshot with 2 vCPUs and 5,632 MiB RAM.
+The guest sees virtual Ethernet via QEMU NAT, including when the host
+uses Wi-Fi. No USB Wi-Fi passthrough, host directory, clipboard sharing
+or forwarded ports are required. Guest output filtering allows loopback,
+DHCP, QEMU DNS and public IPv4 HTTPS. The CLI runs in a separate network
+namespace with only the restricted CONNECT path. The browser has wider
+public HTTPS access than the CLI. The original no-NIC probes stay separate.
+
+* **Check** verifies a public Google URL with curl, starts Firefox on that
+  URL and checks for a live browser and content process after 12 seconds.
+  It also verifies a signed-out CLI profile and worker TLS. A local worker with
+  neither CLI nor proxy attached interrupts its first Vietnamese reply.
+  QML must open a new session, receive two more replies and still display the partial first reply.
+* **Manual** requires a dedicated personal test account. Verify extra
+  credit use is disabled in the account before entering 1 in Konsole.
+  The private profile requests `useG1Credits=false`. This harness cannot
+  independently verify account-level billing. Finish the official CLI
+  flow inside the guest. Use Alt+Tab to return from Firefox to Konsole
+  and open the CLI link in Firefox. Keep Konsole open, minimize it and
+  click the top Island, then AI. Use synthetic text only. Never paste credentials
+  in Island or in developer chat.
+* The model comes from the existing Gemini Medium selector. Attachments
+  are disabled. Ask Review and Auto demonstrate the dropdown only.
+  No MCP servers are registered, ACP permission requests are rejected
+  and the existing CLI deny settings remain in effect.
+* The worker accepts at most five manual turns per run, one at a time,
+  up to 4 KiB UTF-8 each and 32 KiB of reply per turn. A send counts even
+  on failure. No input is automatically retried. For a broken ACP stream
+  use **Mở phiên mới** to start a fresh conversation in the same isolated
+  CLI profile. The old text stays visible locally. The new conversation
+  receives no previous messages. Authentication, access and quota failures
+  stop the trial. Stop or Exit ends the local worker.
+  Closing the VM discards the browser profile and desktop changes.
+  The 40-minute worker and 50-minute VM limits also end the trial.
+  Do not restart to replenish an agreed test budget.
+
+The manual trace contains fixed stages, approved CLI destination names
+and counters. No OAuth URL, terminal input, prompt or reply is exported
+by the broker. The headless check additionally collects guest QML
+diagnostics. The trial keeps bounded history in the guest broker and
+polls while visible. Production history, model switching, granular
+cancellation, MCP and Auto execution remain outside this experiment.
+
+**First manual failure.** Login and session selection succeeded. After
+one reservation the worker returned a generic protocol error and exited
+with code 46. The original trace cannot identify the offending frame.
+An offline transcript reproduced that error with an array in an
+[ACP tool update](https://agentclientprotocol.com/protocol/v1/tool-calls).
+Only agent message chunks in the active session are shown as chat
+text. The interactive connection lifetime is bounded by the trial instead
+of a fixed 75-second tunnel age. Each prompt still times out after 65
+seconds. Fixed failure labels distinguish transport, RPC and decoding
+errors without recording prompts or raw responses.
+
+**Manual retest, 20 December 2026.** The replacement session inherited
+one spent turn. Login succeeded and turns 2–5 reached the completion
+marker. This exhausts the five-turn budget. An empty response can also
+produce that marker. The VM was shut down and the temporary session
+discarded. The tester reported a plain transcript, height overflow,
+white text on white and refusals on some OS and hardware questions.
+The trial has no system information tool. The trace cannot attribute a
+refusal to any specific proxy decision.
+
+**Offline experiments.** See the
+[Agent panel preview and S33–S37 plan](../docs/specs/2026-12-16-island-ai.html#agent-panel).
+P0.5N starts with fixed geometry and contrast before structured messages,
+keyboard navigation and separate diff drafts. P0.5O uses a fake read-only
+system information source to test separate READ and SHARE decisions.
+Live MCP calls need a separate scope and budget. G0 remains blocked.
+
+## P0.5N.1
+
+**Quick Chat geometry and contrast · 21 December 2026.** Only the
+[VM trial view](tests/agyvm/kde/interactive/TrialChat.qml) changed.
+The popup measures an outer item capped at 350 logical pixels. The trial
+reserves 150 pixels for the desktop panel, tabs, padding and shadow.
+The transcript takes the remaining space above a separately scrolling
+prompt. Paired, opaque light and dark colors keep both fields readable
+over a mismatched background.
+
+Run [the Qt Quick regression](tests/agyvm/kde/interactive/tst_TrialGeometry.qml)
+inside a disposable Fedora 43 test environment with Qt 6 Quick Test,
+the Plasma D-Bus QML module and a Qt 6 test runner. From this directory
+use a private session bus with no trial service. The test uses synthetic
+text and requires no network, agent or login.
+
+```bash
+QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_QUICK_CONTROLS_STYLE=Basic \
+  dbus-run-session -- qmltestrunner -input tests/agyvm/kde/interactive/tst_TrialGeometry.qml
+```
+
+* The fixture uses a Loader in an implicitly sized ColumnLayout. Forcing
+  the view to fill a fixed rectangle masked the original failure.
+  The previous build grew to 17,619 px with a 32 KiB transcript and a
+  4 KiB draft in the 260 px fixture. Its white-on-white ratio was 1.00:1.
+* Tests cover 300, 368 and 440 px widths, a 260 px allocation, the
+  350 px cap, both scroll regions, Send/Stop visibility, selection and
+  placeholder colors, and rendered field borders. The first color fix
+  left a 1.98:1 border on white. The reviewed colors exceed 3:1 for
+  borders and 4.5:1 for text.
+* The regression passed on Qt 6.10.3 Basic and Fusion offscreen, then
+  Breeze Light and Dark on Wayland at 100%, 150% and 200% scale. The
+  runner used the Qt Quick Test library through a temporary launcher.
+  Breeze emitted the same TextArea-to-QQuickTextInput warning in both
+  baseline and updated runs. The test checks the Stop label and bounds
+  synchronously with the injected state to avoid racing an offline poll.
+  It does not test cancellation against a live backend.
+* In separate no-NIC Fedora 43 Plasma 6.7.6 Wayland snapshots, the
+  visible IslandPopup and IslandMorphWindow stayed at 411 and 468 px
+  respectively, including their surrounding chrome. The chat stayed
+  at 350 px during long text, interruption and recovery. A temporary
+  probe injected synthetic content into the guest copy with polling off.
+* This baseline rendered plain text. Smaller
+  work areas, Expanded/Pinned, a dedicated high-contrast theme
+  and full S33–S34 release checks remain open. G0 remains blocked.
+
+## P0.5N.2
+
+**Agent panel in Quick Chat · 21 December 2026.** The interactive VM
+loads [AgentPanel.qml](tests/agyvm/kde/interactive/AgentPanel.qml) beside
+the composer. The screenshots below show synthetic messages rendered
+by the Qt Quick test view at 368 × 350 logical pixels.
+
+| Light · Markdown | Dark · Go snippet |
+| --- | --- |
+| ![A heading and two list items](../docs/media/island-ai-panel-light.png) | ![Code with a copy button](../docs/media/island-ai-panel-dark.png) |
+
+The trial keeps one in-memory transcript. Each message has a conversation
+number, a message ID and a role. Go buffers at most 32 KiB of response
+text per turn. QML displays plain preview chunks of up to 512 UTF-16 units.
+At completion or interruption Go replaces the preview with typed blocks.
+Only assistant prose, headings and list items accept generated formatting
+for emphasis, inline code and line breaks. Raw HTML and links stay inert.
+Unfinished fences remain readable. Fenced code and diffs have a copy
+button. Tables and diffs use plain monospaced text and horizontal scrolling.
+This is a Markdown subset. Above 256 blocks the answer falls back to literal
+text. Large code blocks split into 4 KiB sections with copy per section.
+
+### Incremental delivery
+
+* The existing guest D-Bus method checks the owner of
+  `org.kde.plasmashell`. Action replies carry status. The client starts
+  with `poll:0:0` and continues with `poll:<Next>`. The two cursor fields
+  count committed blocks and preview bytes. A new committed block
+  invalidates the previous preview offset. A fresh Loader can read back
+  the transcript without resending prompts.
+* A page contains at most 20 new blocks, up to 4 KiB of unseen preview
+  and at most 32 KiB of JSON after escaping. `More` delays the next send
+  until the panel catches up. Polls are serialized, 40 ms apart during
+  streaming and 900 ms during login or recovery. Hidden and idle panels
+  stop polling. Scrolling up suspends following until the reader returns
+  to the end or selects **Tin mới**.
+* The sandbox has the same five-turn cap, disabled tools and demonstration
+  mode selector. The system information tool and new conversation
+  shortcuts are separate work. No desktop installation changes.
+
+### Offline checks
+
+Run `./test-offline.sh` from this directory and the Qt Quick command
+under [P0.5N.1](#p05n1). The Go tests start a private D-Bus daemon.
+[Panel tests](tests/agyvm/panel_test.go) cover pagination, replay,
+interruption and recovery. [Markdown tests](tests/agyvm/markdown_test.go)
+exercise split fences, UTF-8, hostile markup, empty previews, lists,
+tables and diffs. The UI test clicks Copy, pastes into the guest composer,
+checks long stream scrolling, duplicate delivery and the original
+geometry and contrast cases.
+
+| Synthetic test | Measured result |
+| --- | --- |
+| Qt 6.10.3 Basic and Fusion offscreen, Breeze Light and Dark on Fedora 43 Plasma 6.7.6 Wayland, each at 100%, 150% and 200% | All 12 configurations passed |
+| Private bus, five 32 KiB answers, 128 updates of 256 bytes each | 53,763,055 → 394,672 bytes of JSON replies, including send and finalization |
+| One additional poll at the end | 164,075 → 89 bytes |
+
+The comparison used identical synthetic prompts and an empty model label
+on both builds. These are response payloads before D-Bus framing.
+`TestPanelWireBudget` uses a nonempty fixture model and checks the total
+stays below three times the raw answer bytes. The Wayland test runner
+reported a Breeze TextArea warning and a portal registration warning.
+
+### Short integrated VM check
+
+A temporary guest harness connected the real Plasma widget and the Go
+Dispatch method to a synthetic worker in two no-NIC Fedora 43 KVM
+snapshots (2 vCPUs, 5 GiB RAM). Both views recovered from an interrupted
+reply, started a fresh session without retrying the prompt, and displayed
+two subsequent completions. The last response included 100 text chunks
+spaced 49 ms apart. Chat height stayed at 350 logical pixels.
+
+| View | Samples | Animation interval p95 / p99 | Shell PSS before / during / after stream |
+| --- | ---: | ---: | ---: |
+| IslandMorphWindow | 443 | 15.00 / 16.81 ms | 449.6 / 503.0 / 504.0 MiB |
+| IslandPopup | 443 | 14.96 / 16.18 ms | 458.5 / 519.6 / 520.5 MiB |
+
+These are short, single-run observations. A guest-only Qt FrameAnimation
+probe sampled the animation clock during streaming. It cannot measure
+actual display presentation latency. PSS covers all of plasmashell,
+including popup and graphics allocations. The final sample was taken
+with the panel open. A matched desktop baseline, repeated open/close
+cycles and a long stream are still needed to judge the idle memory
+budget and complete S35. G0 remains blocked.
