@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"reflect"
 	"strconv"
 	"time"
 	"unicode/utf8"
@@ -24,17 +25,18 @@ var (
 )
 
 type Client struct {
-	in        io.ReadCloser
-	lines     *bufio.Scanner
-	out       *json.Encoder
-	writer    io.WriteCloser
-	id        int
-	auth      bool
-	caps      Capabilities
-	session   string
-	config    settings
-	confirmed bool
-	defaultID string
+	in           io.ReadCloser
+	lines        *bufio.Scanner
+	out          *json.Encoder
+	writer       io.WriteCloser
+	id           int
+	auth         bool
+	caps         Capabilities
+	session      string
+	config       settings
+	confirmed    bool
+	defaultID    string
+	failureStage string
 }
 
 func New(in io.ReadCloser, out io.WriteCloser) *Client {
@@ -51,6 +53,11 @@ type Capabilities struct {
 
 func (c *Client) Capabilities() Capabilities { return c.caps }
 
+// FailureStage returns a fixed diagnostic label, never a server message or payload.
+func (c *Client) FailureStage() string { return c.failureStage }
+
+type messageBlock struct{ Type, Text string }
+
 type frame struct {
 	Protocol string `json:"jsonrpc"`
 	Method   string
@@ -60,18 +67,19 @@ type frame struct {
 		Options   []struct{ Kind, OptionID string }
 		Update    struct {
 			SessionUpdate string
-			Content       struct{ Type, Text string }
+			Content       messageBlock
 		}
 	}
 	ID     json.RawMessage
 	Result json.RawMessage
 	Error  *struct {
 		Code int
-		Data struct{ Reason string }
+		Data json.RawMessage
 	}
 }
 
 func (c *Client) call(ctx context.Context, method string, params any, result any) (failure error) {
+	c.failureStage = ""
 	// A failed exchange cannot authorize a later turn from stale state.
 	defer func() {
 		if failure != nil {
@@ -107,23 +115,46 @@ func (c *Client) call(ctx context.Context, method string, params any, result any
 			break
 		}
 		f = frame{}
-		if json.Unmarshal(c.lines.Bytes(), &f) != nil || f.Protocol != "2.0" {
+		err := json.Unmarshal(c.lines.Bytes(), &f)
+		if err != nil || f.Protocol != "2.0" {
+			// Text chunks use objects. Tool results use lists. Discard an
+			// entire tool notification on this shape mismatch, never use a
+			// partially decoded frame for rendering or permission handling.
+			if mismatch, ok := err.(*json.UnmarshalTypeError); ok && mismatch.Value == "array" &&
+				mismatch.Type == reflect.TypeFor[messageBlock]() && f.Protocol == "2.0" &&
+				f.Method == "session/update" && f.ID == nil && f.Error == nil && f.Result == nil {
+				switch f.Params.Update.SessionUpdate {
+				case "tool_call", "tool_call_update":
+					continue
+				}
+			}
+			c.failureStage = "frame"
 			return ErrProtocol
 		}
 		if f.Method == "" {
 			if string(f.ID) != strconv.Itoa(c.id) {
+				c.failureStage = "response-id"
 				return ErrProtocol
 			}
 			if err := f.decode(result); err != nil {
+				c.failureStage = "result"
+				if f.Error != nil {
+					c.failureStage = "rpc"
+					if f.Error.Code == -32603 {
+						c.failureStage = "rpc-internal"
+					}
+				}
 				return err
 			}
 			return ctx.Err()
 		}
 		if err := c.event(ctx, turn, &f); err != nil {
+			c.failureStage = "event"
 			return err
 		}
 	}
 	if ctx.Err() == nil {
+		c.failureStage = "eof"
 		return ErrProtocol
 	}
 	if method == "session/prompt" {
@@ -173,7 +204,9 @@ func (f *frame) decode(result any) error {
 		case 401, -32000:
 			return ErrSignIn
 		case 403:
-			switch f.Error.Data.Reason {
+			var data struct{ Reason string }
+			_ = json.Unmarshal(f.Error.Data, &data)
+			switch data.Reason {
 			case "TOS_VIOLATION":
 				return ErrSuspended
 			case "NOT_ENTITLED":

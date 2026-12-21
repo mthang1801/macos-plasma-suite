@@ -222,7 +222,10 @@ func TestStreamOnlyCurrentSessionText(t *testing.T) {
 }
 
 func TestCancelStopsStreamWithoutAnotherPrompt(t *testing.T) {
-	c := openChat(t, prompt+chunk+chunk+`>{"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"chat"}}
+	// A single frame yields two chunks. The mock can finish writing it
+	// before cancellation closes the pipe, avoiding a race on a second write.
+	twoChunks := strings.Replace(chunk, "Xin ", strings.Repeat("x", 32<<10), 1)
+	c := openChat(t, prompt+twoChunks+`>{"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"chat"}}
 `)
 	ctx, stop := context.WithCancel(t.Context())
 	defer stop()
@@ -438,5 +441,20 @@ func TestTerminalMethodDoesNotEnableBrowserLogin(t *testing.T) {
 	}
 	if err := c.SignIn(t.Context()); err != acp.ErrSignIn {
 		t.Fatal("unexpected browser login")
+	}
+}
+
+func TestPromptFailureLabelsArePrivate(t *testing.T) {
+	for _, tc := range []struct{ response, stage string }{
+		{`{"id":4,"jsonrpc":"2.0","error":{"code":-32603,"message":"private-marker","data":"private-marker"}}`, "rpc-internal"},
+		{`{"id":4,"jsonrpc":"2.0","result":{"stopReason":"max_tokens"}}`, "max_tokens"},
+		{`{"id":4,"jsonrpc":"2.0","result":{"stopReason":"private-marker"}}`, "stop-reason"},
+		{`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"chat","update":{"sessionUpdate":"agent_message_chunk","content":[{"type":"text","text":"private-marker"}]}}}`, "frame"},
+	} {
+		c := openChat(t, prompt+"<"+tc.response+"\n")
+		err := c.Prompt(t.Context(), acp.Turn{Text: "check", Delta: func(string) error { t.Fatal("unexpected content"); return nil }})
+		if err != acp.ErrProtocol || c.FailureStage() != tc.stage {
+			t.Errorf("expected fixed stage %s, got %s, %v", tc.stage, c.FailureStage(), err)
+		}
 	}
 }

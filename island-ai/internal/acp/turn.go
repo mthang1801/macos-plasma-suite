@@ -44,6 +44,12 @@ func (c *Client) Prompt(ctx context.Context, t Turn) error {
 		return err
 	}
 	if reply.StopReason != "end_turn" {
+		switch reply.StopReason {
+		case "max_tokens", "max_turn_requests", "refusal", "cancelled":
+			c.failureStage = reply.StopReason
+		default:
+			c.failureStage = "stop-reason"
+		}
 		return ErrProtocol
 	}
 	return nil
