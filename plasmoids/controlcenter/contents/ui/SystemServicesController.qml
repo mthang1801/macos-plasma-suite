@@ -1,5 +1,6 @@
 import QtQuick
 import org.kde.plasma.plasma5support as Plasma5Support
+import "shared/CommandSlots.js" as CommandSlots
 
 Item {
     id: servicesCtrl
@@ -26,7 +27,7 @@ Item {
 
     property int reqSeq: 0
     property int latestSeq: 0
-    property var pendingCommands: ({})
+    property var pendingCommands: new Map()
 
     readonly property string probePath: decodeURIComponent(
         Qt.resolvedUrl("../code/system_services_probe.py").toString().replace(/^file:\/\//, "")
@@ -38,9 +39,9 @@ Item {
         connectedSources: []
 
         onNewData: function(sourceName, data) {
-            const seq = servicesCtrl.pendingCommands[sourceName];
+            const seq = servicesCtrl.pendingCommands.get(sourceName);
             if (seq !== undefined) {
-                delete servicesCtrl.pendingCommands[sourceName];
+                servicesCtrl.pendingCommands.delete(sourceName);
             }
             disconnectSource(sourceName);
 
@@ -63,6 +64,10 @@ Item {
                 return;
             }
             servicesCtrl.applyProbeResult(parsed);
+        }
+
+        onSourceRemoved: function(sourceName) {
+            CommandSlots.release(sourceName);
         }
     }
 
@@ -153,8 +158,8 @@ Item {
         if (activeServices.length === 0) {
             loading = true;
         }
-        const cmd = "python3 -B " + shQuote(probePath) + " #probe=" + seq;
-        pendingCommands[cmd] = seq;
+        const cmd = CommandSlots.acquire("python3 -B " + shQuote(probePath), "probe");
+        pendingCommands.set(cmd, seq);
         probeEngine.connectSource(cmd);
     }
 

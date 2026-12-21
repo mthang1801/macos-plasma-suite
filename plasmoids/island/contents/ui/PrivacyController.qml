@@ -1,5 +1,6 @@
 import QtQuick
 import org.kde.plasma.plasma5support as Plasma5Support
+import "shared/CommandSlots.js" as CommandSlots
 
 Item {
     id: privacyCtrl
@@ -20,7 +21,7 @@ Item {
 
     property int reqSeq: 0
     property int latestSeq: 0
-    property var pendingCommands: ({})
+    property var pendingCommands: new Map()
     property double lastProbeMs: 0
     property string lastServicesSig: ""
     property string lastHistorySig: ""
@@ -35,9 +36,9 @@ Item {
         connectedSources: []
 
         onNewData: function(sourceName, data) {
-            const seq = privacyCtrl.pendingCommands[sourceName];
+            const seq = privacyCtrl.pendingCommands.get(sourceName);
             if (seq !== undefined) {
-                delete privacyCtrl.pendingCommands[sourceName];
+                privacyCtrl.pendingCommands.delete(sourceName);
             }
             disconnectSource(sourceName);
 
@@ -60,6 +61,10 @@ Item {
                 return;
             }
             privacyCtrl.applyProbeResult(parsed);
+        }
+
+        onSourceRemoved: function(sourceName) {
+            CommandSlots.release(sourceName);
         }
     }
 
@@ -178,8 +183,8 @@ Item {
         if (activeServices.length === 0) {
             loading = true;
         }
-        const cmd = "python3 -B " + shQuote(probePath) + " #priv=" + seq;
-        pendingCommands[cmd] = seq;
+        const cmd = CommandSlots.acquire("python3 -B " + shQuote(probePath), "priv");
+        pendingCommands.set(cmd, seq);
         probeEngine.connectSource(cmd);
     }
 
