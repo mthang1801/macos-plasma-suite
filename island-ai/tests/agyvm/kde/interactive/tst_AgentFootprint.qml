@@ -116,7 +116,9 @@ Item {
             // labels drawn via StyleItem are scanned too.
             const nodes = findAll(root, n => isTextNode(n) || n instanceof T.AbstractButton, [], [], false)
             const hits = []
-            const bad = ["\uFF0B", "\u2726", "\u2193"]
+            // U+2726 ("✦") and U+FF0B ("＋") are allowed by the spec mockup;
+            // keep banning U+2193 ("↓").
+            const bad = ["\u2193"]
             for (let i = 0; i < nodes.length; ++i) {
                 const s = nodes[i].text !== undefined ? String(nodes[i].text) : ""
                 for (let b = 0; b < bad.length; ++b) {
@@ -147,9 +149,9 @@ Item {
         }
 
         // (a) No visible Text/TextEdit/AbstractButton in TrialChat + AgentPanel may
-        // contain U+FF0B ("＋"), U+2726 ("✦"), or U+2193 ("↓"). Scan small batches
-        // and verify every expected delegate is actually instantiated (guarding
-        // against vacuous passes when cacheBuffer is 64).
+        // contain U+2193 ("↓"). U+FF0B ("＋") and U+2726 ("✦") are allowed per the
+        // spec mockup. Scan small batches and verify every expected delegate is
+        // actually instantiated (guarding against vacuous passes when cacheBuffer is 64).
         function test_no_fallback_glyphs() {
             host.width = 368
             loadChat(350)
@@ -208,9 +210,9 @@ Item {
             hits = forbiddenHits(chat)
             verify(hits.length === 0, "Forbidden fallback glyphs visible (code + preview): " + hits.join("; "))
 
-            // Verify drawn sparkle diamonds exist and are ignored for accessibility.
+            // Verify drawn sparkle diamonds in AgentPanel (code, preview) remain and are ignored for accessibility.
             const diamonds = findAll(chat, n => n instanceof Rectangle && n.rotation === 45 && n.width === 6 && n.height === 6, [], [], false)
-            verify(diamonds.length >= 3, "Expected >= 3 visible drawn diamonds (header, code, preview), got " + diamonds.length)
+            verify(diamonds.length >= 2, "Expected >= 2 visible drawn diamonds (code, preview), got " + diamonds.length)
             for (let d = 0; d < diamonds.length; ++d)
                 verify(diamonds[d].parent && diamonds[d].parent.Accessible.ignored === true, "Diamond wrapper must set Accessible.ignored")
 

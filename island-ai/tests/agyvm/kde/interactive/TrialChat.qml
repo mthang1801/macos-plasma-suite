@@ -18,6 +18,7 @@ Item {
     property string phase: "offline"
     property string note: ""
     property int used: 0
+    readonly property int trialLimit: 5
     property string modelName: "Gemini"
     property bool autoDemo: false
 
@@ -43,30 +44,40 @@ Item {
         closed: "Đã kết thúc"
     })
 
+    readonly property alias theme: paletteTokens
+    readonly property bool compact: width <= 400
+    readonly property bool narrow: width <= 260
+
     QtObject {
-        id: theme
+        id: paletteTokens
         readonly property bool dark: chat.palette.window.hslLightness < 0.5
-        readonly property color surface: dark ? "#1b1f24" : "#f2f4f7"
-        readonly property color field: dark ? "#121519" : "#ffffff"
-        readonly property color button: dark ? "#282e36" : "#e6e9ef"
-        readonly property color border: dark ? "#808996" : "#68707a"
-        readonly property color text: dark ? "#f3f5f7" : "#111418"
-        readonly property color muted: dark ? "#adb6c2" : "#4b5563"
-        readonly property color accent: dark ? "#66b8ff" : "#0b57d0"
-        readonly property color accentText: dark ? "#0b1219" : "#ffffff"
-        readonly property color sparkle: dark ? "#2dd4bf" : "#0f766e"
-        readonly property color chipBg: dark ? "#222831" : "#e8ecf2"
-        readonly property color chipBorder: dark ? "#4b5563" : "#b8c0cc"
-        readonly property color userBubble: dark ? "#1c2c3f" : "#e8f0fe"
-        readonly property color userBorder: dark ? "#3b587a" : "#b8d0fa"
-        readonly property color codeSurface: dark ? "#191f27" : "#f4f6f9"
-        readonly property color codeHeader: dark ? "#222933" : "#e8ecf2"
-        readonly property color codeBorder: dark ? "#4b5563" : "#b8c0cc"
-        readonly property color diffSurface: dark ? "#182120" : "#f3f7f5"
-        readonly property color noticeSurface: dark ? "#20252d" : "#eef1f5"
-        readonly property color errorSurface: dark ? "#321c1f" : "#fef2f2"
-        readonly property color errorBorder: dark ? "#f87171" : "#b91c1c"
-        readonly property color errorText: dark ? "#fca5a5" : "#991b1b"
+        readonly property color bg: dark ? "#191e27" : "#f8fafc"
+        readonly property color fg: dark ? "#f5f7fc" : "#182230"
+        readonly property color sub: dark ? "#c4cedf" : "#425267"
+        readonly property color card: dark ? "#272f3c" : "#e6ecf4"
+        readonly property color accent: dark ? "#96e8da" : "#006351"
+        readonly property color line: dark ? "#8492a6" : "#68768a"
+        readonly property color accentText: bg
+
+        // Mapped onto the mockup palette for AgentPanel.qml until Task 3 and TrialChat composer until Task 2.
+        readonly property color field: bg
+        readonly property color button: card
+        readonly property color border: line
+        readonly property color text: fg
+        readonly property color muted: sub
+        readonly property color sparkle: accent
+        readonly property color chipBg: card
+        readonly property color chipBorder: line
+        readonly property color userBubble: card
+        readonly property color userBorder: line
+        readonly property color codeSurface: card
+        readonly property color codeHeader: card
+        readonly property color codeBorder: line
+        readonly property color diffSurface: card
+        readonly property color noticeSurface: card
+        readonly property color errorSurface: card
+        readonly property color errorBorder: line
+        readonly property color errorText: fg
     }
 
     function acceptPage(p, isReplay) {
@@ -292,6 +303,8 @@ Item {
         disposed = true
         readyFlag = false
         pollTimer.stop()
+        if (settingsMenu.opened)
+            settingsMenu.close()
     }
 
     onTransportActiveChanged: {
@@ -299,7 +312,14 @@ Item {
             pollTimer.stop()
     }
 
+    onNarrowChanged: {
+        if (narrow && settingsMenu.opened)
+            settingsMenu.close()
+    }
+
     onIsShownChanged: {
+        if (!isShown && settingsMenu.opened)
+            settingsMenu.close()
         if (!transportActive) {
             wasShown = isShown
             return
@@ -344,89 +364,264 @@ Item {
     }
 
     Rectangle {
+        id: aiFrame
+        objectName: "aiFrame"
         anchors.fill: parent
-        radius: 10
-        color: theme.surface
+        readonly property real padding: chat.compact ? 10 : 14
+        radius: 18
+        color: theme.bg
         border.width: 1
-        border.color: theme.border
+        border.color: theme.line
     }
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: 8
-        spacing: 6
-        palette.window: theme.surface
-        palette.windowText: theme.text
-        palette.base: theme.field
-        palette.text: theme.text
-        palette.placeholderText: theme.muted
-        palette.button: theme.button
-        palette.buttonText: theme.text
+        anchors.margins: aiFrame.padding
+        spacing: 10
+        palette.window: theme.bg
+        palette.windowText: theme.fg
+        palette.base: theme.bg
+        palette.text: theme.fg
+        palette.placeholderText: theme.sub
+        palette.button: theme.card
+        palette.buttonText: theme.fg
         palette.highlight: theme.accent
         palette.highlightedText: theme.accentText
         palette.accent: theme.accent
-        palette.mid: theme.border
-        palette.dark: theme.border
-        palette.disabled.button: theme.surface
-        palette.disabled.buttonText: theme.muted
-        palette.disabled.windowText: theme.muted
-        palette.disabled.text: theme.muted
+        palette.mid: theme.line
+        palette.dark: theme.line
+        palette.disabled.button: theme.bg
+        palette.disabled.buttonText: theme.sub
+        palette.disabled.windowText: theme.sub
+        palette.disabled.text: theme.sub
 
         RowLayout {
             Layout.fillWidth: true
-            spacing: 4
-            Item {
-                implicitWidth: 9
-                implicitHeight: 9
-                Layout.alignment: Qt.AlignVCenter
-                Accessible.ignored: true
-                Rectangle {
-                    anchors.centerIn: parent
-                    width: 6
-                    height: 6
-                    radius: 1
-                    rotation: 45
-                    color: theme.sparkle
-                }
-            }
+            spacing: chat.compact ? 6 : 12
+
             C.Label {
-                text: "Island AI"
+                id: headerTitle
+                objectName: "aiHeaderTitle"
+                Layout.alignment: Qt.AlignVCenter
+                text: "✦ Island AI"
                 textFormat: Text.PlainText
                 font.bold: true
-                color: theme.text
+                font.pixelSize: chat.compact ? 14 : 16
+                color: theme.fg
             }
-            C.Label {
+
+            Item {
                 Layout.fillWidth: true
-                horizontalAlignment: Text.AlignRight
-                text: chat.used + "/5  ·  " + (chat.statusLabels[chat.phase] || "")
-                textFormat: Text.PlainText
-                elide: Text.ElideRight
-                font.pixelSize: 11
-                color: theme.muted
+                Accessible.ignored: true
             }
+
             C.ToolButton {
-                visible: chat.phase === "offline"
-                text: "Thử lại"
-                enabled: !chat.pending
-                onClicked: chat.reconnect()
-            }
-            C.ToolButton {
-                visible: chat.phase !== "offline"
-                text: "Thoát"
-                enabled: chat.phase !== "offline" && chat.phase !== "closed" && !chat.pending
-                onClicked: {
-                    chat.dispatch("logout")
+                id: historyBtn
+                objectName: "aiHeaderHistory"
+                Layout.alignment: Qt.AlignVCenter
+                enabled: false
+                text: "Lịch sử"
+                Accessible.name: "Lịch sử"
+                Accessible.description: "Chưa có trong bản thử"
+                padding: 0
+                horizontalPadding: 0
+                verticalPadding: 0
+                topPadding: 0
+                bottomPadding: 0
+                leftPadding: 0
+                rightPadding: 0
+                implicitWidth: contentItem.implicitWidth
+                implicitHeight: contentItem.implicitHeight
+                font.pixelSize: 14
+                background: null
+                contentItem: C.Label {
+                    text: historyBtn.text
+                    textFormat: Text.PlainText
+                    font: historyBtn.font
+                    color: theme.sub
+                    verticalAlignment: Text.AlignVCenter
                 }
             }
-        }
 
-        C.Button {
-            Layout.fillWidth: true
-            visible: chat.phase === "interrupted"
-            enabled: !chat.pending
-            text: "Mở phiên mới · không gửi lại câu cũ"
-            onClicked: {
-                chat.dispatch("reset")
+            C.ToolButton {
+                id: newChatBtn
+                objectName: "aiHeaderNew"
+                Layout.alignment: Qt.AlignVCenter
+                focusPolicy: Qt.StrongFocus
+                enabled: chat.phase === "interrupted" && chat.used < chat.trialLimit && !chat.pending
+                text: "＋ Cuộc mới"
+                Accessible.name: "Cuộc mới"
+                Accessible.description: "Mở phiên mới · không gửi lại câu cũ"
+                padding: 0
+                horizontalPadding: 0
+                verticalPadding: 0
+                topPadding: 0
+                bottomPadding: 0
+                leftPadding: 0
+                rightPadding: 0
+                implicitWidth: contentItem.implicitWidth
+                implicitHeight: contentItem.implicitHeight
+                font.pixelSize: 14
+                background: Rectangle {
+                    radius: 4
+                    color: newChatBtn.enabled && (newChatBtn.hovered || newChatBtn.down) ? theme.card : "transparent"
+                    border.width: newChatBtn.visualFocus ? 1 : 0
+                    border.color: theme.accent
+                }
+                contentItem: C.Label {
+                    text: newChatBtn.text
+                    textFormat: Text.PlainText
+                    font: newChatBtn.font
+                    color: theme.sub
+                    verticalAlignment: Text.AlignVCenter
+                }
+                Keys.onReturnPressed: if (enabled) clicked()
+                Keys.onEnterPressed: if (enabled) clicked()
+                onClicked: {
+                    if (chat.phase === "interrupted" && chat.used < chat.trialLimit && !chat.pending)
+                        chat.dispatch("reset")
+                }
+            }
+
+            C.ToolButton {
+                id: settingsBtn
+                objectName: "aiHeaderSettings"
+                Layout.alignment: Qt.AlignVCenter
+                visible: !chat.narrow
+                focusPolicy: Qt.StrongFocus
+                text: "⚙"
+                Accessible.name: "Cài đặt"
+                Accessible.role: Accessible.ButtonMenu
+                padding: 0
+                horizontalPadding: 0
+                verticalPadding: 0
+                topPadding: 0
+                bottomPadding: 0
+                leftPadding: 0
+                rightPadding: 0
+                implicitWidth: contentItem.implicitWidth
+                implicitHeight: contentItem.implicitHeight
+                font.pixelSize: 14
+                background: Rectangle {
+                    radius: 4
+                    color: settingsBtn.hovered || settingsBtn.down ? theme.card : "transparent"
+                    border.width: settingsBtn.visualFocus ? 1 : 0
+                    border.color: theme.accent
+                }
+                contentItem: C.Label {
+                    text: settingsBtn.text
+                    textFormat: Text.PlainText
+                    font: settingsBtn.font
+                    color: theme.sub
+                    verticalAlignment: Text.AlignVCenter
+                }
+                Keys.onReturnPressed: clicked()
+                Keys.onEnterPressed: clicked()
+                Keys.onDownPressed: if (!settingsMenu.opened) settingsMenu.open()
+                onClicked: settingsMenu.opened ? settingsMenu.close() : settingsMenu.open()
+
+                C.Menu {
+                    id: settingsMenu
+                    objectName: "aiSettingsMenu"
+                    x: settingsBtn.width - width
+                    y: settingsBtn.height
+                    padding: 4
+                    closePolicy: C.Popup.CloseOnEscape | C.Popup.CloseOnPressOutsideParent
+                    palette.window: theme.bg
+                    palette.windowText: theme.fg
+                    palette.base: theme.bg
+                    palette.text: theme.fg
+                    palette.button: theme.card
+                    palette.buttonText: theme.fg
+                    palette.highlight: theme.accent
+                    palette.highlightedText: theme.accentText
+                    palette.mid: theme.line
+                    palette.dark: theme.line
+                    palette.disabled.windowText: theme.sub
+                    palette.disabled.text: theme.sub
+                    palette.disabled.buttonText: theme.sub
+                    background: Rectangle {
+                        implicitWidth: 176
+                        implicitHeight: 40
+                        radius: 8
+                        color: theme.bg
+                        border.width: 1
+                        border.color: theme.line
+                    }
+                    onClosed: {
+                        if (!chat.disposed && chat.isShown)
+                            composer.forceActiveFocus()
+                    }
+
+                    C.MenuItem {
+                        id: statusMenuItem
+                        objectName: "aiStatusMenuItem"
+                        enabled: false
+                        text: chat.used + "/" + chat.trialLimit + "  ·  " + (chat.statusLabels[chat.phase] || "")
+                        leftPadding: 10
+                        rightPadding: 10
+                        topPadding: 6
+                        bottomPadding: 6
+                        background: Item {
+                            implicitWidth: 168
+                            implicitHeight: 28
+                        }
+                        contentItem: C.Label {
+                            text: statusMenuItem.text
+                            textFormat: Text.PlainText
+                            font: statusMenuItem.font
+                            color: theme.sub
+                            verticalAlignment: Text.AlignVCenter
+                        }
+                    }
+                    C.MenuSeparator {
+                        padding: 0
+                        topPadding: 2
+                        bottomPadding: 2
+                        contentItem: Rectangle {
+                            implicitWidth: 168
+                            implicitHeight: 1
+                            color: theme.line
+                        }
+                    }
+                    C.MenuItem {
+                        id: actionMenuItem
+                        objectName: chat.phase === "offline" ? "aiRetryMenuItem" : "aiLogoutMenuItem"
+                        text: chat.phase === "offline" ? "Thử lại" : "Đăng xuất"
+                        enabled: chat.phase === "offline"
+                            ? !chat.pending
+                            : (chat.phase !== "closed" && !chat.pending)
+                        leftPadding: 10
+                        rightPadding: 10
+                        topPadding: 6
+                        bottomPadding: 6
+                        background: Rectangle {
+                            implicitWidth: 168
+                            implicitHeight: 28
+                            radius: 4
+                            color: actionMenuItem.enabled && (actionMenuItem.highlighted || actionMenuItem.down)
+                                ? theme.accent
+                                : "transparent"
+                        }
+                        contentItem: C.Label {
+                            text: actionMenuItem.text
+                            textFormat: Text.PlainText
+                            font: actionMenuItem.font
+                            color: actionMenuItem.enabled && (actionMenuItem.highlighted || actionMenuItem.down)
+                                ? theme.accentText
+                                : (actionMenuItem.enabled ? theme.fg : theme.sub)
+                            verticalAlignment: Text.AlignVCenter
+                        }
+                        onTriggered: {
+                            if (chat.pending)
+                                return
+                            if (chat.phase === "offline")
+                                chat.reconnect()
+                            else if (chat.phase !== "closed")
+                                chat.dispatch("logout")
+                        }
+                    }
+                }
             }
         }
 
@@ -479,6 +674,7 @@ Item {
 
         RowLayout {
             Layout.fillWidth: true
+            Layout.minimumWidth: 0
             spacing: 6
             C.ToolButton {
                 text: "+"
