@@ -216,10 +216,11 @@ Item {
             for (let d = 0; d < diamonds.length; ++d)
                 verify(diamonds[d].parent && diamonds[d].parent.Accessible.ignored === true, "Diamond wrapper must set Accessible.ignored")
 
-            // Verify ASCII "+" button preserves Accessible.name.
-            const attachBtns = findAll(chat, n => n instanceof T.ToolButton && n.Accessible && n.Accessible.name === "Chỉ văn bản", [], [], false)
-            compare(attachBtns.length, 1, "Expected attach button with Accessible.name 'Chỉ văn bản'")
-            compare(attachBtns[0].text, "+", "Attach button must use ASCII '+'")
+            // Verify spec mockup "＋" (U+FF0B) attach button preserves Accessible.name.
+            const attachBtns = findAll(chat, n => n.objectName === "aiAttach", [], [], false)
+            compare(attachBtns.length, 1, "Expected attach button with objectName 'aiAttach'")
+            compare(attachBtns[0].Accessible.name, "Chỉ văn bản", "Attach button must keep Accessible.name 'Chỉ văn bản'")
+            compare(attachBtns[0].text, "＋", "Attach button must use mockup '＋' (U+FF0B)")
 
             // Now overflow, scroll up and append a turn so "Tin mới" is visible and scanned.
             const more = []

@@ -303,8 +303,10 @@ Item {
         disposed = true
         readyFlag = false
         pollTimer.stop()
-        if (settingsMenu.opened)
+        if (settingsMenu.visible || settingsMenu.opened)
             settingsMenu.close()
+        if (reviewModeBox.popup.visible || reviewModeBox.popup.opened)
+            reviewModeBox.popup.close()
     }
 
     onTransportActiveChanged: {
@@ -313,13 +315,17 @@ Item {
     }
 
     onNarrowChanged: {
-        if (narrow && settingsMenu.opened)
+        if (narrow && (settingsMenu.visible || settingsMenu.opened))
             settingsMenu.close()
+        if (narrow && (reviewModeBox.popup.visible || reviewModeBox.popup.opened))
+            reviewModeBox.popup.close()
     }
 
     onIsShownChanged: {
-        if (!isShown && settingsMenu.opened)
+        if (!isShown && (settingsMenu.visible || settingsMenu.opened))
             settingsMenu.close()
+        if (!isShown && (reviewModeBox.popup.visible || reviewModeBox.popup.opened))
+            reviewModeBox.popup.close()
         if (!transportActive) {
             wasShown = isShown
             return
@@ -375,8 +381,9 @@ Item {
     }
 
     ColumnLayout {
+        id: mainLayout
         anchors.fill: parent
-        anchors.margins: aiFrame.padding
+        anchors.margins: aiFrame.border.width + aiFrame.padding
         spacing: 10
         palette.window: theme.bg
         palette.windowText: theme.fg
@@ -396,6 +403,7 @@ Item {
         palette.disabled.text: theme.sub
 
         RowLayout {
+            id: headerRow
             Layout.fillWidth: true
             spacing: chat.compact ? 6 : 12
 
@@ -632,6 +640,9 @@ Item {
             Layout.minimumHeight: 0
             Layout.preferredHeight: 0
             colors: theme
+            notice: chat.note || (chat.phase === "streaming"
+                ? "Dừng sẽ kết thúc phiên thử."
+                : (chat.autoDemo ? "Auto chỉ minh họa · Công cụ bị khóa" : "Sandbox · Chỉ văn bản · Không MCP"))
             placeholderText: chat.phase === "ready"
                 ? "Nhập câu hỏi đầu tiên bên dưới."
                 : (chat.phase === "offline"
@@ -639,94 +650,296 @@ Item {
                     : "Xác nhận trong Konsole và đăng nhập Google trong Firefox của máy ảo.")
         }
 
-        C.ScrollView {
-            Layout.fillWidth: true
-            Layout.preferredHeight: 64
-            Layout.minimumHeight: 0
-            clip: true
-            contentWidth: availableWidth
-            C.ScrollBar.horizontal.policy: C.ScrollBar.AlwaysOff
-            background: Rectangle {
-                radius: 6
-                color: theme.field
-                border.width: composer.activeFocus ? 2 : 1
-                border.color: composer.activeFocus ? theme.accent : theme.border
-            }
-            C.TextArea {
-                id: composer
-                onTextChanged: chat.note = ""
-                textFormat: TextEdit.PlainText
-                wrapMode: TextEdit.Wrap
-                background: null
-                color: theme.text
-                placeholderTextColor: theme.muted
-                selectionColor: theme.accent
-                selectedTextColor: theme.accentText
-                placeholderText: "Hỏi Gemini…  ·  Shift+Enter xuống dòng"
-                Keys.onReturnPressed: event => {
-                    if (event.modifiers & Qt.ShiftModifier || inputMethodComposing)
-                        event.accepted = false
-                    else
-                        chat.submit()
-                }
-            }
-        }
-
-        RowLayout {
+        Rectangle {
+            id: aiComposer
+            objectName: "aiComposer"
             Layout.fillWidth: true
             Layout.minimumWidth: 0
-            spacing: 6
-            C.ToolButton {
-                text: "+"
-                enabled: false
-                Accessible.name: "Chỉ văn bản"
-            }
-            Rectangle {
-                Layout.fillWidth: true
-                Layout.minimumWidth: 40
-                Layout.preferredHeight: 22
-                radius: 11
-                color: theme.chipBg
-                border.width: 1
-                border.color: theme.chipBorder
-                C.Label {
-                    anchors.fill: parent
-                    anchors.leftMargin: 7
-                    anchors.rightMargin: 7
-                    verticalAlignment: Text.AlignVCenter
-                    text: chat.modelName + " · Medium"
-                    textFormat: Text.PlainText
-                    elide: Text.ElideRight
-                    font.pixelSize: 10
-                    color: theme.text
+            Layout.minimumHeight: 0
+            Layout.preferredHeight: composerInner.implicitHeight + 2 * border.width + 2 * padY
+            readonly property real padX: chat.narrow ? 8 : 12
+            readonly property real padY: chat.narrow ? 8 : 10
+            radius: 14
+            color: theme.card
+            border.width: 1
+            border.color: composer.activeFocus ? theme.accent : theme.line
+            clip: true
+
+            ColumnLayout {
+                id: composerInner
+                anchors.fill: parent
+                anchors.leftMargin: aiComposer.border.width + aiComposer.padX
+                anchors.rightMargin: aiComposer.border.width + aiComposer.padX
+                anchors.topMargin: aiComposer.border.width + aiComposer.padY
+                anchors.bottomMargin: aiComposer.border.width + aiComposer.padY
+                spacing: 16
+
+                C.ScrollView {
+                    id: composerScroll
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    Layout.minimumHeight: 0
+                    readonly property real minLineHeight: Math.ceil(composer.font.pixelSize * 1.5)
+                    readonly property real composerChromeHeight: 2 * aiComposer.border.width + 2 * aiComposer.padY + composerInner.spacing + toolsRow.implicitHeight
+                    readonly property real maxTextHeight: mainLayout.height > 0
+                        ? Math.min(64, Math.max(0, mainLayout.height - headerRow.implicitHeight - 2 * mainLayout.spacing - composerChromeHeight))
+                        : 64
+                    Layout.preferredHeight: Math.min(maxTextHeight, Math.max(minLineHeight, Math.ceil(composer.contentHeight)))
+                    clip: true
+                    padding: 0
+                    topPadding: 0
+                    bottomPadding: 0
+                    leftPadding: 0
+                    rightPadding: 0
+                    contentWidth: availableWidth
+                    C.ScrollBar.horizontal.policy: C.ScrollBar.AlwaysOff
+                    background: null
+
+                    C.TextArea {
+                        id: composer
+                        onTextChanged: chat.note = ""
+                        textFormat: TextEdit.PlainText
+                        wrapMode: TextEdit.Wrap
+                        padding: 0
+                        topPadding: 0
+                        bottomPadding: 0
+                        leftPadding: 0
+                        rightPadding: 0
+                        font.pixelSize: 14
+                        background: null
+                        color: theme.fg
+                        placeholderTextColor: theme.sub
+                        selectionColor: theme.accent
+                        selectedTextColor: theme.accentText
+                        placeholderText: "Nhập câu hỏi tiếp theo…"
+                        Keys.onReturnPressed: event => {
+                            if (event.modifiers & Qt.ShiftModifier || inputMethodComposing)
+                                event.accepted = false
+                            else
+                                chat.submit()
+                        }
+                    }
+                }
+
+                Item {
+                    id: toolsRow
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    Layout.minimumHeight: implicitHeight
+                    Layout.preferredHeight: implicitHeight
+                    readonly property real toolGap: chat.narrow ? 4 : (chat.compact ? 5 : 8)
+                    readonly property real maxModelW: Math.max(0, width - attachBtn.width - reviewModeBox.width - sendBtn.width - 3 * toolGap)
+                    implicitHeight: Math.max(26, attachBtn.implicitHeight, modelChip.implicitHeight, reviewModeBox.implicitHeight)
+
+                    C.ToolButton {
+                        id: attachBtn
+                        objectName: "aiAttach"
+                        x: 0
+                        anchors.verticalCenter: parent.verticalCenter
+                        enabled: false
+                        opacity: 1
+                        text: "＋"
+                        Accessible.name: "Chỉ văn bản"
+                        font.pixelSize: 18
+                        padding: 0
+                        horizontalPadding: 0
+                        verticalPadding: 0
+                        topPadding: 0
+                        bottomPadding: 0
+                        leftPadding: 0
+                        rightPadding: 0
+                        width: implicitWidth
+                        height: implicitHeight
+                        implicitWidth: contentItem ? Math.ceil(contentItem.implicitWidth) : 0
+                        implicitHeight: contentItem ? Math.ceil(contentItem.implicitHeight) : 0
+                        background: null
+                        contentItem: C.Label {
+                            text: attachBtn.text
+                            textFormat: Text.PlainText
+                            font: attachBtn.font
+                            color: theme.fg
+                            opacity: 1
+                            verticalAlignment: Text.AlignVCenter
+                        }
+                    }
+
+                    C.Label {
+                        id: modelChip
+                        objectName: "aiModelChip"
+                        x: attachBtn.x + attachBtn.width + toolsRow.toolGap
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: Math.min(Math.ceil(implicitWidth), toolsRow.maxModelW)
+                        text: "✦ " + chat.modelName + " · Medium ▾"
+                        textFormat: Text.PlainText
+                        elide: Text.ElideRight
+                        maximumLineCount: 1
+                        verticalAlignment: Text.AlignVCenter
+                        font.pixelSize: 13
+                        color: theme.fg
+                    }
+
+                    C.ComboBox {
+                        id: reviewModeBox
+                        objectName: "aiReviewMode"
+                        Accessible.name: "Chế độ duyệt"
+                        x: modelChip.x + modelChip.width + toolsRow.toolGap
+                        anchors.verticalCenter: parent.verticalCenter
+                        model: ["Ask Review", "Auto"]
+                        font.pixelSize: 13
+                        padding: 0
+                        topPadding: 0
+                        bottomPadding: 0
+                        leftPadding: 0
+                        rightPadding: 0
+                        spacing: 4
+                        width: implicitWidth
+                        height: implicitHeight
+                        implicitWidth: Math.ceil((contentItem ? contentItem.implicitWidth : 0) + spacing + (indicator ? indicator.implicitWidth : 0))
+                        implicitHeight: Math.ceil(Math.max(contentItem ? contentItem.implicitHeight : 0, indicator ? indicator.implicitHeight : 0))
+                        palette.window: theme.bg
+                        palette.windowText: theme.fg
+                        palette.base: theme.bg
+                        palette.text: theme.fg
+                        palette.button: theme.card
+                        palette.buttonText: theme.fg
+                        palette.highlight: theme.accent
+                        palette.highlightedText: theme.accentText
+                        palette.mid: theme.line
+                        palette.dark: theme.line
+                        background: Rectangle {
+                            radius: 4
+                            color: "transparent"
+                            border.width: reviewModeBox.visualFocus ? 1 : 0
+                            border.color: theme.accent
+                        }
+                        contentItem: C.Label {
+                            text: reviewModeBox.displayText
+                            textFormat: Text.PlainText
+                            font: reviewModeBox.font
+                            color: theme.fg
+                            verticalAlignment: Text.AlignVCenter
+                        }
+                        indicator: C.Label {
+                            x: reviewModeBox.width - width
+                            y: (reviewModeBox.height - height) / 2
+                            text: "▾"
+                            textFormat: Text.PlainText
+                            font: reviewModeBox.font
+                            color: theme.fg
+                            verticalAlignment: Text.AlignVCenter
+                            Accessible.ignored: true
+                        }
+                        delegate: C.ItemDelegate {
+                            id: modeItem
+                            required property string modelData
+                            required property int index
+                            width: ListView.view ? ListView.view.width : reviewModeBox.popup.availableWidth
+                            highlighted: reviewModeBox.highlightedIndex === index
+                            padding: 0
+                            leftPadding: 10
+                            rightPadding: 10
+                            topPadding: 6
+                            bottomPadding: 6
+                            contentItem: C.Label {
+                                text: modeItem.modelData
+                                textFormat: Text.PlainText
+                                font: reviewModeBox.font
+                                color: (modeItem.highlighted || modeItem.down) ? theme.accentText : theme.fg
+                                verticalAlignment: Text.AlignVCenter
+                            }
+                            background: Rectangle {
+                                radius: 4
+                                color: (modeItem.highlighted || modeItem.down) ? theme.accent : "transparent"
+                            }
+                        }
+                        popup: C.Popup {
+                            x: Math.max(-reviewModeBox.x, Math.min(0, toolsRow.width - reviewModeBox.x - width))
+                            y: -height - 2
+                            width: Math.max(120, reviewModeBox.implicitWidth + 24)
+                            implicitHeight: contentItem.implicitHeight + 8
+                            padding: 4
+                            closePolicy: C.Popup.CloseOnEscape | C.Popup.CloseOnPressOutsideParent
+                            palette.window: theme.bg
+                            palette.windowText: theme.fg
+                            palette.base: theme.bg
+                            palette.text: theme.fg
+                            palette.button: theme.card
+                            palette.buttonText: theme.fg
+                            palette.highlight: theme.accent
+                            palette.highlightedText: theme.accentText
+                            palette.mid: theme.line
+                            palette.dark: theme.line
+                            contentItem: ListView {
+                                clip: true
+                                implicitHeight: contentHeight
+                                model: reviewModeBox.popup.visible ? reviewModeBox.delegateModel : null
+                                currentIndex: reviewModeBox.highlightedIndex
+                                C.ScrollIndicator.vertical: C.ScrollIndicator {}
+                            }
+                            background: Rectangle {
+                                radius: 8
+                                color: theme.bg
+                                border.width: 1
+                                border.color: theme.line
+                            }
+                        }
+                        onActivated: index => chat.autoDemo = index === 1
+                    }
+
+                    C.Button {
+                        id: sendBtn
+                        objectName: "aiSend"
+                        x: toolsRow.width - width
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 26
+                        height: 26
+                        implicitWidth: 26
+                        implicitHeight: 26
+                        padding: 0
+                        topPadding: 0
+                        bottomPadding: 0
+                        leftPadding: 0
+                        rightPadding: 0
+                        font.pixelSize: 13
+                        opacity: 1
+                        text: chat.phase === "streaming" ? "" : "↑"
+                        Accessible.name: chat.phase === "streaming" ? "Dừng" : "Gửi"
+                        enabled: (chat.phase === "streaming" && !chat.stopQueued)
+                            || (!chat.pending && !chat.morePending && chat.phase === "ready" && composer.text.trim().length > 0)
+                        background: Rectangle {
+                            radius: 13
+                            color: theme.accent
+                            border.width: sendBtn.visualFocus ? 2 : 0
+                            border.color: theme.fg
+                        }
+                        contentItem: Item {
+                            C.Label {
+                                anchors.centerIn: parent
+                                visible: chat.phase !== "streaming"
+                                text: "↑"
+                                textFormat: Text.PlainText
+                                font.pixelSize: 13
+                                font.bold: true
+                                color: theme.accentText
+                                horizontalAlignment: Text.AlignHCenter
+                                verticalAlignment: Text.AlignVCenter
+                            }
+                            Rectangle {
+                                objectName: "aiStopGlyph"
+                                anchors.centerIn: parent
+                                visible: chat.phase === "streaming"
+                                width: 9
+                                height: 9
+                                radius: 1
+                                color: theme.accentText
+                            }
+                        }
+                        Keys.onReturnPressed: if (enabled) clicked()
+                        Keys.onEnterPressed: if (enabled) clicked()
+                        onClicked: chat.phase === "streaming" ? chat.requestStop() : chat.submit()
+                    }
                 }
             }
-            C.ComboBox {
-                Layout.preferredWidth: 106
-                model: ["Ask Review", "Auto"]
-                font.pixelSize: 11
-                onActivated: index => chat.autoDemo = index === 1
-            }
-            C.Button {
-                Layout.preferredWidth: 52
-                text: chat.phase === "streaming" ? "Dừng" : "Gửi"
-                highlighted: true
-                enabled: (chat.phase === "streaming" && !chat.stopQueued)
-                    || (!chat.pending && !chat.morePending && chat.phase === "ready" && composer.text.trim().length > 0)
-                onClicked: chat.phase === "streaming" ? chat.requestStop() : chat.submit()
-            }
-        }
-
-        C.Label {
-            Layout.fillWidth: true
-            font.pixelSize: 10
-            horizontalAlignment: Text.AlignHCenter
-            wrapMode: Text.Wrap
-            textFormat: Text.PlainText
-            color: theme.muted
-            text: chat.note || (chat.phase === "streaming"
-                ? "Dừng sẽ kết thúc phiên thử."
-                : (chat.autoDemo ? "Auto chỉ minh họa · Công cụ bị khóa" : "Sandbox · Chỉ văn bản · Không MCP"))
         }
     }
 }

@@ -13,6 +13,74 @@ Rectangle {
 
     required property QtObject colors
     property string placeholderText: ""
+    property string notice: ""
+
+    onNoticeChanged: {
+        if (notice.length > 0) {
+            if (!followTail && !isNearEnd())
+                hasNewMessages = true
+            else if (followTail && !autoScrolling)
+                scheduleTailLayout()
+        }
+    }
+
+    function showNotice(text) {
+        notice = text === undefined || text === null ? "" : String(text)
+    }
+
+    component NoticeRow: Item {
+        id: nRow
+        property string noticeText: ""
+        property bool newConv: false
+        property bool firstInMsg: false
+        property int rowIndex: 0
+        property string textObjectName: "blockText"
+        implicitHeight: nCol.implicitHeight + topGap + 2
+        readonly property real topGap: newConv ? 10 : (firstInMsg && rowIndex > 0 ? 10 : 3)
+
+        Column {
+            id: nCol
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.leftMargin: 8
+            anchors.rightMargin: 8
+            anchors.top: parent.top
+            anchors.topMargin: nRow.topGap
+            spacing: 3
+
+            Rectangle {
+                visible: nRow.newConv
+                width: parent.width
+                height: 1
+                color: panel.colors.codeBorder
+            }
+
+            Rectangle {
+                width: parent.width
+                implicitHeight: noticeTextItem.implicitHeight + 10
+                radius: 6
+                color: panel.colors.noticeSurface
+                border.width: 1
+                border.color: panel.colors.codeBorder
+
+                Text {
+                    id: noticeTextItem
+                    objectName: nRow.textObjectName
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.leftMargin: 9
+                    anchors.rightMargin: 9
+                    y: 5
+                    text: nRow.noticeText
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    horizontalAlignment: Text.AlignHCenter
+                    font.pixelSize: 11
+                    color: panel.colors.muted
+                }
+            }
+        }
+    }
 
     property int committedCount: 0
     property int previewOffset: 0
@@ -141,7 +209,7 @@ Rectangle {
     }
 
     function jumpToEnd() {
-        if (blockModel.count === 0 && !hasPreview)
+        if (blockModel.count === 0 && !hasPreview && notice.length === 0)
             return
         autoScrolling = true
         if (needsLayoutPass) {
@@ -264,18 +332,26 @@ Rectangle {
             scheduleTailLayout()
     }
 
-    Text {
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.verticalCenter: parent.verticalCenter
-        anchors.margins: 14
+    Item {
+        anchors.fill: parent
+        clip: true
+        anchors.topMargin: (blockModel.count === 0 && !panel.hasPreview && panel.notice.length > 0 && transcript.footerItem)
+            ? transcript.topMargin + transcript.footerItem.height + 4
+            : 0
         visible: blockModel.count === 0 && !panel.hasPreview
-        text: panel.placeholderText
-        textFormat: Text.PlainText
-        wrapMode: Text.Wrap
-        horizontalAlignment: Text.AlignHCenter
-        font.pixelSize: 12
-        color: panel.colors.muted
+
+        Text {
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            anchors.margins: 14
+            text: panel.placeholderText
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
+            horizontalAlignment: Text.AlignHCenter
+            font.pixelSize: 12
+            color: panel.colors.muted
+        }
     }
 
     ListView {
@@ -391,54 +467,12 @@ Rectangle {
 
             DelegateChoice {
                 roleValue: "notice"
-                Item {
-                    id: nRow
+                NoticeRow {
                     width: ListView.view ? ListView.view.width : 0
-                    implicitHeight: nCol.implicitHeight + topGap + 2
-                    readonly property real topGap: model.newConv ? 10 : (model.firstInMsg && index > 0 ? 10 : 3)
-
-                    Column {
-                        id: nCol
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.leftMargin: 8
-                        anchors.rightMargin: 8
-                        anchors.top: parent.top
-                        anchors.topMargin: nRow.topGap
-                        spacing: 3
-
-                        Rectangle {
-                            visible: model.newConv
-                            width: parent.width
-                            height: 1
-                            color: panel.colors.codeBorder
-                        }
-
-                        Rectangle {
-                            width: parent.width
-                            implicitHeight: noticeText.implicitHeight + 10
-                            radius: 6
-                            color: panel.colors.noticeSurface
-                            border.width: 1
-                            border.color: panel.colors.codeBorder
-
-                            Text {
-                                id: noticeText
-                                objectName: "blockText"
-                                anchors.left: parent.left
-                                anchors.right: parent.right
-                                anchors.leftMargin: 9
-                                anchors.rightMargin: 9
-                                y: 5
-                                text: model.body
-                                textFormat: Text.PlainText
-                                wrapMode: Text.Wrap
-                                horizontalAlignment: Text.AlignHCenter
-                                font.pixelSize: 11
-                                color: panel.colors.muted
-                            }
-                        }
-                    }
+                    noticeText: model.body
+                    newConv: model.newConv
+                    firstInMsg: model.firstInMsg
+                    rowIndex: index
                 }
             }
 
@@ -795,10 +829,13 @@ Rectangle {
         }
 
         footer: Item {
+            id: transcriptFooter
             width: transcript.width
-            height: panel.hasPreview ? previewCol.implicitHeight + (panel.blockCount > 0 ? 10 : 4) : 0
+            readonly property real previewHeight: panel.hasPreview ? previewCol.implicitHeight + (panel.blockCount > 0 ? 10 : 4) : 0
+            readonly property real noticeHeight: liveNoticeLoader.active ? liveNoticeLoader.implicitHeight : 0
+            height: previewHeight + noticeHeight
             implicitHeight: height
-            visible: panel.hasPreview
+            visible: panel.hasPreview || liveNoticeLoader.active
 
             onHeightChanged: {
                 if (panel.followTail && !panel.autoScrolling)
@@ -807,6 +844,7 @@ Rectangle {
 
             Column {
                 id: previewCol
+                visible: panel.hasPreview
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.leftMargin: 8
@@ -863,6 +901,25 @@ Rectangle {
                         wrapMode: Text.Wrap
                         font.pixelSize: 12
                         color: panel.colors.text
+                    }
+                }
+            }
+
+            Loader {
+                id: liveNoticeLoader
+                objectName: "liveNoticeLoader"
+                y: transcriptFooter.previewHeight
+                width: transcriptFooter.width
+                active: panel.notice.length > 0
+                sourceComponent: Component {
+                    NoticeRow {
+                        objectName: "liveNotice"
+                        textObjectName: "liveNoticeText"
+                        width: liveNoticeLoader.width
+                        noticeText: panel.notice
+                        newConv: false
+                        firstInMsg: panel.blockCount > 0 || panel.hasPreview
+                        rowIndex: panel.blockCount + (panel.hasPreview ? 1 : 0)
                     }
                 }
             }

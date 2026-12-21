@@ -128,8 +128,8 @@ Item {
             const initialHeight = chat.height
             verify(initialHeight > 0 && initialHeight <= 260.1 && popupLayout.implicitHeight <= 260.1, "Initial chat must fit 260")
             let v = findViews()
-            let send = findAll(chat, n => n instanceof T.Button && n.text === "Gửi", [], [])
-            compare(send.length, 1); verify(inside(box(send[0])), "Send must be visible")
+            let send = findAll(chat, n => n.objectName === "aiSend", [], [])
+            compare(send.length, 1); compare(send[0].Accessible.name, "Gửi"); verify(inside(box(send[0])), "Send must be visible")
 
             let blocks = []
             for (let k = 1; k <= 24; ++k)
@@ -142,7 +142,7 @@ Item {
             compare(chat.height, initialHeight, "Long content must not resize the popup")
             chat.acceptPage({ State: "streaming", Model: "gemini", Used: 13, Next: "24:4", More: false, Blocks: [], Delta: "Đang" })
             waitForPolish(popupLayout)
-            compare(send[0].text, "Dừng"); verify(send[0].visible); verifyNoTimers()
+            compare(send[0].Accessible.name, "Dừng"); verify(send[0].visible); verifyNoTimers()
 
             compare(chat.width, data.w)
             let bf = box(send[0]), sh = box(v.list), sc = box(v.compV)
@@ -294,9 +294,11 @@ Item {
                 let edgeLv = Math.max(contrast(img.pixel(Math.floor((ps.x + 0.5) * scale), midY), lvBg), contrast(img.pixel(Math.floor((pv.x + 0.5) * scale), midY), lvBg))
                 verify(edgeLv >= 3, c.name + " transcript border contrast < 3")
 
-                let pt = v.compA.mapToItem(host, 0, 0), pc = v.compV.mapToItem(host, 0, 0)
+                let compBoxes = findAll(chat, n => n.objectName === "aiComposer", [], [])
+                compare(compBoxes.length, 1, c.name + " expected aiComposer")
+                let pt = v.compA.mapToItem(host, 0, 0), pc = compBoxes[0].mapToItem(host, 0, 0)
                 let cx1 = Math.max(pt.x, pc.x), cy1 = Math.max(pt.y, pc.y)
-                let cx2 = Math.min(pt.x + v.compA.width, pc.x + v.compV.width), cy2 = Math.min(pt.y + v.compA.height, pc.y + v.compV.height)
+                let cx2 = Math.min(pt.x + v.compA.width, pc.x + compBoxes[0].width), cy2 = Math.min(pt.y + v.compA.height, pc.y + compBoxes[0].height)
                 verify(cx2 - cx1 > 4 && cy2 - cy1 > 4, c.name + " prompt must be visible")
                 let cpy = Math.round((cy1 + cy2) / 2 * scale), cbg = img.pixel(Math.round((cx1 + 20) * scale), cpy)
                 verify(contrast(v.compA.color, cbg) >= 4.5, c.name + " prompt contrast < 4.5")
