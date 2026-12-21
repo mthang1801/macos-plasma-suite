@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- **Visual Intelligence no longer exposes secrets on the command line:** the AI key, prompts, screen text and copied text (including Wi-Fi passwords from QR codes) were visible to every user of the computer and stayed in `plasmashell` memory until logout. They now travel in a one-shot file inside the private runtime directory, and `gemini`, `claude` and Klipper no longer receive them as arguments either. `vi_engine.py ask` and `copy-text` take `--request-file` instead of the old options.
+
 ### Added
 - **Unified Phone Continuity Bridge (`continuity/` + Dynamic Island):**
   - **iPhone Continuity (0 third-party iOS apps):** Pure user-space Python `asyncio` daemon (`macos-continuity.service`) with BlueZ BLE **ANCS** (`SolicitUUIDs` advertising, multi-packet UTF-8 attribute assembly, contextual 1-click **OTP** extraction, incoming call `Accept`/`Decline`, battery reporting) + dual-site `aiohttp` 2-way Clipboard API (`127.0.0.1:18765` QML long-poll & RFC1918/Tailscale LAN `0.0.0.0:8765`), pure-Python ISO QR pairing page (`/setup`) with browser text send/receive box, iOS HTTP-safe copy fallback, and 1-tap Apple Shortcuts `?token=` URLs for Back Tap.

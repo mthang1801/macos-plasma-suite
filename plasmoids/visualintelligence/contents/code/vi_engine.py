@@ -15,6 +15,7 @@ import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -55,7 +56,8 @@ def prune_temp_files(work_dir: Path) -> None:
     now = time.time()
     try:
         for child in work_dir.iterdir():
-            if child.is_file() and child.suffix.lower() in (".png", ".jpg", ".webp"):
+            # .ini: a request left behind because the engine never started
+            if child.is_file() and child.suffix.lower() in (".png", ".jpg", ".webp", ".ini"):
                 try:
                     if (now - child.stat().st_mtime) > _TEMP_TTL_SEC:
                         child.unlink(missing_ok=True)
@@ -63,6 +65,24 @@ def prune_temp_files(work_dir: Path) -> None:
                     pass
     except Exception:
         pass
+
+
+def read_request(path: str) -> dict[str, str]:
+    """Read and delete the one-shot file the widget wrote (storeRequest in VisualIntelligenceController.qml).
+
+    The AI key, prompts and screen text arrive here because any user can read a command line.
+    """
+    src = Path(path)
+    try:
+        lines = src.read_text(encoding="ascii").splitlines()
+    finally:
+        src.unlink(missing_ok=True)
+    for line in lines:
+        if line.startswith("request="):
+            fields = json.loads(urllib.parse.unquote(line.removeprefix("request=")))
+            # Half an emoji (a lone surrogate) could not be encoded later on.
+            return {k: str(v).encode("utf-16", "surrogatepass").decode("utf-16", "replace") for k, v in fields.items()}
+    raise ValueError("no request in file")
 
 
 def discover_tessdata_dirs() -> list[Path]:
@@ -517,8 +537,10 @@ def cmd_ask(
             cli_bin = shutil.which(bin_name)
             if not cli_bin:
                 return {"ok": False, "action": "ask", "error": f"{bin_name} CLI not found"}
+            # Prompt on stdin: both CLIs read it there, and arguments are visible to every user.
             proc = subprocess.run(
-                [cli_bin, "-p", full_prompt],
+                [cli_bin, "-p"] if chosen == "cli_claude" else [cli_bin],
+                input=full_prompt,
                 capture_output=True,
                 text=True,
                 timeout=28.0,
@@ -537,22 +559,41 @@ def cmd_ask(
         return {"ok": False, "action": "ask", "error": f"Ask AI failed: {exc}"}
 
 
+def _klipper_set_text(text: str) -> bool:
+    """Call Klipper over D-Bus from this process; qdbus would show the text in its command line."""
+    try:
+        lib = ctypes.CDLL("libdbus-1.so.3")
+    except OSError:
+        return False
+    lib.dbus_bus_get.restype = ctypes.c_void_p
+    lib.dbus_message_new_method_call.restype = ctypes.c_void_p
+    lib.dbus_connection_send_with_reply_and_block.restype = ctypes.c_void_p
+    lib.dbus_connection_send_with_reply_and_block.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        ctypes.c_int,
+        ctypes.c_void_p,
+    ]
+    session_bus, type_string, type_invalid = 0, ord("s"), 0
+    conn = lib.dbus_bus_get(session_bus, None)
+    if not conn:
+        return False
+    msg = lib.dbus_message_new_method_call(
+        b"org.kde.klipper", b"/klipper", b"org.kde.klipper.klipper", b"setClipboardContents"
+    )
+    value = ctypes.c_char_p(text.encode("utf-8"))
+    lib.dbus_message_append_args(ctypes.c_void_p(msg), type_string, ctypes.byref(value), type_invalid)
+    return bool(lib.dbus_connection_send_with_reply_and_block(conn, msg, 2500, None))
+
+
 def cmd_copy_text(text: str) -> dict[str, Any]:
     wl = shutil.which("wl-copy")
     if wl:
         proc = subprocess.run([wl], input=text.encode("utf-8"), timeout=3.0, check=False)
         if proc.returncode == 0:
             return {"ok": True, "action": "copy-text"}
-    qdbus_bin = shutil.which("qdbus") or shutil.which("qdbus-qt6")
-    if qdbus_bin:
-        proc = subprocess.run(
-            [qdbus_bin, "org.kde.klipper", "/klipper", "org.kde.klipper.klipper.setClipboardContents", text],
-            capture_output=True,
-            timeout=2.5,
-            check=False,
-        )
-        if proc.returncode == 0:
-            return {"ok": True, "action": "copy-text"}
+    if _klipper_set_text(text):
+        return {"ok": True, "action": "copy-text"}
     return {"ok": False, "action": "copy-text", "error": "Clipboard copy unavailable"}
 
 
@@ -594,16 +635,10 @@ def main(argv: list[str]) -> int:
     ana_p.add_argument("--lang", default="eng")
 
     ask_p = sub.add_parser("ask")
-    ask_p.add_argument("--image", default="")
-    ask_p.add_argument("--prompt", default="")
-    ask_p.add_argument("--ocr-text", default="")
-    ask_p.add_argument("--provider", default="auto")
-    ask_p.add_argument("--api-key", default="")
-    ask_p.add_argument("--base-url", default="")
-    ask_p.add_argument("--model", default="")
+    ask_p.add_argument("--request-file", required=True)
 
     ct_p = sub.add_parser("copy-text")
-    ct_p.add_argument("--text", default="")
+    ct_p.add_argument("--request-file", required=True)
 
     ci_p = sub.add_parser("copy-image")
     ci_p.add_argument("--image", required=True)
@@ -614,22 +649,31 @@ def main(argv: list[str]) -> int:
     sub.add_parser("langs")
 
     args = parser.parse_args(argv[1:])
+    req: dict[str, str] = {}
+    if args.subcmd in ("ask", "copy-text"):
+        try:
+            req = read_request(args.request_file)
+        except (OSError, ValueError):
+            out = {"ok": False, "action": args.subcmd, "error": "Could not read the request from the widget"}
+            print(json.dumps(out, separators=(",", ":")))
+            return 0
+
     if args.subcmd == "capture":
         out = cmd_capture(args.mode)
     elif args.subcmd == "analyze":
         out = cmd_analyze(args.image, args.crop_norm or None, args.lang)
     elif args.subcmd == "ask":
         out = cmd_ask(
-            args.image,
-            args.prompt,
-            args.ocr_text,
-            args.provider,
-            args.api_key,
-            args.base_url,
-            args.model,
+            req.get("image", ""),
+            req.get("prompt", ""),
+            req.get("ocrText", ""),
+            req.get("provider", "auto"),
+            req.get("apiKey", ""),
+            req.get("baseUrl", ""),
+            req.get("model", ""),
         )
     elif args.subcmd == "copy-text":
-        out = cmd_copy_text(args.text)
+        out = cmd_copy_text(req.get("text", ""))
     elif args.subcmd == "copy-image":
         out = cmd_copy_image(args.image)
     elif args.subcmd == "save-image":

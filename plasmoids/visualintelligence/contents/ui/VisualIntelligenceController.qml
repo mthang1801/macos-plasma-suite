@@ -1,3 +1,4 @@
+import QtCore
 import QtQuick
 import org.kde.plasma.plasma5support as Plasma5Support
 
@@ -191,9 +192,38 @@ Item {
         }
     }
 
-    function runEngine(argsList) {
+    Component {
+        id: requestFile
+
+        Settings {}
+    }
+
+    // The AI key, prompt and screen text go through a one-shot file, never through the command: any user can
+    // read a command line, and plasmashell keeps every command string until logout. Settings writes the file
+    // without a shell, in the runtime directory that Qt keeps private (0700); the engine deletes it on read.
+    function storeRequest(request) {
+        const runtimeDir = String(StandardPaths.writableLocation(StandardPaths.RuntimeLocation));
+        if (runtimeDir.length === 0) {
+            return "";
+        }
+        const url = runtimeDir + "/macos-visual-intelligence/request-" + Date.now()
+            + "-" + Math.floor(Math.random() * 1e9) + ".ini";
+        const json = JSON.stringify(request).replace(/[\u007f-\uffff]/g, function(ch) {
+            return "\\u" + ch.charCodeAt(0).toString(16).padStart(4, "0");
+        });
+        const file = requestFile.createObject(ctrl, { location: url });
+        file.setValue("request", encodeURIComponent(json));
+        file.sync();
+        file.destroy();
+        return decodeURIComponent(url.replace(/^file:\/\//, ""));
+    }
+
+    function runEngine(argsList, request) {
         if (enginePath.length === 0) {
             return;
+        }
+        if (request) {
+            argsList = argsList.concat(["--request-file", storeRequest(request)]);
         }
         reqSeq += 1;
         let cmd = "python3 -B " + shellQuote(enginePath) + " --nonce " + String(reqSeq);
@@ -265,16 +295,15 @@ Item {
         aiLoading = true;
         aiAnswer = "";
         aiProviderUsed = "";
-        runEngine([
-            "ask",
-            "--image", targetPath,
-            "--prompt", String(promptText || ""),
-            "--ocr-text", String(ocrText || ""),
-            "--provider", String(aiProvider || "auto"),
-            "--api-key", String(aiApiKey || ""),
-            "--base-url", String(aiBaseUrl || ""),
-            "--model", String(aiModel || "")
-        ]);
+        runEngine(["ask"], {
+            image: targetPath,
+            prompt: String(promptText || ""),
+            ocrText: String(ocrText || ""),
+            provider: String(aiProvider || "auto"),
+            apiKey: String(aiApiKey || ""),
+            baseUrl: String(aiBaseUrl || ""),
+            model: String(aiModel || "")
+        });
     }
 
     function copyText(text) {
@@ -282,7 +311,7 @@ Item {
         if (val.length === 0) {
             return;
         }
-        runEngine(["copy-text", "--text", val]);
+        runEngine(["copy-text"], { text: val });
     }
 
     function copyImage() {
