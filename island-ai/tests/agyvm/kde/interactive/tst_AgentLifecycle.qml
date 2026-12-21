@@ -22,6 +22,11 @@ Item {
     QtObject {
         id: stubTheme
         readonly property bool dark: false
+        readonly property color bg: "#ffffff"
+        readonly property color fg: "#111418"
+        readonly property color sub: "#4b5563"
+        readonly property color card: "#f4f6f9"
+        readonly property color line: "#68707a"
         readonly property color surface: "#f2f4f7"
         readonly property color field: "#ffffff"
         readonly property color button: "#e6e9ef"

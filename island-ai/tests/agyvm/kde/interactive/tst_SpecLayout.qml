@@ -72,6 +72,15 @@ Item {
         }
     })
 
+    Canvas {
+        id: pixelSampler
+        visible: false
+        width: 1200
+        height: 1000
+        renderTarget: Canvas.Image
+        renderStrategy: Canvas.Immediate
+    }
+
     T.Control {
         id: host
         width: 550
@@ -94,6 +103,7 @@ Item {
             scene.holdReplies = false
             scene.heldCallbacks = []
             host.visible = true
+            loader.Layout.preferredHeight = -1
             loader.setSource("")
             scene.sentRequests = []
             scene.queuedReplies = []
@@ -122,6 +132,7 @@ Item {
             scene.menuDestroyed = 0
             scene.noticeDestroyed = 0
             host.visible = true
+            loader.Layout.preferredHeight = -1
             loader.setSource("")
             loader.setSource("TrialChat.qml", {
                 transportEnabled: Boolean(transportOn),
@@ -1299,7 +1310,9 @@ Item {
             const composer = findComposer(chat, [])
             verify(newBtn && settings && menu && composer, "Expected header buttons, menu and composer")
 
-            // Tab order: ＋ Cuộc mới (when enabled) -> ⚙ -> composer, skipping disabled Lịch sử.
+            // Tab order: ＋ Cuộc mới (when enabled) -> ⚙ -> transcriptFocus (.ap-body tabindex="0") -> composer, skipping disabled Lịch sử.
+            const transcriptFocus = findByName(chat, "transcriptFocus", [], false)
+            verify(transcriptFocus !== null)
             chat.phase = "interrupted"
             chat.used = 1
             waitForPolish(popupLayout)
@@ -1307,6 +1320,8 @@ Item {
             compare(Window.window.activeFocusItem, newBtn)
             keyClick(Qt.Key_Tab)
             tryCompare(Window.window, "activeFocusItem", settings, 500)
+            keyClick(Qt.Key_Tab)
+            tryCompare(Window.window, "activeFocusItem", transcriptFocus, 500)
             keyClick(Qt.Key_Tab)
             tryCompare(Window.window, "activeFocusItem", composer, 500)
 
@@ -1571,6 +1586,793 @@ Item {
             compare(scene.sentRequests[2], "logout", "Đăng xuất must dispatch logout")
             compare(chat.phase, "closed")
             compare(logoutReady.enabled, false, "Đăng xuất must be disabled when closed")
+        }
+
+        function test_rows_match_mockup_data() {
+            return test_header_and_palette_data()
+        }
+
+        function colorDist(a, b) {
+            return Math.abs(a.r - b.r) + Math.abs(a.g - b.g) + Math.abs(a.b - b.b)
+        }
+
+        function sampleGrab(item, fn, scale) {
+            const s = scale && scale > 0 ? scale : 1
+            const w = Math.max(1, Math.ceil(item.width * s))
+            const h = Math.max(1, Math.ceil(item.height * s))
+            let got = null
+            item.grabToImage(function(res) { got = res }, Qt.size(w, h))
+            tryVerify(() => got !== null, 2000, "grabToImage timed out")
+            const u = String(got.url)
+            pixelSampler.loadImage(u)
+            tryVerify(() => pixelSampler.isImageLoaded(u), 2000, "Canvas failed to load grabToImage result")
+            const ctx = pixelSampler.getContext("2d")
+            ctx.reset()
+            ctx.clearRect(0, 0, w, h)
+            ctx.drawImage(u, 0, 0, w, h)
+            const imgData = ctx.getImageData(0, 0, w, h).data
+            function pxAt(x, y) {
+                const ix = Math.max(0, Math.min(w - 1, Math.floor(x)))
+                const iy = Math.max(0, Math.min(h - 1, Math.floor(y)))
+                const off = (iy * w + ix) * 4
+                return Qt.rgba(imgData[off] / 255, imgData[off + 1] / 255, imgData[off + 2] / 255, imgData[off + 3] / 255)
+            }
+            try {
+                fn(pxAt, w, h)
+            } finally {
+                pixelSampler.unloadImage(u)
+            }
+        }
+
+        function inkClustersIn(pxAt, rx, ry, rw, rh, bgCol, frac) {
+            const x0 = Math.max(0, Math.floor(rx))
+            const y0 = Math.max(0, Math.floor(ry))
+            const x1 = Math.max(x0 + 1, Math.ceil(rx + rw))
+            const y1 = Math.max(y0 + 1, Math.ceil(ry + rh))
+            const W = x1 - x0
+            const H = y1 - y0
+            const dists = new Array(W * H)
+            let peak = 0
+            for (let y = 0; y < H; ++y) {
+                for (let x = 0; x < W; ++x) {
+                    const c = pxAt(x0 + x, y0 + y)
+                    const dr = c.r - bgCol.r, dg = c.g - bgCol.g, db = c.b - bgCol.b
+                    const d = Math.sqrt(dr * dr + dg * dg + db * db)
+                    dists[y * W + x] = d
+                    if (d > peak) peak = d
+                }
+            }
+            const thr = peak * (frac || 0.25)
+            const runs = []
+            let inRun = false, rs = 0
+            for (let x = 0; x < W; ++x) {
+                let any = false
+                for (let y = 0; y < H; ++y) {
+                    if (dists[y * W + x] >= thr) { any = true; break }
+                }
+                if (any && !inRun) { rs = x; inRun = true }
+                else if (!any && inRun) { runs.push([rs, x - 1]); inRun = false }
+            }
+            if (inRun) runs.push([rs, W - 1])
+            const clusters = []
+            for (let i = 0; i < runs.length; ++i) {
+                let minY = H, maxY = -1
+                for (let x = runs[i][0]; x <= runs[i][1]; ++x) {
+                    for (let y = 0; y < H; ++y) {
+                        if (dists[y * W + x] >= thr) {
+                            if (y < minY) minY = y
+                            if (y > maxY) maxY = y
+                        }
+                    }
+                }
+                clusters.push({
+                    x: x0 + runs[i][0],
+                    w: runs[i][1] - runs[i][0] + 1,
+                    top: y0 + minY,
+                    bot: y0 + maxY,
+                    h: maxY - minY + 1
+                })
+            }
+            return clusters
+        }
+
+        function inkLineBandsIn(pxAt, rx, ry, rw, rh, bgCol, frac) {
+            const x0 = Math.max(0, Math.floor(rx))
+            const y0 = Math.max(0, Math.floor(ry))
+            const x1 = Math.max(x0 + 1, Math.ceil(rx + rw))
+            const y1 = Math.max(y0 + 1, Math.ceil(ry + rh))
+            const W = x1 - x0
+            const H = y1 - y0
+            const rowMax = new Array(H)
+            let peak = 0
+            for (let y = 0; y < H; ++y) {
+                let m = 0
+                for (let x = 0; x < W; ++x) {
+                    const c = pxAt(x0 + x, y0 + y)
+                    const dr = c.r - bgCol.r, dg = c.g - bgCol.g, db = c.b - bgCol.b
+                    const d = Math.sqrt(dr * dr + dg * dg + db * db)
+                    if (d > m) m = d
+                }
+                rowMax[y] = m
+                if (m > peak) peak = m
+            }
+            const thr = peak * (frac || 0.25)
+            const bands = []
+            let inBand = false, bs = 0
+            for (let y = 0; y < H; ++y) {
+                if (rowMax[y] >= thr && !inBand) { bs = y; inBand = true }
+                else if (rowMax[y] < thr && inBand) { bands.push({ top: y0 + bs, bot: y0 + y - 1, h: y - bs }); inBand = false }
+            }
+            if (inBand) bands.push({ top: y0 + bs, bot: y0 + H - 1, h: H - bs })
+            return bands
+        }
+
+        function test_rows_match_mockup(data) {
+            failOnWarning(/Binding loop|TypeError|ReferenceError|QQmlVMEMetaObject|Cannot read|Cannot assign/)
+            host.width = 550
+            applyPalette(data.winText, data.winBg, data.winBg)
+            loadChat(472, false)
+            // TrialChat.implicitHeight caps at 350 for the default popup; pin the mockup's 472 px height here.
+            loader.Layout.preferredHeight = 472
+            waitForPolish(popupLayout)
+            wait(50)
+
+            const panel = findAgentPanel(chat, [])
+            const list = findByName(panel, "transcript", [], false)
+            const settings = findByName(chat, "aiHeaderSettings", [], false)
+            const composer = findComposer(chat, [])
+            verify(panel && list && settings && composer, "Expected AgentPanel, transcript, settings, composer")
+
+            // 1. Transcript panel is borderless with no radius-6 frame, padding 3/6/3/0.
+            verify(!(panel instanceof Rectangle) || panel.border.width === 0,
+                "AgentPanel must be borderless (got border.width=" + (panel.border ? panel.border.width : -1) + ")")
+            compare(list.topMargin, 3, "transcript topMargin must be 3")
+            compare(list.bottomMargin, 3, "transcript bottomMargin must be 3")
+            compare(list.anchors.margins, 0, "transcript must not have a 1 px inner frame margin")
+
+            // 2. Short question, wrapping long question, prose, error, code, diff, table.
+            const shortQ = "Ngắn?"
+            const longQ = "Máy ảo này chạy hệ điều hành gì và có bao nhiêu RAM? Giữ kết quả trên máy để kiểm tra."
+            const replyText = "Mình sẽ yêu cầu Island kiểm tra thông tin máy. Bạn có thể xem kết quả ngay trong thẻ cục bộ."
+            const codeSnippet = "const longLine = \"" + "x".repeat(90) + "\""
+            const diffSnippet = "-old\n+new"
+            const tableSnippet = "a | b\n1 | 2"
+
+            // Batch A: short question + long question + Gemini prose reply (fits in view for pixel checks).
+            panel.showNotice("")
+            chat.acceptPage({
+                State: "ready",
+                Model: "gemini",
+                Used: 1,
+                Next: "3:0",
+                More: false,
+                Delta: "",
+                Blocks: [
+                    { ID: 1, Conversation: 1, Role: "user", Kind: "text", Text: shortQ, Language: "" },
+                    { ID: 2, Conversation: 1, Role: "user", Kind: "text", Text: longQ, Language: "" },
+                    { ID: 3, Conversation: 1, Role: "assistant", Kind: "text", Text: replyText, Language: "" }
+                ]
+            }, true)
+            waitForPolish(popupLayout)
+            wait(50)
+
+            // No "Bạn" label anywhere.
+            compare(findAll(list, n => n instanceof Text && String(n.text).indexOf("Bạn") === 0 && String(n.text) === "Bạn", [], [], false).length, 0,
+                "User row must not render 'Bạn' label")
+
+            const shortNode = findAll(list, n => n.objectName === "blockText" && String(n.text) === shortQ, [], [], false)[0]
+            const longNode = findAll(list, n => n.objectName === "blockText" && String(n.text) === longQ, [], [], false)[0]
+            const replyNode = findAll(list, n => n.objectName === "blockText" && String(n.text) === replyText, [], [], false)[0]
+            verify(shortNode && longNode && replyNode, "Expected short user, long user and prose reply nodes")
+
+            const shortBubble = shortNode.parent
+            const longBubble = longNode.parent
+            verify(shortBubble instanceof Rectangle && longBubble instanceof Rectangle, "User bubbles must be Rectangles")
+            const contentW = panel.width - 6
+            const rShort = rectIn(shortBubble, panel)
+            const rLong = rectIn(longBubble, panel)
+
+            // Top padding 3, right padding 6, right-aligned, fit-to-content, max-width 85%.
+            verify(Math.abs(rShort.y - 3) <= 0.5, "First user row top must be 3 px (padding-top), got " + rShort.y)
+            verify(Math.abs(contentW - rShort.r) <= 0.5, "Short user bubble must be right-aligned with 6 px right padding, right=" + rShort.r + " expected=" + contentW)
+            verify(Math.abs(contentW - rLong.r) <= 0.5, "Long user bubble must be right-aligned with 6 px right padding, right=" + rLong.r + " expected=" + contentW)
+            verify(Math.abs(rShort.w - (Math.ceil(shortNode.implicitWidth) + 24)) <= 1.0,
+                "Short user bubble must fit its content + 24 px horiz padding, got w=" + rShort.w + " implicitTextW=" + shortNode.implicitWidth)
+            verify(rShort.w < contentW * 0.5, "Short question bubble must not stretch unnecessarily")
+            verify(rLong.w <= contentW * 0.85 + 0.5, "User bubble width must be <= 85% of content width (" + (contentW * 0.85) + "), got " + rLong.w)
+            verify(longNode.lineCount > 1, "Long question must wrap within 85% width")
+
+            // Card fill, no border, padding 9 x 12, radius 14.
+            compare(colorHex(shortBubble.color), data.card, "User bubble fill must equal card")
+            compare(shortBubble.border.width, 0, "User bubble must have no border")
+            compare(shortBubble.radius, 14, "User bubble base radius must be 14")
+            compare(longBubble.border.width, 0, "Long user bubble must have no border")
+            compare(shortNode.x, 12, "User text left padding must be 12")
+            compare(shortNode.y, 9, "User text top padding must be 9")
+            verify(Math.abs((shortBubble.width - (shortNode.x + shortNode.width)) - 12) <= 0.5, "User text right padding must be 12")
+            verify(Math.abs((shortBubble.height - (shortNode.y + shortNode.height)) - 9) <= 1.0, "User text bottom padding must be 9")
+
+            // Assistant label: text "✦ Gemini" bold 14 px, FixedHeight 21 (14 * 1.5), accent color, left padding 0, 12 px below user bubble.
+            const geminiLabels = findAll(list, n => n instanceof Text && n.text === "✦ Gemini", [], [], false)
+            compare(geminiLabels.length, 1, "Expected '✦ Gemini' label above prose reply")
+            const gLabel = geminiLabels[0]
+            compare(gLabel.font.bold, true, "'✦ Gemini' label must be bold")
+            compare(gLabel.font.pixelSize, 14, "'✦ Gemini' label must be 14 px")
+            compare(gLabel.lineHeightMode, Text.FixedHeight, "'✦ Gemini' lineHeightMode must be FixedHeight")
+            verify(Math.abs(gLabel.lineHeight - gLabel.font.pixelSize * 1.5) < 0.01, "'✦ Gemini' lineHeight must be 21 (14 * 1.5), got " + gLabel.lineHeight)
+            compare(colorHex(gLabel.color), data.accent, "'✦ Gemini' color must equal accent")
+            const rLabel = rectIn(gLabel, panel)
+            verify(Math.abs(rLabel.x - 0) <= 0.5, "Assistant label left edge must be 0 (padding-left: 0), got " + rLabel.x)
+            verify(Math.abs((rLabel.y - rLong.b) - 12) <= 0.5, "Gap below user bubble to '✦ Gemini' must be 12 px, got " + (rLabel.y - rLong.b))
+
+            // Zero drawn 6x6 rotated diamonds.
+            compare(findAll(panel, n => n instanceof Rectangle && n.rotation === 45 && n.width === 6 && n.height === 6, [], [], false).length, 0,
+                "All drawn sparkle diamonds must be removed")
+
+            // Prose and user text: font 14 px, FixedHeight 21 (14 * 1.5), Text.Wrap, fg color, left edge 0.
+            compare(shortNode.font.pixelSize, 14, "User text font must be 14 px")
+            compare(shortNode.lineHeightMode, Text.FixedHeight, "User text lineHeightMode must be FixedHeight")
+            verify(Math.abs(shortNode.lineHeight - shortNode.font.pixelSize * 1.5) < 0.01, "User text lineHeight must be 21 (14 * 1.5), got " + shortNode.lineHeight)
+            // Qt Text.Wrap (WrapAtWordBoundaryOrAnywhere) matches CSS overflow-wrap: anywhere;
+            // Text.WrapAnywhere acts like word-break: break-all and broke "kết"/"trong" mid-word vs the mockup.
+            compare(shortNode.wrapMode, Text.Wrap, "User text wrapMode must be Text.Wrap (overflow-wrap: anywhere)")
+            compare(colorHex(shortNode.color), data.fg, "User text color must equal fg")
+            compare(replyNode.font.pixelSize, 14, "Prose font must be 14 px")
+            compare(replyNode.lineHeightMode, Text.FixedHeight, "Prose lineHeightMode must be FixedHeight")
+            verify(Math.abs(replyNode.lineHeight - replyNode.font.pixelSize * 1.5) < 0.01, "Prose lineHeight must be 21 (14 * 1.5), got " + replyNode.lineHeight)
+            compare(replyNode.wrapMode, Text.Wrap, "Prose wrapMode must be Text.Wrap (overflow-wrap: anywhere)")
+            compare(colorHex(replyNode.color), data.fg, "Prose color must equal fg")
+            const rReply = rectIn(replyNode, panel)
+            verify(Math.abs(rReply.x - 0) <= 0.5, "Prose left edge must be 0 (padding-left: 0), got " + rReply.x)
+            verify(Math.abs((panel.width - rReply.r) - 6) <= 0.5, "Prose right edge must leave 6 px right padding")
+            // Pixel colors for rendered ink checks.
+            const bgCol = chat.theme.bg
+            const cardCol = chat.theme.card
+            // Two-line user question bubble height matches mockup (~60 px, within 2 px) and line pitch ~21 px.
+            verify(Math.abs(longBubble.height - 60) <= 2,
+                "Two-line user bubble height must match mockup (~60 px +/- 2), got " + longBubble.height)
+            sampleGrab(longBubble, function(bpx) {
+                const bands = inkLineBandsIn(bpx, 8, 4, longBubble.width - 16, longBubble.height - 8, cardCol, 0.25)
+                compare(bands.length, 2, "Expected 2 rendered text lines inside two-line user bubble")
+                const pitch = bands[1].top - bands[0].top
+                verify(Math.abs(pitch - 21) <= 2, "User bubble line pitch must be ~21 px (mockup 21), got " + pitch)
+            })
+            sampleGrab(chat, function(cpx) {
+                const rrInChat = rectIn(replyNode, chat)
+                const bands = inkLineBandsIn(cpx, rrInChat.x, rrInChat.y, rrInChat.w, rrInChat.h, bgCol, 0.25)
+                compare(bands.length, 2, "Expected 2 rendered text lines inside assistant prose")
+                const pitch = bands[1].top - bands[0].top
+                verify(Math.abs(pitch - 21) <= 2, "Prose line pitch must be ~21 px (mockup 21), got " + pitch)
+            })
+            // Qt Quick TextArea cannot set lineHeight (verified explicitly).
+            verify(!("lineHeight" in composer), "Qt TextArea does not expose lineHeight")
+
+            // Pixel sampling via grabToImage (avoids TestCase.grabImage's offscreen 560x600 crop at HiDPI).
+            const ppInChat = panel.mapToItem(chat, 0, 0)
+            sampleGrab(chat, function(cpx) {
+                const leftEdgePx = cpx(ppInChat.x + 0.5, ppInChat.y + panel.height * 0.8)
+                compare(colorHex(leftEdgePx), data.bg, "Transcript left edge must be borderless (bg), got " + colorHex(leftEdgePx))
+            })
+
+            // Four corners of longBubble (transparent outside rounded arcs, card inside; guaranteed large enough for 14/14/3/14).
+            const bw = Math.floor(longBubble.width)
+            const bh = Math.floor(longBubble.height)
+            sampleGrab(longBubble, function(bpx) {
+                // (1, 1) inward: outside radius-14 arc (transparent) for TL/TR/BL; inside radius-3 arc (card) for BR.
+                verify(bpx(1, 1).a < 0.08, "TL (1,1) must be outside radius-14 (transparent), got a=" + bpx(1, 1).a)
+                verify(bpx(bw - 2, 1).a < 0.08, "TR (1,1) must be outside radius-14 (transparent), got a=" + bpx(bw - 2, 1).a)
+                verify(bpx(1, bh - 2).a < 0.08, "BL (1,1) must be outside radius-14 (transparent), got a=" + bpx(1, bh - 2).a)
+                verify(bpx(bw - 2, bh - 2).a > 0.92 && colorDist(bpx(bw - 2, bh - 2), cardCol) < 0.08,
+                    "BR (1,1) must be inside radius-3 (card), got " + colorHex(bpx(bw - 2, bh - 2)) + " a=" + bpx(bw - 2, bh - 2).a)
+                // Extreme BR corner pixel (bw-1, bh-1) is outside radius-3 arc (not square 0 px).
+                verify(bpx(bw - 1, bh - 1).a < 0.5,
+                    "BR extreme corner must be rounded (radius 3, a < 0.5), got a=" + bpx(bw - 1, bh - 1).a)
+                // Radius-14 interior (6, 6) inward is filled card on TL, TR, BL.
+                verify(bpx(6, 6).a > 0.92 && colorDist(bpx(6, 6), cardCol) < 0.08, "TL (6,6) must be filled card")
+                verify(bpx(bw - 7, 6).a > 0.92 && colorDist(bpx(bw - 7, 6), cardCol) < 0.08, "TR (6,6) must be filled card")
+                verify(bpx(6, bh - 7).a > 0.92 && colorDist(bpx(6, bh - 7), cardCol) < 0.08, "BL (6,6) must be filled card")
+                // No notch at corner patch boundaries (w-2, h-13) and (w-13, h-2).
+                verify(bpx(bw - 2, bh - 13).a > 0.92 && colorDist(bpx(bw - 2, bh - 13), cardCol) < 0.08, "BR patch right edge must have no notch")
+                verify(bpx(bw - 13, bh - 2).a > 0.92 && colorDist(bpx(bw - 13, bh - 2), cardCol) < 0.08, "BR patch bottom edge must have no notch")
+            })
+            // Native-DPR corner patch check across 1x, 1.5x, 2x: zero notch along the whole right/bottom seam (y in [h-18, h-4], x in [w-18, w-4]).
+            const dpr = scene.Screen.devicePixelRatio || 1
+            sampleGrab(longBubble, function(spx, sw, sh) {
+                for (let dy = 4; dy <= 18; ++dy) {
+                    const p = spx(sw - 1 - Math.ceil(1.5 * dpr), sh - 1 - Math.round(dy * dpr))
+                    verify(p.a > 0.92 && colorDist(p, cardCol) < 0.08,
+                        "Native-DPR (" + dpr + ") BR right seam notch at dy=" + dy + " a=" + p.a)
+                }
+                for (let dx = 4; dx <= 18; ++dx) {
+                    const p = spx(sw - 1 - Math.round(dx * dpr), sh - 1 - Math.ceil(1.5 * dpr))
+                    verify(p.a > 0.92 && colorDist(p, cardCol) < 0.08,
+                        "Native-DPR (" + dpr + ") BR bottom seam notch at dx=" + dx + " a=" + p.a)
+                }
+            }, dpr)
+
+            // 3. Focus-visible outline: ONLY after keyboard Tab/Backtab focus, NOT mouse or OtherFocusReason.
+            const transcriptFocus = findByName(panel, "transcriptFocus", [], false)
+            const outline = findByName(panel, "transcriptFocusOutline", [], true)
+            verify(transcriptFocus !== null && outline !== null, "Expected transcriptFocus and transcriptFocusOutline items")
+            compare(outline.visible, false, "Focus outline must be hidden initially")
+
+            // Mouse click on transcript bottom area -> no outline.
+            mouseClick(list, list.width * 0.5, list.height - 10)
+            wait(20)
+            compare(transcriptFocus.activeFocus, true, "Mouse click must focus transcript region")
+            compare(outline.visible, false, "Focus outline must stay hidden after mouse click")
+
+            // Programmatic forceActiveFocus() (OtherFocusReason) -> no outline.
+            transcriptFocus.forceActiveFocus()
+            wait(20)
+            compare(outline.visible, false, "Focus outline must stay hidden on OtherFocusReason")
+
+            // Keyboard Tab from settings -> transcript gets focus-visible 2 px accent outline offset by 2 px.
+            settings.forceActiveFocus()
+            compare(Window.window.activeFocusItem, settings)
+            keyClick(Qt.Key_Tab)
+            tryCompare(Window.window, "activeFocusItem", transcriptFocus, 500)
+            compare(outline.visible, true, "Focus outline must appear after keyboard Tab focus")
+            compare(outline.border.width, 2, "Focus outline must be 2 px wide")
+            compare(colorHex(outline.border.color), data.accent, "Focus outline must use accent color")
+            const ro = rectIn(outline, panel)
+            verify(Math.abs(ro.x - (-4)) <= 0.5 && Math.abs(ro.y - (-4)) <= 0.5
+                && Math.abs(ro.w - (panel.width + 8)) <= 0.5 && Math.abs(ro.h - (panel.height + 8)) <= 0.5,
+                "Focus outline must sit 2 px outside panel with 2 px stroke (margins: -4)")
+            wait(20)
+            sampleGrab(chat, function(cpx) {
+                const outlinePx = cpx(ppInChat.x - 3, ppInChat.y + panel.height * 0.5)
+                const offsetGapPx = cpx(ppInChat.x - 1, ppInChat.y + panel.height * 0.5)
+                verify(colorDist(outlinePx, chat.theme.accent) < 0.08, "Rendered focus outline pixel must match accent, got " + colorHex(outlinePx))
+                verify(colorDist(offsetGapPx, chat.theme.bg) < 0.08, "2 px outline-offset gap must show bg, got " + colorHex(offsetGapPx))
+            })
+
+            // Clicking transcript while keyboard-focused clears focus-visible outline.
+            mouseClick(list, list.width * 0.5, list.height - 10)
+            wait(20)
+            compare(outline.visible, false, "Focus outline must hide after mouse click replaces keyboard focus")
+
+            // Tab onward to composer hides outline; Shift+Tab returns and shows it.
+            settings.forceActiveFocus()
+            keyClick(Qt.Key_Tab)
+            tryCompare(Window.window, "activeFocusItem", transcriptFocus, 500)
+            compare(outline.visible, true)
+            keyClick(Qt.Key_Tab)
+            tryCompare(Window.window, "activeFocusItem", composer, 500)
+            compare(outline.visible, false, "Focus outline must hide when Tab leaves transcript")
+            keyClick(Qt.Key_Backtab)
+            tryCompare(Window.window, "activeFocusItem", transcriptFocus, 500)
+            compare(outline.visible, true, "Focus outline must appear on Shift+Tab back to transcript")
+            composer.forceActiveFocus()
+            compare(outline.visible, false)
+
+            // 4. All other assistant delegate kinds use "✦ Gemini" bold 14 px accent, 0 diamonds, mockup tokens, and keep copy/select.
+            chat.acceptPage({
+                State: "ready",
+                Model: "gemini",
+                Used: 2,
+                Next: "3:0",
+                More: false,
+                Delta: "",
+                Blocks: [
+                    { ID: 10, Conversation: 1, Role: "assistant", Kind: "error", Text: "Lỗi thử", Language: "" },
+                    { ID: 11, Conversation: 1, Role: "notice", Kind: "text", Text: "Thông báo thử", Language: "" },
+                    { ID: 12, Conversation: 1, Role: "assistant", Kind: "code", Text: codeSnippet, Language: "go" }
+                ]
+            }, true)
+            waitForPolish(popupLayout)
+            wait(50)
+            let labels = findAll(list, n => n instanceof Text && n.text === "✦ Gemini", [], [], false)
+            compare(labels.length, 2, "Expected '✦ Gemini' labels on assistant error and code rows")
+            for (let i = 0; i < labels.length; ++i) {
+                compare(labels[i].font.bold, true)
+                compare(labels[i].font.pixelSize, 14)
+                compare(colorHex(labels[i].color), data.accent)
+            }
+            compare(findAll(panel, n => n instanceof Rectangle && n.rotation === 45 && n.width === 6 && n.height === 6, [], [], false).length, 0)
+            const errNode = findAll(list, n => n.objectName === "blockText" && String(n.text) === "Lỗi thử", [], [], false)[0]
+            const ntcNode = findAll(list, n => n.objectName === "blockText" && String(n.text) === "Thông báo thử", [], [], false)[0]
+            verify(errNode && ntcNode)
+            compare(colorHex(errNode.color), data.fg)
+            compare(colorHex(errNode.parent.color), data.card)
+            compare(colorHex(errNode.parent.border.color), data.line)
+            compare(colorHex(ntcNode.color), data.sub)
+            compare(ntcNode.lineHeightMode, Text.FixedHeight, "Notice lineHeightMode must be FixedHeight")
+            verify(Math.abs(ntcNode.lineHeight - ntcNode.font.pixelSize * 1.5) < 0.01, "Notice lineHeight must be 1.5 * pixelSize, got " + ntcNode.lineHeight)
+            compare(colorHex(ntcNode.parent.color), data.card)
+            compare(colorHex(ntcNode.parent.border.color), data.line)
+
+            const copyCode = findAll(list, n => n.objectName === "copyCode", [], [], false)
+            compare(copyCode.length, 1, "code block must keep copyCode button")
+            compare(copyCode[0].text, "Sao chép")
+            const codeEdit = findAll(list, n => n.objectName === "blockText" && String(n.text) === codeSnippet, [], [], false)[0]
+            verify(codeEdit instanceof TextEdit && codeEdit.readOnly && codeEdit.selectByMouse, "code block must stay selectable read-only TextEdit")
+            compare(codeEdit.wrapMode, TextEdit.NoWrap, "code block must keep NoWrap horizontal scrolling")
+
+            // Transcript TapHandler must not steal clicks from copyCode or text selection/focus from codeEdit (even after keyboard Tab focus on transcript).
+            settings.forceActiveFocus()
+            keyClick(Qt.Key_Tab)
+            tryCompare(outline, "visible", true, 500)
+            mouseClick(copyCode[0], copyCode[0].width / 2, copyCode[0].height / 2)
+            tryCompare(copyCode[0], "text", "Đã chép", 500)
+            compare(outline.visible, false, "Clicking copyCode must clear keyboard outline")
+            settings.forceActiveFocus()
+            keyClick(Qt.Key_Tab)
+            tryCompare(outline, "visible", true, 500)
+            mouseDoubleClickSequence(codeEdit, 18, codeEdit.height / 2)
+            wait(30)
+            verify(codeEdit.selectedText.length > 0, "Double-click selection in codeEdit must not be stolen by TapHandler")
+            compare(codeEdit.activeFocus, true, "codeEdit must retain activeFocus after selection")
+            compare(outline.visible, false, "Selecting in codeEdit must clear transcript focus-visible outline")
+
+            // Batch C: diff + table + streaming preview footer.
+            chat.acceptPage({
+                State: "streaming",
+                Model: "gemini",
+                Used: 3,
+                Next: "2:12",
+                More: false,
+                Delta: "Đang trả lời",
+                Blocks: [
+                    { ID: 20, Conversation: 1, Role: "assistant", Kind: "diff", Text: diffSnippet, Language: "diff" },
+                    { ID: 21, Conversation: 1, Role: "assistant", Kind: "table", Text: tableSnippet, Language: "" }
+                ]
+            }, true)
+            waitForPolish(popupLayout)
+            wait(50)
+            labels = findAll(list, n => n instanceof Text && n.text === "✦ Gemini", [], [], false)
+            compare(labels.length, 3, "Expected '✦ Gemini' labels on diff, table and streaming preview rows")
+            compare(findAll(panel, n => n instanceof Rectangle && n.rotation === 45 && n.width === 6 && n.height === 6, [], [], false).length, 0)
+            const copyDiff = findAll(list, n => n.objectName === "copyDiff", [], [], false)
+            compare(copyDiff.length, 1, "diff block must keep copyDiff button")
+            const diffEdit = findAll(list, n => n.objectName === "blockText" && String(n.text) === diffSnippet, [], [], false)[0]
+            const tableEdit = findAll(list, n => n.objectName === "blockText" && String(n.text) === tableSnippet, [], [], false)[0]
+            verify(diffEdit instanceof TextEdit && diffEdit.readOnly && diffEdit.selectByMouse, "diff must stay selectable read-only TextEdit")
+            verify(tableEdit instanceof TextEdit && tableEdit.readOnly && tableEdit.selectByMouse, "table must stay selectable read-only TextEdit")
+            const previewText = findAll(list.footerItem, n => n instanceof Text && n.text === "Đang trả lời", [], [], false)[0]
+            verify(previewText !== undefined, "Expected streaming preview prose text")
+            compare(previewText.font.pixelSize, 14, "Preview prose font must be 14 px")
+            compare(previewText.lineHeightMode, Text.FixedHeight, "Preview prose lineHeightMode must be FixedHeight")
+            verify(Math.abs(previewText.lineHeight - previewText.font.pixelSize * 1.5) < 0.01, "Preview prose lineHeight must be 21 (14 * 1.5), got " + previewText.lineHeight)
+            compare(previewText.wrapMode, Text.Wrap, "Preview prose wrapMode must be Text.Wrap (overflow-wrap: anywhere)")
+        }
+
+        function test_after_user_gap_all_row_kinds_and_resize() {
+            failOnWarning(/Binding loop|TypeError|ReferenceError|QQmlVMEMetaObject|Cannot read|Cannot assign/)
+            applyPalette("#f5f7fc", "#191e27", "#191e27")
+            host.width = 522
+            loadChat(472, false)
+            loader.Layout.preferredHeight = 472
+            waitForPolish(popupLayout)
+            wait(50)
+
+            const panel = findAgentPanel(chat, [])
+            const list = findByName(panel, "transcript", [], false)
+            verify(panel && list)
+
+            const cases = [
+                {
+                    name: "user->user",
+                    blocks: [
+                        { ID: 1, Conversation: 1, Role: "user", Kind: "text", Text: "Q1", Language: "" },
+                        { ID: 2, Conversation: 1, Role: "user", Kind: "text", Text: "Q2", Language: "" }
+                    ],
+                    nextTarget: () => findAll(list, n => n.objectName === "blockText" && n.text === "Q2", [], [], false)[0].parent
+                },
+                {
+                    name: "user->prose",
+                    blocks: [
+                        { ID: 1, Conversation: 1, Role: "user", Kind: "text", Text: "Q1", Language: "" },
+                        { ID: 2, Conversation: 1, Role: "assistant", Kind: "text", Text: "P1", Language: "" }
+                    ],
+                    nextTarget: () => findAll(list, n => n instanceof Text && n.text === "✦ Gemini", [], [], false)[0]
+                },
+                {
+                    name: "user->code",
+                    blocks: [
+                        { ID: 1, Conversation: 1, Role: "user", Kind: "text", Text: "Q1", Language: "" },
+                        { ID: 2, Conversation: 1, Role: "assistant", Kind: "code", Text: "x := 1", Language: "go" }
+                    ],
+                    nextTarget: () => findAll(list, n => n instanceof Text && n.text === "✦ Gemini", [], [], false)[0]
+                },
+                {
+                    name: "user->error",
+                    blocks: [
+                        { ID: 1, Conversation: 1, Role: "user", Kind: "text", Text: "Q1", Language: "" },
+                        { ID: 2, Conversation: 1, Role: "assistant", Kind: "error", Text: "E1", Language: "" }
+                    ],
+                    nextTarget: () => findAll(list, n => n instanceof Text && n.text === "✦ Gemini", [], [], false)[0]
+                },
+                {
+                    name: "user->notice",
+                    blocks: [
+                        { ID: 1, Conversation: 1, Role: "user", Kind: "text", Text: "Q1", Language: "" },
+                        { ID: 2, Conversation: 1, Role: "notice", Kind: "text", Text: "N1", Language: "" }
+                    ],
+                    nextTarget: () => findAll(list, n => n.objectName === "blockText" && n.text === "N1", [], [], false)[0].parent
+                }
+            ]
+            for (let i = 0; i < cases.length; ++i) {
+                panel.showNotice("")
+                chat.acceptPage({ State: "ready", Model: "gemini", Used: 1, Next: "2:0", More: false, Delta: "", Blocks: cases[i].blocks }, true)
+                waitForPolish(popupLayout)
+                wait(30)
+                const ub = findAll(list, n => n.objectName === "blockText" && n.text === "Q1", [], [], false)[0].parent
+                const nxt = cases[i].nextTarget()
+                verify(ub && nxt, cases[i].name + ": missing items")
+                const gap = rectIn(nxt, panel).y - rectIn(ub, panel).b
+                verify(Math.abs(gap - 12) <= 0.5, cases[i].name + ": gap after user bubble must be 12 px, got " + gap)
+            }
+
+            // user->streaming preview footer
+            panel.showNotice("")
+            chat.acceptPage({
+                State: "streaming", Model: "gemini", Used: 1, Next: "1:6", More: false, Delta: "stream",
+                Blocks: [{ ID: 1, Conversation: 1, Role: "user", Kind: "text", Text: "Q1", Language: "" }]
+            }, true)
+            waitForPolish(popupLayout)
+            wait(30)
+            let ub = findAll(list, n => n.objectName === "blockText" && n.text === "Q1", [], [], false)[0].parent
+            let prevLbl = findAll(list.footerItem, n => n instanceof Text && n.text === "✦ Gemini", [], [], false)[0]
+            verify(ub && prevLbl)
+            verify(Math.abs((rectIn(prevLbl, panel).y - rectIn(ub, panel).b) - 12) <= 0.5,
+                "user->preview gap must be 12 px, got " + (rectIn(prevLbl, panel).y - rectIn(ub, panel).b))
+
+            // user->liveNotice footer
+            chat.acceptPage({
+                State: "ready", Model: "gemini", Used: 1, Next: "1:0", More: false, Delta: "",
+                Blocks: [{ ID: 1, Conversation: 1, Role: "user", Kind: "text", Text: "Q1", Language: "" }]
+            }, true)
+            panel.showNotice("Live notice")
+            waitForPolish(popupLayout)
+            wait(30)
+            ub = findAll(list, n => n.objectName === "blockText" && n.text === "Q1", [], [], false)[0].parent
+            const liveBox = findByName(list.footerItem, "liveNoticeText", [], false).parent
+            verify(ub && liveBox)
+            verify(Math.abs((rectIn(liveBox, panel).y - rectIn(ub, panel).b) - 12) <= 0.5,
+                "user->liveNotice gap must be 12 px, got " + (rectIn(liveBox, panel).y - rectIn(ub, panel).b))
+
+            // User bubble fit-to-content expands cleanly when panel widens (300 -> 522) without binding loops.
+            panel.showNotice("")
+            host.width = 300
+            chat.acceptPage({
+                State: "ready", Model: "gemini", Used: 1, Next: "1:0", More: false, Delta: "",
+                Blocks: [{ ID: 1, Conversation: 1, Role: "user", Kind: "text", Text: "Máy ảo này chạy hệ điều hành gì và có bao nhiêu RAM?", Language: "" }]
+            }, true)
+            waitForPolish(popupLayout)
+            wait(30)
+            const bub = findByName(list, "userBubble", [], false)
+            const txt = findByName(bub, "blockText", [], false)
+            const w300 = bub.width
+            verify(txt.lineCount > 1, "Should wrap at width 300")
+            host.width = 522
+            waitForPolish(popupLayout)
+            wait(30)
+            verify(bub.width > w300, "User bubble must widen when panel widens: " + w300 + " -> " + bub.width)
+            compare(txt.lineCount, 1, "Should unwrap to 1 line at width 522")
+            verify(Math.abs(bub.width - (Math.ceil(txt.implicitWidth) + 24)) <= 1, "Widened bubble must fit content + 24 px padding")
+        }
+
+        function test_tools_row_baseline_alignment() {
+            failOnWarning(/Binding loop|TypeError|ReferenceError|QQmlVMEMetaObject|Cannot read|Cannot assign/)
+            applyPalette("#f5f7fc", "#191e27", "#191e27")
+            const widths = [522, 368]
+            for (let i = 0; i < widths.length; ++i) {
+                host.width = widths[i]
+                loadChat(472, false)
+                loader.Layout.preferredHeight = 472
+                chat.modelName = "Hydrogen"
+                waitForPolish(popupLayout)
+                wait(50)
+
+                const compBox = findByName(chat, "aiComposer", [], false)
+                const chip = findByName(compBox, "aiModelChip", [], false)
+                const review = findByName(compBox, "aiReviewMode", [], false)
+                verify(compBox && chip && review && review.contentItem && review.indicator)
+
+                const chipBaseY = chip.mapToItem(compBox, 0, chip.baselineOffset).y
+                const revBaseY = review.contentItem.mapToItem(compBox, 0, review.contentItem.baselineOffset).y
+                const indBaseY = review.indicator.mapToItem(compBox, 0, review.indicator.baselineOffset).y
+                verify(Math.abs(revBaseY - chipBaseY) <= 0.5,
+                    "w=" + widths[i] + ": Ask Review baseline (" + revBaseY.toFixed(2) + ") must match modelChip (" + chipBaseY.toFixed(2) + ")")
+                verify(Math.abs(indBaseY - chipBaseY) <= 0.5,
+                    "w=" + widths[i] + ": review indicator baseline (" + indBaseY.toFixed(2) + ") must match modelChip (" + chipBaseY.toFixed(2) + ")")
+
+                // Confirm rendered ink baseline alignment inside aiComposer.
+                sampleGrab(compBox, function(pxAt) {
+                    const rm = rectIn(chip, compBox)
+                    const rr = rectIn(review.contentItem, compBox)
+                    const mClusters = inkClustersIn(pxAt, rm.x, rm.y, rm.w, rm.h, chat.theme.card, 0.25)
+                    const rClusters = inkClustersIn(pxAt, rr.x, rr.y, rr.w, rr.h, chat.theme.card, 0.25)
+                    verify(mClusters.length >= 2 && rClusters.length >= 1, "Expected ink clusters for modelChip and Ask Review")
+                    // Cluster 1 of modelChip is 'H' (after '✦'); cluster 0 of Ask Review is 'A'.
+                    const hBot = mClusters[1].bot
+                    const aBot = rClusters[0].bot
+                    verify(Math.abs(aBot - hBot) <= 0.5,
+                        "w=" + widths[i] + ": rendered ink baseline of 'A' (" + aBot + ") must match 'H' (" + hBot + ")")
+                })
+            }
+        }
+
+        function test_symbol_glyph_ink_ratios() {
+            failOnWarning(/Binding loop|TypeError|ReferenceError|QQmlVMEMetaObject|Cannot read|Cannot assign/)
+            applyPalette("#f5f7fc", "#191e27", "#191e27")
+            host.width = 522
+            loadChat(472, false)
+            loader.Layout.preferredHeight = 472
+            chat.modelName = "Hydrogen"
+            const panel = findAgentPanel(chat, [])
+            verify(panel !== null)
+            panel.showNotice("")
+            chat.acceptPage({
+                State: "ready",
+                Model: "gemini-4-hydrogen-medium",
+                Used: 1,
+                Next: "2:0",
+                More: false,
+                Delta: "",
+                Blocks: [
+                    { ID: 1, Conversation: 1, Role: "user", Kind: "text", Text: "Máy ảo này chạy hệ điều hành gì và có bao nhiêu RAM? Giữ kết quả trên máy.", Language: "" },
+                    { ID: 2, Conversation: 1, Role: "assistant", Kind: "text", Text: "Mình sẽ yêu cầu Island kiểm tra thông tin máy. Bạn có thể xem kết quả ngay trong thẻ cục bộ.", Language: "" }
+                ]
+            }, true)
+            waitForPolish(popupLayout)
+            wait(60)
+
+            const title = findByName(chat, "aiHeaderTitle", [], false)
+            const newBtn = findByName(chat, "aiHeaderNew", [], false)
+            const settings = findByName(chat, "aiHeaderSettings", [], false)
+            const attach = findByName(chat, "aiAttach", [], false)
+            const chip = findByName(chat, "aiModelChip", [], false)
+            const list = findByName(panel, "transcript", [], false)
+            const gLabel = findAll(list, n => n instanceof Text && n.text === "✦ Gemini", [], [], false)[0]
+            verify(title && newBtn && settings && attach && chip && gLabel)
+
+            // Reference ratios measured from Firefox rendering standalone mockup-dark.html
+            // (threshold 35% of peak fg-bg distance, matching inkClustersIn below) at the same
+            // scale (1x, 1.5x, 2x via CSS zoom, because headless Firefox --screenshot keeps
+            // 1x backing scale regardless of layout.css.devPixelsPerPx) with "Noto Sans Symbols 2"
+            // after system-ui so U+2726 compares the same glyph family as QML/Fedora 43 guest
+            // instead of host Adwaita Mono fallback:
+            //   1x:   hdr ✦/I=13/12, hdr ＋/C=11/10, hdr ⚙/C=12/10, gem ✦/G=11/10, tool ＋/H=14/9,  tool ✦/H=10/9
+            //   1.5x: hdr ✦/I=19/17, hdr ＋/C=16/16, hdr ⚙/C=18/16, gem ✦/G=17/15, tool ＋/H=21/14, tool ✦/H=15/14
+            //   2x:   hdr ✦/I=26/23, hdr ＋/C=22/20, hdr ⚙/C=24/20, gem ✦/G=22/21, tool ＋/H=27/18, tool ✦/H=20/18
+            const refsByScale = {
+                "1": {
+                    hdrStar: 13 / 12,
+                    hdrPlus: 11 / 10,
+                    hdrGear: 12 / 10,
+                    gemStar: 11 / 10,
+                    toolPlus: 14 / 9,
+                    toolStar: 10 / 9
+                },
+                "1.5": {
+                    hdrStar: 19 / 17,
+                    hdrPlus: 16 / 16,
+                    hdrGear: 18 / 16,
+                    gemStar: 17 / 15,
+                    toolPlus: 21 / 14,
+                    toolStar: 15 / 14
+                },
+                "2": {
+                    hdrStar: 26 / 23,
+                    hdrPlus: 22 / 20,
+                    hdrGear: 24 / 20,
+                    gemStar: 22 / 21,
+                    toolPlus: 27 / 18,
+                    toolStar: 20 / 18
+                }
+            }
+
+            const dpr = scene.Screen.devicePixelRatio || 1
+            const refs = dpr >= 1.75 ? refsByScale["2"] : (dpr >= 1.25 ? refsByScale["1.5"] : refsByScale["1"])
+            sampleGrab(chat, function(pxAt) {
+                const bg = chat.theme.bg
+                const card = chat.theme.card
+                function clusters(item, padY, refBg) {
+                    const r = rectIn(item, chat)
+                    return inkClustersIn(pxAt, (r.x - 1) * dpr, (r.y - padY) * dpr, (r.w + 2) * dpr, (r.h + 2 * padY) * dpr, refBg, 0.35)
+                }
+
+                const cTitle = clusters(title, 2, bg)
+                verify(cTitle.length >= 2, "Expected ✦ and Island clusters in aiHeaderTitle")
+                const rHdrStar = cTitle[0].h / cTitle[1].h
+
+                const cNew = clusters(newBtn, 2, bg)
+                verify(cNew.length >= 2, "Expected ＋ and Cuộc clusters in aiHeaderNew")
+                const capC = cNew[1].h
+                const rHdrPlus = cNew[0].h / capC
+
+                const cGear = clusters(settings, 4, bg)
+                verify(cGear.length >= 1, "Expected ⚙ cluster in aiHeaderSettings")
+                const rHdrGear = cGear[0].h / capC
+
+                const cGem = clusters(gLabel, 2, bg)
+                verify(cGem.length >= 2, "Expected ✦ and Gemini clusters in assistantLabel")
+                const rGemStar = cGem[0].h / cGem[1].h
+
+                const cAttach = clusters(attach, 2, card)
+                verify(cAttach.length >= 1, "Expected ＋ cluster in aiAttach")
+
+                const cChip = clusters(chip, 2, card)
+                verify(cChip.length >= 2, "Expected ✦ and Hydrogen clusters in aiModelChip")
+                const capH = cChip[1].h
+                const rToolPlus = cAttach[0].h / capH
+                const rToolStar = cChip[0].h / capH
+
+                const checks = [
+                    ["header ✦/I", rHdrStar, refs.hdrStar, cTitle[0].h, cTitle[1].h],
+                    ["header ＋/C", rHdrPlus, refs.hdrPlus, cNew[0].h, capC],
+                    ["header ⚙/C", rHdrGear, refs.hdrGear, cGear[0].h, capC],
+                    ["assistant ✦/G", rGemStar, refs.gemStar, cGem[0].h, cGem[1].h],
+                    ["tools ＋/H", rToolPlus, refs.toolPlus, cAttach[0].h, capH],
+                    ["tools ✦/H", rToolStar, refs.toolStar, cChip[0].h, capH]
+                ]
+                const failures = []
+                for (let i = 0; i < checks.length; ++i) {
+                    const name = checks[i][0], got = checks[i][1], ref = checks[i][2], gh = checks[i][3], ch = checks[i][4]
+                    const relErr = Math.abs(got - ref) / ref
+                    if (relErr > 0.15)
+                        failures.push(name + " ratio=" + got.toFixed(3) + " (" + gh + "/" + ch + ") vs mockup " + ref.toFixed(3) + " (err=" + (relErr * 100).toFixed(1) + "%)")
+                }
+                verify(failures.length === 0, "Symbol ink ratios outside +/-15% of mockup: " + failures.join("; "))
+            }, dpr)
+        }
+
+        function test_mockup_line_height_and_bubble_height() {
+            failOnWarning(/Binding loop|TypeError|ReferenceError|QQmlVMEMetaObject|Cannot read|Cannot assign/)
+            applyPalette("#f5f7fc", "#191e27", "#191e27")
+            host.width = 522
+            loadChat(472, false)
+            loader.Layout.preferredHeight = 472
+            const panel = findAgentPanel(chat, [])
+            const list = findByName(panel, "transcript", [], false)
+            verify(panel && list)
+            panel.showNotice("")
+            const q = "Máy ảo này chạy hệ điều hành gì và có bao nhiêu RAM? Giữ kết quả trên máy."
+            const a = "Mình sẽ yêu cầu Island kiểm tra thông tin máy. Bạn có thể xem kết quả ngay trong thẻ cục bộ."
+            chat.acceptPage({
+                State: "ready", Model: "gemini-4-hydrogen-medium", Used: 1, Next: "2:0", More: false, Delta: "",
+                Blocks: [
+                    { ID: 1, Conversation: 1, Role: "user", Kind: "text", Text: q, Language: "" },
+                    { ID: 2, Conversation: 1, Role: "assistant", Kind: "text", Text: a, Language: "" }
+                ]
+            }, true)
+            waitForPolish(popupLayout)
+            wait(50)
+
+            const uNode = findAll(list, n => n.objectName === "blockText" && n.text === q, [], [], false)[0]
+            const aNode = findAll(list, n => n.objectName === "blockText" && n.text === a, [], [], false)[0]
+            verify(uNode && aNode)
+            const uBubble = uNode.parent
+            compare(uNode.lineCount, 2, "Mockup question must wrap onto 2 lines at panel width 522")
+            compare(aNode.lineCount, 2, "Mockup reply must wrap onto 2 lines at panel width 522")
+
+            const errs = []
+            if (Math.abs(uBubble.height - 60) > 2)
+                errs.push("userBubble.height=" + uBubble.height + " (expected 60 +/- 2)")
+            sampleGrab(uBubble, function(bpx) {
+                const bands = inkLineBandsIn(bpx, 8, 4, uBubble.width - 16, uBubble.height - 8, chat.theme.card, 0.25)
+                if (bands.length !== 2)
+                    errs.push("userBubble bands=" + bands.length)
+                else {
+                    const pitch = bands[1].top - bands[0].top
+                    if (Math.abs(pitch - 21) > 2)
+                        errs.push("userBubble pitch=" + pitch + " (expected 21 +/- 2)")
+                }
+            })
+            sampleGrab(chat, function(cpx) {
+                const ra = rectIn(aNode, chat)
+                const bands = inkLineBandsIn(cpx, ra.x, ra.y, ra.w, ra.h, chat.theme.bg, 0.25)
+                if (bands.length !== 2)
+                    errs.push("prose bands=" + bands.length)
+                else {
+                    const pitch = bands[1].top - bands[0].top
+                    if (Math.abs(pitch - 21) > 2)
+                        errs.push("prose pitch=" + pitch + " (expected 21 +/- 2)")
+                }
+            })
+            verify(errs.length === 0, "Line-height metrics mismatch mockup: " + errs.join("; "))
         }
     }
 }

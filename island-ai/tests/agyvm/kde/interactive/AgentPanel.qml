@@ -3,17 +3,26 @@ import QtQml.Models
 import QtQuick.Controls as C
 import QtQuick.Layouts
 
-Rectangle {
+Item {
     id: panel
-    radius: 6
-    color: colors.field
-    border.width: 1
-    border.color: panel.colors.border
-    clip: true
+    clip: false
 
     required property QtObject colors
     property string placeholderText: ""
     property string notice: ""
+    readonly property bool transcriptFocusVisible: transcriptHost.visualFocus
+
+    Rectangle {
+        id: transcriptFocusOutline
+        objectName: "transcriptFocusOutline"
+        anchors.fill: parent
+        anchors.margins: -4
+        z: 5
+        color: "transparent"
+        border.width: 2
+        border.color: panel.colors.accent
+        visible: panel.transcriptFocusVisible
+    }
 
     onNoticeChanged: {
         if (notice.length > 0) {
@@ -33,17 +42,18 @@ Rectangle {
         property string noticeText: ""
         property bool newConv: false
         property bool firstInMsg: false
+        property bool afterUser: false
         property int rowIndex: 0
         property string textObjectName: "blockText"
         implicitHeight: nCol.implicitHeight + topGap + 2
-        readonly property real topGap: newConv ? 10 : (firstInMsg && rowIndex > 0 ? 10 : 3)
+        readonly property real topGap: newConv ? 10 : (rowIndex === 0 || afterUser ? 0 : (firstInMsg ? 10 : 3))
 
         Column {
             id: nCol
             anchors.left: parent.left
             anchors.right: parent.right
-            anchors.leftMargin: 8
-            anchors.rightMargin: 8
+            anchors.leftMargin: 0
+            anchors.rightMargin: 6
             anchors.top: parent.top
             anchors.topMargin: nRow.topGap
             spacing: 3
@@ -52,16 +62,16 @@ Rectangle {
                 visible: nRow.newConv
                 width: parent.width
                 height: 1
-                color: panel.colors.codeBorder
+                color: panel.colors.line
             }
 
             Rectangle {
                 width: parent.width
                 implicitHeight: noticeTextItem.implicitHeight + 10
                 radius: 6
-                color: panel.colors.noticeSurface
+                color: panel.colors.card
                 border.width: 1
-                border.color: panel.colors.codeBorder
+                border.color: panel.colors.line
 
                 Text {
                     id: noticeTextItem
@@ -76,7 +86,9 @@ Rectangle {
                     wrapMode: Text.Wrap
                     horizontalAlignment: Text.AlignHCenter
                     font.pixelSize: 11
-                    color: panel.colors.muted
+                    lineHeightMode: Text.FixedHeight
+                    lineHeight: font.pixelSize * 1.5
+                    color: panel.colors.sub
                 }
             }
         }
@@ -294,6 +306,7 @@ Rectangle {
                 && (kind === "text" || kind === "heading" || kind === "list")
                 && isSafeStyledHtml(body)
             const newConv = blockModel.count > 0 && conv !== lastConv
+            const afterUser = blockModel.count > 0 && lastRole === "user"
             const firstInMsg = blockModel.count === 0 || newConv || msgId !== lastMsgId || role !== lastRole
             const viewType = role === "user"
                 ? "user"
@@ -314,6 +327,7 @@ Rectangle {
                 styled: styled,
                 firstInMsg: firstInMsg,
                 newConv: newConv,
+                afterUser: afterUser,
                 viewType: viewType
             })
             lastMsgId = msgId
@@ -350,22 +364,42 @@ Rectangle {
             wrapMode: Text.Wrap
             horizontalAlignment: Text.AlignHCenter
             font.pixelSize: 12
-            color: panel.colors.muted
+            color: panel.colors.sub
         }
     }
 
-    ListView {
-        id: transcript
-        objectName: "transcript"
+    C.Control {
+        id: transcriptHost
+        objectName: "transcriptFocus"
         anchors.fill: parent
-        anchors.margins: 1
-        clip: true
-        cacheBuffer: 64
-        topMargin: 8
-        bottomMargin: 8
-        boundsBehavior: Flickable.StopAtBounds
-        model: blockModel
-        property real lastContentY: 0
+        padding: 0
+        topPadding: 0
+        bottomPadding: 0
+        leftPadding: 0
+        rightPadding: 0
+        focusPolicy: Qt.StrongFocus
+        activeFocusOnTab: true
+        background: null
+
+        contentItem: ListView {
+            id: transcript
+            objectName: "transcript"
+            activeFocusOnTab: false
+            clip: true
+            cacheBuffer: 64
+            topMargin: 3
+            bottomMargin: 3
+            boundsBehavior: Flickable.StopAtBounds
+            model: blockModel
+            property real lastContentY: 0
+            TapHandler {
+                onTapped: {
+                    if (transcriptHost.activeFocus)
+                        transcriptHost.focusReason = Qt.MouseFocusReason
+                    else
+                        transcriptHost.forceActiveFocus(Qt.MouseFocusReason)
+                }
+            }
         C.ScrollBar.vertical: C.ScrollBar {
             id: vbar
             policy: C.ScrollBar.AsNeeded
@@ -407,16 +441,17 @@ Rectangle {
                 Item {
                     id: uRow
                     width: ListView.view ? ListView.view.width : 0
-                    implicitHeight: uCol.implicitHeight + topGap + 2
-                    readonly property real topGap: model.newConv ? 10 : (model.firstInMsg && index > 0 ? 10 : 3)
-                    readonly property real maxBubbleW: Math.max(60, Math.floor((width - 16) * 0.86))
+                    implicitHeight: uCol.implicitHeight + topGap + 12
+                    readonly property real topGap: model.newConv ? 10 : (model.afterUser || index === 0 ? 0 : (model.firstInMsg ? 10 : 0))
+                    readonly property real contentW: Math.max(0, width - 6)
+                    readonly property real maxBubbleW: Math.floor(contentW * 0.85)
 
                     Column {
                         id: uCol
                         anchors.left: parent.left
                         anchors.right: parent.right
-                        anchors.leftMargin: 8
-                        anchors.rightMargin: 8
+                        anchors.leftMargin: 0
+                        anchors.rightMargin: 6
                         anchors.top: parent.top
                         anchors.topMargin: uRow.topGap
                         spacing: 3
@@ -425,40 +460,43 @@ Rectangle {
                             visible: model.newConv
                             width: parent.width
                             height: 1
-                            color: panel.colors.codeBorder
-                        }
-
-                        Text {
-                            visible: model.firstInMsg
-                            anchors.right: parent.right
-                            text: "Bạn"
-                            textFormat: Text.PlainText
-                            font.pixelSize: 10
-                            font.bold: true
-                            color: panel.colors.muted
+                            color: panel.colors.line
                         }
 
                         Rectangle {
                             id: userBubbleRect
+                            objectName: "userBubble"
                             anchors.right: parent.right
-                            width: Math.min(uRow.maxBubbleW, Math.max(44, Math.ceil(userText.implicitWidth) + 22))
-                            height: userText.implicitHeight + 14
-                            radius: 10
-                            color: panel.colors.userBubble
-                            border.width: 1
-                            border.color: panel.colors.userBorder
+                            width: Math.min(uRow.maxBubbleW, Math.ceil(userText.implicitWidth) + 24)
+                            height: Math.ceil(userText.implicitHeight) + 18
+                            radius: 14
+                            color: panel.colors.card
+                            border.width: 0
+
+                            Rectangle {
+                                objectName: "userCornerPatch"
+                                anchors.right: parent.right
+                                anchors.bottom: parent.bottom
+                                readonly property real effR: Math.min(parent.radius, parent.width / 2, parent.height / 2)
+                                width: Math.min(effR + 4, Math.max(0, parent.width - effR))
+                                height: Math.min(effR + 4, Math.max(0, parent.height - effR))
+                                radius: 3
+                                color: parent.color
+                            }
 
                             Text {
                                 id: userText
                                 objectName: "blockText"
-                                x: 11
-                                y: 7
-                                width: userBubbleRect.width - 22
+                                x: 12
+                                y: 9
+                                width: Math.max(0, userBubbleRect.width - 24)
                                 text: model.body
                                 textFormat: Text.PlainText
                                 wrapMode: Text.Wrap
-                                font.pixelSize: 12
-                                color: panel.colors.text
+                                font.pixelSize: 14
+                                lineHeightMode: Text.FixedHeight
+                                lineHeight: font.pixelSize * 1.5
+                                color: panel.colors.fg
                             }
                         }
                     }
@@ -472,6 +510,7 @@ Rectangle {
                     noticeText: model.body
                     newConv: model.newConv
                     firstInMsg: model.firstInMsg
+                    afterUser: model.afterUser
                     rowIndex: index
                 }
             }
@@ -482,15 +521,15 @@ Rectangle {
                     id: eRow
                     width: ListView.view ? ListView.view.width : 0
                     implicitHeight: eCol.implicitHeight + topGap + 2
-                    readonly property real topGap: model.newConv ? 10 : (model.firstInMsg && index > 0 ? 10 : 3)
+                    readonly property real topGap: model.newConv ? 10 : (model.afterUser || index === 0 ? 0 : (model.firstInMsg ? 10 : 3))
                     readonly property bool isAssistant: model.role === "assistant"
 
                     Column {
                         id: eCol
                         anchors.left: parent.left
                         anchors.right: parent.right
-                        anchors.leftMargin: 8
-                        anchors.rightMargin: 8
+                        anchors.leftMargin: 0
+                        anchors.rightMargin: 6
                         anchors.top: parent.top
                         anchors.topMargin: eRow.topGap
                         spacing: 3
@@ -499,44 +538,30 @@ Rectangle {
                             visible: model.newConv
                             width: parent.width
                             height: 1
-                            color: panel.colors.codeBorder
+                            color: panel.colors.line
                         }
 
-                        Row {
+                        Text {
+                            objectName: eRow.isAssistant ? "assistantLabel" : ""
                             visible: model.firstInMsg && model.role !== "notice"
-                            spacing: 4
-
-                            Item {
-                                visible: eRow.isAssistant
-                                width: 9
-                                height: 9
-                                anchors.verticalCenter: parent.verticalCenter
-                                Accessible.ignored: true
-                                Rectangle {
-                                    anchors.centerIn: parent
-                                    width: 6
-                                    height: 6
-                                    radius: 1
-                                    rotation: 45
-                                    color: panel.colors.sparkle
-                                }
-                            }
-                            Text {
-                                text: eRow.isAssistant ? "Gemini" : model.role
-                                textFormat: Text.PlainText
-                                font.pixelSize: 10
-                                font.bold: true
-                                color: eRow.isAssistant ? panel.colors.sparkle : panel.colors.muted
-                            }
+                            text: eRow.isAssistant ? "✦ Gemini" : model.role
+                            textFormat: Text.PlainText
+                            font.family: eRow.isAssistant ? "Noto Sans Symbols 2" : Qt.application.font.family
+                            font.pixelSize: 14
+                            font.bold: true
+                            height: Math.round(font.pixelSize * 1.5)
+                            lineHeightMode: Text.FixedHeight
+                            lineHeight: font.pixelSize * 1.5
+                            color: eRow.isAssistant ? panel.colors.accent : panel.colors.sub
                         }
 
                         Rectangle {
                             width: parent.width
                             implicitHeight: errorTextItem.implicitHeight + 12
                             radius: 6
-                            color: panel.colors.errorSurface
+                            color: panel.colors.card
                             border.width: 1
-                            border.color: panel.colors.errorBorder
+                            border.color: panel.colors.line
 
                             Text {
                                 id: errorTextItem
@@ -550,7 +575,9 @@ Rectangle {
                                 textFormat: Text.PlainText
                                 wrapMode: Text.Wrap
                                 font.pixelSize: 12
-                                color: panel.colors.errorText
+                                lineHeightMode: Text.FixedHeight
+                                lineHeight: font.pixelSize * 1.5
+                                color: panel.colors.fg
                             }
                         }
                     }
@@ -563,7 +590,7 @@ Rectangle {
                     id: pRow
                     width: ListView.view ? ListView.view.width : 0
                     implicitHeight: pCol.implicitHeight + topGap + 2
-                    readonly property real topGap: model.newConv ? 10 : (model.firstInMsg && index > 0 ? 10 : 3)
+                    readonly property real topGap: model.newConv ? 10 : (model.afterUser || index === 0 ? 0 : (model.firstInMsg ? 10 : 3))
                     readonly property bool isAssistant: model.role === "assistant"
                     readonly property bool isList: isAssistant && model.kind === "list"
                     readonly property bool isHeading: isAssistant && model.kind === "heading"
@@ -572,45 +599,37 @@ Rectangle {
                         id: pCol
                         anchors.left: parent.left
                         anchors.right: parent.right
-                        anchors.leftMargin: 8
-                        anchors.rightMargin: 8
+                        anchors.leftMargin: 0
+                        anchors.rightMargin: 6
                         anchors.top: parent.top
                         anchors.topMargin: pRow.topGap
-                        spacing: 3
+                        spacing: 0
 
                         Rectangle {
                             visible: model.newConv
                             width: parent.width
                             height: 1
-                            color: panel.colors.codeBorder
+                            color: panel.colors.line
                         }
 
-                        Row {
-                            visible: model.firstInMsg
-                            spacing: 4
+                        Item {
+                            visible: model.newConv
+                            width: 1
+                            height: 3
+                        }
 
-                            Item {
-                                visible: pRow.isAssistant
-                                width: 9
-                                height: 9
-                                anchors.verticalCenter: parent.verticalCenter
-                                Accessible.ignored: true
-                                Rectangle {
-                                    anchors.centerIn: parent
-                                    width: 6
-                                    height: 6
-                                    radius: 1
-                                    rotation: 45
-                                    color: panel.colors.sparkle
-                                }
-                            }
-                            Text {
-                                text: pRow.isAssistant ? "Gemini" : model.role
-                                textFormat: Text.PlainText
-                                font.pixelSize: 10
-                                font.bold: true
-                                color: pRow.isAssistant ? panel.colors.sparkle : panel.colors.muted
-                            }
+                        Text {
+                            objectName: pRow.isAssistant ? "assistantLabel" : ""
+                            visible: model.firstInMsg
+                            text: pRow.isAssistant ? "✦ Gemini" : model.role
+                            textFormat: Text.PlainText
+                            font.family: pRow.isAssistant ? "Noto Sans Symbols 2" : Qt.application.font.family
+                            font.pixelSize: 14
+                            font.bold: true
+                            height: Math.round(font.pixelSize * 1.5)
+                            lineHeightMode: Text.FixedHeight
+                            lineHeight: font.pixelSize * 1.5
+                            color: pRow.isAssistant ? panel.colors.accent : panel.colors.sub
                         }
 
                         Item {
@@ -624,9 +643,11 @@ Rectangle {
                                 width: 12
                                 text: "•"
                                 textFormat: Text.PlainText
-                                font.pixelSize: 12
+                                font.pixelSize: 14
                                 font.bold: true
-                                color: panel.colors.sparkle
+                                lineHeightMode: Text.FixedHeight
+                                lineHeight: font.pixelSize * 1.5
+                                color: panel.colors.accent
                             }
 
                             Text {
@@ -638,10 +659,11 @@ Rectangle {
                                 text: model.body
                                 textFormat: model.styled ? Text.StyledText : Text.PlainText
                                 wrapMode: Text.Wrap
-                                font.pixelSize: pRow.isHeading ? 13 : 12
+                                font.pixelSize: 14
                                 font.bold: pRow.isHeading
-                                lineHeight: pRow.isHeading ? 1.2 : 1.25
-                                color: panel.colors.text
+                                lineHeightMode: Text.FixedHeight
+                                lineHeight: font.pixelSize * 1.5
+                                color: panel.colors.fg
                                 onLinkActivated: {}
                             }
                         }
@@ -655,14 +677,14 @@ Rectangle {
                     id: cRow
                     width: ListView.view ? ListView.view.width : 0
                     implicitHeight: cCol.implicitHeight + topGap + 2
-                    readonly property real topGap: model.newConv ? 10 : (model.firstInMsg && index > 0 ? 10 : 3)
+                    readonly property real topGap: model.newConv ? 10 : (model.afterUser || index === 0 ? 0 : (model.firstInMsg ? 10 : 3))
 
                     Column {
                         id: cCol
                         anchors.left: parent.left
                         anchors.right: parent.right
-                        anchors.leftMargin: 8
-                        anchors.rightMargin: 8
+                        anchors.leftMargin: 0
+                        anchors.rightMargin: 6
                         anchors.top: parent.top
                         anchors.topMargin: cRow.topGap
                         spacing: 3
@@ -671,34 +693,21 @@ Rectangle {
                             visible: model.newConv
                             width: parent.width
                             height: 1
-                            color: panel.colors.codeBorder
+                            color: panel.colors.line
                         }
 
-                        Row {
+                        Text {
+                            objectName: "assistantLabel"
                             visible: model.firstInMsg
-                            spacing: 4
-
-                            Item {
-                                width: 9
-                                height: 9
-                                anchors.verticalCenter: parent.verticalCenter
-                                Accessible.ignored: true
-                                Rectangle {
-                                    anchors.centerIn: parent
-                                    width: 6
-                                    height: 6
-                                    radius: 1
-                                    rotation: 45
-                                    color: panel.colors.sparkle
-                                }
-                            }
-                            Text {
-                                text: "Gemini"
-                                textFormat: Text.PlainText
-                                font.pixelSize: 10
-                                font.bold: true
-                                color: panel.colors.sparkle
-                            }
+                            text: "✦ Gemini"
+                            textFormat: Text.PlainText
+                            font.family: "Noto Sans Symbols 2"
+                            font.pixelSize: 14
+                            font.bold: true
+                            height: Math.round(font.pixelSize * 1.5)
+                            lineHeightMode: Text.FixedHeight
+                            lineHeight: font.pixelSize * 1.5
+                            color: panel.colors.accent
                         }
 
                         Rectangle {
@@ -706,9 +715,9 @@ Rectangle {
                             width: parent.width
                             implicitHeight: 24 + codeFlick.height
                             radius: 7
-                            color: model.kind === "diff" ? panel.colors.diffSurface : panel.colors.codeSurface
+                            color: panel.colors.card
                             border.width: 1
-                            border.color: panel.colors.codeBorder
+                            border.color: panel.colors.line
                             clip: true
                             property bool copied: false
 
@@ -729,7 +738,7 @@ Rectangle {
                                 Rectangle {
                                     width: parent.width
                                     height: 24
-                                    color: panel.colors.codeHeader
+                                    color: panel.colors.card
 
                                     Text {
                                         anchors.left: parent.left
@@ -739,7 +748,7 @@ Rectangle {
                                         textFormat: Text.PlainText
                                         font.family: "monospace"
                                         font.pixelSize: 10
-                                        color: panel.colors.muted
+                                        color: panel.colors.sub
                                     }
 
                                     C.ToolButton {
@@ -761,13 +770,13 @@ Rectangle {
                                             text: copyBtn.text
                                             textFormat: Text.PlainText
                                             font: copyBtn.font
-                                            color: codeBox.copied ? panel.colors.sparkle : panel.colors.text
+                                            color: codeBox.copied ? panel.colors.accent : panel.colors.fg
                                             horizontalAlignment: Text.AlignHCenter
                                             verticalAlignment: Text.AlignVCenter
                                         }
                                         background: Rectangle {
                                             radius: 4
-                                            color: copyBtn.hovered || copyBtn.down ? panel.colors.button : "transparent"
+                                            color: copyBtn.hovered || copyBtn.down ? panel.colors.bg : "transparent"
                                             border.width: copyBtn.activeFocus ? 1 : 0
                                             border.color: panel.colors.accent
                                         }
@@ -785,7 +794,7 @@ Rectangle {
                                         anchors.right: parent.right
                                         anchors.bottom: parent.bottom
                                         height: 1
-                                        color: panel.colors.codeBorder
+                                        color: panel.colors.line
                                     }
                                 }
 
@@ -816,7 +825,7 @@ Rectangle {
                                         selectByMouse: true
                                         font.family: "monospace"
                                         font.pixelSize: 11
-                                        color: panel.colors.text
+                                        color: panel.colors.fg
                                         selectionColor: panel.colors.accent
                                         selectedTextColor: panel.colors.accentText
                                     }
@@ -831,7 +840,7 @@ Rectangle {
         footer: Item {
             id: transcriptFooter
             width: transcript.width
-            readonly property real previewHeight: panel.hasPreview ? previewCol.implicitHeight + (panel.blockCount > 0 ? 10 : 4) : 0
+            readonly property real previewHeight: panel.hasPreview ? previewCol.implicitHeight + (panel.blockCount > 0 ? (panel.lastRole === "user" ? 0 : 10) : 0) : 0
             readonly property real noticeHeight: liveNoticeLoader.active ? liveNoticeLoader.implicitHeight : 0
             height: previewHeight + noticeHeight
             implicitHeight: height
@@ -847,38 +856,27 @@ Rectangle {
                 visible: panel.hasPreview
                 anchors.left: parent.left
                 anchors.right: parent.right
-                anchors.leftMargin: 8
-                anchors.rightMargin: 8
+                anchors.leftMargin: 0
+                anchors.rightMargin: 6
                 anchors.top: parent.top
-                anchors.topMargin: panel.blockCount > 0 ? 8 : 2
-                spacing: 3
+                anchors.topMargin: panel.blockCount > 0 ? (panel.lastRole === "user" ? 0 : 10) : 0
+                spacing: 0
 
-                Row {
-                    spacing: 4
-                    Item {
-                        width: 9
-                        height: 9
-                        anchors.verticalCenter: parent.verticalCenter
-                        Accessible.ignored: true
-                        Rectangle {
-                            anchors.centerIn: parent
-                            width: 6
-                            height: 6
-                            radius: 1
-                            rotation: 45
-                            color: panel.colors.sparkle
-                        }
-                    }
-                    Text {
-                        text: "Gemini"
-                        textFormat: Text.PlainText
-                        font.pixelSize: 10
-                        font.bold: true
-                        color: panel.colors.sparkle
-                    }
+                Text {
+                    objectName: "assistantLabel"
+                    text: "✦ Gemini"
+                    textFormat: Text.PlainText
+                    font.family: "Noto Sans Symbols 2"
+                    font.pixelSize: 14
+                    font.bold: true
+                    height: Math.round(font.pixelSize * 1.5)
+                    lineHeightMode: Text.FixedHeight
+                    lineHeight: font.pixelSize * 1.5
+                    color: panel.colors.accent
                 }
 
                 Column {
+                    objectName: "previewBody"
                     width: parent.width
                     spacing: 0
 
@@ -889,8 +887,10 @@ Rectangle {
                             text: modelData
                             textFormat: Text.PlainText
                             wrapMode: Text.Wrap
-                            font.pixelSize: 12
-                            color: panel.colors.text
+                            font.pixelSize: 14
+                            lineHeightMode: Text.FixedHeight
+                            lineHeight: font.pixelSize * 1.5
+                            color: panel.colors.fg
                         }
                     }
                     Text {
@@ -899,8 +899,10 @@ Rectangle {
                         text: panel.activeChunk
                         textFormat: Text.PlainText
                         wrapMode: Text.Wrap
-                        font.pixelSize: 12
-                        color: panel.colors.text
+                        font.pixelSize: 14
+                        lineHeightMode: Text.FixedHeight
+                        lineHeight: font.pixelSize * 1.5
+                        color: panel.colors.fg
                     }
                 }
             }
@@ -919,10 +921,12 @@ Rectangle {
                         noticeText: panel.notice
                         newConv: false
                         firstInMsg: panel.blockCount > 0 || panel.hasPreview
+                        afterUser: !panel.hasPreview && panel.lastRole === "user"
                         rowIndex: panel.blockCount + (panel.hasPreview ? 1 : 0)
                     }
                 }
             }
+        }
         }
     }
 
@@ -946,7 +950,7 @@ Rectangle {
             radius: 12
             color: panel.colors.accent
             border.width: 1
-            border.color: panel.colors.field
+            border.color: panel.colors.bg
         }
         contentItem: Text {
             text: newMessagesBtn.text

@@ -407,20 +407,28 @@ Item {
             Layout.fillWidth: true
             spacing: chat.compact ? 6 : 12
 
-            C.Label {
-                id: headerTitle
-                objectName: "aiHeaderTitle"
-                Layout.alignment: Qt.AlignVCenter
-                text: "✦ Island AI"
-                textFormat: Text.PlainText
-                font.bold: true
-                font.pixelSize: chat.compact ? 14 : 16
-                color: theme.fg
-            }
-
             Item {
                 Layout.fillWidth: true
-                Accessible.ignored: true
+                Layout.alignment: Qt.AlignVCenter
+                implicitWidth: Math.ceil(headerTitle.implicitWidth)
+                implicitHeight: headerTitle.height
+
+                C.Label {
+                    id: headerTitle
+                    objectName: "aiHeaderTitle"
+                    x: 0
+                    y: 0
+                    height: Math.round(font.pixelSize * 1.5)
+                    text: "✦ Island AI"
+                    textFormat: Text.PlainText
+                    font.family: "Noto Sans Symbols 2"
+                    font.bold: true
+                    font.pixelSize: chat.compact ? 14 : 16
+                    lineHeightMode: Text.FixedHeight
+                    lineHeight: font.pixelSize * 1.5
+                    verticalAlignment: Text.AlignTop
+                    color: theme.fg
+                }
             }
 
             C.ToolButton {
@@ -476,12 +484,28 @@ Item {
                     border.width: newChatBtn.visualFocus ? 1 : 0
                     border.color: theme.accent
                 }
-                contentItem: C.Label {
-                    text: newChatBtn.text
-                    textFormat: Text.PlainText
-                    font: newChatBtn.font
-                    color: theme.sub
-                    verticalAlignment: Text.AlignVCenter
+                contentItem: Row {
+                    readonly property color color: theme.sub
+                    spacing: 0
+
+                    C.Label {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "＋"
+                        textFormat: Text.PlainText
+                        font.family: "Noto Sans CJK JP"
+                        font.pixelSize: newChatBtn.font.pixelSize
+                        color: theme.sub
+                        verticalAlignment: Text.AlignVCenter
+                    }
+
+                    C.Label {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: " Cuộc mới"
+                        textFormat: Text.PlainText
+                        font: newChatBtn.font
+                        color: theme.sub
+                        verticalAlignment: Text.AlignVCenter
+                    }
                 }
                 Keys.onReturnPressed: if (enabled) clicked()
                 Keys.onEnterPressed: if (enabled) clicked()
@@ -508,7 +532,8 @@ Item {
                 leftPadding: 0
                 rightPadding: 0
                 implicitWidth: contentItem.implicitWidth
-                implicitHeight: contentItem.implicitHeight
+                implicitHeight: Math.round(font.pixelSize * 1.5)
+                font.family: "Noto Sans Symbols"
                 font.pixelSize: 14
                 background: Rectangle {
                     radius: 4
@@ -740,6 +765,7 @@ Item {
                         opacity: 1
                         text: "＋"
                         Accessible.name: "Chỉ văn bản"
+                        font.family: "Noto Sans CJK JP"
                         font.pixelSize: 18
                         padding: 0
                         horizontalPadding: 0
@@ -769,12 +795,16 @@ Item {
                         x: attachBtn.x + attachBtn.width + toolsRow.toolGap
                         anchors.verticalCenter: parent.verticalCenter
                         width: Math.min(Math.ceil(implicitWidth), toolsRow.maxModelW)
+                        height: Math.ceil(font.pixelSize * 1.5)
                         text: "✦ " + chat.modelName + " · Medium ▾"
                         textFormat: Text.PlainText
                         elide: Text.ElideRight
                         maximumLineCount: 1
-                        verticalAlignment: Text.AlignVCenter
+                        verticalAlignment: Text.AlignTop
+                        font.family: "Noto Sans Symbols 2"
                         font.pixelSize: 13
+                        lineHeightMode: Text.FixedHeight
+                        lineHeight: font.pixelSize * 1.5
                         color: theme.fg
                     }
 
@@ -795,7 +825,7 @@ Item {
                         width: implicitWidth
                         height: implicitHeight
                         implicitWidth: Math.ceil((contentItem ? contentItem.implicitWidth : 0) + spacing + (indicator ? indicator.implicitWidth : 0))
-                        implicitHeight: Math.ceil(Math.max(contentItem ? contentItem.implicitHeight : 0, indicator ? indicator.implicitHeight : 0))
+                        implicitHeight: Math.ceil(font.pixelSize * 1.5)
                         palette.window: theme.bg
                         palette.windowText: theme.fg
                         palette.base: theme.bg
@@ -816,17 +846,23 @@ Item {
                             text: reviewModeBox.displayText
                             textFormat: Text.PlainText
                             font: reviewModeBox.font
+                            lineHeightMode: Text.FixedHeight
+                            lineHeight: font.pixelSize * 1.5
                             color: theme.fg
-                            verticalAlignment: Text.AlignVCenter
+                            verticalAlignment: Text.AlignTop
                         }
                         indicator: C.Label {
                             x: reviewModeBox.width - width
-                            y: (reviewModeBox.height - height) / 2
+                            y: 0
+                            height: reviewModeBox.height
                             text: "▾"
                             textFormat: Text.PlainText
-                            font: reviewModeBox.font
+                            font.family: "Noto Sans Symbols 2"
+                            font.pixelSize: reviewModeBox.font.pixelSize
+                            lineHeightMode: Text.FixedHeight
+                            lineHeight: font.pixelSize * 1.5
                             color: theme.fg
-                            verticalAlignment: Text.AlignVCenter
+                            verticalAlignment: Text.AlignTop
                             Accessible.ignored: true
                         }
                         delegate: C.ItemDelegate {

@@ -132,7 +132,7 @@ Item {
         function previewBodyTexts(list) {
             if (!list || !list.footerItem)
                 return []
-            const cols = findAll(list.footerItem, n => n instanceof Column && n.spacing === 0, [], [], false)
+            const cols = findAll(list.footerItem, n => n.objectName === "previewBody", [], [], false)
             if (cols.length !== 1)
                 return []
             const out = []
@@ -210,11 +210,12 @@ Item {
             hits = forbiddenHits(chat)
             verify(hits.length === 0, "Forbidden fallback glyphs visible (code + preview): " + hits.join("; "))
 
-            // Verify drawn sparkle diamonds in AgentPanel (code, preview) remain and are ignored for accessibility.
+            // Task 3 replaces all drawn 6x6 rotated sparkle diamonds with the mockup's
+            // "✦ Gemini" Text label in every assistant delegate (code, diff, table, prose, error, preview).
             const diamonds = findAll(chat, n => n instanceof Rectangle && n.rotation === 45 && n.width === 6 && n.height === 6, [], [], false)
-            verify(diamonds.length >= 2, "Expected >= 2 visible drawn diamonds (code, preview), got " + diamonds.length)
-            for (let d = 0; d < diamonds.length; ++d)
-                verify(diamonds[d].parent && diamonds[d].parent.Accessible.ignored === true, "Diamond wrapper must set Accessible.ignored")
+            compare(diamonds.length, 0, "Expected 0 visible drawn diamonds after Task 3, got " + diamonds.length)
+            const geminiLabels = findAll(chat, n => n instanceof Text && n.text === "✦ Gemini", [], [], false)
+            verify(geminiLabels.length >= 2, "Expected >= 2 visible '✦ Gemini' labels (code, preview), got " + geminiLabels.length)
 
             // Verify spec mockup "＋" (U+FF0B) attach button preserves Accessible.name.
             const attachBtns = findAll(chat, n => n.objectName === "aiAttach", [], [], false)

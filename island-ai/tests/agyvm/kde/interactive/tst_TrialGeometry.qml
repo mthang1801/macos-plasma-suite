@@ -179,7 +179,7 @@ Item {
             ]})
             waitForPolish(popupLayout); wait(50)
             verify(!hasText(v.list, "Đang tạo") && !hasText(v.list, "mã nguồn"), "Preview delta must disappear on final")
-            verify(hasText(v.list, "Bạn") && hasText(v.list, "Gemini"), "Expected visible Bạn and Gemini role labels")
+            verify(!hasText(v.list, "Bạn") && hasText(v.list, "✦ Gemini"), "Expected no 'Bạn' label and visible '✦ Gemini' label")
             let bts = findAll(v.list, n => n.objectName === "blockText", [], [])
             verify(bts.length >= 4 && bts.every(isTextNode), "blockText delegates must be Text or TextEdit")
             let joined = bts.map(textOf).join("\n")
@@ -289,10 +289,11 @@ Item {
                 let lvY = pb.y > pv.y + v.list.height / 2 ? pv.y + 8 : pv.y + v.list.height - 8
                 let lvBg = img.pixel(Math.round((pv.x + 20) * scale), Math.round(lvY * scale))
                 let midY = Math.round((pv.y + v.list.height / 2) * scale)
-                let shell = v.list.parent && v.list.parent !== chat && Math.abs(v.list.parent.width - v.list.width) <= 24 ? v.list.parent : v.list
-                let ps = shell.mapToItem(host, 0, 0)
-                let edgeLv = Math.max(contrast(img.pixel(Math.floor((ps.x + 0.5) * scale), midY), lvBg), contrast(img.pixel(Math.floor((pv.x + 0.5) * scale), midY), lvBg))
-                verify(edgeLv >= 3, c.name + " transcript border contrast < 3")
+                let frames = findAll(chat, n => n.objectName === "aiFrame", [], [])
+                compare(frames.length, 1, c.name + " expected aiFrame")
+                let pf = frames[0].mapToItem(host, 0, 0)
+                let edgeLv = contrast(img.pixel(Math.floor((pf.x + 0.5) * scale), midY), lvBg)
+                verify(edgeLv >= 3, c.name + " panel frame border contrast < 3")
 
                 let compBoxes = findAll(chat, n => n.objectName === "aiComposer", [], [])
                 compare(compBoxes.length, 1, c.name + " expected aiComposer")
