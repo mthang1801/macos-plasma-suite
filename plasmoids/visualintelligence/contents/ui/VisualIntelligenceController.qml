@@ -1,6 +1,7 @@
 import QtCore
 import QtQuick
 import org.kde.plasma.plasma5support as Plasma5Support
+import "shared/CommandSlots.js" as CommandSlots
 
 Item {
     id: ctrl
@@ -18,7 +19,6 @@ Item {
 
     property string phase: "idle" // "idle" | "capturing" | "selecting" | "analyzing" | "results"
     property bool silentCaptureError: false
-    property int reqSeq: 0
     property string lastCaptureMode: "monitor"
     property string framePath: ""
     property int frameWidth: 0
@@ -190,6 +190,10 @@ Item {
                 ctrl.availableLangs = parsed.langs;
             }
         }
+
+        onSourceRemoved: function(sourceName) {
+            CommandSlots.release(ctrl.slotName(sourceName));
+        }
     }
 
     Component {
@@ -198,16 +202,18 @@ Item {
         Settings {}
     }
 
+    // Keeps a second process with the same runtime directory (a preview beside the panel) off these files.
+    readonly property string requestPrefix: "request-" + Math.floor(Math.random() * 1e9)
+
     // The AI key, prompt and screen text go through a one-shot file, never through the command: any user can
     // read a command line, and plasmashell keeps every command string until logout. Settings writes the file
     // without a shell, in the runtime directory that Qt keeps private (0700); the engine deletes it on read.
-    function storeRequest(request) {
+    function storeRequest(fileName, request) {
         const runtimeDir = String(StandardPaths.writableLocation(StandardPaths.RuntimeLocation));
         if (runtimeDir.length === 0) {
             return "";
         }
-        const url = runtimeDir + "/macos-visual-intelligence/request-" + Date.now()
-            + "-" + Math.floor(Math.random() * 1e9) + ".ini";
+        const url = runtimeDir + "/macos-visual-intelligence/" + fileName;
         const json = JSON.stringify(request).replace(/[\u007f-\uffff]/g, function(ch) {
             return "\\u" + ch.charCodeAt(0).toString(16).padStart(4, "0");
         });
@@ -222,15 +228,24 @@ Item {
         if (enginePath.length === 0) {
             return;
         }
-        if (request) {
-            argsList = argsList.concat(["--request-file", storeRequest(request)]);
-        }
-        reqSeq += 1;
-        let cmd = "python3 -B " + shellQuote(enginePath) + " --nonce " + String(reqSeq);
+        let base = "python3 -B " + shellQuote(enginePath);
         for (let i = 0; i < argsList.length; ++i) {
-            cmd += " " + shellQuote(argsList[i]);
+            base += " " + shellQuote(argsList[i]);
+        }
+        let cmd = CommandSlots.acquire(base, "vi");
+        if (request) {
+            // The slot number also names the file, so the command stays reusable:
+            // ... 'ask' --request-file '/run/user/1000/.../request-123-ask-0.ini' #vi=0
+            const at = cmd.lastIndexOf(" #vi=");
+            const fileName = requestPrefix + "-" + argsList[0] + "-" + cmd.slice(at + " #vi=".length) + ".ini";
+            cmd = cmd.slice(0, at) + " --request-file " + shellQuote(storeRequest(fileName, request)) + cmd.slice(at);
         }
         execEngine.connectSource(cmd);
+    }
+
+    // The name CommandSlots handed out, before runEngine added the request file.
+    function slotName(sourceName) {
+        return sourceName.replace(/ --request-file .*(?= #vi=\d+$)/, "");
     }
 
     function refreshLanguages() {

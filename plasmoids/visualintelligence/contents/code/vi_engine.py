@@ -623,7 +623,6 @@ def cmd_save_image(path: str) -> dict[str, Any]:
 
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="vi_engine.py")
-    parser.add_argument("--nonce", default="", help=argparse.SUPPRESS)
     sub = parser.add_subparsers(dest="subcmd")
 
     cap_p = sub.add_parser("capture")

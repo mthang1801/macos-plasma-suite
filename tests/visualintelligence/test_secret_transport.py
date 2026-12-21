@@ -35,7 +35,7 @@ import vi_engine  # noqa: E402
 KEY = "DUMMY-KEY-1f2e3d"
 PROMPT = "DUMMY-PROMPT it's \"quoted\"; $(false) %41 \\ é 🙂\nsecond line"
 OCR = "DUMMY-OCR = a, b\n[General]\nrequest=x"
-MARKERS = ("DUMMY-KEY", "DUMMY-PROMPT", "DUMMY-OCR", "DUMMY-WIFI")
+MARKERS = ("DUMMY",)
 QMLTESTRUNNER = os.environ.get("QMLTESTRUNNER") or shutil.which("qmltestrunner") or shutil.which("qmltestrunner-qt6")
 
 RECORDER = """\
@@ -264,9 +264,12 @@ class WidgetTests(Workspace):
         self.add_recorder("wl-copy")
         image = self.root / "crop.png"
         Image.new("RGB", (16, 16), "white").save(image)
+        stage = self.root / "stage"
+        subprocess.run([REPO_ROOT / "tests" / "qml" / "stage.sh", stage], check=True)
+        shutil.copy(Path(__file__).with_name("tst_SecretTransport.qml"), stage)
 
         proc = subprocess.run(
-            [QMLTESTRUNNER, "-input", str(Path(__file__).with_name("tst_SecretTransport.qml"))],
+            [QMLTESTRUNNER, "-input", str(stage / "tst_SecretTransport.qml")],
             env={**self.env,
                  "PATH": f"{self.bin}:/usr/bin:/bin",
                  "QT_QPA_PLATFORM": "offscreen",
@@ -279,11 +282,16 @@ class WidgetTests(Workspace):
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
 
         # Everything the widget sent arrived intact (PROMPT is the text the QML test asks)...
-        self.assertEqual(api.requests, [
-            (f"Bearer {KEY}", f"{PROMPT}\n\n[Extracted OCR Text]:\nDUMMY-OCR = a, b\nline 2"),
+        ocr_part = "\n\n[Extracted OCR Text]:\nDUMMY-OCR = a, b\nline 2"
+        self.assertCountEqual(api.requests, [
+            (f"Bearer {KEY}", PROMPT + ocr_part),
+            (f"Bearer {KEY}", "DUMMY-PROMPT at the same time" + ocr_part),
         ])
         copied = [call["stdin"] for call in self.tool_calls() if "--type" not in call["argv"]]
-        self.assertEqual(copied, ["DUMMY-OCR = a, b\nline 2", "DUMMY-WIFI-pass"])
+        self.assertCountEqual(copied, [
+            "DUMMY-OCR = a, b\nline 2", "DUMMY-WIFI-pass", *["DUMMY same text"] * 6,
+            *[f"DUMMY {side} {i}" for side in ("left", "right") for i in range(4)],
+        ])
         self.assertEqual(len(list((self.root / "pictures").rglob("vi-*.png"))), 1)
 
         # ...and none of it through a command line or a file left behind.
@@ -292,7 +300,9 @@ class WidgetTests(Workspace):
         self.assertIn(" ask ", argv)
         self.assert_no_marker(argv)
         self.assert_no_marker(json.dumps([call["argv"] for call in self.tool_calls()]))
-        self.assertEqual([p.name for p in self.run_dir.rglob("*") if p.is_file()], [])
+        # Only a widget removed before its engine started may leave a file (pruned later).
+        left = [p.read_text(encoding="utf-8") for p in self.run_dir.rglob("*") if p.is_file()]
+        self.assertEqual([text for text in left if "removed%20widget" not in text], [])
 
 
 if __name__ == "__main__":

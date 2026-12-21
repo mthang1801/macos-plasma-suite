@@ -1,9 +1,10 @@
 import QtQuick
 import QtTest
 import org.kde.plasma.plasma5support as Plasma5Support
-import "../../plasmoids/visualintelligence/contents/ui" as VI
+import "plasmoids/visualintelligence/contents/ui" as VI
+import "plasmoids/visualintelligence/contents/ui/shared/CommandSlots.js" as CommandSlots
 
-// Started by test_secret_transport.py, which provides the fake API, tools and environment.
+// Started by test_secret_transport.py, which stages the widget and provides the fake API, tools and environment.
 Item {
     id: root
 
@@ -36,8 +37,22 @@ Item {
         ocrText: "DUMMY-OCR = a, b\nline 2"
     }
 
+    // A second screen: same process, same engine, same slots.
+    Component {
+        id: otherWidget
+        VI.VisualIntelligenceController {}
+    }
+
     TestCase {
         name: "SecretTransport"
+
+        function waitForIdle() {
+            tryVerify(() => CommandSlots.trackedCount() === 0, 10000, "a command name was never released");
+        }
+
+        function commandNames() {
+            return new Set(observer.names.filter(name => name.indexOf("vi_engine.py") >= 0));
+        }
 
         function initTestCase() {
             observer.connectSource("printenv VI_TEST_API VI_TEST_IMAGE");
@@ -45,7 +60,13 @@ Item {
             ctrl.framePath = root.imagePath;
         }
 
+        function init() {
+            waitForIdle();
+            observer.names = [];
+        }
+
         function cleanup() {
+            waitForIdle();
             ctrl.statusToast = "";
             verify(observer.names.some(name => name.indexOf("vi_engine.py") >= 0));
             for (const name of observer.names) {
@@ -74,6 +95,40 @@ Item {
         function test_copy_3_image() {
             ctrl.copyImage();
             tryCompare(ctrl, "statusToast", "Image copied to clipboard", 10000);
+        }
+
+        function test_names_are_reused() {
+            for (let i = 0; i < 6; ++i) {
+                ctrl.statusToast = "";
+                ctrl.copyText("DUMMY same text");
+                tryCompare(ctrl, "statusToast", "Copied to clipboard", 10000);
+                waitForIdle();
+            }
+            compare(commandNames().size, 1);
+        }
+
+        function test_simultaneous_requests_do_not_mix() {
+            const other = otherWidget.createObject(root);
+            for (let i = 0; i < 4; ++i) {
+                ctrl.copyText("DUMMY left " + i);
+                other.copyText("DUMMY right " + i);
+            }
+            ctrl.askAi("DUMMY-PROMPT at the same time");
+            tryCompare(ctrl, "aiLoading", false, 10000);
+            waitForIdle();
+            compare(ctrl.aiAnswer, "api answer");
+            compare(Array.from(commandNames()).filter(name => name.indexOf("copy-text") >= 0).length, 8);
+            other.destroy();
+        }
+
+        function test_widget_removed_during_a_request_frees_its_name() {
+            ignoreWarning(/QProcess: Destroyed while process .* is still running/);
+            const closedPort = "http://127.0.0.1:9";
+            const other = otherWidget.createObject(root, { aiProvider: "openai", aiApiKey: "DUMMY", aiBaseUrl: closedPort });
+            other.askAi("DUMMY-PROMPT of a removed widget");
+            verify(CommandSlots.trackedCount() > 0);
+            other.destroy();
+            waitForIdle();
         }
 
         function test_languages() {

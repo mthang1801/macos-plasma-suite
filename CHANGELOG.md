@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Suite Integration:** Integrated `scripts/setup-continuity.sh` cleanly into `scripts/install-suite.sh` (`--skip-continuity` / `--with-continuity` / `--uninstall`) and refreshed `README.md` and `README.vi.md`.
 
 ### Fixed
-- **Desktop freezes that grow with uptime:** Topbar, Control Center and Dynamic Island gave every background command a unique name, and Plasma keeps each name forever, so `plasmashell` slowed down until it stalled for over a second at every poll. Command names are now reused through `shared/CommandSlots.js`.
+- **Desktop freezes that grow with uptime:** Topbar, Control Center, Dynamic Island and Visual Intelligence gave every background command a unique name, and Plasma keeps each name forever, so `plasmashell` slowed down until it stalled for over a second at every poll. Command names are now reused through `shared/CommandSlots.js`.
 - **Lost clicks with two screens:** identical commands sent at the same moment from two instances of a widget (for example mute in both Control Centers) were merged into one; each now runs.
 
 ## [1.2.0] - 2026-12-15
