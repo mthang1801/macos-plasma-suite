@@ -2163,8 +2163,75 @@ of plasmashell and come from a single run each.
   baseline and left the later growth unchanged. These single runs vary by
   up to ±100 KiB per cycle.
 
-The D-Bus leak and the two lifecycle defects are fixed. S35 stays open.
-IslandPopup keeps about 15 MiB after use, above the 10 MiB Quick Chat
-budget and below the 20 MiB warning. The next step is to reduce the peak
-footprint of the open panel, then repeat both views over 40 cycles. G0
-remains blocked.
+The D-Bus leak and the two lifecycle defects are fixed. After this round
+IslandPopup kept about 15 MiB after use, above the 10 MiB Quick Chat
+budget. [P0.5N.4](#p05n4) reduced the panel footprint.
+
+## P0.5N.4
+
+**Lighter panel · 21 December 2026.** This round reduced the memory of the
+open AI panel while keeping the Breeze controls, so the composer keeps
+spell checking, its context menu and the system theme.
+
+### Changes
+
+* Three glyphs pulled in fallback fonts on Fedora 43. The fullwidth `＋`
+  loaded a CJK font of about 2.3 MiB, `✦` and `↓` loaded two more. The
+  attach button now shows `+` with the same accessible name, the sparkle is
+  a 6 × 6 drawn diamond ignored by screen readers, and the new-messages
+  button reads **Tin mới**.
+* [AgentPanel.qml](tests/agyvm/kde/interactive/AgentPanel.qml) chooses row
+  delegates with `DelegateChooser` instead of a Loader per row. User,
+  notice and error rows use `Text`, so they are no longer selectable. Code,
+  diff and table blocks keep selectable text and copy buttons. The
+  transcript `cacheBuffer` is 64 instead of 320. The streaming preview keeps
+  settled 2,048-character chunks plus one active chunk, still capped at
+  64 KiB, instead of up to 128 rows of 512 characters. Chunk boundaries do
+  not split surrogate pairs, CRLF or Vietnamese combining marks.
+* Review found two regressions in the first version: a stream could stop
+  following the tail on an overflowing transcript without showing **Tin
+  mới**, and a code block taller than the view could loop on layout. Both
+  are fixed and covered by tests.
+
+Measured alternatives that were not adopted: replacing Breeze controls with
+Qt Quick Templates saved about 0.8 MiB in IslandPopup. Unloading the panel
+on collapse and releasing window resources raised the collapsed level.
+
+### Checks
+
+[tst_AgentFootprint.qml](tests/agyvm/kde/interactive/tst_AgentFootprint.qml)
+checks that no visible label uses the three glyphs, that every delegate
+kind is instantiated and scanned, the row types, the cache buffer, the
+preview row bound, chunk boundaries and the 64 KiB cap, and following the
+tail with tall code. It failed 6 of 6 cases on the N.3 files and 2 cases on
+the first N.4 version. All four Qt Quick test files passed 29 of 29 cases
+on Basic and Fusion at 100%, 150% and 200%. The Breeze style offscreen
+fails cases that count running timers, because the Breeze scroll bar keeps
+a one-second hide timer without a pointer. The functional and contrast
+cases passed when that timer was excluded.
+
+### 40 cycles in KVM
+
+Same harness and timeline as [P0.5N.3](#p05n3), with the final files.
+Values cover all of plasmashell and come from a single run per view.
+
+| View | First cycle step | Highest released | Growth, cycles 20–40 | Released, last 3 cycles vs baseline |
+| --- | ---: | ---: | ---: | ---: |
+| IslandMorphWindow | 10.0 MiB | +14.4 MiB | 83 KiB/cycle | +8.5 MiB |
+| IslandPopup | 10.7 MiB | +15.9 MiB | 59 KiB/cycle | +9.4 MiB |
+
+* Both views are within the 10 MiB Quick Chat budget at the end of the run
+  and below the 20 MiB warning throughout. No poll timer ran while the
+  view was collapsed.
+* Every 40-cycle run so far, including the N.3 build and the unreviewed N.4
+  version, returned 7 to 8 MiB between cycles 18 and 20, about six minutes
+  after the AI tab was first opened. Before that point the released level
+  exceeds 10 MiB. The cause is not identified. The result depends on it
+  until it is.
+* The unreviewed N.4 version measured +5.8 and +9.8 MiB. Runs of the same
+  build differ by up to about 3 MiB.
+
+S35 memory checks pass in this harness with the caveats above. Open items:
+identify the reclaim at about six minutes, repeat the runs, and catch the
+non-JSON reply case in `TrialChat.qml`, where `JSON.parse` has no handler.
+G0 remains blocked.

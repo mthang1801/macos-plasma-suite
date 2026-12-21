@@ -1,4 +1,5 @@
 import QtQuick
+import QtQml.Models
 import QtQuick.Controls as C
 import QtQuick.Layouts
 
@@ -23,12 +24,14 @@ Rectangle {
     property bool hasNewMessages: false
     property bool autoScrolling: false
     property bool disposed: false
-    readonly property int maxChunkChars: 512
-    readonly property int maxPreviewChunks: 128
+    readonly property int maxChunkChars: 2048
+    readonly property int maxPreviewChunks: 32
     readonly property int blockCount: blockModel.count
+    property var settledChunks: []
+    property string activeChunk: ""
+    property bool needsLayoutPass: false
 
     ListModel { id: blockModel }
-    ListModel { id: previewModel }
 
     function parseNext(str) {
         if (typeof str !== "string" || str.length === 0)
@@ -55,15 +58,31 @@ Rectangle {
         if (nl >= Math.floor(limit / 2))
             return nl + 1
         let cut = limit
-        const code = s.charCodeAt(cut - 1)
-        if (code >= 0xD800 && code <= 0xDBFF)
+        if (cut > 0 && s.charCodeAt(cut - 1) === 0x0D && s.charCodeAt(cut) === 0x0A)
             cut -= 1
+        let backed = 0
+        while (cut > 0 && backed < 4) {
+            const nextCode = s.charCodeAt(cut)
+            if (nextCode >= 0x0300 && nextCode <= 0x036F) {
+                cut -= 1
+                backed += 1
+            } else {
+                break
+            }
+        }
+        if (cut > 0) {
+            const code = s.charCodeAt(cut - 1)
+            if (code >= 0xD800 && code <= 0xDBFF)
+                cut -= 1
+        }
         return cut
     }
 
     function clearPreview() {
-        if (previewModel.count > 0)
-            previewModel.clear()
+        if (settledChunks.length > 0)
+            settledChunks = []
+        if (activeChunk.length > 0)
+            activeChunk = ""
         hasPreview = false
     }
 
@@ -83,27 +102,31 @@ Rectangle {
         if (typeof delta !== "string" || delta.length === 0)
             return
         let remaining = delta
+        let cur = activeChunk
+        let chunks = null
         while (remaining.length > 0) {
-            if (previewModel.count > 0) {
-                const lastIdx = previewModel.count - 1
-                const cur = previewModel.get(lastIdx).chunkText
-                const room = maxChunkChars - cur.length
-                if (room > 0) {
-                    const take = splitPoint(remaining, room)
-                    if (take > 0) {
-                        previewModel.setProperty(lastIdx, "chunkText", cur + remaining.slice(0, take))
-                        remaining = remaining.slice(take)
-                        continue
-                    }
+            const room = maxChunkChars - cur.length
+            if (room > 0) {
+                const take = splitPoint(remaining, room)
+                if (take > 0) {
+                    cur += remaining.slice(0, take)
+                    remaining = remaining.slice(take)
+                    continue
                 }
             }
-            if (previewModel.count >= maxPreviewChunks)
-                previewModel.remove(0, 1)
+            if (chunks === null)
+                chunks = settledChunks.slice()
+            chunks.push(cur)
+            if (chunks.length >= maxPreviewChunks)
+                chunks.shift()
             const cut = Math.max(1, splitPoint(remaining, maxChunkChars))
-            previewModel.append({ chunkText: remaining.slice(0, cut) })
+            cur = remaining.slice(0, cut)
             remaining = remaining.slice(cut)
         }
-        hasPreview = previewModel.count > 0
+        if (chunks !== null)
+            settledChunks = chunks
+        activeChunk = cur
+        hasPreview = settledChunks.length > 0 || activeChunk.length > 0
     }
 
     function maxContentY() {
@@ -121,11 +144,19 @@ Rectangle {
         if (blockModel.count === 0 && !hasPreview)
             return
         autoScrolling = true
-        transcript.forceLayout()
-        transcript.positionViewAtEnd()
-        // Qt may stop at the last row, before the footer and bottom margin.
+        if (needsLayoutPass) {
+            needsLayoutPass = false
+            transcript.forceLayout()
+            transcript.positionViewAtEnd()
+        }
         if (!transcript.atYEnd)
-            transcript.contentY = Math.ceil(maxContentY())
+            transcript.contentY = maxContentY()
+        if (!transcript.atYEnd) {
+            transcript.forceLayout()
+            transcript.positionViewAtEnd()
+            if (!transcript.atYEnd)
+                transcript.contentY = maxContentY()
+        }
         autoScrolling = false
     }
 
@@ -150,6 +181,7 @@ Rectangle {
     function scrollToLatest() {
         hasNewMessages = false
         followTail = true
+        needsLayoutPass = true
         jumpToEnd()
         scheduleTailLayout()
     }
@@ -195,6 +227,15 @@ Rectangle {
                 && isSafeStyledHtml(body)
             const newConv = blockModel.count > 0 && conv !== lastConv
             const firstInMsg = blockModel.count === 0 || newConv || msgId !== lastMsgId || role !== lastRole
+            const viewType = role === "user"
+                ? "user"
+                : (role === "notice" && kind !== "error"
+                    ? "notice"
+                    : (kind === "error"
+                        ? "error"
+                        : (role === "assistant" && (kind === "code" || kind === "diff" || kind === "table")
+                            ? "code"
+                            : "prose")))
             blockModel.append({
                 msgId: msgId,
                 conv: conv,
@@ -204,12 +245,15 @@ Rectangle {
                 lang: lang,
                 styled: styled,
                 firstInMsg: firstInMsg,
-                newConv: newConv
+                newConv: newConv,
+                viewType: viewType
             })
             lastMsgId = msgId
             lastConv = conv
             lastRole = role
         }
+        if (added)
+            needsLayoutPass = true
         committedCount = next.n
         if (p.State === "streaming" && next.k > previewOffset)
             appendPreview(p.Delta)
@@ -234,308 +278,32 @@ Rectangle {
         color: panel.colors.muted
     }
 
-    Component {
-        id: userBlockComp
-        Item {
-            id: userRow
-            readonly property var ctx: parent
-            readonly property string body: ctx ? ctx.body : ""
-            readonly property real maxBubbleW: Math.max(60, Math.floor(width * 0.86))
-            implicitHeight: userBubbleRect.height
-
-            Text {
-                id: userMeasure
-                visible: false
-                textFormat: Text.PlainText
-                wrapMode: Text.NoWrap
-                font.pixelSize: 12
-                text: userRow.body
-            }
-
-            Rectangle {
-                id: userBubbleRect
-                anchors.right: parent.right
-                width: Math.min(userRow.maxBubbleW, Math.max(44, Math.ceil(userMeasure.implicitWidth) + 22))
-                height: userText.implicitHeight + 14
-                radius: 10
-                color: panel.colors.userBubble
-                border.width: 1
-                border.color: panel.colors.userBorder
-
-                TextEdit {
-                    id: userText
-                    objectName: "blockText"
-                    anchors.fill: parent
-                    anchors.leftMargin: 11
-                    anchors.rightMargin: 11
-                    anchors.topMargin: 7
-                    anchors.bottomMargin: 7
-                    text: userRow.body
-                    textFormat: TextEdit.PlainText
-                    wrapMode: TextEdit.Wrap
-                    readOnly: true
-                    selectByMouse: true
-                    font.pixelSize: 12
-                    color: panel.colors.text
-                    selectionColor: panel.colors.accent
-                    selectedTextColor: panel.colors.accentText
-                }
-            }
-        }
-    }
-
-    Component {
-        id: noticeBlockComp
-        Rectangle {
-            readonly property var ctx: parent
-            implicitHeight: noticeText.implicitHeight + 10
-            radius: 6
-            color: panel.colors.noticeSurface
-            border.width: 1
-            border.color: panel.colors.codeBorder
-
-            TextEdit {
-                id: noticeText
-                objectName: "blockText"
-                anchors.fill: parent
-                anchors.leftMargin: 9
-                anchors.rightMargin: 9
-                anchors.topMargin: 5
-                anchors.bottomMargin: 5
-                text: parent.ctx ? parent.ctx.body : ""
-                textFormat: TextEdit.PlainText
-                wrapMode: TextEdit.Wrap
-                readOnly: true
-                selectByMouse: true
-                horizontalAlignment: TextEdit.AlignHCenter
-                font.pixelSize: 11
-                color: panel.colors.muted
-                selectionColor: panel.colors.accent
-                selectedTextColor: panel.colors.accentText
-            }
-        }
-    }
-
-    Component {
-        id: errorBlockComp
-        Rectangle {
-            readonly property var ctx: parent
-            implicitHeight: errorTextItem.implicitHeight + 12
-            radius: 6
-            color: panel.colors.errorSurface
-            border.width: 1
-            border.color: panel.colors.errorBorder
-
-            TextEdit {
-                id: errorTextItem
-                objectName: "blockText"
-                anchors.fill: parent
-                anchors.leftMargin: 9
-                anchors.rightMargin: 9
-                anchors.topMargin: 6
-                anchors.bottomMargin: 6
-                text: parent.ctx ? parent.ctx.body : ""
-                textFormat: TextEdit.PlainText
-                wrapMode: TextEdit.Wrap
-                readOnly: true
-                selectByMouse: true
-                font.pixelSize: 12
-                color: panel.colors.errorText
-                selectionColor: panel.colors.accent
-                selectedTextColor: panel.colors.accentText
-            }
-        }
-    }
-
-    Component {
-        id: proseBlockComp
-        Item {
-            id: proseRow
-            readonly property var ctx: parent
-            readonly property bool isList: Boolean(ctx && ctx.isAssistant && ctx.kind === "list")
-            readonly property bool isHeading: Boolean(ctx && ctx.isAssistant && ctx.kind === "heading")
-            implicitHeight: proseText.implicitHeight
-
-            Text {
-                visible: proseRow.isList
-                anchors.left: parent.left
-                anchors.top: parent.top
-                width: 12
-                text: "•"
-                textFormat: Text.PlainText
-                font.pixelSize: 12
-                font.bold: true
-                color: panel.colors.sparkle
-            }
-
-            Text {
-                id: proseText
-                objectName: "blockText"
-                anchors.left: parent.left
-                anchors.leftMargin: proseRow.isList ? 12 : 0
-                anchors.right: parent.right
-                text: proseRow.ctx ? proseRow.ctx.body : ""
-                textFormat: (proseRow.ctx && proseRow.ctx.styled) ? Text.StyledText : Text.PlainText
-                wrapMode: Text.Wrap
-                font.pixelSize: proseRow.isHeading ? 13 : 12
-                font.bold: proseRow.isHeading
-                lineHeight: proseRow.isHeading ? 1.2 : 1.25
-                color: panel.colors.text
-                onLinkActivated: {}
-            }
-        }
-    }
-
-    Component {
-        id: codeBlockComp
-        Rectangle {
-            id: codeBox
-            readonly property var ctx: parent
-            readonly property string kind: ctx ? ctx.kind : "code"
-            readonly property string lang: ctx ? ctx.lang : ""
-            readonly property string body: ctx ? ctx.body : ""
-            implicitHeight: codeCol.implicitHeight
-            radius: 7
-            color: kind === "diff" ? panel.colors.diffSurface : panel.colors.codeSurface
-            border.width: 1
-            border.color: panel.colors.codeBorder
-            clip: true
-            property bool copied: false
-
-            Timer {
-                id: copiedReset
-                interval: 1400
-                repeat: false
-                running: false
-                onTriggered: codeBox.copied = false
-            }
-
-            Component.onDestruction: copiedReset.stop()
-
-            Column {
-                id: codeCol
-                width: parent.width
-
-                Rectangle {
-                    width: parent.width
-                    height: 24
-                    color: panel.colors.codeHeader
-
-                    Text {
-                        anchors.left: parent.left
-                        anchors.leftMargin: 9
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: codeBox.lang || (codeBox.kind === "diff" ? "diff" : (codeBox.kind === "table" ? "bảng" : "code"))
-                        textFormat: Text.PlainText
-                        font.family: "monospace"
-                        font.pixelSize: 10
-                        color: panel.colors.muted
-                    }
-
-                    C.ToolButton {
-                        id: copyBtn
-                        objectName: codeBox.kind === "code" ? "copyCode" : "copyDiff"
-                        visible: codeBox.kind === "code" || codeBox.kind === "diff"
-                        anchors.right: parent.right
-                        anchors.rightMargin: 6
-                        anchors.verticalCenter: parent.verticalCenter
-                        implicitHeight: 20
-                        leftPadding: 6
-                        rightPadding: 6
-                        topPadding: 0
-                        bottomPadding: 0
-                        text: codeBox.copied ? "Đã chép" : "Sao chép"
-                        Accessible.name: "Sao chép"
-                        font.pixelSize: 10
-                        contentItem: Text {
-                            text: copyBtn.text
-                            textFormat: Text.PlainText
-                            font: copyBtn.font
-                            color: codeBox.copied ? panel.colors.sparkle : panel.colors.text
-                            horizontalAlignment: Text.AlignHCenter
-                            verticalAlignment: Text.AlignVCenter
-                        }
-                        background: Rectangle {
-                            radius: 4
-                            color: copyBtn.hovered || copyBtn.down ? panel.colors.button : "transparent"
-                            border.width: copyBtn.activeFocus ? 1 : 0
-                            border.color: panel.colors.accent
-                        }
-                        onClicked: {
-                            codeEdit.selectAll()
-                            codeEdit.copy()
-                            codeEdit.deselect()
-                            codeBox.copied = true
-                            copiedReset.restart()
-                        }
-                    }
-
-                    Rectangle {
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.bottom: parent.bottom
-                        height: 1
-                        color: panel.colors.codeBorder
-                    }
-                }
-
-                Flickable {
-                    id: codeFlick
-                    width: parent.width
-                    height: codeEdit.implicitHeight + 14
-                    clip: true
-                    flickableDirection: Flickable.HorizontalFlick
-                    boundsBehavior: Flickable.StopAtBounds
-                    interactive: contentWidth > width
-                    contentWidth: Math.max(width, codeEdit.implicitWidth + 18)
-                    contentHeight: height
-                    C.ScrollBar.horizontal: C.ScrollBar {
-                        policy: C.ScrollBar.AsNeeded
-                    }
-
-                    TextEdit {
-                        id: codeEdit
-                        objectName: "blockText"
-                        x: 9
-                        y: 7
-                        width: Math.max(codeFlick.width - 18, implicitWidth)
-                        text: codeBox.body
-                        textFormat: TextEdit.PlainText
-                        wrapMode: TextEdit.NoWrap
-                        readOnly: true
-                        selectByMouse: true
-                        font.family: "monospace"
-                        font.pixelSize: 11
-                        color: panel.colors.text
-                        selectionColor: panel.colors.accent
-                        selectedTextColor: panel.colors.accentText
-                    }
-                }
-            }
-        }
-    }
-
     ListView {
         id: transcript
         objectName: "transcript"
         anchors.fill: parent
         anchors.margins: 1
         clip: true
+        cacheBuffer: 64
         topMargin: 8
         bottomMargin: 8
         boundsBehavior: Flickable.StopAtBounds
         model: blockModel
+        property real lastContentY: 0
         C.ScrollBar.vertical: C.ScrollBar {
+            id: vbar
             policy: C.ScrollBar.AsNeeded
         }
 
         onContentYChanged: {
+            const prevY = lastContentY
+            lastContentY = contentY
             if (panel.autoScrolling)
                 return
             if (panel.isNearEnd()) {
                 panel.followTail = true
                 panel.hasNewMessages = false
-            } else if (!tailLayout.running || moving) {
+            } else if (moving || vbar.pressed || (contentY < prevY && !tailLayout.running)) {
                 panel.followTail = false
             }
         }
@@ -555,77 +323,473 @@ Rectangle {
                 panel.scheduleTailLayout()
         }
 
-        delegate: Item {
-            id: rowItem
-            width: ListView.view ? ListView.view.width : 0
-            implicitHeight: rowCol.implicitHeight + topGap + 2
-            readonly property real topGap: model.newConv ? 10 : (model.firstInMsg && index > 0 ? 10 : 3)
-            readonly property bool isUser: model.role === "user"
-            readonly property bool isNotice: model.role === "notice"
-            readonly property bool isAssistant: model.role === "assistant"
-            readonly property bool isError: model.kind === "error"
-            readonly property bool isCodeLike: isAssistant && (model.kind === "code" || model.kind === "diff" || model.kind === "table")
+        delegate: DelegateChooser {
+            role: "viewType"
 
-            Column {
-                id: rowCol
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.leftMargin: 8
-                anchors.rightMargin: 8
-                anchors.top: parent.top
-                anchors.topMargin: rowItem.topGap
-                spacing: 3
-
-                Rectangle {
-                    visible: model.newConv
-                    width: parent.width
-                    height: 1
-                    color: panel.colors.codeBorder
-                }
-
+            DelegateChoice {
+                roleValue: "user"
                 Item {
-                    visible: model.firstInMsg && !rowItem.isNotice
-                    width: parent.width
-                    height: roleRow.implicitHeight
+                    id: uRow
+                    width: ListView.view ? ListView.view.width : 0
+                    implicitHeight: uCol.implicitHeight + topGap + 2
+                    readonly property real topGap: model.newConv ? 10 : (model.firstInMsg && index > 0 ? 10 : 3)
+                    readonly property real maxBubbleW: Math.max(60, Math.floor((width - 16) * 0.86))
 
-                    Row {
-                        id: roleRow
-                        spacing: 4
-                        anchors.right: rowItem.isUser ? parent.right : undefined
-                        anchors.left: rowItem.isUser ? undefined : parent.left
+                    Column {
+                        id: uCol
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.leftMargin: 8
+                        anchors.rightMargin: 8
+                        anchors.top: parent.top
+                        anchors.topMargin: uRow.topGap
+                        spacing: 3
 
-                        Text {
-                            visible: rowItem.isAssistant
-                            text: "✦"
-                            textFormat: Text.PlainText
-                            font.pixelSize: 11
-                            color: panel.colors.sparkle
+                        Rectangle {
+                            visible: model.newConv
+                            width: parent.width
+                            height: 1
+                            color: panel.colors.codeBorder
                         }
+
                         Text {
-                            text: rowItem.isUser ? "Bạn" : (rowItem.isAssistant ? "Gemini" : model.role)
+                            visible: model.firstInMsg
+                            anchors.right: parent.right
+                            text: "Bạn"
                             textFormat: Text.PlainText
                             font.pixelSize: 10
                             font.bold: true
-                            color: rowItem.isAssistant ? panel.colors.sparkle : panel.colors.muted
+                            color: panel.colors.muted
+                        }
+
+                        Rectangle {
+                            id: userBubbleRect
+                            anchors.right: parent.right
+                            width: Math.min(uRow.maxBubbleW, Math.max(44, Math.ceil(userText.implicitWidth) + 22))
+                            height: userText.implicitHeight + 14
+                            radius: 10
+                            color: panel.colors.userBubble
+                            border.width: 1
+                            border.color: panel.colors.userBorder
+
+                            Text {
+                                id: userText
+                                objectName: "blockText"
+                                x: 11
+                                y: 7
+                                width: userBubbleRect.width - 22
+                                text: model.body
+                                textFormat: Text.PlainText
+                                wrapMode: Text.Wrap
+                                font.pixelSize: 12
+                                color: panel.colors.text
+                            }
                         }
                     }
                 }
+            }
 
-                Loader {
-                    id: bodyLoader
-                    width: parent.width
-                    readonly property string body: model.body
-                    readonly property string kind: model.kind
-                    readonly property string lang: model.lang
-                    readonly property bool isAssistant: rowItem.isAssistant
-                    readonly property bool styled: model.styled
-                    sourceComponent: rowItem.isUser
-                        ? userBlockComp
-                        : (rowItem.isNotice && !rowItem.isError
-                            ? noticeBlockComp
-                            : (rowItem.isError
-                                ? errorBlockComp
-                                : (rowItem.isCodeLike ? codeBlockComp : proseBlockComp)))
+            DelegateChoice {
+                roleValue: "notice"
+                Item {
+                    id: nRow
+                    width: ListView.view ? ListView.view.width : 0
+                    implicitHeight: nCol.implicitHeight + topGap + 2
+                    readonly property real topGap: model.newConv ? 10 : (model.firstInMsg && index > 0 ? 10 : 3)
+
+                    Column {
+                        id: nCol
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.leftMargin: 8
+                        anchors.rightMargin: 8
+                        anchors.top: parent.top
+                        anchors.topMargin: nRow.topGap
+                        spacing: 3
+
+                        Rectangle {
+                            visible: model.newConv
+                            width: parent.width
+                            height: 1
+                            color: panel.colors.codeBorder
+                        }
+
+                        Rectangle {
+                            width: parent.width
+                            implicitHeight: noticeText.implicitHeight + 10
+                            radius: 6
+                            color: panel.colors.noticeSurface
+                            border.width: 1
+                            border.color: panel.colors.codeBorder
+
+                            Text {
+                                id: noticeText
+                                objectName: "blockText"
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.leftMargin: 9
+                                anchors.rightMargin: 9
+                                y: 5
+                                text: model.body
+                                textFormat: Text.PlainText
+                                wrapMode: Text.Wrap
+                                horizontalAlignment: Text.AlignHCenter
+                                font.pixelSize: 11
+                                color: panel.colors.muted
+                            }
+                        }
+                    }
+                }
+            }
+
+            DelegateChoice {
+                roleValue: "error"
+                Item {
+                    id: eRow
+                    width: ListView.view ? ListView.view.width : 0
+                    implicitHeight: eCol.implicitHeight + topGap + 2
+                    readonly property real topGap: model.newConv ? 10 : (model.firstInMsg && index > 0 ? 10 : 3)
+                    readonly property bool isAssistant: model.role === "assistant"
+
+                    Column {
+                        id: eCol
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.leftMargin: 8
+                        anchors.rightMargin: 8
+                        anchors.top: parent.top
+                        anchors.topMargin: eRow.topGap
+                        spacing: 3
+
+                        Rectangle {
+                            visible: model.newConv
+                            width: parent.width
+                            height: 1
+                            color: panel.colors.codeBorder
+                        }
+
+                        Row {
+                            visible: model.firstInMsg && model.role !== "notice"
+                            spacing: 4
+
+                            Item {
+                                visible: eRow.isAssistant
+                                width: 9
+                                height: 9
+                                anchors.verticalCenter: parent.verticalCenter
+                                Accessible.ignored: true
+                                Rectangle {
+                                    anchors.centerIn: parent
+                                    width: 6
+                                    height: 6
+                                    radius: 1
+                                    rotation: 45
+                                    color: panel.colors.sparkle
+                                }
+                            }
+                            Text {
+                                text: eRow.isAssistant ? "Gemini" : model.role
+                                textFormat: Text.PlainText
+                                font.pixelSize: 10
+                                font.bold: true
+                                color: eRow.isAssistant ? panel.colors.sparkle : panel.colors.muted
+                            }
+                        }
+
+                        Rectangle {
+                            width: parent.width
+                            implicitHeight: errorTextItem.implicitHeight + 12
+                            radius: 6
+                            color: panel.colors.errorSurface
+                            border.width: 1
+                            border.color: panel.colors.errorBorder
+
+                            Text {
+                                id: errorTextItem
+                                objectName: "blockText"
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.leftMargin: 9
+                                anchors.rightMargin: 9
+                                y: 6
+                                text: model.body
+                                textFormat: Text.PlainText
+                                wrapMode: Text.Wrap
+                                font.pixelSize: 12
+                                color: panel.colors.errorText
+                            }
+                        }
+                    }
+                }
+            }
+
+            DelegateChoice {
+                roleValue: "prose"
+                Item {
+                    id: pRow
+                    width: ListView.view ? ListView.view.width : 0
+                    implicitHeight: pCol.implicitHeight + topGap + 2
+                    readonly property real topGap: model.newConv ? 10 : (model.firstInMsg && index > 0 ? 10 : 3)
+                    readonly property bool isAssistant: model.role === "assistant"
+                    readonly property bool isList: isAssistant && model.kind === "list"
+                    readonly property bool isHeading: isAssistant && model.kind === "heading"
+
+                    Column {
+                        id: pCol
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.leftMargin: 8
+                        anchors.rightMargin: 8
+                        anchors.top: parent.top
+                        anchors.topMargin: pRow.topGap
+                        spacing: 3
+
+                        Rectangle {
+                            visible: model.newConv
+                            width: parent.width
+                            height: 1
+                            color: panel.colors.codeBorder
+                        }
+
+                        Row {
+                            visible: model.firstInMsg
+                            spacing: 4
+
+                            Item {
+                                visible: pRow.isAssistant
+                                width: 9
+                                height: 9
+                                anchors.verticalCenter: parent.verticalCenter
+                                Accessible.ignored: true
+                                Rectangle {
+                                    anchors.centerIn: parent
+                                    width: 6
+                                    height: 6
+                                    radius: 1
+                                    rotation: 45
+                                    color: panel.colors.sparkle
+                                }
+                            }
+                            Text {
+                                text: pRow.isAssistant ? "Gemini" : model.role
+                                textFormat: Text.PlainText
+                                font.pixelSize: 10
+                                font.bold: true
+                                color: pRow.isAssistant ? panel.colors.sparkle : panel.colors.muted
+                            }
+                        }
+
+                        Item {
+                            width: parent.width
+                            implicitHeight: proseText.implicitHeight
+
+                            Text {
+                                visible: pRow.isList
+                                anchors.left: parent.left
+                                anchors.top: parent.top
+                                width: 12
+                                text: "•"
+                                textFormat: Text.PlainText
+                                font.pixelSize: 12
+                                font.bold: true
+                                color: panel.colors.sparkle
+                            }
+
+                            Text {
+                                id: proseText
+                                objectName: "blockText"
+                                anchors.left: parent.left
+                                anchors.leftMargin: pRow.isList ? 12 : 0
+                                anchors.right: parent.right
+                                text: model.body
+                                textFormat: model.styled ? Text.StyledText : Text.PlainText
+                                wrapMode: Text.Wrap
+                                font.pixelSize: pRow.isHeading ? 13 : 12
+                                font.bold: pRow.isHeading
+                                lineHeight: pRow.isHeading ? 1.2 : 1.25
+                                color: panel.colors.text
+                                onLinkActivated: {}
+                            }
+                        }
+                    }
+                }
+            }
+
+            DelegateChoice {
+                roleValue: "code"
+                Item {
+                    id: cRow
+                    width: ListView.view ? ListView.view.width : 0
+                    implicitHeight: cCol.implicitHeight + topGap + 2
+                    readonly property real topGap: model.newConv ? 10 : (model.firstInMsg && index > 0 ? 10 : 3)
+
+                    Column {
+                        id: cCol
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.leftMargin: 8
+                        anchors.rightMargin: 8
+                        anchors.top: parent.top
+                        anchors.topMargin: cRow.topGap
+                        spacing: 3
+
+                        Rectangle {
+                            visible: model.newConv
+                            width: parent.width
+                            height: 1
+                            color: panel.colors.codeBorder
+                        }
+
+                        Row {
+                            visible: model.firstInMsg
+                            spacing: 4
+
+                            Item {
+                                width: 9
+                                height: 9
+                                anchors.verticalCenter: parent.verticalCenter
+                                Accessible.ignored: true
+                                Rectangle {
+                                    anchors.centerIn: parent
+                                    width: 6
+                                    height: 6
+                                    radius: 1
+                                    rotation: 45
+                                    color: panel.colors.sparkle
+                                }
+                            }
+                            Text {
+                                text: "Gemini"
+                                textFormat: Text.PlainText
+                                font.pixelSize: 10
+                                font.bold: true
+                                color: panel.colors.sparkle
+                            }
+                        }
+
+                        Rectangle {
+                            id: codeBox
+                            width: parent.width
+                            implicitHeight: 24 + codeFlick.height
+                            radius: 7
+                            color: model.kind === "diff" ? panel.colors.diffSurface : panel.colors.codeSurface
+                            border.width: 1
+                            border.color: panel.colors.codeBorder
+                            clip: true
+                            property bool copied: false
+
+                            Timer {
+                                id: copiedReset
+                                interval: 1400
+                                repeat: false
+                                running: false
+                                onTriggered: codeBox.copied = false
+                            }
+
+                            Component.onDestruction: copiedReset.stop()
+
+                            Column {
+                                id: codeCol
+                                width: parent.width
+
+                                Rectangle {
+                                    width: parent.width
+                                    height: 24
+                                    color: panel.colors.codeHeader
+
+                                    Text {
+                                        anchors.left: parent.left
+                                        anchors.leftMargin: 9
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: model.lang || (model.kind === "diff" ? "diff" : (model.kind === "table" ? "bảng" : "code"))
+                                        textFormat: Text.PlainText
+                                        font.family: "monospace"
+                                        font.pixelSize: 10
+                                        color: panel.colors.muted
+                                    }
+
+                                    C.ToolButton {
+                                        id: copyBtn
+                                        objectName: model.kind === "code" ? "copyCode" : "copyDiff"
+                                        visible: model.kind === "code" || model.kind === "diff"
+                                        anchors.right: parent.right
+                                        anchors.rightMargin: 6
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        implicitHeight: 20
+                                        leftPadding: 6
+                                        rightPadding: 6
+                                        topPadding: 0
+                                        bottomPadding: 0
+                                        text: codeBox.copied ? "Đã chép" : "Sao chép"
+                                        Accessible.name: "Sao chép"
+                                        font.pixelSize: 10
+                                        contentItem: Text {
+                                            text: copyBtn.text
+                                            textFormat: Text.PlainText
+                                            font: copyBtn.font
+                                            color: codeBox.copied ? panel.colors.sparkle : panel.colors.text
+                                            horizontalAlignment: Text.AlignHCenter
+                                            verticalAlignment: Text.AlignVCenter
+                                        }
+                                        background: Rectangle {
+                                            radius: 4
+                                            color: copyBtn.hovered || copyBtn.down ? panel.colors.button : "transparent"
+                                            border.width: copyBtn.activeFocus ? 1 : 0
+                                            border.color: panel.colors.accent
+                                        }
+                                        onClicked: {
+                                            codeEdit.selectAll()
+                                            codeEdit.copy()
+                                            codeEdit.deselect()
+                                            codeBox.copied = true
+                                            copiedReset.restart()
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        anchors.left: parent.left
+                                        anchors.right: parent.right
+                                        anchors.bottom: parent.bottom
+                                        height: 1
+                                        color: panel.colors.codeBorder
+                                    }
+                                }
+
+                                Flickable {
+                                    id: codeFlick
+                                    width: parent.width
+                                    height: codeEdit.implicitHeight + 14
+                                    clip: true
+                                    flickableDirection: Flickable.HorizontalFlick
+                                    boundsBehavior: Flickable.StopAtBounds
+                                    interactive: contentWidth > width
+                                    contentWidth: Math.max(width, codeEdit.implicitWidth + 18)
+                                    contentHeight: height
+                                    C.ScrollBar.horizontal: C.ScrollBar {
+                                        policy: C.ScrollBar.AsNeeded
+                                    }
+
+                                    TextEdit {
+                                        id: codeEdit
+                                        objectName: "blockText"
+                                        x: 9
+                                        y: 7
+                                        width: Math.max(codeFlick.width - 18, implicitWidth)
+                                        text: model.body
+                                        textFormat: TextEdit.PlainText
+                                        wrapMode: TextEdit.NoWrap
+                                        readOnly: true
+                                        selectByMouse: true
+                                        font.family: "monospace"
+                                        font.pixelSize: 11
+                                        color: panel.colors.text
+                                        selectionColor: panel.colors.accent
+                                        selectedTextColor: panel.colors.accentText
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -653,11 +817,19 @@ Rectangle {
 
                 Row {
                     spacing: 4
-                    Text {
-                        text: "✦"
-                        textFormat: Text.PlainText
-                        font.pixelSize: 11
-                        color: panel.colors.sparkle
+                    Item {
+                        width: 9
+                        height: 9
+                        anchors.verticalCenter: parent.verticalCenter
+                        Accessible.ignored: true
+                        Rectangle {
+                            anchors.centerIn: parent
+                            width: 6
+                            height: 6
+                            radius: 1
+                            rotation: 45
+                            color: panel.colors.sparkle
+                        }
                     }
                     Text {
                         text: "Gemini"
@@ -673,15 +845,24 @@ Rectangle {
                     spacing: 0
 
                     Repeater {
-                        model: previewModel
+                        model: panel.settledChunks
                         Text {
                             width: parent.width
-                            text: model.chunkText
+                            text: modelData
                             textFormat: Text.PlainText
                             wrapMode: Text.Wrap
                             font.pixelSize: 12
                             color: panel.colors.text
                         }
+                    }
+                    Text {
+                        visible: panel.activeChunk.length > 0
+                        width: parent.width
+                        text: panel.activeChunk
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                        font.pixelSize: 12
+                        color: panel.colors.text
                     }
                 }
             }
@@ -696,7 +877,7 @@ Rectangle {
         anchors.bottomMargin: 8
         anchors.horizontalCenter: parent.horizontalCenter
         z: 10
-        text: "Tin mới ↓"
+        text: "Tin mới"
         Accessible.name: "Tin mới"
         font.pixelSize: 11
         highlighted: true

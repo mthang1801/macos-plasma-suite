@@ -318,11 +318,19 @@ Item {
         RowLayout {
             Layout.fillWidth: true
             spacing: 4
-            C.Label {
-                text: "✦"
-                textFormat: Text.PlainText
-                font.pixelSize: 13
-                color: theme.sparkle
+            Item {
+                implicitWidth: 9
+                implicitHeight: 9
+                Layout.alignment: Qt.AlignVCenter
+                Accessible.ignored: true
+                Rectangle {
+                    anchors.centerIn: parent
+                    width: 6
+                    height: 6
+                    radius: 1
+                    rotation: 45
+                    color: theme.sparkle
+                }
             }
             C.Label {
                 text: "Island AI"
@@ -416,7 +424,7 @@ Item {
             Layout.fillWidth: true
             spacing: 6
             C.ToolButton {
-                text: "＋"
+                text: "+"
                 enabled: false
                 Accessible.name: "Chỉ văn bản"
             }
