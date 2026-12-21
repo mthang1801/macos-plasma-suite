@@ -165,6 +165,9 @@ Window {
 
         if (targetScreen) {
             morphWin.screen = targetScreen;
+            // Seed position before first show so Qt does not snap the window to the screen at 0,0.
+            morphWin.x = targetScreen.virtualX;
+            morphWin.y = targetScreen.virtualY;
         }
         collapsedWidth = Math.max(54, Math.round(pillW || 68));
         collapsedHeight = Math.max(22, Math.round(pillH || 24));
