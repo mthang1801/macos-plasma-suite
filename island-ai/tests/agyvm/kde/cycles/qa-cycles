@@ -11,13 +11,16 @@
     property bool qaResizeEnabled: false
     property bool qaResizeDone: false
     property int qaResizeStepIdx: 0
+    property bool qaResizeCyclesEnabled: false
+    property int qaResizeCycleStepIdx: 0
     property int qaResizeFramesLeft: 0
     property string qaResizeStepName: ""
     readonly property var qaResizeSteps: ["min", "600x800", "480x600", "min2", "timer"]
+    readonly property var qaResizeCycleSteps: ["600x800", "min", "600x800", "min", "600x800", "min", "600x800", "min", "600x800", "min"]
 
     Connections {
         target: root.useMonolithicMorph ? morphOverlay : (root.popupCardRef ? root.popupCardRef.hostWindow : null)
-        enabled: root.qaResizeEnabled && root.qaResizeFramesLeft > 0
+        enabled: (root.qaResizeEnabled || root.qaResizeCyclesEnabled) && root.qaResizeFramesLeft > 0
         function onAfterAnimating() {
             if (root.qaResizeFramesLeft > 0) {
                 root.qaResizeFramesLeft -= 1
@@ -35,6 +38,38 @@
 
     function qaResizeTargetWindow() {
         return root.useMonolithicMorph ? morphOverlay : (root.popupCardRef ? root.popupCardRef.hostWindow : null)
+    }
+
+    function qaApplyAiSize(step) {
+        if (root.useMonolithicMorph) {
+            const m = morphOverlay.aiResizeModel
+            if (step === "min") {
+                m.begin()
+                m.reset()
+            } else if (step === "600x800") {
+                m.begin()
+                m.dragTo("bottomRight", (600 - m.effectiveWidth) / 2, 800 - m.effectiveHeight)
+            }
+            return
+        }
+        const fr = root.fullRootRef
+        const win = root.popupCardRef ? root.popupCardRef.hostWindow : null
+        if (!fr || !win)
+            return
+        const padW = Math.max(0, Math.round(fr.aiWindowPadWidth || 0))
+        const padH = Math.max(0, Math.round(fr.aiWindowPadHeight || 0))
+        const minW = Math.max(1, Math.round(fr.Layout.minimumWidth))
+        const minH = Math.max(1, Math.round(fr.Layout.minimumHeight))
+        const maxW = Math.max(minW, Math.round(fr.Layout.maximumWidth))
+        const maxH = Math.max(minH, Math.round(fr.Layout.maximumHeight))
+        let targetBodyW = minW
+        let targetBodyH = minH
+        if (step === "600x800") {
+            targetBodyW = Math.max(minW, Math.min(600, maxW))
+            targetBodyH = Math.max(minH, Math.min(800, maxH))
+        }
+        win.width = targetBodyW + padW
+        win.height = targetBodyH + padH
     }
 
     function qaLogResizeStep(step) {
@@ -159,6 +194,12 @@
                         root.qaStage = "resize_apply"
                         interval = 500
                         restart()
+                    } else if (root.qaResizeCyclesEnabled) {
+                        root.qaResizeCycleStepIdx = 0
+                        root.qaWaitTicks = 0
+                        root.qaStage = "resize_cycle_apply"
+                        interval = 150
+                        restart()
                     } else {
                         root.qaStage = "cycle_collapse"
                         interval = 500
@@ -171,6 +212,12 @@
                         root.qaWaitTicks = 0
                         root.qaStage = "resize_apply"
                         interval = 200
+                        restart()
+                    } else if (root.qaResizeCyclesEnabled) {
+                        root.qaResizeCycleStepIdx = 0
+                        root.qaWaitTicks = 0
+                        root.qaStage = "resize_cycle_apply"
+                        interval = 150
                         restart()
                     } else {
                         root.qaStage = "cycle_collapse"
@@ -270,6 +317,37 @@
                     root.qaResizeDone = true
                     root.qaStage = "cycle_collapse"
                     interval = 1600
+                    restart()
+                }
+            } else if (root.qaStage === "resize_cycle_apply") {
+                if (root.qaResizeCycleStepIdx === 0 && root.useMonolithicMorph && !morphOverlay.popupSettled && root.qaWaitTicks < 20) {
+                    root.qaWaitTicks += 1
+                    interval = 150
+                    restart()
+                    return
+                }
+                const step = root.qaResizeCycleSteps[root.qaResizeCycleStepIdx]
+                root.qaApplyAiSize(step)
+                root.qaResizeFramesLeft = 2
+                root.qaStage = "resize_cycle_next"
+                interval = 600
+                restart()
+                const w = root.qaResizeTargetWindow()
+                if (w && typeof w.update === "function")
+                    w.update()
+            } else if (root.qaStage === "resize_cycle_next") {
+                root.qaResizeFramesLeft = 0
+                if (root.qaResizeCycleStepIdx + 1 < root.qaResizeCycleSteps.length) {
+                    root.qaResizeCycleStepIdx += 1
+                    root.qaStage = "resize_cycle_apply"
+                    interval = 50
+                    restart()
+                } else {
+                    if (root.useMonolithicMorph && morphOverlay.aiResizeModel.dragging)
+                        morphOverlay.aiResizeModel.end()
+                    console.error("QA_RESIZE_CYCLE " + root.qaCycle + " steps=" + root.qaResizeCycleSteps.length)
+                    root.qaStage = "cycle_collapse"
+                    interval = 150
                     restart()
                 }
             } else if (root.qaStage === "cycle_collapse") {

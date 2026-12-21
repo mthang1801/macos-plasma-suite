@@ -1,0 +1,247 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+here=$(cd "$(dirname "$0")" && pwd)
+verdict_bin="$here/cycles-verdict"
+data_dir="$here/testdata"
+
+failures=0
+
+check_fixture() {
+    local name=$1
+    local expect_verdict=$2
+    local expect_warn=$3
+    local expect_metric=$4
+    local expect_note=$5
+    local cycles_override=${6:-}
+    shift 5
+    if [[ $# -gt 0 ]]; then shift; fi
+    local file="$data_dir/$name"
+    local cycles out rc actual_verdict actual_warn actual_metric actual_note
+
+    if [[ ! -r "$file" ]]; then
+        echo "MISMATCH $name: missing fixture $file" >&2
+        failures=$((failures + 1))
+        return
+    fi
+
+    if [[ -n "$cycles_override" ]]; then
+        cycles="$cycles_override"
+    else
+        cycles=$(awk '($1 == "PSS_CYCLE" || $1 == "SMAPS") && $2 ~ /^[0-9]+$/ { if ($2 + 0 > m) m = $2 + 0 } END { print m + 0 }' "$file")
+    fi
+    if [[ $cycles -lt 3 ]]; then
+        echo "MISMATCH $name: could not determine CYCLES from fixture (got $cycles)" >&2
+        failures=$((failures + 1))
+        return
+    fi
+
+    set +e
+    out=$(CYCLES="$cycles" "$verdict_bin" "$file" 2>&1)
+    rc=$?
+    set -e
+
+    actual_verdict=$(printf '%s\n' "$out" | grep -m1 '^verdict=' || true)
+    actual_warn=$(printf '%s\n' "$out" | grep -m1 '^WARN_LEVEL=' || true)
+    actual_metric=$(printf '%s\n' "$out" | grep -m1 '^verdict_metric=' || true)
+    actual_note=$(printf '%s\n' "$out" | grep -m1 '^metric_note=' || true)
+
+    local ok=1
+    if [[ "$actual_verdict" != "$expect_verdict" ]]; then
+        echo "MISMATCH $name (CYCLES=$cycles): verdict got=[$actual_verdict] want=[$expect_verdict]"
+        ok=0
+    fi
+    if [[ "$actual_warn" != "$expect_warn" ]]; then
+        echo "MISMATCH $name (CYCLES=$cycles): WARN_LEVEL got=[$actual_warn] want=[$expect_warn]"
+        ok=0
+    fi
+    if [[ "$actual_metric" != "$expect_metric" ]]; then
+        echo "MISMATCH $name (CYCLES=$cycles): metric got=[$actual_metric] want=[$expect_metric]"
+        ok=0
+    fi
+    if [[ "$expect_note" == present && -z "$actual_note" ]]; then
+        echo "MISMATCH $name (CYCLES=$cycles): metric_note missing"
+        ok=0
+    elif [[ "$expect_note" == absent && -n "$actual_note" ]]; then
+        echo "MISMATCH $name (CYCLES=$cycles): metric_note unexpected=[$actual_note]"
+        ok=0
+    elif [[ "$expect_note" == metric_note=* && "$actual_note" != "$expect_note" ]]; then
+        echo "MISMATCH $name (CYCLES=$cycles): metric_note got=[$actual_note] want=[$expect_note]"
+        ok=0
+    fi
+    if [[ "$expect_verdict" == "verdict=PASS" && $rc -ne 0 ]]; then
+        echo "MISMATCH $name (CYCLES=$cycles): exit code got=$rc want=0"
+        ok=0
+    elif [[ "$expect_verdict" == verdict=FAIL* && $rc -eq 0 ]]; then
+        echo "MISMATCH $name (CYCLES=$cycles): exit code got=0 want!=0"
+        ok=0
+    fi
+
+    local spec line
+    for spec in "$@"; do
+        if [[ "$spec" == exact:* ]]; then
+            line="${spec#exact:}"
+            if ! printf '%s\n' "$out" | grep -Fxq -- "$line"; then
+                echo "MISMATCH $name (CYCLES=$cycles): expected line missing=[$line]"
+                ok=0
+            fi
+        elif [[ "$spec" == absent:* ]]; then
+            line="${spec#absent:}"
+            if printf '%s\n' "$out" | grep -Fq -- "$line"; then
+                echo "MISMATCH $name (CYCLES=$cycles): unexpected match=[$line]"
+                ok=0
+            fi
+        fi
+    done
+
+    if ((ok)); then
+        echo "OK $name (CYCLES=$cycles) $actual_verdict${actual_warn:+ $actual_warn}"
+    else
+        failures=$((failures + 1))
+    fi
+}
+
+check_fixture "leak.status" \
+    "verdict=FAIL (slope_20_40_exceeds_128 slope_31_40_exceeds_128 closed_slope_20_40_exceeds_128 closed_slope_31_40_exceeds_128)" \
+    "" \
+    "verdict_metric=Private_Dirty" \
+    "absent"
+
+check_fixture "plateau-high.status" \
+    "verdict=PASS" \
+    "" \
+    "verdict_metric=Private_Dirty" \
+    "absent"
+
+check_fixture "plateau-over-warn.status" \
+    "verdict=PASS" \
+    "WARN_LEVEL=over_20480" \
+    "verdict_metric=Private_Dirty" \
+    "absent"
+
+check_fixture "late-leak.status" \
+    "verdict=FAIL (slope_20_40_exceeds_128 slope_31_40_exceeds_128 closed_slope_20_40_exceeds_128 closed_slope_31_40_exceeds_128)" \
+    "" \
+    "verdict_metric=Private_Dirty" \
+    "absent"
+
+check_fixture "pollers.status" \
+    "verdict=FAIL (pollers_running_at_closed)" \
+    "" \
+    "verdict_metric=Private_Dirty" \
+    "absent"
+
+check_fixture "legacy-pss.status" \
+    "verdict=PASS" \
+    "" \
+    "verdict_metric=Pss" \
+    "metric_note=fallback to PSS (no SMAPS lines in log; shared-library PSS shifts when other processes start/stop)"
+
+check_fixture "noisy-flat.status" \
+    "verdict=PASS" \
+    "" \
+    "verdict_metric=Private_Dirty" \
+    "absent" \
+    "" \
+    "exact:verdict_slope_window=20..40" \
+    "exact:verdict_last10_window=31..40"
+
+check_fixture "step-c25.status" \
+    "verdict=FAIL (slope_20_40_exceeds_128 closed_slope_20_40_exceeds_128)" \
+    "" \
+    "verdict_metric=Private_Dirty" \
+    "absent" \
+    "" \
+    "exact:slope_20_40_kib_per_cycle=265.97" \
+    "exact:slope_31_40_kib_per_cycle=0.00"
+
+check_fixture "late-only-leak.status" \
+    "verdict=FAIL (slope_31_40_exceeds_128 closed_slope_31_40_exceeds_128)" \
+    "" \
+    "verdict_metric=Private_Dirty" \
+    "absent" \
+    "" \
+    "exact:slope_20_40_kib_per_cycle=100.00" \
+    "exact:slope_31_40_kib_per_cycle=200.00"
+
+check_fixture "missing-cycle-line.status" \
+    "verdict=FAIL (missing_closed)" \
+    "" \
+    "verdict_metric=Private_Dirty" \
+    "absent" \
+    "" \
+    "exact:closed_missing=7"
+
+check_fixture "partial-smaps.status" \
+    "verdict=FAIL (missing_released missing_closed)" \
+    "" \
+    "verdict_metric=Private_Dirty" \
+    "absent" \
+    "" \
+    "exact:released_missing=7,8,9,10,11,12" \
+    "exact:closed_missing=7,8,9,10,11,12"
+
+check_fixture "smaps-closed-only.status" \
+    "verdict=FAIL (missing_base missing_released)" \
+    "" \
+    "verdict_metric=Private_Dirty" \
+    "absent"
+
+check_fixture "anon-fallback.status" \
+    "verdict=PASS" \
+    "" \
+    "verdict_metric=Anonymous" \
+    "metric_note=fallback to Anonymous (SMAPS lines had no PrivDirty)"
+
+check_fixture "smaps-pss-only.status" \
+    "verdict=PASS" \
+    "" \
+    "verdict_metric=Pss" \
+    "metric_note=fallback to PSS (SMAPS lines had no PrivDirty or Anonymous; shared-library PSS shifts when other processes start/stop)"
+
+# Window fallback boundaries (N<10, N<12, 12<=N<20, N=20).
+check_fixture "plateau-over-warn.status" \
+    "verdict=PASS" \
+    "WARN_LEVEL=over_20480" \
+    "verdict_metric=Private_Dirty" \
+    "absent" \
+    "6" \
+    "exact:verdict_slope_window=2..6" \
+    "exact:slope_limit_kib_per_cycle=256" \
+    "absent:verdict_last10_window="
+
+check_fixture "plateau-over-warn.status" \
+    "verdict=PASS" \
+    "WARN_LEVEL=over_20480" \
+    "verdict_metric=Private_Dirty" \
+    "absent" \
+    "11" \
+    "exact:verdict_slope_window=2..11" \
+    "exact:slope_limit_kib_per_cycle=128" \
+    "absent:verdict_last10_window="
+
+check_fixture "plateau-over-warn.status" \
+    "verdict=PASS" \
+    "WARN_LEVEL=over_20480" \
+    "verdict_metric=Private_Dirty" \
+    "absent" \
+    "15" \
+    "exact:verdict_slope_window=2..15" \
+    "exact:verdict_last10_window=6..15" \
+    "exact:slope_limit_kib_per_cycle=128"
+
+check_fixture "plateau-over-warn.status" \
+    "verdict=PASS" \
+    "WARN_LEVEL=over_20480" \
+    "verdict_metric=Private_Dirty" \
+    "absent" \
+    "20" \
+    "exact:verdict_slope_window=10..20" \
+    "exact:verdict_last10_window=11..20" \
+    "exact:slope_limit_kib_per_cycle=128"
+
+if ((failures > 0)); then
+    echo "VERDICT_TEST FAIL ($failures mismatch(es))"
+    exit 1
+fi
+echo "VERDICT_TEST PASS"

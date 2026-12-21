@@ -1,0 +1,25 @@
+PSS_BASE 515000
+QA_PANEL pollers 0 cycle 1 loaded 0 tab timer
+PSS_CYCLE 1 closed 520296
+SMAPS 1 closed uptime=41.00 Rss=670296 Pss=520296 File=76000 PrivDirty=438296 Anonymous=437296
+PSS_CYCLE 1 released 519096
+QA_PANEL pollers 0 cycle 2 loaded 0 tab timer
+PSS_CYCLE 2 closed 520296
+SMAPS 2 closed uptime=56.00 Rss=670296 Pss=520296 File=76000 PrivDirty=438296 Anonymous=437296
+PSS_CYCLE 2 released 519096
+QA_PANEL pollers 0 cycle 3 loaded 0 tab timer
+PSS_CYCLE 3 closed 520296
+SMAPS 3 closed uptime=71.00 Rss=670296 Pss=520296 File=76000 PrivDirty=438296 Anonymous=437296
+PSS_CYCLE 3 released 519096
+QA_PANEL pollers 0 cycle 4 loaded 0 tab timer
+PSS_CYCLE 4 closed 520296
+SMAPS 4 closed uptime=86.00 Rss=670296 Pss=520296 File=76000 PrivDirty=438296 Anonymous=437296
+PSS_CYCLE 4 released 519096
+QA_PANEL pollers 0 cycle 5 loaded 0 tab timer
+PSS_CYCLE 5 closed 520296
+SMAPS 5 closed uptime=101.00 Rss=670296 Pss=520296 File=76000 PrivDirty=438296 Anonymous=437296
+PSS_CYCLE 5 released 519096
+QA_PANEL pollers 0 cycle 6 loaded 0 tab timer
+PSS_CYCLE 6 closed 520296
+SMAPS 6 closed uptime=116.00 Rss=670296 Pss=520296 File=76000 PrivDirty=438296 Anonymous=437296
+PSS_CYCLE 6 released 519096

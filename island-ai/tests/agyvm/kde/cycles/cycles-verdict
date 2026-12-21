@@ -29,6 +29,7 @@ function median3(v1, v2, v3,    a, i, j, t) {
 }
 function calc_slope(arr, start_c, end_c,    m, c, sumx, sumy, mx, my, num, den) {
     m = end_c - start_c + 1
+    if (m < 2) return 0
     sumx = 0; sumy = 0
     for (c = start_c; c <= end_c; c++) { sumx += c; sumy += arr[c] }
     mx = sumx / m; my = sumy / m
@@ -37,7 +38,7 @@ function calc_slope(arr, start_c, end_c,    m, c, sumx, sumy, mx, my, num, den) 
         num += (c - mx) * (arr[c] - my)
         den += (c - mx) * (c - mx)
     }
-    return num / den
+    return (den == 0 ? 0 : num / den)
 }
 {
     sub(/\r$/, "")
@@ -128,12 +129,14 @@ END {
     last_start = N - 2
     use_window = (N >= 20 ? 1 : 0)
     win_start = (use_window ? int(N / 2) : 2)
+    use_last10 = (N >= 12 ? 1 : 0)
+    last10_start = N - 9
 
     # Select judged metric: Private_Dirty -> Anonymous -> PSS fallback.
     pd_any = has_pd_base
-    for (c = 1; c <= N && !pd_any; c++) if (has_pd_rel[c]) pd_any = 1
+    for (c = 1; c <= N && !pd_any; c++) if (has_pd_rel[c] || has_pd_clo[c]) pd_any = 1
     anon_any = has_anon_base
-    for (c = 1; c <= N && !anon_any; c++) if (has_anon_rel[c]) anon_any = 1
+    for (c = 1; c <= N && !anon_any; c++) if (has_anon_rel[c] || has_anon_clo[c]) anon_any = 1
 
     if (pd_any) {
         metric = "Private_Dirty"
@@ -163,7 +166,11 @@ END {
     if (metric == "Anonymous") {
         print "metric_note=fallback to Anonymous (SMAPS lines had no PrivDirty)"
     } else if (metric == "Pss") {
-        print "metric_note=fallback to PSS (no SMAPS lines in log; shared-library PSS shifts when other processes start/stop)"
+        if (smaps_seen > 0) {
+            print "metric_note=fallback to PSS (SMAPS lines had no PrivDirty or Anonymous; shared-library PSS shifts when other processes start/stop)"
+        } else {
+            print "metric_note=fallback to PSS (no SMAPS lines in log; shared-library PSS shifts when other processes start/stop)"
+        }
     }
 
     if (!has_base) {
@@ -199,18 +206,18 @@ END {
         printf "cycle1_released_kib=%d\n", rel[1]
         printf "cycle1_step_kib=%d\n", c1_step
         printf "released_%d_%d_median_kib=%d\n", last_start, N, med_last3
+        printf "level_delta_kib=%d\n", delta
+        printf "peak_delta_kib=%d\n", max_rel_delta
         printf "released_delta_kib=%d\n", delta
         printf "released_delta_limit_kib=%d\n", rel_limit
+        print "released_delta_limit_note=informational_only (Decision 5, 2026-12-21: 10240 KiB budget no longer fails a run; leak slopes and pollers are binding)"
         printf "released_delta_warn_kib=%d\n", rel_warn
         printf "released_delta_vs_c1_kib=%d\n", post_warm
         printf "max_released_delta_kib=%d\n", max_rel_delta
         printf "max_released_delta_cycle=%d\n", max_rel_cycle
         if (delta > rel_warn) {
+            printf "WARN_LEVEL=over_%d\n", rel_warn
             printf "WARN released_delta_kib=%d exceeds %d\n", delta, rel_warn
-        }
-        if (med_last3 > base + rel_limit) {
-            reasons = reasons sprintf(" median_%d_%d_exceeds_%d", last_start, N, rel_limit)
-            fail = 1
         }
 
         slope_all = calc_slope(rel, 2, N)
@@ -231,7 +238,19 @@ END {
             reasons = reasons sprintf(" %s_exceeds_%d", verdict_slope_label, slope_limit)
             fail = 1
         }
+        if (use_last10) {
+            slope_last10 = calc_slope(rel, last10_start, N)
+            printf "slope_%d_%d_kib_per_cycle=%.2f\n", last10_start, N, slope_last10
+            printf "slope_last10_kib_per_cycle=%.2f\n", slope_last10
+            printf "verdict_last10_window=%d..%d\n", last10_start, N
+            if (slope_last10 > slope_limit) {
+                reasons = reasons sprintf(" slope_%d_%d_exceeds_%d", last10_start, N, slope_limit)
+                fail = 1
+            }
+        }
+    }
 
+    if (has_base) {
         has_max_clo = 0
         for (c = 1; c <= N; c++) {
             if (has_clo[c]) {
@@ -247,28 +266,43 @@ END {
             printf "max_closed_delta_kib=%d\n", max_clo_delta
             printf "max_closed_delta_cycle=%d\n", max_clo_cycle
         }
+    }
 
-        all_clo = 1
-        for (c = 1; c <= N; c++) {
-            if (!has_clo[c]) all_clo = 0
-        }
-        if (all_clo) {
-            med_clo = median3(clo[N - 2], clo[N - 1], clo[N])
-            printf "closed_%d_%d_median_kib=%d\n", last_start, N, med_clo
+    missing_clo = ""
+    for (c = 1; c <= N; c++) {
+        if (!has_clo[c]) missing_clo = missing_clo (missing_clo == "" ? "" : ",") c
+    }
+    if (missing_clo != "") {
+        printf "closed_missing=%s\n", missing_clo
+        reasons = reasons " missing_closed"
+        fail = 1
+    } else {
+        med_clo = median3(clo[N - 2], clo[N - 1], clo[N])
+        printf "closed_%d_%d_median_kib=%d\n", last_start, N, med_clo
+        if (has_base && missing_rel == "") {
             printf "closed_minus_released_kib=%d\n", med_clo - med_last3
-            cslope_all = calc_slope(clo, 2, N)
-            printf "closed_slope_2_%d_kib_per_cycle=%.2f\n", N, cslope_all
-            if (use_window) {
-                cslope_win = calc_slope(clo, win_start, N)
-                printf "closed_slope_%d_%d_kib_per_cycle=%.2f\n", win_start, N, cslope_win
-                verdict_cslope = cslope_win
-                verdict_cslope_label = sprintf("closed_slope_%d_%d", win_start, N)
-            } else {
-                verdict_cslope = cslope_all
-                verdict_cslope_label = sprintf("closed_slope_2_%d", N)
-            }
-            if (verdict_cslope > slope_limit) {
-                reasons = reasons sprintf(" %s_exceeds_%d", verdict_cslope_label, slope_limit)
+        }
+        cslope_all = calc_slope(clo, 2, N)
+        printf "closed_slope_2_%d_kib_per_cycle=%.2f\n", N, cslope_all
+        if (use_window) {
+            cslope_win = calc_slope(clo, win_start, N)
+            printf "closed_slope_%d_%d_kib_per_cycle=%.2f\n", win_start, N, cslope_win
+            verdict_cslope = cslope_win
+            verdict_cslope_label = sprintf("closed_slope_%d_%d", win_start, N)
+        } else {
+            verdict_cslope = cslope_all
+            verdict_cslope_label = sprintf("closed_slope_2_%d", N)
+        }
+        if (verdict_cslope > slope_limit) {
+            reasons = reasons sprintf(" %s_exceeds_%d", verdict_cslope_label, slope_limit)
+            fail = 1
+        }
+        if (use_last10) {
+            cslope_last10 = calc_slope(clo, last10_start, N)
+            printf "closed_slope_%d_%d_kib_per_cycle=%.2f\n", last10_start, N, cslope_last10
+            printf "closed_slope_last10_kib_per_cycle=%.2f\n", cslope_last10
+            if (cslope_last10 > slope_limit) {
+                reasons = reasons sprintf(" closed_slope_%d_%d_exceeds_%d", last10_start, N, slope_limit)
                 fail = 1
             }
         }

@@ -1,0 +1,369 @@
+HOOK
+plasma-workspace-6.7.6-1.fc43.x86_64
+s ""
+QA_PANEL warmup_open morph
+QA_PANEL mark 0 base
+PSS_BASE 515000
+SMAPS 0 base uptime=26.00 Rss=672000 Pss=515000 Anon=432000 File=76000 Shmem=7848 PrivDirty=433000 Anonymous=432000
+BROKER_READY 1
+QA_PANEL open 1
+QA_PANEL pollers 0 cycle 1 loaded 0 tab timer
+QA_PANEL mark 1 closed
+PSS_CYCLE 1 closed 516500
+SMAPS 1 closed uptime=45.00 Rss=673500 Pss=516500 Anon=433500 File=76000 Shmem=7848 PrivDirty=434500 Anonymous=433500
+QA_PANEL mark 1 released
+PSS_CYCLE 1 released 515300
+SMAPS 1 released uptime=50.50 Rss=672300 Pss=515300 Anon=432300 File=76000 Shmem=7848 PrivDirty=433300 Anonymous=432300
+BROKER_READY 2
+QA_PANEL open 2
+QA_PANEL pollers 0 cycle 2 loaded 0 tab timer
+QA_PANEL mark 2 closed
+PSS_CYCLE 2 closed 516800
+SMAPS 2 closed uptime=60.00 Rss=673800 Pss=516800 Anon=433800 File=76000 Shmem=7848 PrivDirty=434800 Anonymous=433800
+QA_PANEL mark 2 released
+PSS_CYCLE 2 released 515600
+SMAPS 2 released uptime=65.50 Rss=672600 Pss=515600 Anon=432600 File=76000 Shmem=7848 PrivDirty=433600 Anonymous=432600
+BROKER_READY 3
+QA_PANEL open 3
+QA_PANEL pollers 0 cycle 3 loaded 0 tab timer
+QA_PANEL mark 3 closed
+PSS_CYCLE 3 closed 517100
+SMAPS 3 closed uptime=75.00 Rss=674100 Pss=517100 Anon=434100 File=76000 Shmem=7848 PrivDirty=435100 Anonymous=434100
+QA_PANEL mark 3 released
+PSS_CYCLE 3 released 515900
+SMAPS 3 released uptime=80.50 Rss=672900 Pss=515900 Anon=432900 File=76000 Shmem=7848 PrivDirty=433900 Anonymous=432900
+BROKER_READY 4
+QA_PANEL open 4
+QA_PANEL pollers 0 cycle 4 loaded 0 tab timer
+QA_PANEL mark 4 closed
+PSS_CYCLE 4 closed 517400
+SMAPS 4 closed uptime=90.00 Rss=674400 Pss=517400 Anon=434400 File=76000 Shmem=7848 PrivDirty=435400 Anonymous=434400
+QA_PANEL mark 4 released
+PSS_CYCLE 4 released 516200
+SMAPS 4 released uptime=95.50 Rss=673200 Pss=516200 Anon=433200 File=76000 Shmem=7848 PrivDirty=434200 Anonymous=433200
+BROKER_READY 5
+QA_PANEL open 5
+QA_PANEL pollers 0 cycle 5 loaded 0 tab timer
+QA_PANEL mark 5 closed
+PSS_CYCLE 5 closed 517700
+SMAPS 5 closed uptime=105.00 Rss=674700 Pss=517700 Anon=434700 File=76000 Shmem=7848 PrivDirty=435700 Anonymous=434700
+QA_PANEL mark 5 released
+PSS_CYCLE 5 released 516500
+SMAPS 5 released uptime=110.50 Rss=673500 Pss=516500 Anon=433500 File=76000 Shmem=7848 PrivDirty=434500 Anonymous=433500
+BROKER_READY 6
+QA_PANEL open 6
+QA_PANEL pollers 0 cycle 6 loaded 0 tab timer
+QA_PANEL mark 6 closed
+PSS_CYCLE 6 closed 518000
+SMAPS 6 closed uptime=120.00 Rss=675000 Pss=518000 Anon=435000 File=76000 Shmem=7848 PrivDirty=436000 Anonymous=435000
+QA_PANEL mark 6 released
+PSS_CYCLE 6 released 516800
+SMAPS 6 released uptime=125.50 Rss=673800 Pss=516800 Anon=433800 File=76000 Shmem=7848 PrivDirty=434800 Anonymous=433800
+BROKER_READY 7
+QA_PANEL open 7
+QA_PANEL pollers 0 cycle 7 loaded 0 tab timer
+QA_PANEL mark 7 closed
+PSS_CYCLE 7 closed 518300
+SMAPS 7 closed uptime=135.00 Rss=675300 Pss=518300 Anon=435300 File=76000 Shmem=7848 PrivDirty=436300 Anonymous=435300
+QA_PANEL mark 7 released
+PSS_CYCLE 7 released 517100
+SMAPS 7 released uptime=140.50 Rss=674100 Pss=517100 Anon=434100 File=76000 Shmem=7848 PrivDirty=435100 Anonymous=434100
+BROKER_READY 8
+QA_PANEL open 8
+QA_PANEL pollers 0 cycle 8 loaded 0 tab timer
+QA_PANEL mark 8 closed
+PSS_CYCLE 8 closed 518600
+SMAPS 8 closed uptime=150.00 Rss=675600 Pss=518600 Anon=435600 File=76000 Shmem=7848 PrivDirty=436600 Anonymous=435600
+QA_PANEL mark 8 released
+PSS_CYCLE 8 released 517400
+SMAPS 8 released uptime=155.50 Rss=674400 Pss=517400 Anon=434400 File=76000 Shmem=7848 PrivDirty=435400 Anonymous=434400
+BROKER_READY 9
+QA_PANEL open 9
+QA_PANEL pollers 0 cycle 9 loaded 0 tab timer
+QA_PANEL mark 9 closed
+PSS_CYCLE 9 closed 518900
+SMAPS 9 closed uptime=165.00 Rss=675900 Pss=518900 Anon=435900 File=76000 Shmem=7848 PrivDirty=436900 Anonymous=435900
+QA_PANEL mark 9 released
+PSS_CYCLE 9 released 517700
+SMAPS 9 released uptime=170.50 Rss=674700 Pss=517700 Anon=434700 File=76000 Shmem=7848 PrivDirty=435700 Anonymous=434700
+BROKER_READY 10
+QA_PANEL open 10
+QA_PANEL pollers 0 cycle 10 loaded 0 tab timer
+QA_PANEL mark 10 closed
+PSS_CYCLE 10 closed 519200
+SMAPS 10 closed uptime=180.00 Rss=676200 Pss=519200 Anon=436200 File=76000 Shmem=7848 PrivDirty=437200 Anonymous=436200
+QA_PANEL mark 10 released
+PSS_CYCLE 10 released 518000
+SMAPS 10 released uptime=185.50 Rss=675000 Pss=518000 Anon=435000 File=76000 Shmem=7848 PrivDirty=436000 Anonymous=435000
+BROKER_READY 11
+QA_PANEL open 11
+QA_PANEL pollers 0 cycle 11 loaded 0 tab timer
+QA_PANEL mark 11 closed
+PSS_CYCLE 11 closed 519500
+SMAPS 11 closed uptime=195.00 Rss=676500 Pss=519500 Anon=436500 File=76000 Shmem=7848 PrivDirty=437500 Anonymous=436500
+QA_PANEL mark 11 released
+PSS_CYCLE 11 released 518300
+SMAPS 11 released uptime=200.50 Rss=675300 Pss=518300 Anon=435300 File=76000 Shmem=7848 PrivDirty=436300 Anonymous=435300
+BROKER_READY 12
+QA_PANEL open 12
+QA_PANEL pollers 0 cycle 12 loaded 0 tab timer
+QA_PANEL mark 12 closed
+PSS_CYCLE 12 closed 519800
+SMAPS 12 closed uptime=210.00 Rss=676800 Pss=519800 Anon=436800 File=76000 Shmem=7848 PrivDirty=437800 Anonymous=436800
+QA_PANEL mark 12 released
+PSS_CYCLE 12 released 518600
+SMAPS 12 released uptime=215.50 Rss=675600 Pss=518600 Anon=435600 File=76000 Shmem=7848 PrivDirty=436600 Anonymous=435600
+BROKER_READY 13
+QA_PANEL open 13
+QA_PANEL pollers 0 cycle 13 loaded 0 tab timer
+QA_PANEL mark 13 closed
+PSS_CYCLE 13 closed 520100
+SMAPS 13 closed uptime=225.00 Rss=677100 Pss=520100 Anon=437100 File=76000 Shmem=7848 PrivDirty=438100 Anonymous=437100
+QA_PANEL mark 13 released
+PSS_CYCLE 13 released 518900
+SMAPS 13 released uptime=230.50 Rss=675900 Pss=518900 Anon=435900 File=76000 Shmem=7848 PrivDirty=436900 Anonymous=435900
+BROKER_READY 14
+QA_PANEL open 14
+QA_PANEL pollers 0 cycle 14 loaded 0 tab timer
+QA_PANEL mark 14 closed
+PSS_CYCLE 14 closed 520400
+SMAPS 14 closed uptime=240.00 Rss=677400 Pss=520400 Anon=437400 File=76000 Shmem=7848 PrivDirty=438400 Anonymous=437400
+QA_PANEL mark 14 released
+PSS_CYCLE 14 released 519200
+SMAPS 14 released uptime=245.50 Rss=676200 Pss=519200 Anon=436200 File=76000 Shmem=7848 PrivDirty=437200 Anonymous=436200
+BROKER_READY 15
+QA_PANEL open 15
+QA_PANEL pollers 0 cycle 15 loaded 0 tab timer
+QA_PANEL mark 15 closed
+PSS_CYCLE 15 closed 520700
+SMAPS 15 closed uptime=255.00 Rss=677700 Pss=520700 Anon=437700 File=76000 Shmem=7848 PrivDirty=438700 Anonymous=437700
+QA_PANEL mark 15 released
+PSS_CYCLE 15 released 519500
+SMAPS 15 released uptime=260.50 Rss=676500 Pss=519500 Anon=436500 File=76000 Shmem=7848 PrivDirty=437500 Anonymous=436500
+BROKER_READY 16
+QA_PANEL open 16
+QA_PANEL pollers 0 cycle 16 loaded 0 tab timer
+QA_PANEL mark 16 closed
+PSS_CYCLE 16 closed 521000
+SMAPS 16 closed uptime=270.00 Rss=678000 Pss=521000 Anon=438000 File=76000 Shmem=7848 PrivDirty=439000 Anonymous=438000
+QA_PANEL mark 16 released
+PSS_CYCLE 16 released 519800
+SMAPS 16 released uptime=275.50 Rss=676800 Pss=519800 Anon=436800 File=76000 Shmem=7848 PrivDirty=437800 Anonymous=436800
+BROKER_READY 17
+QA_PANEL open 17
+QA_PANEL pollers 0 cycle 17 loaded 0 tab timer
+QA_PANEL mark 17 closed
+PSS_CYCLE 17 closed 521300
+SMAPS 17 closed uptime=285.00 Rss=678300 Pss=521300 Anon=438300 File=76000 Shmem=7848 PrivDirty=439300 Anonymous=438300
+QA_PANEL mark 17 released
+PSS_CYCLE 17 released 520100
+SMAPS 17 released uptime=290.50 Rss=677100 Pss=520100 Anon=437100 File=76000 Shmem=7848 PrivDirty=438100 Anonymous=437100
+BROKER_READY 18
+QA_PANEL open 18
+QA_PANEL pollers 0 cycle 18 loaded 0 tab timer
+QA_PANEL mark 18 closed
+PSS_CYCLE 18 closed 521600
+SMAPS 18 closed uptime=300.00 Rss=678600 Pss=521600 Anon=438600 File=76000 Shmem=7848 PrivDirty=439600 Anonymous=438600
+QA_PANEL mark 18 released
+PSS_CYCLE 18 released 520400
+SMAPS 18 released uptime=305.50 Rss=677400 Pss=520400 Anon=437400 File=76000 Shmem=7848 PrivDirty=438400 Anonymous=437400
+BROKER_READY 19
+QA_PANEL open 19
+QA_PANEL pollers 0 cycle 19 loaded 0 tab timer
+QA_PANEL mark 19 closed
+PSS_CYCLE 19 closed 521900
+SMAPS 19 closed uptime=315.00 Rss=678900 Pss=521900 Anon=438900 File=76000 Shmem=7848 PrivDirty=439900 Anonymous=438900
+QA_PANEL mark 19 released
+PSS_CYCLE 19 released 520700
+SMAPS 19 released uptime=320.50 Rss=677700 Pss=520700 Anon=437700 File=76000 Shmem=7848 PrivDirty=438700 Anonymous=437700
+BROKER_READY 20
+QA_PANEL open 20
+QA_PANEL pollers 0 cycle 20 loaded 0 tab timer
+QA_PANEL mark 20 closed
+PSS_CYCLE 20 closed 522200
+SMAPS 20 closed uptime=330.00 Rss=679200 Pss=522200 Anon=439200 File=76000 Shmem=7848 PrivDirty=440200 Anonymous=439200
+QA_PANEL mark 20 released
+PSS_CYCLE 20 released 521000
+SMAPS 20 released uptime=335.50 Rss=678000 Pss=521000 Anon=438000 File=76000 Shmem=7848 PrivDirty=439000 Anonymous=438000
+BROKER_READY 21
+QA_PANEL open 21
+QA_PANEL pollers 0 cycle 21 loaded 0 tab timer
+QA_PANEL mark 21 closed
+PSS_CYCLE 21 closed 522500
+SMAPS 21 closed uptime=345.00 Rss=679500 Pss=522500 Anon=439500 File=76000 Shmem=7848 PrivDirty=440500 Anonymous=439500
+QA_PANEL mark 21 released
+PSS_CYCLE 21 released 521300
+SMAPS 21 released uptime=350.50 Rss=678300 Pss=521300 Anon=438300 File=76000 Shmem=7848 PrivDirty=439300 Anonymous=438300
+BROKER_READY 22
+QA_PANEL open 22
+QA_PANEL pollers 0 cycle 22 loaded 0 tab timer
+QA_PANEL mark 22 closed
+PSS_CYCLE 22 closed 522800
+SMAPS 22 closed uptime=360.00 Rss=679800 Pss=522800 Anon=439800 File=76000 Shmem=7848 PrivDirty=440800 Anonymous=439800
+QA_PANEL mark 22 released
+PSS_CYCLE 22 released 521600
+SMAPS 22 released uptime=365.50 Rss=678600 Pss=521600 Anon=438600 File=76000 Shmem=7848 PrivDirty=439600 Anonymous=438600
+BROKER_READY 23
+QA_PANEL open 23
+QA_PANEL pollers 0 cycle 23 loaded 0 tab timer
+QA_PANEL mark 23 closed
+PSS_CYCLE 23 closed 523100
+SMAPS 23 closed uptime=375.00 Rss=680100 Pss=523100 Anon=440100 File=76000 Shmem=7848 PrivDirty=441100 Anonymous=440100
+QA_PANEL mark 23 released
+PSS_CYCLE 23 released 521900
+SMAPS 23 released uptime=380.50 Rss=678900 Pss=521900 Anon=438900 File=76000 Shmem=7848 PrivDirty=439900 Anonymous=438900
+BROKER_READY 24
+QA_PANEL open 24
+QA_PANEL pollers 0 cycle 24 loaded 0 tab timer
+QA_PANEL mark 24 closed
+PSS_CYCLE 24 closed 523400
+SMAPS 24 closed uptime=390.00 Rss=680400 Pss=523400 Anon=440400 File=76000 Shmem=7848 PrivDirty=441400 Anonymous=440400
+QA_PANEL mark 24 released
+PSS_CYCLE 24 released 522200
+SMAPS 24 released uptime=395.50 Rss=679200 Pss=522200 Anon=439200 File=76000 Shmem=7848 PrivDirty=440200 Anonymous=439200
+BROKER_READY 25
+QA_PANEL open 25
+QA_PANEL pollers 0 cycle 25 loaded 0 tab timer
+QA_PANEL mark 25 closed
+PSS_CYCLE 25 closed 523700
+SMAPS 25 closed uptime=405.00 Rss=680700 Pss=523700 Anon=440700 File=76000 Shmem=7848 PrivDirty=441700 Anonymous=440700
+QA_PANEL mark 25 released
+PSS_CYCLE 25 released 522500
+SMAPS 25 released uptime=410.50 Rss=679500 Pss=522500 Anon=439500 File=76000 Shmem=7848 PrivDirty=440500 Anonymous=439500
+BROKER_READY 26
+QA_PANEL open 26
+QA_PANEL pollers 0 cycle 26 loaded 0 tab timer
+QA_PANEL mark 26 closed
+PSS_CYCLE 26 closed 524000
+SMAPS 26 closed uptime=420.00 Rss=681000 Pss=524000 Anon=441000 File=76000 Shmem=7848 PrivDirty=442000 Anonymous=441000
+QA_PANEL mark 26 released
+PSS_CYCLE 26 released 522800
+SMAPS 26 released uptime=425.50 Rss=679800 Pss=522800 Anon=439800 File=76000 Shmem=7848 PrivDirty=440800 Anonymous=439800
+BROKER_READY 27
+QA_PANEL open 27
+QA_PANEL pollers 0 cycle 27 loaded 0 tab timer
+QA_PANEL mark 27 closed
+PSS_CYCLE 27 closed 524300
+SMAPS 27 closed uptime=435.00 Rss=681300 Pss=524300 Anon=441300 File=76000 Shmem=7848 PrivDirty=442300 Anonymous=441300
+QA_PANEL mark 27 released
+PSS_CYCLE 27 released 523100
+SMAPS 27 released uptime=440.50 Rss=680100 Pss=523100 Anon=440100 File=76000 Shmem=7848 PrivDirty=441100 Anonymous=440100
+BROKER_READY 28
+QA_PANEL open 28
+QA_PANEL pollers 0 cycle 28 loaded 0 tab timer
+QA_PANEL mark 28 closed
+PSS_CYCLE 28 closed 524600
+SMAPS 28 closed uptime=450.00 Rss=681600 Pss=524600 Anon=441600 File=76000 Shmem=7848 PrivDirty=442600 Anonymous=441600
+QA_PANEL mark 28 released
+PSS_CYCLE 28 released 523400
+SMAPS 28 released uptime=455.50 Rss=680400 Pss=523400 Anon=440400 File=76000 Shmem=7848 PrivDirty=441400 Anonymous=440400
+BROKER_READY 29
+QA_PANEL open 29
+QA_PANEL pollers 0 cycle 29 loaded 0 tab timer
+QA_PANEL mark 29 closed
+PSS_CYCLE 29 closed 524900
+SMAPS 29 closed uptime=465.00 Rss=681900 Pss=524900 Anon=441900 File=76000 Shmem=7848 PrivDirty=442900 Anonymous=441900
+QA_PANEL mark 29 released
+PSS_CYCLE 29 released 523700
+SMAPS 29 released uptime=470.50 Rss=680700 Pss=523700 Anon=440700 File=76000 Shmem=7848 PrivDirty=441700 Anonymous=440700
+BROKER_READY 30
+QA_PANEL open 30
+QA_PANEL pollers 0 cycle 30 loaded 0 tab timer
+QA_PANEL mark 30 closed
+PSS_CYCLE 30 closed 525200
+SMAPS 30 closed uptime=480.00 Rss=682200 Pss=525200 Anon=442200 File=76000 Shmem=7848 PrivDirty=443200 Anonymous=442200
+QA_PANEL mark 30 released
+PSS_CYCLE 30 released 524000
+SMAPS 30 released uptime=485.50 Rss=681000 Pss=524000 Anon=441000 File=76000 Shmem=7848 PrivDirty=442000 Anonymous=441000
+BROKER_READY 31
+QA_PANEL open 31
+QA_PANEL pollers 0 cycle 31 loaded 0 tab timer
+QA_PANEL mark 31 closed
+PSS_CYCLE 31 closed 525500
+SMAPS 31 closed uptime=495.00 Rss=682500 Pss=525500 Anon=442500 File=76000 Shmem=7848 PrivDirty=443500 Anonymous=442500
+QA_PANEL mark 31 released
+PSS_CYCLE 31 released 524300
+SMAPS 31 released uptime=500.50 Rss=681300 Pss=524300 Anon=441300 File=76000 Shmem=7848 PrivDirty=442300 Anonymous=441300
+BROKER_READY 32
+QA_PANEL open 32
+QA_PANEL pollers 0 cycle 32 loaded 0 tab timer
+QA_PANEL mark 32 closed
+PSS_CYCLE 32 closed 525800
+SMAPS 32 closed uptime=510.00 Rss=682800 Pss=525800 Anon=442800 File=76000 Shmem=7848 PrivDirty=443800 Anonymous=442800
+QA_PANEL mark 32 released
+PSS_CYCLE 32 released 524600
+SMAPS 32 released uptime=515.50 Rss=681600 Pss=524600 Anon=441600 File=76000 Shmem=7848 PrivDirty=442600 Anonymous=441600
+BROKER_READY 33
+QA_PANEL open 33
+QA_PANEL pollers 0 cycle 33 loaded 0 tab timer
+QA_PANEL mark 33 closed
+PSS_CYCLE 33 closed 526100
+SMAPS 33 closed uptime=525.00 Rss=683100 Pss=526100 Anon=443100 File=76000 Shmem=7848 PrivDirty=444100 Anonymous=443100
+QA_PANEL mark 33 released
+PSS_CYCLE 33 released 524900
+SMAPS 33 released uptime=530.50 Rss=681900 Pss=524900 Anon=441900 File=76000 Shmem=7848 PrivDirty=442900 Anonymous=441900
+BROKER_READY 34
+QA_PANEL open 34
+QA_PANEL pollers 0 cycle 34 loaded 0 tab timer
+QA_PANEL mark 34 closed
+PSS_CYCLE 34 closed 526400
+SMAPS 34 closed uptime=540.00 Rss=683400 Pss=526400 Anon=443400 File=76000 Shmem=7848 PrivDirty=444400 Anonymous=443400
+QA_PANEL mark 34 released
+PSS_CYCLE 34 released 525200
+SMAPS 34 released uptime=545.50 Rss=682200 Pss=525200 Anon=442200 File=76000 Shmem=7848 PrivDirty=443200 Anonymous=442200
+BROKER_READY 35
+QA_PANEL open 35
+QA_PANEL pollers 0 cycle 35 loaded 0 tab timer
+QA_PANEL mark 35 closed
+PSS_CYCLE 35 closed 526700
+SMAPS 35 closed uptime=555.00 Rss=683700 Pss=526700 Anon=443700 File=76000 Shmem=7848 PrivDirty=444700 Anonymous=443700
+QA_PANEL mark 35 released
+PSS_CYCLE 35 released 525500
+SMAPS 35 released uptime=560.50 Rss=682500 Pss=525500 Anon=442500 File=76000 Shmem=7848 PrivDirty=443500 Anonymous=442500
+BROKER_READY 36
+QA_PANEL open 36
+QA_PANEL pollers 0 cycle 36 loaded 0 tab timer
+QA_PANEL mark 36 closed
+PSS_CYCLE 36 closed 527000
+SMAPS 36 closed uptime=570.00 Rss=684000 Pss=527000 Anon=444000 File=76000 Shmem=7848 PrivDirty=445000 Anonymous=444000
+QA_PANEL mark 36 released
+PSS_CYCLE 36 released 525800
+SMAPS 36 released uptime=575.50 Rss=682800 Pss=525800 Anon=442800 File=76000 Shmem=7848 PrivDirty=443800 Anonymous=442800
+BROKER_READY 37
+QA_PANEL open 37
+QA_PANEL pollers 0 cycle 37 loaded 0 tab timer
+QA_PANEL mark 37 closed
+PSS_CYCLE 37 closed 527300
+SMAPS 37 closed uptime=585.00 Rss=684300 Pss=527300 Anon=444300 File=76000 Shmem=7848 PrivDirty=445300 Anonymous=444300
+QA_PANEL mark 37 released
+PSS_CYCLE 37 released 526100
+SMAPS 37 released uptime=590.50 Rss=683100 Pss=526100 Anon=443100 File=76000 Shmem=7848 PrivDirty=444100 Anonymous=443100
+BROKER_READY 38
+QA_PANEL open 38
+QA_PANEL pollers 0 cycle 38 loaded 0 tab timer
+QA_PANEL mark 38 closed
+PSS_CYCLE 38 closed 527600
+SMAPS 38 closed uptime=600.00 Rss=684600 Pss=527600 Anon=444600 File=76000 Shmem=7848 PrivDirty=445600 Anonymous=444600
+QA_PANEL mark 38 released
+PSS_CYCLE 38 released 526400
+SMAPS 38 released uptime=605.50 Rss=683400 Pss=526400 Anon=443400 File=76000 Shmem=7848 PrivDirty=444400 Anonymous=443400
+BROKER_READY 39
+QA_PANEL open 39
+QA_PANEL pollers 0 cycle 39 loaded 0 tab timer
+QA_PANEL mark 39 closed
+PSS_CYCLE 39 closed 527900
+SMAPS 39 closed uptime=615.00 Rss=684900 Pss=527900 Anon=444900 File=76000 Shmem=7848 PrivDirty=445900 Anonymous=444900
+QA_PANEL mark 39 released
+PSS_CYCLE 39 released 526700
+SMAPS 39 released uptime=620.50 Rss=683700 Pss=526700 Anon=443700 File=76000 Shmem=7848 PrivDirty=444700 Anonymous=443700
+BROKER_READY 40
+QA_PANEL open 40
+QA_PANEL pollers 0 cycle 40 loaded 0 tab timer
+QA_PANEL mark 40 closed
+PSS_CYCLE 40 closed 528200
+SMAPS 40 closed uptime=630.00 Rss=685200 Pss=528200 Anon=445200 File=76000 Shmem=7848 PrivDirty=446200 Anonymous=445200
+QA_PANEL mark 40 released
+PSS_CYCLE 40 released 527000
+SMAPS 40 released uptime=635.50 Rss=684000 Pss=527000 Anon=444000 File=76000 Shmem=7848 PrivDirty=445000 Anonymous=444000
+QA_PANEL done
+FINISHED PASS

@@ -3,7 +3,7 @@ set -euo pipefail
 
 usage() {
     echo "usage: $0 [--work DIR] [--qml-dir DIR] [--skip-broker] <variant> <morph|popup>" >&2
-    echo "  variants (existing):   notab nostream unload plaintext staticrender prewarm resize" >&2
+    echo "  variants (existing):   notab nostream unload plaintext staticrender prewarm resize resize-cycles" >&2
     echo "  variants (diagnostic): empty-ai renderloop-basic malloc-trim qv4-tune nodf-text lazy-panel" >&2
     echo "  WORK_DIR (or --work): staging directory for overlay/, guest, kernel, status" >&2
     echo "  QML_DIR (or --qml-dir): default island-ai/tests/agyvm/kde/interactive" >&2
@@ -43,7 +43,7 @@ view="${pos[1]}"
 cycles="${CYCLES:-6}"
 [[ $cycles =~ ^[0-9]+$ && $cycles -ge 1 ]] || { echo "invalid CYCLES: $cycles" >&2; exit 2; }
 case "$variant" in
-    notab|nostream|unload|plaintext|staticrender|prewarm|resize|empty-ai|renderloop-basic|malloc-trim|qv4-tune|nodf-text|lazy-panel) ;;
+    notab|nostream|unload|plaintext|staticrender|prewarm|resize|resize-cycles|empty-ai|renderloop-basic|malloc-trim|qv4-tune|nodf-text|lazy-panel) ;;
     *)
         echo "unknown variant: $variant" >&2
         usage
@@ -311,6 +311,12 @@ elif variant == "resize":
         ui_dir / "main.qml",
         '    property bool qaResizeEnabled: false\n',
         '    property bool qaResizeEnabled: true\n',
+    )
+elif variant == "resize-cycles":
+    replace_exact(
+        ui_dir / "main.qml",
+        '    property bool qaResizeCyclesEnabled: false\n',
+        '    property bool qaResizeCyclesEnabled: true\n',
     )
 elif variant == "empty-ai":
     (ui_dir / "QaEmptyAi.qml").write_text(

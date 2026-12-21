@@ -52,7 +52,7 @@ CYCLES=40 "$HARNESS/cycles-verdict" "$WORK/status"
 
 `prep-variant` calls `prep-cycles` and applies one reversible QML patch and/or `plasmashell` systemd environment drop-in (`overlay/fixture/plasmashell.env`, installed into `/run/systemd/user/plasma-plasmashell.service.d/99-island-variant.conf` by `vm-cycles` and verified from `/proc/<pid>/environ` by `guest-cycles`):
 
-- Baseline/ablation variants: `notab`, `nostream`, `unload`, `plaintext`, `staticrender`, `prewarm`
+- Baseline/ablation variants: `notab`, `nostream`, `unload`, `plaintext`, `staticrender`, `prewarm`, `resize` (one-shot cycle 1), `resize-cycles` (every cycle resizes `min -> 600x800 -> min` five times, waiting 2 frames per step, and logs `QA_RESIZE_CYCLE <cycle> steps=10`)
 - Private-memory isolation variants:
   - `empty-ai`: opens the AI tab with an empty 350 px `Item` instead of `TrialChat.qml` (isolates window/Wayland-shm resize cost from chat cost).
   - `renderloop-basic`: sets `QSG_RENDER_LOOP=basic` (isolates threaded `QSGRenderThread` per-thread glibc arena and render-thread pools).
@@ -75,16 +75,19 @@ CYCLES=15 "$HARNESS/cycles-verdict" "$WORK/status"
 
 All primary `cycles-verdict` values are KiB of total `plasmashell` `Private_Dirty` (or `Anonymous` if `PrivDirty` is absent; `Pss` fallback with a note on legacy logs without `SMAPS`):
 
-- `verdict_metric`: `Private_Dirty` (default), `Anonymous` (fallback), or `Pss` (legacy logs only, with `metric_note`).
+- `verdict_metric`: `Private_Dirty` (default), or `Anonymous` / `Pss` fallback (each with `metric_note`).
 - `baseline_kib`: baseline before cycle 1 (after a non-AI warmup open/collapse).
 - `cycle1_released_kib`, `cycle1_step_kib`: released private memory after cycle 1 and its step from baseline.
-- `released_<N-2>_<N>_median_kib`, `released_delta_kib`: median of the final 3 released readings and its delta from `baseline_kib`. Must be `<= 10240 KiB`; values above `20480 KiB` emit `WARN`.
+- `released_<N-2>_<N>_median_kib`, `level_delta_kib`, `peak_delta_kib`: final-3 released median, its delta from `baseline_kib`, and peak released delta over `1..N`. **Informational only** (Decision 5, 2026-12-21: the old `10240 KiB` budget no longer fails a run). Values with `level_delta_kib > 20480` emit `WARN_LEVEL=over_20480` (and `WARN`).
+- `released_delta_kib`, `released_delta_limit_kib` (with `released_delta_limit_note=informational_only`), `released_delta_warn_kib`, `max_released_delta_kib` / `max_released_delta_cycle`: retained legacy names for the same informational level/peak metrics.
 - `released_delta_vs_c1_kib`: post-warmup drift from cycle 1 released to the final-3 median.
-- `max_released_delta_kib` / `max_released_delta_cycle`: peak released delta over cycles `1..N` and where it occurred.
 - `max_closed_delta_kib` / `max_closed_delta_cycle`: peak closed delta (while the AI tab is still active in the hidden window) over cycles `1..N`.
 - `closed_<N-2>_<N>_median_kib`, `closed_minus_released_kib`: final-3 closed median and memory dropped on switching off AI + `gc()`.
 - `slope_2_<N>_kib_per_cycle`, `closed_slope_2_<N>_kib_per_cycle`: whole-run OLS slopes (cycles `2..N`).
 - `slope_<N/2>_<N>_kib_per_cycle`, `closed_slope_<N/2>_<N>_kib_per_cycle`: last-half OLS slopes printed when `N >= 20`.
-- `verdict_slope_window`: slope window checked against `slope_limit_kib_per_cycle` (`128 KiB/cycle` for `N >= 10`, `256` below `10`). Uses `N/2..N` when `N >= 20`, otherwise `2..N`.
+- `slope_<N-9>_<N>_kib_per_cycle`, `slope_last10_kib_per_cycle`, `closed_slope_<N-9>_<N>_kib_per_cycle`, `closed_slope_last10_kib_per_cycle`, `verdict_last10_window`: last-10 OLS slopes (cycles `N-9..N`, printed and checked when `N >= 12`).
+- `verdict_slope_window`: primary slope window checked against `slope_limit_kib_per_cycle` (`128 KiB/cycle` for `N >= 10`, `256` below `10`). Uses `N/2..N` when `N >= 20`, otherwise `2..N`. A run fails only on growth (primary or last-10 window exceeding the limit on `released` or `closed`), running pollers at collapse (`max_pollers_at_closed > 0`), or missing baseline/cycle/poller samples. Plateaus that settle before `N/2` pass; a large step inside `N/2..N` (e.g. +5 MiB at cycle 25) fails the half-run slope because a 40-cycle run cannot distinguish it from a stepwise leak.
 - `pss_info`, `pss_*`: informational PSS reference metrics (including `pss_file_delta_kib` to spot shared-library sharing shifts); never used for the pass/fail verdict when `SMAPS` lines are present.
 - `poller_samples`, `max_pollers_at_closed`: count of running `Timer` / `FrameAnimation` objects inside `aiTrialLoader.item` when collapsed. Must be `0` on every cycle.
+
+Run `./verdict_test.sh` to verify `cycles-verdict` against the synthetic fixtures in `testdata/`.
