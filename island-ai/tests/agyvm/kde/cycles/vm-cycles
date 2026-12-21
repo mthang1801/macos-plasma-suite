@@ -7,7 +7,7 @@ ulimit -c 0
 readonly ISO_SHA256="181fe3e265fb5850c929f5afb7bdca91bb433b570ef39ece4a7076187435fdab"
 
 usage() {
-    echo "usage: $0 [--work DIR] [--disk FILE] [--iso FILE]" >&2
+    echo "usage: $0 [--work DIR] [--disk FILE] [--iso FILE] [--screendump DIR]" >&2
     echo "   or: $0 <work-dir> <guest-disk.raw> <target.iso>" >&2
     echo "  env alternatives: WORK_DIR, GUEST_IMAGE, TARGET_ISO, CYCLES" >&2
 }
@@ -15,6 +15,7 @@ usage() {
 work="${WORK_DIR:-}"
 disk="${GUEST_IMAGE:-}"
 iso="${TARGET_ISO:-}"
+screendump_dir=""
 pos=()
 
 while [[ $# -gt 0 ]]; do
@@ -31,6 +32,10 @@ while [[ $# -gt 0 ]]; do
             [[ $# -ge 2 ]] || { echo "missing value for --iso" >&2; usage; exit 2; }
             iso="$2"; shift 2 ;;
         --iso=*) iso="${1#--iso=}"; shift ;;
+        --screendump)
+            [[ $# -ge 2 ]] || { echo "missing value for --screendump" >&2; usage; exit 2; }
+            screendump_dir="$2"; shift 2 ;;
+        --screendump=*) screendump_dir="${1#--screendump=}"; shift ;;
         -h|--help) usage; exit 0 ;;
         --) shift; pos+=("$@"); break ;;
         -*) echo "unknown option: $1" >&2; usage; exit 2 ;;
@@ -128,20 +133,145 @@ fi
 cp --reflink=auto baseinit initrd
 (cd overlay && find . -print0 | cpio --null --quiet -o -H newc --owner=0:0) >> initrd
 
+monitor_arg=(-monitor none)
+monitor_sock=""
+poll_sleep=1
+if [[ -n "$screendump_dir" ]]; then
+    screendump_dir=$(realpath -m -- "$screendump_dir")
+    case "$screendump_dir" in
+        *\"*|*\\*|*$'\n'*) echo "invalid --screendump path: $screendump_dir" >&2; exit 2 ;;
+    esac
+    monitor_sock="$work/mon.sock"
+    if [[ "$monitor_sock" == *,* || "$monitor_sock" == *$'\n'* ]]; then
+        echo "invalid monitor socket path: $monitor_sock" >&2
+        exit 2
+    fi
+    mkdir -p -- "$screendump_dir"
+    rm -f -- "$monitor_sock"
+    monitor_arg=(-monitor "unix:$monitor_sock,server,nowait")
+    poll_sleep=0.2
+fi
+
+take_screendump() {
+    local name=$1
+    local ppm="$screendump_dir/${name}.ppm"
+    local png="$screendump_dir/${name}.png"
+    python3 -I - "$monitor_sock" "$ppm" "$png" <<'PY'
+import pathlib, socket, struct, sys, time, zlib
+
+sock_path, ppm_path, png_path = sys.argv[1], pathlib.Path(sys.argv[2]), pathlib.Path(sys.argv[3])
+
+def read_until_prompt(sock: socket.socket, timeout: float = 4.0) -> bytes:
+    end = time.monotonic() + timeout
+    buf = bytearray()
+    while time.monotonic() < end:
+        sock.settimeout(max(0.05, end - time.monotonic()))
+        try:
+            chunk = sock.recv(4096)
+        except socket.timeout:
+            break
+        if not chunk:
+            break
+        buf.extend(chunk)
+        if b"(qemu)" in buf:
+            break
+    return bytes(buf)
+
+def read_ppm_token(data: bytes, pos: int) -> tuple[bytes, int]:
+    n = len(data)
+    while pos < n:
+        ch = data[pos]
+        if ch in b" \t\r\n":
+            pos += 1
+        elif ch == ord("#"):
+            nl = data.find(b"\n", pos)
+            pos = n if nl < 0 else nl + 1
+        else:
+            break
+    start = pos
+    while pos < n and data[pos] not in b" \t\r\n#":
+        pos += 1
+    return data[start:pos], pos
+
+def write_png_from_ppm(src: pathlib.Path, dst: pathlib.Path) -> str:
+    try:
+        from PIL import Image
+        with Image.open(src) as im:
+            im.save(dst, "PNG")
+        return "PIL"
+    except Exception:
+        pass
+    raw = src.read_bytes()
+    magic, pos = read_ppm_token(raw, 0)
+    if magic != b"P6":
+        raise SystemExit(f"unsupported PPM format: {magic!r}")
+    w_tok, pos = read_ppm_token(raw, pos)
+    h_tok, pos = read_ppm_token(raw, pos)
+    max_tok, pos = read_ppm_token(raw, pos)
+    width, height, maxval = int(w_tok), int(h_tok), int(max_tok)
+    if width <= 0 or height <= 0 or maxval != 255:
+        raise SystemExit(f"unsupported PPM header: {width}x{height} maxval={maxval}")
+    if pos < len(raw) and raw[pos] in b" \t\r\n":
+        pos += 1
+    stride = width * 3
+    pixels = raw[pos:pos + stride * height]
+    if len(pixels) != stride * height:
+        raise SystemExit(f"truncated PPM payload: got {len(pixels)}, want {stride * height}")
+    rows = bytearray()
+    for y in range(height):
+        rows.append(0)
+        rows.extend(pixels[y * stride:(y + 1) * stride])
+    def chunk(tag: bytes, payload: bytes) -> bytes:
+        crc = zlib.crc32(tag + payload) & 0xFFFFFFFF
+        return struct.pack(">I", len(payload)) + tag + payload + struct.pack(">I", crc)
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(bytes(rows))) + chunk(b"IEND", b"")
+    dst.write_bytes(png)
+    return "zlib"
+
+ppm_path.unlink(missing_ok=True)
+with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+    s.settimeout(5.0)
+    s.connect(sock_path)
+    read_until_prompt(s, 1.5)
+    s.sendall(f'screendump "{ppm_path}"\n'.encode("utf-8"))
+    read_until_prompt(s, 4.0)
+
+for _ in range(40):
+    if ppm_path.is_file() and ppm_path.stat().st_size > 0:
+        break
+    time.sleep(0.05)
+if not ppm_path.is_file() or ppm_path.stat().st_size == 0:
+    raise SystemExit(f"screendump did not write {ppm_path}")
+
+writer = write_png_from_ppm(ppm_path, png_path)
+print(f"SCREENDUMP {png_path} ({writer})")
+PY
+}
+
 export TMPDIR="$work"
 rm -f -- status
 nice -n 10 qemu-system-x86_64 -no-user-config -nodefaults -no-reboot \
     -name 'Island AI Cycles QA' -machine q35,accel=kvm -cpu host -smp 2 -m 5120 -nic none \
     -sandbox on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny \
-    -device virtio-vga -display none -monitor none -serial file:status \
+    -device virtio-vga -display none "${monitor_arg[@]}" -serial file:status \
     -drive "file=$disk,format=raw,if=virtio,snapshot=on" -kernel kernel -initrd initrd \
     -append "root=LABEL=ISLAND43 rw island.qa=1 systemd.mask=serial-getty@ttyS0.service console=tty0 quiet" </dev/null &
 pid=$!
-trap 'kill -TERM "$pid" 2>/dev/null || :; wait "$pid" 2>/dev/null || :' EXIT
+trap 'kill -TERM "$pid" 2>/dev/null || :; wait "$pid" 2>/dev/null || :; [[ -n "$monitor_sock" ]] && rm -f -- "$monitor_sock" || :' EXIT
 
-for ((i = 1; i <= max_wait; i++)); do
-    sleep 1
+declare -A dumped_shots=()
+deadline=$((SECONDS + max_wait))
+while ((SECONDS < deadline)); do
+    sleep "$poll_sleep"
     awk '/^MemAvailable:/ {ok=$2>=2097152} END {exit !ok}' /proc/meminfo || { echo "host memory reserve low" >&2; exit 1; }
+    if [[ -n "$screendump_dir" && -s status ]]; then
+        while IFS= read -r shot; do
+            [[ -n "$shot" && -z "${dumped_shots[$shot]+x}" ]] || continue
+            dumped_shots["$shot"]=1
+            take_screendump "$shot" || echo "SCREENDUMP_FAIL $shot" >&2
+        done < <(grep -aoE 'QA_SHOT [A-Za-z0-9._-]+' status | awk '{print $2}' || true)
+    fi
     if [[ -s status ]] && grep -aq '^FINISHED' status; then
         tail -10 status
         grep -aq '^FINISHED PASS' status

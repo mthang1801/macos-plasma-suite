@@ -8,6 +8,58 @@
     readonly property int qaTotalCycles: 6
     property string qaStage: "warmup_open"
     property int qaWaitTicks: 0
+    property bool qaResizeEnabled: false
+    property bool qaResizeDone: false
+    property int qaResizeStepIdx: 0
+    property int qaResizeFramesLeft: 0
+    property string qaResizeStepName: ""
+    readonly property var qaResizeSteps: ["min", "600x800", "480x600", "min2", "timer"]
+
+    Connections {
+        target: root.useMonolithicMorph ? morphOverlay : (root.popupCardRef ? root.popupCardRef.hostWindow : null)
+        enabled: root.qaResizeEnabled && root.qaResizeFramesLeft > 0
+        function onAfterAnimating() {
+            if (root.qaResizeFramesLeft > 0) {
+                root.qaResizeFramesLeft -= 1
+                if (root.qaResizeFramesLeft === 0) {
+                    qaCycleDriver.interval = 50
+                    qaCycleDriver.restart()
+                } else {
+                    const w = root.useMonolithicMorph ? morphOverlay : (root.popupCardRef ? root.popupCardRef.hostWindow : null)
+                    if (w && typeof w.update === "function")
+                        w.update()
+                }
+            }
+        }
+    }
+
+    function qaResizeTargetWindow() {
+        return root.useMonolithicMorph ? morphOverlay : (root.popupCardRef ? root.popupCardRef.hostWindow : null)
+    }
+
+    function qaLogResizeStep(step) {
+        const view = root.useMonolithicMorph ? "morph" : "popup"
+        const tab = (step === "timer") ? "timer" : root.activeTab
+        let body = "0x0"
+        let winSz = "0x0"
+        let leftX = 0
+        let avail = "0x0"
+        if (root.useMonolithicMorph) {
+            body = morphOverlay.bodyWidth + "x" + morphOverlay.bodyHeight
+            winSz = Math.round(morphOverlay.width) + "x" + Math.round(morphOverlay.height)
+            leftX = Math.round(morphOverlay.anchorLeftX)
+            avail = morphOverlay.availableScreenWidth + "x" + Math.max(0, morphOverlay.availableScreenBottomY - morphOverlay.anchorTopY)
+        } else {
+            const fr = root.fullRootRef
+            const win = root.popupCardRef ? root.popupCardRef.hostWindow : null
+            body = (root.popupCardRef ? Math.round(root.popupCardRef.width) : 0) + "x" + (root.popupCardRef ? Math.round(root.popupCardRef.height) : 0)
+            winSz = (win ? Math.round(win.width) : 0) + "x" + (win ? Math.round(win.height) : 0)
+            leftX = win ? Math.round(win.x || 0) : 0
+            avail = (fr ? fr.aiAvailableWidth : 0) + "x" + (fr ? fr.aiAvailableHeight : 0)
+        }
+        console.error("QA_RESIZE " + step + " view=" + view + " body=" + body + " window=" + winSz + " left=" + leftX + " avail=" + avail + " tab=" + tab)
+        console.error("QA_SHOT " + view + "_" + step)
+    }
 
     function qaCollapseView() {
         if (root.useMonolithicMorph) {
@@ -100,17 +152,124 @@
                 const item = aiLoader ? aiLoader.item : null
                 root.qaWaitTicks += 1
                 if (item && item.used === 3 && item.phase === "ready" && !item.morePending) {
-                    // Let TrialChat dispatch("verified") finish before collapsing.
-                    root.qaStage = "cycle_collapse"
-                    interval = 500
-                    restart()
+                    // Let TrialChat dispatch("verified") finish before resizing or collapsing.
+                    if (root.qaResizeEnabled && root.qaCycle === 1 && !root.qaResizeDone) {
+                        root.qaResizeStepIdx = 0
+                        root.qaWaitTicks = 0
+                        root.qaStage = "resize_apply"
+                        interval = 500
+                        restart()
+                    } else {
+                        root.qaStage = "cycle_collapse"
+                        interval = 500
+                        restart()
+                    }
                 } else if (root.qaWaitTicks >= 44) {
                     console.error("QA_PANEL timeout", root.qaCycle)
-                    root.qaStage = "cycle_collapse"
-                    interval = 200
-                    restart()
+                    if (root.qaResizeEnabled && root.qaCycle === 1 && !root.qaResizeDone) {
+                        root.qaResizeStepIdx = 0
+                        root.qaWaitTicks = 0
+                        root.qaStage = "resize_apply"
+                        interval = 200
+                        restart()
+                    } else {
+                        root.qaStage = "cycle_collapse"
+                        interval = 200
+                        restart()
+                    }
                 } else {
                     interval = 250
+                    restart()
+                }
+            } else if (root.qaStage === "resize_apply") {
+                const step = root.qaResizeSteps[root.qaResizeStepIdx]
+                root.qaResizeStepName = step
+                if (root.useMonolithicMorph) {
+                    const m = morphOverlay.aiResizeModel
+                    if (step === "min" && !morphOverlay.popupSettled && root.qaWaitTicks < 20) {
+                        root.qaWaitTicks += 1
+                        interval = 150
+                        restart()
+                        return
+                    }
+                    if (step === "min") {
+                        m.begin()
+                        m.reset()
+                    } else if (step === "600x800") {
+                        m.begin()
+                        m.dragTo("bottomRight", (600 - m.effectiveWidth) / 2, 800 - m.effectiveHeight)
+                    } else if (step === "480x600") {
+                        m.begin()
+                        m.dragTo("bottomRight", (480 - m.effectiveWidth) / 2, 600 - m.effectiveHeight)
+                    } else if (step === "min2") {
+                        m.begin()
+                        m.dragTo("bottomRight", -10000, -10000)
+                    } else if (step === "timer") {
+                        if (m.dragging)
+                            m.end()
+                        root.openTab("timer")
+                    }
+                } else {
+                    const fr = root.fullRootRef
+                    const win = root.popupCardRef ? root.popupCardRef.hostWindow : null
+                    if (step === "timer") {
+                        root.openTab("timer")
+                    } else if (fr && win) {
+                        const padW = Math.max(0, Math.round(fr.aiWindowPadWidth || 0))
+                        const padH = Math.max(0, Math.round(fr.aiWindowPadHeight || 0))
+                        const minW = Math.max(1, Math.round(fr.Layout.minimumWidth))
+                        const minH = Math.max(1, Math.round(fr.Layout.minimumHeight))
+                        const maxW = Math.max(minW, Math.round(fr.Layout.maximumWidth))
+                        const maxH = Math.max(minH, Math.round(fr.Layout.maximumHeight))
+                        let targetBodyW = minW
+                        let targetBodyH = minH
+                        if (step === "600x800") {
+                            targetBodyW = Math.max(minW, Math.min(600, maxW))
+                            targetBodyH = Math.max(minH, Math.min(800, maxH))
+                        } else if (step === "480x600") {
+                            targetBodyW = Math.max(minW, Math.min(480, maxW))
+                            targetBodyH = Math.max(minH, Math.min(600, maxH))
+                        }
+                        win.width = targetBodyW + padW
+                        win.height = targetBodyH + padH
+                    }
+                }
+                if (step === "timer") {
+                    root.qaStage = "resize_timer_settle"
+                    interval = 450
+                    restart()
+                } else {
+                    root.qaResizeFramesLeft = 2
+                    root.qaStage = "resize_log"
+                    interval = 1200
+                    restart()
+                    const w = root.qaResizeTargetWindow()
+                    if (w && typeof w.update === "function")
+                        w.update()
+                }
+            } else if (root.qaStage === "resize_timer_settle") {
+                root.qaResizeFramesLeft = 2
+                root.qaStage = "resize_log"
+                interval = 1200
+                restart()
+                const w = root.qaResizeTargetWindow()
+                if (w && typeof w.update === "function")
+                    w.update()
+            } else if (root.qaStage === "resize_log") {
+                root.qaResizeFramesLeft = 0
+                const step = root.qaResizeStepName
+                root.qaLogResizeStep(step)
+                if (root.useMonolithicMorph && step === "min2" && morphOverlay.aiResizeModel.dragging)
+                    morphOverlay.aiResizeModel.end()
+                if (root.qaResizeStepIdx + 1 < root.qaResizeSteps.length) {
+                    root.qaResizeStepIdx += 1
+                    root.qaStage = "resize_apply"
+                    interval = 1600
+                    restart()
+                } else {
+                    root.qaResizeDone = true
+                    root.qaStage = "cycle_collapse"
+                    interval = 1600
                     restart()
                 }
             } else if (root.qaStage === "cycle_collapse") {

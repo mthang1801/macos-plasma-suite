@@ -30,9 +30,11 @@ Glass.GlassSurface {
 
     readonly property bool fileDialogOpen: shelfModule.fileDialogOpen
     readonly property int clampedPopupWidth: Math.max(300, Math.min(440, popupWidth))
+    readonly property bool aiResizable: resolvedTab === "ai"
 
     property Item dialogBgItem: null
     property Item dialogGlassBackdrop: null
+    property Item _aiLoaderItem: null
     readonly property bool popupHookAttached: dialogBgItem !== null && dialogGlassBackdrop !== null
     readonly property var hostWindow: popupRoot.Window.window
     property int windowSizeSyncRetries: 0
@@ -148,9 +150,24 @@ Glass.GlassSurface {
         }
     }
 
+    function syncAiLoaderLayout() {
+        let found = null;
+        const kids = mainCol.children;
+        for (let i = 0; i < kids.length; ++i) {
+            if (kids[i] && kids[i].objectName === "aiTrialLoader") {
+                found = kids[i];
+                break;
+            }
+        }
+        _aiLoaderItem = found;
+        if (found) {
+            found.Layout.fillHeight = popupRoot.aiResizable;
+        }
+    }
+
     function desiredWindowSize() {
         const w = hostWindow;
-        if (!w || !attachWindowGlass || !w.visible) {
+        if (aiResizable || !w || !attachWindowGlass || !w.visible) {
             return null;
         }
         const minW = Math.round(w.minimumWidth || 0);
@@ -241,7 +258,17 @@ Glass.GlassSurface {
             Qt.callLater(tryAttachDialogGlass);
         }
     }
-    Component.onCompleted: Qt.callLater(tryAttachDialogGlass)
+    onAiResizableChanged: {
+        syncAiLoaderLayout();
+        if (aiResizable) {
+            windowSizeSyncTimer.stop();
+            windowSizeSyncRetries = 0;
+        }
+    }
+    Component.onCompleted: {
+        syncAiLoaderLayout();
+        Qt.callLater(tryAttachDialogGlass);
+    }
     Component.onDestruction: {
         windowSizeSyncTimer.stop();
         detachDialogGlass();
@@ -265,7 +292,13 @@ Glass.GlassSurface {
             anchors.top: parent.top
             anchors.margins: Glass.GlassTokens.paddingMenu
             spacing: 10
-            width: popupRoot.clampedPopupWidth
+            width: popupRoot.aiResizable
+                ? Math.max(popupRoot.clampedPopupWidth, parent.width - (Glass.GlassTokens.paddingMenu * 2))
+                : popupRoot.clampedPopupWidth
+            height: popupRoot.aiResizable
+                ? Math.max(mainCol.implicitHeight, parent.height - (Glass.GlassTokens.paddingMenu * 2))
+                : mainCol.implicitHeight
+            onChildrenChanged: popupRoot.syncAiLoaderLayout()
 
             // Segmented Liquid Glass Module Tabs
             RowLayout {

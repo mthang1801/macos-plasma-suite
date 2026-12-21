@@ -98,6 +98,10 @@ cp "$repo/scripts/sync-shared.sh" "$fixture_dir/scripts/"
 bash "$fixture_dir/scripts/sync-shared.sh" island >/dev/null
 
 ui="$fixture_dir/plasmoids/island/contents/ui"
+[[ -f "$ui/AiResizeModel.qml" && -f "$ui/AiResizeHandles.qml" ]] || {
+    echo "missing AiResizeModel.qml or AiResizeHandles.qml in $ui" >&2
+    exit 1
+}
 cp "$qml_dir/TrialChat.qml" "$qml_dir/AgentPanel.qml" "$ui/"
 
 sed -i '/function isTabEnabled(tabId) {/a\        if (tabId === "ai") return true;' "$ui/main.qml"
@@ -110,6 +114,7 @@ for item in IslandPopup IslandMorphWindow; do
     sed -i '/text: tabBtn.modelData.label/a\                                        visible: tabBtn.isSelected || tabBtn.modelData.id === "ai"' "$file"
     sed -i "/DropShelfModule {/i\\                    Loader { id: aiTrialLoader; objectName: \"aiTrialLoader\"; Layout.fillWidth: true; active: $scope.resolvedTab === \"ai\"; visible: active; source: \"TrialChat.qml\" }" "$file"
     grep -q 'id: aiTrialLoader' "$file"
+    grep -q 'objectName: "aiTrialLoader"' "$file"
 done
 
 sed -i "/property string activeTab:/r $here/qa-cycles" "$ui/main.qml"

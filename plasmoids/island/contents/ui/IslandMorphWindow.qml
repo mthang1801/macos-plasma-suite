@@ -41,6 +41,9 @@ Window {
     property int anchorTopY: 3
     property int anchorLeftX: 400
 
+    readonly property alias aiResizeModel: aiResizeModel
+    readonly property int bodyWidth: Math.round(islandBody.width)
+    readonly property int bodyHeight: Math.round(islandBody.height)
     readonly property bool popupSettled: morphWin.visible && morphWin.isExpanded && morphWin.morphSettled
     readonly property bool aiResizable: resolvedTab === "ai"
     readonly property int clampedPopupWidth: Math.max(300, Math.min(440, popupWidth))

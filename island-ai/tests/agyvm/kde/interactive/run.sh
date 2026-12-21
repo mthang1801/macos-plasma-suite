@@ -37,6 +37,7 @@ cp -r "$repo/shared" overlay/fixture/
 cp "$repo/scripts/sync-shared.sh" overlay/fixture/scripts/
 bash overlay/fixture/scripts/sync-shared.sh island
 ui=overlay/fixture/plasmoids/island/contents/ui
+[[ -f "$ui/AiResizeModel.qml" && -f "$ui/AiResizeHandles.qml" ]]
 cp "$here/TrialChat.qml" "$here/AgentPanel.qml" "$ui/"
 sed -i '/function isTabEnabled(tabId) {/a\        if (tabId === "ai") return true;' "$ui/main.qml"
 for item in IslandPopup IslandMorphWindow; do
@@ -45,7 +46,8 @@ for item in IslandPopup IslandMorphWindow; do
     file="$ui/$item.qml"
     sed -i '/return tabs;/i\        tabs.push({id:"ai",label:"AI",icon:"tools-wizard-symbolic"});' "$file"
     sed -i '/text: tabBtn.modelData.label/a\                                        visible: tabBtn.isSelected || tabBtn.modelData.id === "ai"' "$file"
-    sed -i "/DropShelfModule {/i\\                    Loader { Layout.fillWidth: true; active: $scope.resolvedTab === \"ai\"; visible: active; source: \"TrialChat.qml\" }" "$file"
+    sed -i "/DropShelfModule {/i\\                    Loader { id: aiTrialLoader; objectName: \"aiTrialLoader\"; Layout.fillWidth: true; active: $scope.resolvedTab === \"ai\"; visible: active; source: \"TrialChat.qml\" }" "$file"
+    grep -q 'objectName: "aiTrialLoader"' "$file"
     grep -q TrialChat "$file"
 done
 display=gtk,gl=off
