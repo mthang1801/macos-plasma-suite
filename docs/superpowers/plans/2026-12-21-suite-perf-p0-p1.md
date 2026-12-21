@@ -16,6 +16,7 @@
 
 **Architecture:**
 - **P0** adds a dependency-free sampler (`/proc` reader, CSV) and an awk report, both unit-tested against a fake `/proc`. It then runs them for 24 h on the owner's machine and in KVM, comparing stock Plasma with Plasma + suite.
+- **P0** also measures a Liquid Glass blur matrix on the real machine (spec D10), using GPU busy, `kwin_wayland` CPU and a blind smoothness rating by the owner. The VM renders in software, so glass is not measured there.
 - **P1** first proves the wrong-screen root cause with a permanent, off-by-default logging category. It then moves screen and anchor decisions into a pure JS library (`ScreenPolicy.js`) covered by `qmltestrunner`, and fixes the morph window according to the proven cause. Banner/animation ownership is decided per event from KWin's `activeOutputName`.
 
 **Tech Stack:**
@@ -28,7 +29,7 @@
 
 ## Global Constraints
 
-- Start only after Island AI is merged to `main`. Branch `perf/p0-baseline` for Tasks 1–3 and `perf/p1-multiscreen` for Tasks 4–7, each in its own worktree (superpowers:using-git-worktrees).
+- Start only after Island AI is merged to `main`. Branch `perf/p0-baseline` for Tasks 1–3b and `perf/p1-multiscreen` for Tasks 4–7, each in its own worktree (superpowers:using-git-worktrees).
 - Tests live under the repo-level `tests/`, never inside `plasmoids/*`, because the plasmoid directories are installed as-is.
 - QML tests run in the disposable Fedora 43 test environment exactly as `island-ai/README.md` describes:
   `QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_QUICK_CONTROLS_STYLE=<Basic|Fusion> dbus-run-session -- qmltestrunner -input <file>`
@@ -39,7 +40,7 @@
 - The logging category name is `macosglass.island.screen`, off by default (`defaultLogLevel: LoggingCategory.Warning`). Enable it with `QT_LOGGING_RULES="macosglass.island.screen.debug=true"`.
 - Hard rule (spec §3): no feature regression, no crash, no memory leak. The P1 leak gate is the existing `cycles-verdict` (slope ≤ 128 KiB/cycle at N ≥ 10, no growth in the last 10 cycles).
 - Agents never commit or push and never run `rm -rf`. `agy` turns run serially with `useG1Credits:false`.
-- Starting anything on the owner's live desktop (24 h sampler unit, restarting `plasmashell`) needs the owner's OK at that moment.
+- Starting anything on the owner's live desktop (24 h sampler unit, the glass matrix that changes `kwinrc`, restarting `plasmashell`) needs the owner's OK at that moment.
 
 ## Review Focus
 
@@ -62,9 +63,9 @@
 
 **Interfaces:**
 - Produces:
-  - CLI `tests/perf/sampler.sh --out FILE [--interval SEC=60] [--count N] [--proc-root DIR=/proc]`. `--count` defaults to unlimited.
-  - It appends CSV rows with the header `ts,pid,role,rss_kib,pss_kib,private_dirty_kib,utime,stime,cutime,cstime,threads,fds,forks_total`.
-  - One `_system` row per sample carries only `ts` and `forks_total`, taken from the `processes` line of `<proc-root>/stat`.
+  - CLI `tests/perf/sampler.sh --out FILE [--interval SEC=60] [--count N] [--proc-root DIR=/proc] [--gpu-busy FILE]`. `--count` defaults to unlimited. `--gpu-busy` defaults to the first existing `/sys/class/drm/card*/device/gpu_busy_percent` (amdgpu, readable without root), and to none if there is no such file.
+  - It appends CSV rows with the header `ts,pid,role,rss_kib,pss_kib,private_dirty_kib,utime,stime,cutime,cstime,threads,fds,forks_total,gpu_busy_pct`.
+  - One `_system` row per sample carries only `ts`, `forks_total` (from the `processes` line of `<proc-root>/stat`) and `gpu_busy_pct`. `gpu_busy_pct` is empty when there is no GPU file.
   - CPU fields are clock ticks (`getconf CLK_TCK` is written once to `FILE.meta`, together with the hostname-free kernel release and the screen count).
 - Role matching:
   - `comm` == `plasmashell` → `plasmashell`
@@ -80,6 +81,8 @@
   - `test_role_by_cmdline`: pid 1972 comm `python3`, cmdline `/usr/bin/python3\0-B\0/x/continuity/daemon.py` → role `continuity`; pid 6893 cmdline containing `appmenu_bridge.py` → role `appmenu_bridge`.
   - `test_unrelated_process_ignored`: pid 50 comm `bash` → no row.
   - `test_system_row`: `stat` contains `processes 123456` → a `_system` row with `forks_total=123456`.
+  - `test_gpu_busy_in_system_row`: `--gpu-busy "$fake/gpu_busy_percent"` containing `37` → the `_system` row ends with `,123456,37`.
+  - `test_no_gpu_file_leaves_empty`: `--gpu-busy /nonexistent` → the `_system` row ends with `,123456,`, exit code 0, nothing on stderr.
   - `test_process_vanishes_mid_sample`: pid dir without `smaps_rollup` → row skipped, exit code 0, nothing on stderr.
   - `test_header_once`: run twice into the same file → exactly one header line.
 - [ ] **Step 2: Run** `bash tests/perf/test_sampler.sh` → FAIL (`sampler.sh: No such file`).
@@ -96,7 +99,7 @@
 
 **Interfaces:**
 - Consumes: the CSV and `.meta` from Task 1.
-- Produces: `tests/perf/report.sh FILE.csv [--warmup-min 30]`. It prints one `key=value` block per role:
+- Produces: `tests/perf/report.sh FILE.csv [--warmup-min 30] [--from EPOCH] [--to EPOCH]`. `--from`/`--to` keep only rows with `from ≤ ts < to`; this is how one phase or one glass configuration is reported. Warm-up is counted from the first kept row. It prints one `key=value` block per role:
   - `role`, `samples`, `hours`
   - `cpu_mean_pct`: (Δutime+Δstime)/CLK_TCK/Δts × 100
   - `child_cpu_mean_pct`: from Δcutime+Δcstime
@@ -104,7 +107,7 @@
   - `pd_slope_kib_per_hour`: least squares on `private_dirty_kib` after warm-up, the same estimator as `cycles-verdict` `calc_slope`
   - `pd_growth_kib`
   
-  It also prints `forks_per_min` from the `_system` rows. PID changes, such as a restarted `plasmashell`, start a new segment, and each segment is reported separately with `segment=N`.
+  It also prints `forks_per_min` and `gpu_busy_mean_pct` (empty if there are no GPU values) from the `_system` rows. PID changes, such as a restarted `plasmashell`, start a new segment, and each segment is reported separately with `segment=N`.
 
 - [ ] **Step 1: Write the failing tests:**
   - `test_cpu_mean`: 61 rows at 60 s, utime +6 ticks per row, CLK_TCK 100 → `cpu_mean_pct=0.10`.
@@ -112,6 +115,8 @@
   - `test_child_cpu`: cutime +30 ticks per 60 s → `child_cpu_mean_pct=0.50`.
   - `test_pid_restart_segments`: plasmashell pid changes at row 20 → two blocks `segment=1`, `segment=2`, no negative deltas.
   - `test_forks_per_min`: forks_total +270 per 60 s → `forks_per_min=270.0`.
+  - `test_gpu_busy_mean`: `_system` gpu values 10, 20, 30, 40 → `gpu_busy_mean_pct=25.0`. With every value empty → `gpu_busy_mean_pct=`.
+  - `test_window_filters_rows`: 100 rows at 10 s with `--from` at row 20 and `--to` at row 50 → `samples=30` for each role.
 - [ ] **Step 2: Run** `bash tests/perf/test_report.sh` → FAIL.
 - [ ] **Step 3: Implement** `report.awk`/`report.sh`.
 - [ ] **Step 4: Run** `bash tests/perf/test_report.sh` → PASS.
@@ -151,6 +156,73 @@
   
   If heaptrack is available in the guest (`dnf install heaptrack` as guest root), add one heaptrack capture of `plasmashell` during the burst phase. Astra reviews the report and returns a ranked P2 hit-list (≤ 10 items, each with evidence and expected gain).
 - [ ] **Step 6: Commit** `git commit -m "docs(perf): record the suite baseline and the P2 hit-list"`
+
+### Task 3b: Liquid Glass matrix (real machine, spec D10)
+
+**Files:**
+- Create: `tests/perf/glass-matrix.sh`
+- Test: `tests/perf/test_glass_matrix.sh` (puts stub `kwriteconfig6`, `kreadconfig6` and `qdbus-qt6` first on `PATH`; the stubs log their arguments)
+
+**Interfaces:**
+- Consumes:
+  - `sampler.sh --interval 1 --gpu-busy …` (Task 1)
+  - `report.sh --from --to` (Task 2)
+  - `mprismock` (Task 3)
+- Produces: `tests/perf/glass-matrix.sh --out DIR [--kwinrc FILE=$HOME/.config/kwinrc] [--seed N]`. It writes:
+  - `DIR/samples.csv`
+  - `DIR/windows.csv` (`config,scenario,from,to`)
+  - `DIR/ratings.csv` (`config,label,rating`)
+  - `DIR/order.txt`
+- Configurations (exact):
+
+  | Id | `[Effect-blur] BlurStrength` | `[Effect-blurplus] BlurMenus` / `BlurDecorations` |
+  |---|---|---|
+  | `G0` | 14 | true / true (today) |
+  | `G1` | 10 | true / true |
+  | `G2` | 8 | true / true |
+  | `G3` | 14 | false / false |
+  | `G4` | 10 | false / false |
+
+  All other keys stay unchanged.
+- Per configuration:
+  1. Write the keys with `kwriteconfig6 --file <kwinrc>`.
+  2. Reload every loaded effect whose id starts with `blur`. The ids come from `qdbus-qt6 org.kde.KWin /Effects org.kde.kwin.Effects.loadedEffects`, and each is reloaded with `…reconfigureEffect <id>`.
+  3. Wait 5 s.
+  4. Run three scenarios:
+     - `idle`: 120 s
+     - `visualizer`: 120 s, with `mprismock` playing
+     - `popup`: 60 s. The script tells the owner: "Click the Island pill to open and close it 10 times now."
+  5. Ask the owner for a smoothness rating from 1 to 5.
+- **Blind A/B:**
+  - The configurations run in a shuffled order (`--seed`).
+  - The owner only ever sees `Config #1…#5`. No owner-facing line contains `BlurStrength`, `blurplus` or a `G` id.
+  - The mapping is written to `order.txt`, which is read only after all the ratings are in.
+- **Safety:**
+  - The script copies `kwinrc` to `DIR/kwinrc.backup` before the first write.
+  - A `trap` on `EXIT INT TERM` restores the file byte for byte and reloads the blur effects.
+  - The script refuses to start if `DIR/kwinrc.backup` already exists, so it never overwrites a backup.
+
+- [ ] **Step 1: Write the failing tests:**
+  - `test_each_config_applied_and_reloaded`: with all scenario durations set to 0 through the test-only env `GLASS_MATRIX_FAST=1`, the stub log shows the five key sets, and a reconfigure follows every set.
+  - `test_restores_kwinrc_on_exit`: afterwards the fake `kwinrc` is byte-identical to the original (`cmp`).
+  - `test_restores_on_sigint`: send `INT` during the second configuration → the file is restored and the exit code is non-zero.
+  - `test_refuses_existing_backup`: a pre-existing `DIR/kwinrc.backup` → exit code 2, `kwinrc` untouched.
+  - `test_blind_labels_hide_config_ids`: the captured stdout has no `BlurStrength`, `blurplus` or `G[0-4]`.
+  - `test_ratings_mapped_back`: fed the ratings `5 4 3 2 1` on stdin → `ratings.csv` has five rows, each with its real `G` id, and the ids agree with `order.txt`.
+- [ ] **Step 2: Run** `bash tests/perf/test_glass_matrix.sh` → FAIL.
+- [ ] **Step 3: Implement** `glass-matrix.sh`.
+- [ ] **Step 4: Run** `bash tests/perf/test_glass_matrix.sh` → PASS.
+- [ ] **Step 5 (Claude, owner's OK first, owner at the keyboard):** run `tests/perf/glass-matrix.sh --out "$HOME/.local/state/macos-plasma-suite/perf/glass-$(date +%F)"`. Afterwards `cmp` the backup against `~/.config/kwinrc` to confirm the restore.
+- [ ] **Step 6 (Claude):** append a "Liquid Glass" section to `docs/perf/2026-12-baseline.md`:
+  - per configuration and scenario: `gpu_busy_mean_pct`, `kwin` `cpu_mean_pct`, the owner's rating
+  - the cheapest configuration rated the same as `G0`
+  
+  Astra adds the glass items to the P2 hit-list:
+  - the default strength
+  - a fixed blur region during the morph
+  - no blur for hidden or off-screen surfaces
+  - the `blurplus` scope
+- [ ] **Step 7: Commit** `git commit -m "test(perf): measure the Liquid Glass blur matrix on real hardware"`
 
 ---
 

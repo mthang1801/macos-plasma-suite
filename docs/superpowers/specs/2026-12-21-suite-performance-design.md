@@ -29,6 +29,11 @@
   - A connect burst therefore produces one full snapshot per notification, per screen.
   - Banners are shown on both screens.
 - **Animations:** the media visualizer and the blinking call/privacy dots are guarded by `visible`/`morphedAway`. They still run on both screens while music plays, so KWin re-blurs two surfaces every frame.
+- **Liquid Glass:**
+  - The frosted look is drawn by KWin on the GPU (Radeon 880M/890M). It uses the stock `blur` effect with `BlurStrength=14`, `NoiseStrength=6` and `Saturation=177`, plus `blurplus` with `BlurDecorations=true` and `BlurMenus=true`.
+  - The plasmoids only add a translucent QML tint (`shared/PanelGlassBackdrop.qml`, `GlassSurface.qml`). They use no QML shader and no `MultiEffect`.
+  - `suite_glass_sync.py` only pushes the settings, through `qdbus … evaluateScript`.
+  - The GPU load can be read without root from `/sys/class/drm/card1/device/gpu_busy_percent`.
 
 ## 3. Decisions
 
@@ -43,6 +48,7 @@
 | D7 | **Budgets:** see §7. |
 | D8 | **Phase order:** P0 → P8 (§9). The screen bug and the QML/`plasmashell` review come before the Rust work. |
 | D9 | **Safety mechanism:** characterization tests before each rewrite, dual-run with a per-module `backend=python|rust` flag, Python removed only in P8, plus leak and crash gates (§8). |
+| D10 | **Liquid Glass smoothness is a GPU/compositor matter, not a language matter.** Rust does not go into the render path. A Rust KWin effect would need FFI to KWin's unstable C++ effect API and a rebuild on every Plasma update, and a crash there kills the whole session. Instead: (1) P0 measures what glass costs (GPU busy, `kwin_wayland` CPU, the owner's smoothness rating) across a blur matrix on the real machine. (2) P2 tunes it from those numbers without losing the glass look: the default blur strength, a fixed blur region during the morph instead of one per frame, no blur work for surfaces that are hidden or off the active screen, and the `blurplus` scope. (3) Settings sync moves into the Rust daemon's `theme` module (P6), so there is no `qdbus` spawn. (4) Real macOS-26-style refraction (lens edges, specular) needs a **KWin effect in C++**. It is a separate backlog project with its own crash gates (§11). |
 | Hard rule | Features stay the same or get better. No crash, no hidden regression and **no memory leak**. |
 
 ## 4. Architecture (target, after P5)
@@ -103,6 +109,7 @@ macosglass-agent (Rust, systemd --user, one process)
 | Burst of 200 phone notifications in 10 s | p95 frame ≤ 33 ms, no frame > 100 ms; RSS back to baseline within 5 min | max 50 ms, 2 min |
 | First popup open on primary, 2 screens with different scales | **20/20 correct screen and position** | — |
 | Open/close leak (existing `cycles-verdict`) | slope ≤ 128 KiB/cycle (N ≥ 10), no growth in the last 10 cycles | — |
+| Liquid Glass (D10), real machine | The new default glass setting has GPU busy and `kwin_wayland` CPU no higher than P0 in every scenario (idle, visualizer, popup open/close), and the owner rates its look the same as today in a blind A/B and its smoothness ≥ 4/5, with no visible stutter | GPU busy −30 % in the animation scenarios |
 
 Budgets may be revised once P0 numbers exist. Any revision needs the owner's agreement.
 
@@ -126,9 +133,9 @@ Budgets may be revised once P0 numbers exist. Any revision needs the owner's agr
 
 | # | Phase | Exit criterion |
 |---|---|---|
-| P0 | Baseline: 24 h sampler on the real machine (background during P1), plus a KVM comparison of stock Plasma against Plasma + suite (idle, media, notification burst) | Baseline report committed and reviewed by Astra, with a P2 hit-list |
+| P0 | Baseline: 24 h sampler on the real machine (background during P1), plus a KVM comparison of stock Plasma against Plasma + suite (idle, media, notification burst), plus a Liquid Glass blur matrix on the real machine (D10). The VM renders in software, so the glass is measured only on the real machine. | Baseline report committed and reviewed by Astra, with a P2 hit-list |
 | P1 | Wrong-screen bug (root cause proven first), single-screen banners and animations (D6) | 20/20 on KVM with 2 heads and on the real machine; leak verdict PASS |
-| P2 | `plasmashell`/QML leak and CPU review (heaptrack, QML profiler, executable dataengine use, bindings, animations) | Measured improvement against P0, no new leak |
+| P2 | `plasmashell`/QML leak and CPU review (heaptrack, QML profiler, executable dataengine use, bindings, animations), plus Liquid Glass tuning from the P0 matrix (D10): default blur strength, a fixed blur region during the morph, no blur for hidden or off-screen surfaces, `blurplus` scope | Measured improvement against P0, no new leak; Liquid Glass budget met |
 | P3 | Rust daemon skeleton: D-Bus contract, supervisor, config, shared QML client component, degrade path, packaging in `scripts/install.sh` and `uninstall.sh` | Contract reviewed by Astra, fuzz/leak CI gates running |
 | P4 | Move the pollers: privacy, system services, audio, MPRIS URL | 0 periodic spawns; parity golden tests pass; dual-run clean for 3 days |
 | P5 | Continuity in Rust: deltas and lazy load, two switches, calls, banner on active screen via the event-driven active output, ANCS via `bluer`, LAN HTTP | Burst budget met; parity incl. iPhone and Android; dual-run clean |
@@ -155,6 +162,7 @@ Rules carried over:
 
 - **(C) `island-ai/` Go → Rust rewrite.** Revisit after P8.
 - Bluetooth HFP call audio on the PC.
+- **Real Liquid Glass refraction:** a KWin effect in C++ (lens edges, specular, refraction of what lies behind). It is a separate project with crash gates of its own, because a crash in the compositor ends the session, and it must be rebuilt against each KWin release. It is not written in Rust (D10).
 - Event-driven active output was moved into P5. P1 uses on-demand queries (see the P1 plan).
 
 ## 12. Risks and open points
@@ -163,3 +171,5 @@ Rules carried over:
 - ANCS in Rust (`bluer`) has to reach parity with the current Python BLE stack, including the peripheral advertising role. Validate this early in P5 with the real iPhone.
 - OCR parity in P7 depends on crate availability. A component with no Rust equivalent may stay as a documented exception, with the owner's agreement.
 - The root cause of P1 is unproven. The P1 plan branches on evidence and does not guess.
+- The glass look is subjective. Tuning is accepted through a blind A/B by the owner, not through GPU numbers alone.
+- The glass matrix changes `~/.config/kwinrc` on the owner's machine. The script backs the file up first, restores it on exit (including Ctrl-C), and runs only with the owner's OK.
