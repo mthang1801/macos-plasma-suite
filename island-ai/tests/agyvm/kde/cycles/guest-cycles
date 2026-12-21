@@ -1,0 +1,212 @@
+#!/usr/bin/env bash
+set -euo pipefail
+[[ $EUID == 1000 && $(systemd-detect-virt --vm) == kvm && $XDG_SESSION_TYPE == wayland ]]
+exec >/dev/ttyS0 2>&1
+
+broker_pid=""
+broker_dir=$(mktemp -d "${TMPDIR:-/tmp}/island-cycles.XXXXXX")
+jlog_pid=""
+cycles="${CYCLES:-6}"
+[[ $cycles =~ ^[0-9]+$ && $cycles -ge 1 ]] || { echo "invalid CYCLES: $cycles" >&2; exit 2; }
+
+stop_broker() {
+    if [[ -n "$broker_pid" ]]; then
+        kill -TERM "$broker_pid" 2>/dev/null || :
+        wait "$broker_pid" 2>/dev/null || :
+        broker_pid=""
+    fi
+}
+
+cleanup() {
+    stop_broker
+    if [[ -n "$jlog_pid" ]]; then
+        kill -TERM "$jlog_pid" 2>/dev/null || :
+        wait "$jlog_pid" 2>/dev/null || :
+        jlog_pid=""
+    fi
+    rm -r -- "$broker_dir" 2>/dev/null || :
+}
+
+trap cleanup EXIT
+trap 'echo FINISHED FAIL' ERR
+
+start_broker() {
+    local cycle=$1
+    local log="$broker_dir/broker-${cycle}.log"
+    stop_broker
+    : > "$log"
+    ./broker -test.run "^TestGuestPanel$" -test.v >"$log" 2>&1 &
+    broker_pid=$!
+    local i
+    for ((i = 0; i < 60; i++)); do
+        if grep -q 'ISLAND_TRIAL ready' "$log" 2>/dev/null; then
+            echo "BROKER_READY $cycle"
+            return 0
+        fi
+        if ! kill -0 "$broker_pid" 2>/dev/null; then
+            cat "$log"
+            return 1
+        fi
+        sleep 0.05
+    done
+    cat "$log"
+    echo "BROKER_TIMEOUT $cycle"
+    return 1
+}
+
+flush_broker_log() {
+    local cycle=$1
+    local log="$broker_dir/broker-${cycle}.log"
+    if [[ -s "$log" ]]; then
+        grep -E 'ISLAND_TRIAL|FAIL|PASS' "$log" || :
+    fi
+}
+
+read_smaps_sample() {
+    local pid=$1
+    awk -v up="$(cut -d' ' -f1 /proc/uptime)" '
+        /^(Rss|Pss|Pss_Anon|Pss_File|Pss_Shmem|Private_Dirty|Anonymous):/ { v[$1] = $2 }
+        END {
+            if (v["Pss:"] == "") exit 1
+            printf "%s\t%s\tuptime=%s Rss=%s Pss=%s Anon=%s File=%s Shmem=%s PrivDirty=%s Anonymous=%s\n", \
+                v["Pss:"], v["Private_Dirty:"], up, v["Rss:"], v["Pss:"], v["Pss_Anon:"], \
+                v["Pss_File:"], v["Pss_Shmem:"], v["Private_Dirty:"], v["Anonymous:"]
+        }' "/proc/${pid}/smaps_rollup"
+}
+
+emit_smaps_maps() {
+    local cycle=$1 pid=$2
+    awk -v c="$cycle" '
+        /^[0-9a-f]+-[0-9a-f]+ / {
+            name = (NF >= 6) ? $6 : "[anon]"
+            if (name ~ /^\/memfd:/) name = "[memfd]"
+            next
+        }
+        /^Pss:/ { pss[name] += $2 }
+        END {
+            for (n in pss)
+                if (pss[n] >= 256)
+                    printf "MAP %s %d %s\n", c, pss[n], n
+        }' "/proc/${pid}/smaps" | sort -k3,3nr | head -25
+    awk -v c="$cycle" '
+        /^[0-9a-f]+-[0-9a-f]+ / {
+            name = (NF >= 6) ? $6 : "[anon]"
+            next
+        }
+        /^Private_Dirty:/ { pd[name] += $2 }
+        END {
+            for (n in pd)
+                if (pd[n] >= 256)
+                    printf "MAP_PRIV %s %d %s\n", c, pd[n], n
+        }' "/proc/${pid}/smaps" | sort -k3,3nr | head -15
+}
+
+measure_stage() {
+    local cycle=$1 stage=$2 count=$3 delay=$4
+    local pid i line
+    local samples=()
+    pid=$(pgrep -x plasmashell | head -1)
+    [[ -n "$pid" ]] || { echo "PLASMASHELL_MISSING $cycle $stage"; return 1; }
+    for ((i = 0; i < count; i++)); do
+        line=$(read_smaps_sample "$pid")
+        samples+=("$line")
+        if ((i + 1 < count)); then
+            sleep "$delay"
+        fi
+    done
+    local med_pss smaps_fields
+    med_pss=$(printf '%s\n' "${samples[@]}" | awk -F'\t' '{ print $1 }' | sort -n | awk '
+        { a[NR] = $1 }
+        END {
+            if (NR == 0) exit 1
+            if (NR % 2 == 1) print a[(NR + 1) / 2]
+            else print int((a[NR / 2] + a[NR / 2 + 1]) / 2)
+        }')
+    smaps_fields=$(printf '%s\n' "${samples[@]}" | sort -t$'\t' -k2,2n | awk -F'\t' '
+        { a[NR] = $3 }
+        END {
+            if (NR == 0) exit 1
+            print a[int((NR + 1) / 2)]
+        }')
+    if [[ $stage == base ]]; then
+        echo "PSS_BASE $med_pss"
+    else
+        echo "PSS_CYCLE $cycle $stage $med_pss"
+    fi
+    echo "SMAPS $cycle $stage $smaps_fields"
+    if [[ $stage == base ]] || { [[ $stage == released ]] && ((cycle == 1 || cycle == 15 || cycle == 20 || cycle == cycles)); }; then
+        emit_smaps_maps "$cycle" "$pid"
+    fi
+}
+
+rpm -q plasma-workspace
+cd /run/island
+if [[ -s /run/island/plasmashell.env ]]; then
+    shell_pid=$(pgrep -x plasmashell | head -1 || true)
+    if [[ -n "$shell_pid" && -r "/proc/${shell_pid}/environ" ]]; then
+        while IFS= read -r kv || [[ -n "$kv" ]]; do
+            [[ -n "$kv" ]] || continue
+            key="${kv%%=*}"
+            actual=$(tr '\0' '\n' < "/proc/${shell_pid}/environ" | grep -m1 "^${key}=" || true)
+            echo "PLASMASHELL_ENV requested=${kv} actual=${actual:-UNSET}"
+        done < /run/island/plasmashell.env
+    fi
+fi
+plugin="$HOME/.local/share/plasma/plasmoids/com.macosglass.island"
+mkdir -p "$(dirname "$plugin")"
+cp -r /run/island/plasmoids/island "$plugin"
+
+# Start live journal reader before adding the widget so no QA_PANEL lines are missed.
+coproc JLOG {
+    exec journalctl --user -b -f -n 0 -o cat -u plasma-plasmashell.service
+}
+jlog_pid=$JLOG_PID
+
+sleep 4
+busctl --timeout=60s --user call org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell evaluateScript s '
+const panel = new Panel("org.kde.panel");
+panel.location = "top";
+panel.height = 36;
+panel.addWidget("org.kde.plasma.panelspacer");
+panel.addWidget("com.macosglass.island");
+panel.addWidget("org.kde.plasma.panelspacer");'
+
+seen_done=0
+seen_base=0
+while IFS= read -r -t 30 line <&"${JLOG[0]}"; do
+    line=${line%$'\r'}
+    case "$line" in
+        *QA_PANEL*|*TRIAL_ERROR*|*TrialChat.qml*|*AgentPanel.qml*|*com.macosglass.island*Error*|*com.macosglass.island*error*)
+            echo "$line"
+            ;;
+    esac
+    if [[ $line =~ (QA_PANEL\ mark\ ([0-9]+)\ (base|closed|released)) ]]; then
+        cycle="${BASH_REMATCH[2]}"
+        stage="${BASH_REMATCH[3]}"
+        if [[ $stage == base ]]; then
+            measure_stage 0 base 5 1
+            seen_base=1
+            start_broker 1
+        elif [[ $stage == closed ]]; then
+            measure_stage "$cycle" closed 3 0.25
+        elif [[ $stage == released ]]; then
+            measure_stage "$cycle" released 3 0.25
+            stop_broker
+            flush_broker_log "$cycle"
+            if ((cycle < cycles)); then
+                start_broker $((cycle + 1))
+            fi
+        fi
+    elif [[ $line == *"QA_PANEL done"* ]]; then
+        seen_done=1
+        break
+    fi
+done
+
+if ((seen_base == 0 || seen_done == 0)); then
+    echo "MEASUREMENT_INCOMPLETE base=$seen_base done=$seen_done"
+    echo FINISHED FAIL
+    exit 1
+fi
+
+echo FINISHED PASS

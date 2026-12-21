@@ -1,0 +1,165 @@
+    // Cycle probe injected into main.qml by tests/agyvm/kde/cycles/prep-cycles.
+    // Uses a single driver Timer (lives on root, outside aiTrialLoader.item)
+    // and fixed generous phase windows paired with event-driven journalctl
+    // sampling in guest-cycles. No file-polling ACK is used because QML lacks
+    // a safe synchronous file read API in plasmashell without enabling XHR
+    // file access or spawning shells that distort PSS measurements.
+    property int qaCycle: 0
+    readonly property int qaTotalCycles: 6
+    property string qaStage: "warmup_open"
+    property int qaWaitTicks: 0
+
+    function qaCollapseView() {
+        if (root.useMonolithicMorph) {
+            morphOverlay.collapse()
+        } else if (root.inPanel) {
+            root.expanded = false
+        } else {
+            root.previewPopupOpen = false
+        }
+    }
+
+    function qaFindAiLoader(node, seen) {
+        if (!node || seen.indexOf(node) !== -1)
+            return null
+        seen.push(node)
+        if (node.objectName === "aiTrialLoader")
+            return node
+        if (node.contentItem) {
+            const hit = qaFindAiLoader(node.contentItem, seen)
+            if (hit) return hit
+        }
+        for (let i = 0; node.data && i < node.data.length; ++i) {
+            const hit = qaFindAiLoader(node.data[i], seen)
+            if (hit) return hit
+        }
+        for (let i = 0; node.children && i < node.children.length; ++i) {
+            const hit = qaFindAiLoader(node.children[i], seen)
+            if (hit) return hit
+        }
+        return null
+    }
+
+    function qaGetAiLoader() {
+        if (root.useMonolithicMorph)
+            return qaFindAiLoader(morphOverlay.contentItem, [])
+        return qaFindAiLoader(root.popupCardRef, [])
+    }
+
+    function qaCountRunningTimers(node, seen) {
+        if (!node || seen.indexOf(node) !== -1)
+            return 0
+        seen.push(node)
+        let count = 0
+        if ((node instanceof Timer || (typeof FrameAnimation !== "undefined" && node instanceof FrameAnimation)) && node.running)
+            count += 1
+        if (node.contentItem)
+            count += qaCountRunningTimers(node.contentItem, seen)
+        for (let i = 0; node.resources && i < node.resources.length; ++i)
+            count += qaCountRunningTimers(node.resources[i], seen)
+        for (let i = 0; node.data && i < node.data.length; ++i)
+            count += qaCountRunningTimers(node.data[i], seen)
+        for (let i = 0; node.children && i < node.children.length; ++i)
+            count += qaCountRunningTimers(node.children[i], seen)
+        return count
+    }
+
+    Timer {
+        id: qaCycleDriver
+        interval: 1500
+        repeat: false
+        running: true
+        onTriggered: {
+            if (root.qaStage === "warmup_open") {
+                console.error("QA_PANEL warmup_open", root.useMonolithicMorph ? "morph" : "popup")
+                root.openTab("timer")
+                root.qaStage = "warmup_collapse"
+                interval = 1800
+                restart()
+            } else if (root.qaStage === "warmup_collapse") {
+                root.qaCollapseView()
+                root.qaStage = "baseline_mark"
+                interval = 1500
+                restart()
+            } else if (root.qaStage === "baseline_mark") {
+                console.error("QA_PANEL mark 0 base")
+                root.qaCycle = 1
+                root.qaStage = "cycle_open"
+                // Guest takes 5 PSS samples 1 s apart (4 s span) + starts broker #1 (~0.3 s).
+                interval = 5800
+                restart()
+            } else if (root.qaStage === "cycle_open") {
+                console.error("QA_PANEL open", root.qaCycle)
+                root.openTab("ai")
+                root.qaWaitTicks = 0
+                root.qaStage = "wait_stream"
+                interval = 250
+                restart()
+            } else if (root.qaStage === "wait_stream") {
+                const aiLoader = root.qaGetAiLoader()
+                const item = aiLoader ? aiLoader.item : null
+                root.qaWaitTicks += 1
+                if (item && item.used === 3 && item.phase === "ready" && !item.morePending) {
+                    // Let TrialChat dispatch("verified") finish before collapsing.
+                    root.qaStage = "cycle_collapse"
+                    interval = 500
+                    restart()
+                } else if (root.qaWaitTicks >= 44) {
+                    console.error("QA_PANEL timeout", root.qaCycle)
+                    root.qaStage = "cycle_collapse"
+                    interval = 200
+                    restart()
+                } else {
+                    interval = 250
+                    restart()
+                }
+            } else if (root.qaStage === "cycle_collapse") {
+                root.qaCollapseView()
+                root.qaStage = "closed_mark"
+                // Wait past morphWin close animations (165 ms + 40 ms) plus settle time.
+                interval = 800
+                restart()
+            } else if (root.qaStage === "closed_mark") {
+                const aiLoader = root.qaGetAiLoader()
+                const item = aiLoader ? aiLoader.item : null
+                const pollers = item ? root.qaCountRunningTimers(item, []) : 0
+                console.error("QA_PANEL pollers", pollers, "cycle", root.qaCycle, "loaded", item ? 1 : 0, "tab", root.activeTab)
+                console.error("QA_PANEL mark", root.qaCycle, "closed")
+                root.qaStage = "switch_timer"
+                // Guest takes 3 PSS samples 0.25 s apart (~0.5 s total).
+                interval = 1500
+                restart()
+            } else if (root.qaStage === "switch_timer") {
+                root.openTab("timer")
+                root.qaStage = "timer_collapse"
+                interval = 400
+                restart()
+            } else if (root.qaStage === "timer_collapse") {
+                root.qaCollapseView()
+                root.qaStage = "do_gc"
+                interval = 500
+                restart()
+            } else if (root.qaStage === "do_gc") {
+                if (typeof gc === "function")
+                    gc()
+                root.qaStage = "released_mark"
+                interval = 3000
+                restart()
+            } else if (root.qaStage === "released_mark") {
+                console.error("QA_PANEL mark", root.qaCycle, "released")
+                if (root.qaCycle >= root.qaTotalCycles) {
+                    root.qaStage = "done"
+                    interval = 1800
+                    restart()
+                } else {
+                    root.qaCycle += 1
+                    root.qaStage = "cycle_open"
+                    // Guest takes 3 PSS samples 0.25 s apart (~0.5 s), stops broker, starts next (~0.3 s).
+                    interval = 2000
+                    restart()
+                }
+            } else if (root.qaStage === "done") {
+                console.error("QA_PANEL done")
+            }
+        }
+    }

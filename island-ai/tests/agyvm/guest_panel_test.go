@@ -1,0 +1,71 @@
+//go:build guestcycle
+
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/godbus/dbus/v5"
+)
+
+func TestGuestPanel(t *testing.T) {
+	if os.Getuid() != 1000 {
+		t.Fatal("not guest")
+	}
+	c, err := dbus.ConnectSessionBus()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	defer w.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 29*time.Second)
+	defer cancel()
+	b := &trial{view: trialView{State: "login"}, bus: c, pipe: w, cancel: cancel}
+	if err = c.Export(b, "/Chat", trialName); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = c.RequestName(trialName, dbus.NameFlagDoNotQueue); err != nil {
+		t.Fatal(err)
+	}
+	b.event(trialEvent{"ready", "fixture"})
+	d := json.NewDecoder(r)
+	for i := 0; i < 3; i++ {
+		var prompt string
+		if err = d.Decode(&prompt); err != nil || prompt != "Kiểm tra 43" {
+			t.Fatal("bad smoke request")
+		}
+		if i == 0 {
+			b.event(trialEvent{"delta", "Một phần"})
+			b.event(trialEvent{"interrupted", "protocol"})
+			var action any
+			if err = d.Decode(&action); err != nil || action != nil {
+				t.Fatal("bad recovery")
+			}
+			b.event(trialEvent{"ready", "fixture"})
+		} else {
+			for _, s := range []string{"Đã ", "nhận 43", "\n\n## Đo thử\n", "- **Kiểm tra**\n", "```go\n", "fmt.Println(1)\n", "```\n"} {
+				if !b.event(trialEvent{"delta", s}) {
+					t.Fatal("bad stream")
+				}
+				time.Sleep(58 * time.Millisecond)
+			}
+			if i == 2 {
+				for range 100 {
+					b.event(trialEvent{"delta", "This bounded synthetic text tests UI streaming. 0123456789. "})
+					time.Sleep(49 * time.Millisecond)
+				}
+			}
+			b.event(trialEvent{"done", ""})
+		}
+	}
+	<-ctx.Done()
+}

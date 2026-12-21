@@ -1,0 +1,345 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+    echo "usage: $0 <status-log|->   (env: CYCLES=N, default 6, must be >= 3)" >&2
+}
+
+if [[ $# -ne 1 ]]; then
+    usage
+    exit 2
+fi
+log="$1"
+if [[ $log != "-" && ! -r $log ]]; then
+    echo "cannot read log: $log" >&2
+    exit 1
+fi
+cycles="${CYCLES:-6}"
+[[ $cycles =~ ^[0-9]+$ && $cycles -ge 3 ]] || { echo "invalid CYCLES: $cycles (expected integer >= 3)" >&2; exit 2; }
+
+awk -v N="$cycles" '
+function median3(v1, v2, v3,    a, i, j, t) {
+    a[1] = v1; a[2] = v2; a[3] = v3
+    for (i = 1; i <= 3; i++) {
+        for (j = i + 1; j <= 3; j++) {
+            if (a[j] < a[i]) { t = a[i]; a[i] = a[j]; a[j] = t }
+        }
+    }
+    return a[2]
+}
+function calc_slope(arr, start_c, end_c,    m, c, sumx, sumy, mx, my, num, den) {
+    m = end_c - start_c + 1
+    sumx = 0; sumy = 0
+    for (c = start_c; c <= end_c; c++) { sumx += c; sumy += arr[c] }
+    mx = sumx / m; my = sumy / m
+    num = 0; den = 0
+    for (c = start_c; c <= end_c; c++) {
+        num += (c - mx) * (arr[c] - my)
+        den += (c - mx) * (c - mx)
+    }
+    return num / den
+}
+{
+    sub(/\r$/, "")
+}
+$1 == "PSS_BASE" && NF >= 2 && $2 ~ /^[0-9]+$/ {
+    pss_base = $2 + 0
+    has_pss_base = 1
+}
+$1 == "PSS_CYCLE" && NF >= 4 && $2 ~ /^[0-9]+$/ && $4 ~ /^[0-9]+$/ {
+    c = $2 + 0
+    if ($3 == "released") {
+        pss_rel[c] = $4 + 0
+        has_pss_rel[c] = 1
+    } else if ($3 == "closed") {
+        pss_clo[c] = $4 + 0
+        has_pss_clo[c] = 1
+    }
+}
+$1 == "SMAPS" && NF >= 4 && $2 ~ /^[0-9]+$/ {
+    smaps_seen++
+    c = $2 + 0
+    st = $3
+    delete kv
+    for (i = 4; i <= NF; i++) {
+        eq = index($i, "=")
+        if (eq > 1) {
+            k = substr($i, 1, eq - 1)
+            v = substr($i, eq + 1)
+            if (v ~ /^[0-9]+$/) kv[k] = v + 0
+        }
+    }
+    if ("PrivDirty" in kv) pd_val = kv["PrivDirty"]
+    else if ("Private_Dirty" in kv) pd_val = kv["Private_Dirty"]
+    else pd_val = -1
+
+    if ("Anonymous" in kv) anon_val = kv["Anonymous"]
+    else if ("Anon" in kv) anon_val = kv["Anon"]
+    else if ("Pss_Anon" in kv) anon_val = kv["Pss_Anon"]
+    else anon_val = -1
+
+    if ("Pss" in kv) sp_val = kv["Pss"]
+    else sp_val = -1
+
+    if ("File" in kv) sf_val = kv["File"]
+    else if ("Pss_File" in kv) sf_val = kv["Pss_File"]
+    else sf_val = -1
+
+    if (st == "base") {
+        if (pd_val >= 0) { pd_base = pd_val; has_pd_base = 1 }
+        if (anon_val >= 0) { anon_base = anon_val; has_anon_base = 1 }
+        if (sp_val >= 0 && !has_pss_base) { pss_base = sp_val; has_pss_base = 1 }
+        if (sf_val >= 0) { file_base = sf_val; has_file_base = 1 }
+    } else if (st == "released") {
+        if (pd_val >= 0) { pd_rel[c] = pd_val; has_pd_rel[c] = 1 }
+        if (anon_val >= 0) { anon_rel[c] = anon_val; has_anon_rel[c] = 1 }
+        if (sp_val >= 0 && !has_pss_rel[c]) { pss_rel[c] = sp_val; has_pss_rel[c] = 1 }
+        if (sf_val >= 0) { file_rel[c] = sf_val; has_file_rel[c] = 1 }
+    } else if (st == "closed") {
+        if (pd_val >= 0) { pd_clo[c] = pd_val; has_pd_clo[c] = 1 }
+        if (anon_val >= 0) { anon_clo[c] = anon_val; has_anon_clo[c] = 1 }
+        if (sp_val >= 0 && !has_pss_clo[c]) { pss_clo[c] = sp_val; has_pss_clo[c] = 1 }
+    }
+}
+/QA_PANEL pollers [0-9]+/ {
+    s = $0
+    sub(/.*QA_PANEL pollers /, "", s)
+    split(s, f, /[ \t]+/)
+    p = f[1] + 0
+    poll_seen++
+    if (!has_max_poll || p > max_poll) {
+        max_poll = p
+        has_max_poll = 1
+    }
+    if (f[2] == "cycle" && f[3] ~ /^[0-9]+$/) {
+        pc = f[3] + 0
+        if (!has_poll_c[pc] || p > poll_c[pc]) {
+            poll_c[pc] = p
+            has_poll_c[pc] = 1
+        }
+    }
+}
+END {
+    fail = 0
+    reasons = ""
+    rel_limit = 10240
+    rel_warn = 20480
+    slope_limit = (N >= 10 ? 128 : 256)
+    last_start = N - 2
+    use_window = (N >= 20 ? 1 : 0)
+    win_start = (use_window ? int(N / 2) : 2)
+
+    # Select judged metric: Private_Dirty -> Anonymous -> PSS fallback.
+    pd_any = has_pd_base
+    for (c = 1; c <= N && !pd_any; c++) if (has_pd_rel[c]) pd_any = 1
+    anon_any = has_anon_base
+    for (c = 1; c <= N && !anon_any; c++) if (has_anon_rel[c]) anon_any = 1
+
+    if (pd_any) {
+        metric = "Private_Dirty"
+        has_base = has_pd_base; base = pd_base
+        for (c = 1; c <= N; c++) {
+            if (has_pd_rel[c]) { rel[c] = pd_rel[c]; has_rel[c] = 1 }
+            if (has_pd_clo[c]) { clo[c] = pd_clo[c]; has_clo[c] = 1 }
+        }
+    } else if (anon_any) {
+        metric = "Anonymous"
+        has_base = has_anon_base; base = anon_base
+        for (c = 1; c <= N; c++) {
+            if (has_anon_rel[c]) { rel[c] = anon_rel[c]; has_rel[c] = 1 }
+            if (has_anon_clo[c]) { clo[c] = anon_clo[c]; has_clo[c] = 1 }
+        }
+    } else {
+        metric = "Pss"
+        has_base = has_pss_base; base = pss_base
+        for (c = 1; c <= N; c++) {
+            if (has_pss_rel[c]) { rel[c] = pss_rel[c]; has_rel[c] = 1 }
+            if (has_pss_clo[c]) { clo[c] = pss_clo[c]; has_clo[c] = 1 }
+        }
+    }
+
+    printf "cycles_expected=%d\n", N
+    printf "verdict_metric=%s\n", metric
+    if (metric == "Anonymous") {
+        print "metric_note=fallback to Anonymous (SMAPS lines had no PrivDirty)"
+    } else if (metric == "Pss") {
+        print "metric_note=fallback to PSS (no SMAPS lines in log; shared-library PSS shifts when other processes start/stop)"
+    }
+
+    if (!has_base) {
+        print "baseline_kib=MISSING"
+        reasons = reasons " missing_base"
+        fail = 1
+    } else {
+        printf "baseline_kib=%d\n", base
+    }
+
+    missing_rel = ""
+    for (c = 1; c <= N; c++) {
+        if (!has_rel[c]) missing_rel = missing_rel (missing_rel == "" ? "" : ",") c
+    }
+    if (missing_rel != "") {
+        printf "released_missing=%s\n", missing_rel
+        reasons = reasons " missing_released"
+        fail = 1
+    } else if (has_base) {
+        med_last3 = median3(rel[N - 2], rel[N - 1], rel[N])
+        delta = med_last3 - base
+        c1_step = rel[1] - base
+        post_warm = med_last3 - rel[1]
+        has_max_rel = 0
+        for (c = 1; c <= N; c++) {
+            d = rel[c] - base
+            if (!has_max_rel || d > max_rel_delta) {
+                max_rel_delta = d
+                max_rel_cycle = c
+                has_max_rel = 1
+            }
+        }
+        printf "cycle1_released_kib=%d\n", rel[1]
+        printf "cycle1_step_kib=%d\n", c1_step
+        printf "released_%d_%d_median_kib=%d\n", last_start, N, med_last3
+        printf "released_delta_kib=%d\n", delta
+        printf "released_delta_limit_kib=%d\n", rel_limit
+        printf "released_delta_warn_kib=%d\n", rel_warn
+        printf "released_delta_vs_c1_kib=%d\n", post_warm
+        printf "max_released_delta_kib=%d\n", max_rel_delta
+        printf "max_released_delta_cycle=%d\n", max_rel_cycle
+        if (delta > rel_warn) {
+            printf "WARN released_delta_kib=%d exceeds %d\n", delta, rel_warn
+        }
+        if (med_last3 > base + rel_limit) {
+            reasons = reasons sprintf(" median_%d_%d_exceeds_%d", last_start, N, rel_limit)
+            fail = 1
+        }
+
+        slope_all = calc_slope(rel, 2, N)
+        printf "slope_2_%d_kib_per_cycle=%.2f\n", N, slope_all
+        if (use_window) {
+            slope_win = calc_slope(rel, win_start, N)
+            printf "slope_%d_%d_kib_per_cycle=%.2f\n", win_start, N, slope_win
+            printf "verdict_slope_window=%d..%d\n", win_start, N
+            verdict_slope = slope_win
+            verdict_slope_label = sprintf("slope_%d_%d", win_start, N)
+        } else {
+            printf "verdict_slope_window=2..%d\n", N
+            verdict_slope = slope_all
+            verdict_slope_label = sprintf("slope_2_%d", N)
+        }
+        printf "slope_limit_kib_per_cycle=%d\n", slope_limit
+        if (verdict_slope > slope_limit) {
+            reasons = reasons sprintf(" %s_exceeds_%d", verdict_slope_label, slope_limit)
+            fail = 1
+        }
+
+        has_max_clo = 0
+        for (c = 1; c <= N; c++) {
+            if (has_clo[c]) {
+                d = clo[c] - base
+                if (!has_max_clo || d > max_clo_delta) {
+                    max_clo_delta = d
+                    max_clo_cycle = c
+                    has_max_clo = 1
+                }
+            }
+        }
+        if (has_max_clo) {
+            printf "max_closed_delta_kib=%d\n", max_clo_delta
+            printf "max_closed_delta_cycle=%d\n", max_clo_cycle
+        }
+
+        all_clo = 1
+        for (c = 1; c <= N; c++) {
+            if (!has_clo[c]) all_clo = 0
+        }
+        if (all_clo) {
+            med_clo = median3(clo[N - 2], clo[N - 1], clo[N])
+            printf "closed_%d_%d_median_kib=%d\n", last_start, N, med_clo
+            printf "closed_minus_released_kib=%d\n", med_clo - med_last3
+            cslope_all = calc_slope(clo, 2, N)
+            printf "closed_slope_2_%d_kib_per_cycle=%.2f\n", N, cslope_all
+            if (use_window) {
+                cslope_win = calc_slope(clo, win_start, N)
+                printf "closed_slope_%d_%d_kib_per_cycle=%.2f\n", win_start, N, cslope_win
+                verdict_cslope = cslope_win
+                verdict_cslope_label = sprintf("closed_slope_%d_%d", win_start, N)
+            } else {
+                verdict_cslope = cslope_all
+                verdict_cslope_label = sprintf("closed_slope_2_%d", N)
+            }
+            if (verdict_cslope > slope_limit) {
+                reasons = reasons sprintf(" %s_exceeds_%d", verdict_cslope_label, slope_limit)
+                fail = 1
+            }
+        }
+    }
+
+    # Reference PSS block when verdict is judged on private memory.
+    if (metric != "Pss") {
+        print "pss_info=informational_only (not used for verdict; shared-library PSS shifts when other processes start/stop)"
+        all_pss = has_pss_base
+        for (c = 1; c <= N && all_pss; c++) if (!has_pss_rel[c]) all_pss = 0
+        if (all_pss) {
+            pss_med = median3(pss_rel[N - 2], pss_rel[N - 1], pss_rel[N])
+            pss_delta = pss_med - pss_base
+            has_max_pss = 0
+            for (c = 1; c <= N; c++) {
+                d = pss_rel[c] - pss_base
+                if (!has_max_pss || d > max_pss_delta) {
+                    max_pss_delta = d
+                    max_pss_cycle = c
+                    has_max_pss = 1
+                }
+            }
+            printf "pss_baseline_kib=%d\n", pss_base
+            printf "pss_cycle1_released_kib=%d\n", pss_rel[1]
+            printf "pss_released_%d_%d_median_kib=%d\n", last_start, N, pss_med
+            printf "pss_released_delta_kib=%d\n", pss_delta
+            printf "pss_max_released_delta_kib=%d\n", max_pss_delta
+            printf "pss_max_released_delta_cycle=%d\n", max_pss_cycle
+            printf "pss_slope_2_%d_kib_per_cycle=%.2f\n", N, calc_slope(pss_rel, 2, N)
+            if (use_window) {
+                printf "pss_slope_%d_%d_kib_per_cycle=%.2f\n", win_start, N, calc_slope(pss_rel, win_start, N)
+            }
+            if (has_file_base && has_file_rel[N - 2] && has_file_rel[N - 1] && has_file_rel[N]) {
+                file_med = median3(file_rel[N - 2], file_rel[N - 1], file_rel[N])
+                printf "pss_file_baseline_kib=%d\n", file_base
+                printf "pss_file_%d_%d_median_kib=%d\n", last_start, N, file_med
+                printf "pss_file_delta_kib=%d\n", file_med - file_base
+            }
+        } else if (has_pss_base) {
+            printf "pss_baseline_kib=%d\n", pss_base
+        }
+    }
+
+    printf "poller_samples=%d\n", poll_seen
+    if (!has_max_poll) {
+        print "max_pollers_at_closed=MISSING"
+        reasons = reasons " missing_pollers"
+        fail = 1
+    } else {
+        printf "max_pollers_at_closed=%d\n", max_poll
+        if (max_poll > 0) {
+            reasons = reasons " pollers_running_at_closed"
+            fail = 1
+        }
+    }
+
+    missing_poll_c = ""
+    for (c = 1; c <= N; c++) {
+        if (!has_poll_c[c]) missing_poll_c = missing_poll_c (missing_poll_c == "" ? "" : ",") c
+    }
+    if (missing_poll_c != "") {
+        printf "poller_cycles_missing=%s\n", missing_poll_c
+        reasons = reasons " missing_poller_cycle"
+        fail = 1
+    }
+
+    if (fail) {
+        printf "verdict=FAIL (%s)\n", substr(reasons, 2)
+        exit 1
+    }
+    print "verdict=PASS"
+    exit 0
+}
+' "$log"

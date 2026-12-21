@@ -1,0 +1,139 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+    echo "usage: $0 [--work DIR] [--qml-dir DIR] [--skip-broker] <morph|popup>" >&2
+    echo "  WORK_DIR (or --work): staging directory for overlay/, guest, kernel, status" >&2
+    echo "  QML_DIR (or --qml-dir): default island-ai/tests/agyvm/kde/interactive" >&2
+    echo "  CYCLES: positive integer cycle count (default: 6)" >&2
+}
+
+here=$(cd "$(dirname "$0")" && pwd)
+repo=$(realpath "$here/../../../../..")
+work="${WORK_DIR:-}"
+qml_dir="${QML_DIR:-$here/../interactive}"
+skip_broker="${SKIP_BROKER:-0}"
+pos=()
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --work)
+            [[ $# -ge 2 ]] || { echo "missing value for --work" >&2; usage; exit 2; }
+            work="$2"
+            shift 2
+            ;;
+        --work=*)
+            work="${1#--work=}"
+            shift
+            ;;
+        --qml-dir)
+            [[ $# -ge 2 ]] || { echo "missing value for --qml-dir" >&2; usage; exit 2; }
+            qml_dir="$2"
+            shift 2
+            ;;
+        --qml-dir=*)
+            qml_dir="${1#--qml-dir=}"
+            shift
+            ;;
+        --skip-broker)
+            skip_broker=1
+            shift
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        --)
+            shift
+            pos+=("$@")
+            break
+            ;;
+        -*)
+            echo "unknown option: $1" >&2
+            usage
+            exit 2
+            ;;
+        *)
+            pos+=("$1")
+            shift
+            ;;
+    esac
+done
+
+if [[ ${#pos[@]} -ne 1 || ( ${pos[0]} != morph && ${pos[0]} != popup ) ]]; then
+    usage
+    exit 2
+fi
+view="${pos[0]}"
+cycles="${CYCLES:-6}"
+[[ $cycles =~ ^[0-9]+$ && $cycles -ge 1 ]] || { echo "invalid CYCLES: $cycles" >&2; exit 2; }
+[[ -n "$work" ]] || { echo "WORK_DIR or --work is required" >&2; usage; exit 2; }
+[[ "$work" != "/" ]] || { echo "refusing work dir '/'" >&2; exit 2; }
+[[ -d "$repo/plasmoids/island" && -d "$repo/shared" && -f "$repo/scripts/sync-shared.sh" ]] || {
+    echo "missing plasmoid sources under $repo" >&2
+    exit 1
+}
+[[ -f "$qml_dir/TrialChat.qml" && -f "$qml_dir/AgentPanel.qml" ]] || {
+    echo "missing TrialChat.qml or AgentPanel.qml in $qml_dir" >&2
+    exit 1
+}
+
+mkdir -p -- "$work"
+work=$(realpath "$work")
+fixture_dir="$work/overlay/fixture"
+mkdir -p -- "$fixture_dir/plasmoids" "$fixture_dir/scripts"
+
+if [[ -d "$fixture_dir/plasmoids/island" ]]; then
+    rm -r -- "$fixture_dir/plasmoids/island"
+fi
+if [[ -d "$fixture_dir/shared" ]]; then
+    rm -r -- "$fixture_dir/shared"
+fi
+if [[ -f "$fixture_dir/plasmashell.env" ]]; then
+    rm -f -- "$fixture_dir/plasmashell.env"
+fi
+cp -r "$repo/plasmoids/island" "$fixture_dir/plasmoids/"
+cp -r "$repo/shared" "$fixture_dir/"
+cp "$repo/scripts/sync-shared.sh" "$fixture_dir/scripts/"
+bash "$fixture_dir/scripts/sync-shared.sh" island >/dev/null
+
+ui="$fixture_dir/plasmoids/island/contents/ui"
+cp "$qml_dir/TrialChat.qml" "$qml_dir/AgentPanel.qml" "$ui/"
+
+sed -i '/function isTabEnabled(tabId) {/a\        if (tabId === "ai") return true;' "$ui/main.qml"
+grep -q 'if (tabId === "ai") return true;' "$ui/main.qml"
+for item in IslandPopup IslandMorphWindow; do
+    scope=popupRoot
+    if [[ $item == IslandMorphWindow ]]; then scope=morphWin; fi
+    file="$ui/$item.qml"
+    sed -i '/return tabs;/i\        tabs.push({id:"ai",label:"AI",icon:"tools-wizard-symbolic"});' "$file"
+    sed -i '/text: tabBtn.modelData.label/a\                                        visible: tabBtn.isSelected || tabBtn.modelData.id === "ai"' "$file"
+    sed -i "/DropShelfModule {/i\\                    Loader { id: aiTrialLoader; objectName: \"aiTrialLoader\"; Layout.fillWidth: true; active: $scope.resolvedTab === \"ai\"; visible: active; source: \"TrialChat.qml\" }" "$file"
+    grep -q 'id: aiTrialLoader' "$file"
+done
+
+sed -i "/property string activeTab:/r $here/qa-cycles" "$ui/main.qml"
+sed -i "s/readonly property int qaTotalCycles: 6/readonly property int qaTotalCycles: ${cycles}/" "$ui/main.qml"
+grep -q "readonly property int qaTotalCycles: ${cycles}" "$ui/main.qml"
+if [[ $view == popup ]]; then
+    sed -i 's/readonly property bool useMonolithicMorph: root.inPanel/readonly property bool useMonolithicMorph: false/' "$ui/main.qml"
+    grep -q 'readonly property bool useMonolithicMorph: false' "$ui/main.qml"
+fi
+sed -i 's/readonly property bool smoke: false/readonly property bool smoke: true/' "$ui/TrialChat.qml"
+grep -q 'readonly property bool smoke: true' "$ui/TrialChat.qml"
+
+cp "$here/guest-cycles" "$work/guest"
+sed -i "s/^cycles=\"\${CYCLES:-6}\"$/cycles=\"\${CYCLES:-${cycles}}\"/" "$work/guest"
+grep -q "^cycles=\"\${CYCLES:-${cycles}}\"$" "$work/guest"
+cp "$work/guest" "$fixture_dir/guest"
+chmod +x "$fixture_dir/guest" "$work/guest"
+
+if [[ $skip_broker != 1 ]]; then
+    export GOWORK=off GOPROXY=off GONOPROXY=none CGO_ENABLED=0 GOMAXPROCS=2
+    go -C "$repo/island-ai" test -tags=guestcycle -c -trimpath -o "$fixture_dir/broker" ./tests/agyvm
+    chmod +x "$fixture_dir/broker"
+elif [[ ! -x "$fixture_dir/broker" ]]; then
+    echo "warning: --skip-broker set and $fixture_dir/broker is missing" >&2
+fi
+
+echo "PREPARED view=$view cycles=$cycles work=$work qml_dir=$qml_dir"

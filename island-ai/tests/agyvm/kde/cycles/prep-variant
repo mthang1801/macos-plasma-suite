@@ -1,0 +1,541 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+    echo "usage: $0 [--work DIR] [--qml-dir DIR] [--skip-broker] <variant> <morph|popup>" >&2
+    echo "  variants (existing):   notab nostream unload plaintext staticrender prewarm" >&2
+    echo "  variants (diagnostic): empty-ai renderloop-basic malloc-trim qv4-tune nodf-text lazy-panel" >&2
+    echo "  WORK_DIR (or --work): staging directory for overlay/, guest, kernel, status" >&2
+    echo "  QML_DIR (or --qml-dir): default island-ai/tests/agyvm/kde/interactive" >&2
+    echo "  CYCLES: positive integer cycle count (default: 6)" >&2
+}
+
+here=$(cd "$(dirname "$0")" && pwd)
+work="${WORK_DIR:-}"
+qml_dir="${QML_DIR:-$here/../interactive}"
+skip_broker="${SKIP_BROKER:-0}"
+pos=()
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --work)
+            [[ $# -ge 2 ]] || { echo "missing value for --work" >&2; usage; exit 2; }
+            work="$2"; shift 2 ;;
+        --work=*) work="${1#--work=}"; shift ;;
+        --qml-dir)
+            [[ $# -ge 2 ]] || { echo "missing value for --qml-dir" >&2; usage; exit 2; }
+            qml_dir="$2"; shift 2 ;;
+        --qml-dir=*) qml_dir="${1#--qml-dir=}"; shift ;;
+        --skip-broker) skip_broker=1; shift ;;
+        -h|--help) usage; exit 0 ;;
+        --) shift; pos+=("$@"); break ;;
+        -*) echo "unknown option: $1" >&2; usage; exit 2 ;;
+        *) pos+=("$1"); shift ;;
+    esac
+done
+
+if [[ ${#pos[@]} -ne 2 || ( ${pos[1]} != morph && ${pos[1]} != popup ) ]]; then
+    usage
+    exit 2
+fi
+variant="${pos[0]}"
+view="${pos[1]}"
+cycles="${CYCLES:-6}"
+[[ $cycles =~ ^[0-9]+$ && $cycles -ge 1 ]] || { echo "invalid CYCLES: $cycles" >&2; exit 2; }
+case "$variant" in
+    notab|nostream|unload|plaintext|staticrender|prewarm|empty-ai|renderloop-basic|malloc-trim|qv4-tune|nodf-text|lazy-panel) ;;
+    *)
+        echo "unknown variant: $variant" >&2
+        usage
+        exit 2
+        ;;
+esac
+[[ -n "$work" ]] || { echo "WORK_DIR or --work is required" >&2; usage; exit 2; }
+
+prep_args=(--work "$work" --qml-dir "$qml_dir")
+if [[ $skip_broker == 1 ]]; then
+    prep_args+=(--skip-broker)
+fi
+CYCLES="$cycles" "$here/prep-cycles" "${prep_args[@]}" "$view" >/dev/null
+
+work=$(realpath "$work")
+fixture_dir="$work/overlay/fixture"
+ui="$fixture_dir/plasmoids/island/contents/ui"
+
+python3 - "$variant" "$ui" "$fixture_dir" <<'PY'
+import pathlib, re, sys
+
+variant, ui_dir, fixture_dir = sys.argv[1], pathlib.Path(sys.argv[2]), pathlib.Path(sys.argv[3])
+
+def replace_exact(path: pathlib.Path, old: str, new: str) -> None:
+    text = path.read_text(encoding="utf-8")
+    count = text.count(old)
+    if count != 1:
+        raise SystemExit(f"{path}: expected 1 match for patch block, found {count}\n--- SNIPPET ---\n{old[:240]}")
+    path.write_text(text.replace(old, new, 1), encoding="utf-8")
+
+def write_env(lines: list[str]) -> None:
+    (fixture_dir / "plasmashell.env").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+if variant == "notab":
+    main_qml = ui_dir / "main.qml"
+    replace_exact(main_qml, '                root.openTab("ai")\n', '                root.openTab("media")\n')
+    replace_exact(
+        main_qml,
+        '                if (item && item.used === 3 && item.phase === "ready" && !item.morePending) {\n',
+        '                if (root.qaWaitTicks >= 26) {\n',
+    )
+elif variant == "nostream":
+    replace_exact(ui_dir / "TrialChat.qml", 'readonly property bool smoke: true', 'readonly property bool smoke: false')
+    replace_exact(
+        ui_dir / "main.qml",
+        '                if (item && item.used === 3 && item.phase === "ready" && !item.morePending) {\n',
+        '                if (item && item.phase === "ready" && root.qaWaitTicks >= 24) {\n',
+    )
+elif variant == "unload":
+    replace_exact(
+        ui_dir / "IslandMorphWindow.qml",
+        'active: morphWin.resolvedTab === "ai";',
+        'active: morphWin.resolvedTab === "ai" && morphWin.isExpanded;',
+    )
+    replace_exact(
+        ui_dir / "IslandPopup.qml",
+        'active: popupRoot.resolvedTab === "ai";',
+        'active: popupRoot.resolvedTab === "ai" && popupRoot.visible && popupRoot.hostWindow !== null && popupRoot.hostWindow.visible;',
+    )
+elif variant == "plaintext":
+    replace_exact(
+        ui_dir / "AgentPanel.qml",
+        '                                textFormat: model.styled ? Text.StyledText : Text.PlainText\n',
+        '                                textFormat: Text.PlainText\n',
+    )
+elif variant == "staticrender":
+    replace_exact(ui_dir / "TrialChat.qml", 'readonly property bool smoke: true', 'readonly property bool smoke: false')
+    main_qml = ui_dir / "main.qml"
+    replace_exact(main_qml, '    property int qaWaitTicks: 0\n', '    property int qaWaitTicks: 0\n    property bool qaStaticFed: false\n')
+    replace_exact(main_qml, '                root.qaWaitTicks = 0\n', '                root.qaWaitTicks = 0\n                root.qaStaticFed = false\n')
+    replace_exact(
+        main_qml,
+        '                if (item && item.used === 3 && item.phase === "ready" && !item.morePending) {\n',
+        '''                if (item && item.phase === "ready" && !root.qaStaticFed) {
+                    root.qaStaticFed = true
+                    const rep = "This bounded synthetic text tests UI streaming. 0123456789. "
+                    item.acceptPage({
+                        State: "ready", Model: "fixture", Used: 3, Next: "16:0", More: false, Delta: "",
+                        Blocks: [
+                            { ID: 1, Conversation: 1, Role: "user", Kind: "text", Text: "Kiểm tra 43", Language: "" },
+                            { ID: 2, Conversation: 1, Role: "assistant", Kind: "text", Text: "Một phần", Language: "" },
+                            { ID: 3, Conversation: 1, Role: "notice", Kind: "error", Text: "[Lượt bị ngắt · protocol · Đã tính lượt, không tự gửi lại.]", Language: "" },
+                            { ID: 4, Conversation: 2, Role: "notice", Kind: "text", Text: "— Phiên mới · chưa gửi lại nội dung cũ —", Language: "" },
+                            { ID: 5, Conversation: 2, Role: "user", Kind: "text", Text: "Kiểm tra 43", Language: "" },
+                            { ID: 6, Conversation: 2, Role: "assistant", Kind: "text", Text: "Đã nhận 43", Language: "" },
+                            { ID: 6, Conversation: 2, Role: "assistant", Kind: "heading", Text: "Đo thử", Language: "" },
+                            { ID: 6, Conversation: 2, Role: "assistant", Kind: "list", Text: "<b>Kiểm tra</b>", Language: "" },
+                            { ID: 6, Conversation: 2, Role: "assistant", Kind: "code", Text: "fmt.Println(1)", Language: "go" },
+                            { ID: 7, Conversation: 2, Role: "user", Kind: "text", Text: "Kiểm tra 43", Language: "" },
+                            { ID: 8, Conversation: 2, Role: "assistant", Kind: "text", Text: "Đã nhận 43", Language: "" },
+                            { ID: 8, Conversation: 2, Role: "assistant", Kind: "heading", Text: "Đo thử", Language: "" },
+                            { ID: 8, Conversation: 2, Role: "assistant", Kind: "list", Text: "<b>Kiểm tra</b>", Language: "" },
+                            { ID: 8, Conversation: 2, Role: "assistant", Kind: "code", Text: "fmt.Println(1)", Language: "go" },
+                            { ID: 8, Conversation: 2, Role: "assistant", Kind: "text", Text: rep.repeat(68), Language: "" },
+                            { ID: 8, Conversation: 2, Role: "assistant", Kind: "text", Text: rep.repeat(32), Language: "" }
+                        ]
+                    }, true)
+                }
+                if (item && root.qaStaticFed && root.qaWaitTicks >= 24) {\n''',
+    )
+elif variant == "prewarm":
+    (ui_dir / "QaPrewarm.qml").write_text(
+        '''import QtQuick
+import QtQuick.Controls as C
+import QtQuick.Layouts
+
+Item {
+    implicitHeight: 350
+    clip: true
+
+    ColumnLayout {
+        anchors.fill: parent
+        anchors.margins: 8
+        spacing: 6
+
+        RowLayout {
+            Layout.fillWidth: true
+            C.Label { text: "Warmup"; font.bold: true; font.pixelSize: 13 }
+            C.Label { text: "go"; font.family: "monospace"; font.pixelSize: 10 }
+            C.ToolButton { text: "Sao chép"; font.pixelSize: 10 }
+            C.Button { text: "Gửi"; highlighted: true }
+            C.ComboBox { model: ["Ask Review", "Auto"]; font.pixelSize: 11 }
+        }
+
+        ListView {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            clip: true
+            model: [
+                { body: "Kiểm tra 43 · Đã nhận 43 · Một phần · Đo thử · 0123456789", mono: false },
+                { body: "<b>Kiểm tra</b> <i>nghiêng</i> <font face=\\"monospace\\">fmt.Println(1)</font>", mono: false },
+                { body: "package main\\nfunc main() { fmt.Println(1) } // This bounded synthetic text tests UI streaming. 0123456789.", mono: true }
+            ]
+            C.ScrollBar.vertical: C.ScrollBar { policy: C.ScrollBar.AlwaysOn }
+            delegate: Column {
+                width: ListView.view ? ListView.view.width : 300
+                spacing: 4
+                Text {
+                    width: parent.width
+                    text: modelData.body
+                    textFormat: modelData.mono ? Text.PlainText : Text.StyledText
+                    wrapMode: Text.Wrap
+                    font.pixelSize: index === 0 ? 13 : 12
+                    font.bold: index === 0
+                }
+                TextEdit {
+                    visible: !modelData.mono
+                    width: parent.width
+                    readOnly: true
+                    text: modelData.body
+                    textFormat: TextEdit.PlainText
+                    wrapMode: TextEdit.Wrap
+                    font.pixelSize: 12
+                }
+                TextEdit {
+                    visible: modelData.mono
+                    width: parent.width
+                    readOnly: true
+                    text: modelData.body
+                    textFormat: TextEdit.PlainText
+                    wrapMode: TextEdit.Wrap
+                    font.family: "monospace"
+                    font.pixelSize: 11
+                }
+            }
+        }
+
+        C.ScrollView {
+            Layout.fillWidth: true
+            Layout.preferredHeight: 64
+            clip: true
+            C.ScrollBar.horizontal.policy: C.ScrollBar.AlwaysOn
+            C.TextArea {
+                text: "Kiểm tra 43 · Phiên mới · Đang trả lời · Bị ngắt · Đủ lượt"
+                textFormat: TextEdit.PlainText
+                wrapMode: TextEdit.Wrap
+            }
+        }
+    }
+}
+''',
+        encoding="utf-8",
+    )
+    main_qml = ui_dir / "main.qml"
+    replace_exact(main_qml, '    property int qaCycle: 0\n', '    property int qaCycle: 0\n    property bool qaPrewarmActive: false\n')
+    replace_exact(
+        main_qml,
+        '    IslandMorphWindow {\n        id: morphOverlay\n\n        mediaCtrl: mediaController\n',
+        '    IslandMorphWindow {\n        id: morphOverlay\n        qaPrewarmActive: root.qaPrewarmActive\n\n        mediaCtrl: mediaController\n',
+    )
+    replace_exact(
+        main_qml,
+        '                    IslandPopup {\n                        visible: root.inPanel || root.previewPopupOpen\n\n                        mediaCtrl: mediaController\n',
+        '                    IslandPopup {\n                        visible: root.inPanel || root.previewPopupOpen\n                        qaPrewarmActive: root.qaPrewarmActive\n\n                        mediaCtrl: mediaController\n',
+    )
+    replace_exact(
+        main_qml,
+        '''            if (root.qaStage === "warmup_open") {
+                console.error("QA_PANEL warmup_open", root.useMonolithicMorph ? "morph" : "popup")
+                root.openTab("timer")
+                root.qaStage = "warmup_collapse"
+                interval = 1800
+                restart()
+            } else if (root.qaStage === "warmup_collapse") {
+                root.qaCollapseView()
+                root.qaStage = "baseline_mark"
+                interval = 1500
+                restart()
+            }''',
+        '''            if (root.qaStage === "warmup_open") {
+                console.error("QA_PANEL warmup_open", root.useMonolithicMorph ? "morph" : "popup")
+                root.qaPrewarmActive = true
+                root.openTab("timer")
+                root.qaStage = "warmup_collapse"
+                interval = 1800
+                restart()
+            } else if (root.qaStage === "warmup_collapse") {
+                root.qaPrewarmActive = false
+                root.qaCollapseView()
+                root.qaStage = "warmup_gc"
+                interval = 600
+                restart()
+            } else if (root.qaStage === "warmup_gc") {
+                if (typeof gc === "function")
+                    gc()
+                root.qaStage = "baseline_mark"
+                interval = 2500
+                restart()
+            }''',
+    )
+    morph_qml = ui_dir / "IslandMorphWindow.qml"
+    replace_exact(
+        morph_qml,
+        '    property string activeTab: "media"\n',
+        '    property string activeTab: "media"\n    property bool qaPrewarmActive: false\n',
+    )
+    replace_exact(
+        morph_qml,
+        '                        visible: morphWin.enableTimer && morphWin.resolvedTab === "timer"\n',
+        '                        visible: morphWin.enableTimer && morphWin.resolvedTab === "timer" && !morphWin.qaPrewarmActive\n',
+    )
+    replace_exact(
+        morph_qml,
+        '                    Loader { id: aiTrialLoader;',
+        '                    Loader { id: qaPrewarmLoader; Layout.fillWidth: true; active: morphWin.qaPrewarmActive; visible: active; source: "QaPrewarm.qml" }\n                    Loader { id: aiTrialLoader;',
+    )
+    popup_qml = ui_dir / "IslandPopup.qml"
+    replace_exact(
+        popup_qml,
+        '    property string activeTab: "media"\n',
+        '    property string activeTab: "media"\n    property bool qaPrewarmActive: false\n',
+    )
+    replace_exact(
+        popup_qml,
+        '                visible: popupRoot.enableTimer && popupRoot.resolvedTab === "timer"\n',
+        '                visible: popupRoot.enableTimer && popupRoot.resolvedTab === "timer" && !popupRoot.qaPrewarmActive\n',
+    )
+    replace_exact(
+        popup_qml,
+        '                    Loader { id: aiTrialLoader;',
+        '                    Loader { id: qaPrewarmLoader; Layout.preferredWidth: popupRoot.clampedPopupWidth; Layout.fillWidth: true; active: popupRoot.qaPrewarmActive; visible: active; source: "QaPrewarm.qml" }\n                    Loader { id: aiTrialLoader;',
+    )
+elif variant == "empty-ai":
+    (ui_dir / "QaEmptyAi.qml").write_text(
+        '''import QtQuick
+
+Item {
+    implicitHeight: 350
+    clip: true
+}
+''',
+        encoding="utf-8",
+    )
+    for name in ("IslandMorphWindow.qml", "IslandPopup.qml"):
+        replace_exact(
+            ui_dir / name,
+            'source: "TrialChat.qml" }',
+            'source: "QaEmptyAi.qml" }',
+        )
+    replace_exact(
+        ui_dir / "main.qml",
+        '                if (item && item.used === 3 && item.phase === "ready" && !item.morePending) {\n',
+        '                if (root.qaWaitTicks >= 26) {\n',
+    )
+elif variant == "renderloop-basic":
+    write_env(["QSG_RENDER_LOOP=basic"])
+elif variant == "malloc-trim":
+    write_env([
+        "MALLOC_ARENA_MAX=2",
+        "MALLOC_MMAP_THRESHOLD_=131072",
+        "MALLOC_TRIM_THRESHOLD_=131072",
+    ])
+elif variant == "qv4-tune":
+    write_env(["QV4_FORCE_INTERPRETER=1"])
+    replace_exact(
+        ui_dir / "main.qml",
+        '''            } else if (root.qaStage === "do_gc") {
+                if (typeof gc === "function")
+                    gc()
+                root.qaStage = "released_mark"
+                interval = 3000
+                restart()''',
+        '''            } else if (root.qaStage === "do_gc") {
+                if (typeof gc === "function")
+                    gc()
+                const win = root.useMonolithicMorph
+                    ? morphOverlay
+                    : (root.popupCardRef ? root.popupCardRef.hostWindow : null)
+                if (win && typeof win.releaseResources === "function")
+                    win.releaseResources()
+                root.qaStage = "do_gc2"
+                interval = 500
+                restart()
+            } else if (root.qaStage === "do_gc2") {
+                if (typeof gc === "function")
+                    gc()
+                root.qaStage = "released_mark"
+                interval = 2500
+                restart()''',
+    )
+elif variant == "nodf-text":
+    write_env(["QML_DISABLE_DISTANCEFIELD=1"])
+    ap = ui_dir / "AgentPanel.qml"
+    ap_text = ap.read_text(encoding="utf-8")
+    ap_text, n_text = re.subn(
+        r'(^[ \t]+)(textFormat: (?:Text\.PlainText|model\.styled \? Text\.StyledText : Text\.PlainText)\n)',
+        r'\1renderType: Text.NativeRendering\n\1\2',
+        ap_text,
+        flags=re.MULTILINE,
+    )
+    ap_text, n_edit = re.subn(
+        r'(^[ \t]+)(textFormat: TextEdit\.PlainText\n)',
+        r'\1renderType: TextEdit.NativeRendering\n\1\2',
+        ap_text,
+        flags=re.MULTILINE,
+    )
+    if n_text < 10 or n_edit < 1:
+        raise SystemExit(f"nodf-text: unexpected match count in AgentPanel.qml (text={n_text}, edit={n_edit})")
+    ap.write_text(ap_text, encoding="utf-8")
+
+    tc = ui_dir / "TrialChat.qml"
+    tc_text = tc.read_text(encoding="utf-8")
+    tc_text, tc_text_n = re.subn(
+        r'(^[ \t]+)(textFormat: Text\.PlainText\n)',
+        r'\1renderType: Text.NativeRendering\n\1\2',
+        tc_text,
+        flags=re.MULTILINE,
+    )
+    tc_text, tc_edit_n = re.subn(
+        r'(^[ \t]+)(textFormat: TextEdit\.PlainText\n)',
+        r'\1renderType: TextEdit.NativeRendering\n\1\2',
+        tc_text,
+        flags=re.MULTILINE,
+    )
+    if tc_text_n < 3 or tc_edit_n < 1:
+        raise SystemExit(f"nodf-text: unexpected match count in TrialChat.qml (text={tc_text_n}, edit={tc_edit_n})")
+    tc.write_text(tc_text, encoding="utf-8")
+elif variant == "lazy-panel":
+    tc = ui_dir / "TrialChat.qml"
+    replace_exact(tc, 'readonly property bool smoke: true', 'readonly property bool smoke: false')
+    replace_exact(
+        tc,
+        '    property bool stopQueued: false\n',
+        '    property bool stopQueued: false\n    property bool panelNeeded: false\n',
+    )
+    replace_exact(
+        tc,
+        '''        chat.morePending = Boolean(p.More)
+        panel.acceptPage(p, Boolean(isReplay))
+        chat.cursor = panel.committedCount + ":" + panel.previewOffset''',
+        '''        chat.morePending = Boolean(p.More)
+        const hasContent = (p.Blocks && p.Blocks.length > 0)
+            || (p.Delta && p.Delta.length > 0)
+            || p.Next !== "0:0"
+        if (hasContent && !chat.panelNeeded)
+            chat.panelNeeded = true
+        if (panelLoader.item) {
+            panelLoader.item.acceptPage(p, Boolean(isReplay))
+            chat.cursor = panelLoader.item.committedCount + ":" + panelLoader.item.previewOffset
+        } else {
+            chat.cursor = "0:0"
+        }''',
+    )
+    replace_exact(
+        tc,
+        '''    function disconnected() {
+        pollTimer.stop()
+        panel.clearAll()''',
+        '''    function disconnected() {
+        pollTimer.stop()
+        if (panelLoader.item)
+            panelLoader.item.clearAll()
+        panelNeeded = false''',
+    )
+    replace_exact(
+        tc,
+        '''                    if (chat.phase === "closed") {
+                        panel.clearAll()
+                        composer.clear()''',
+        '''                    if (chat.phase === "closed") {
+                        if (panelLoader.item)
+                            panelLoader.item.clearAll()
+                        chat.panelNeeded = false
+                        composer.clear()''',
+    )
+    replace_exact(
+        tc,
+        '''                    if (s.State === "interrupted" && s.Used === 1 && panel.countText("Một phần") === 1) {
+                        chat.dispatch("reset")
+                        return
+                    } else if (s.State === "ready" && s.Used < 3 && !chat.morePending) {
+                        composer.text = "Kiểm tra 43"
+                        chat.submit()
+                        return
+                    } else if (s.State === "ready" && s.Used === 3 && panel.countText("Một phần") === 1
+                               && panel.countText("Đã nhận 43") === 2 && chat.width > 0) {''',
+        '''                    if (s.State === "interrupted" && s.Used === 1 && panelLoader.item && panelLoader.item.countText("Một phần") === 1) {
+                        chat.dispatch("reset")
+                        return
+                    } else if (s.State === "ready" && s.Used < 3 && !chat.morePending) {
+                        composer.text = "Kiểm tra 43"
+                        chat.submit()
+                        return
+                    } else if (s.State === "ready" && s.Used === 3 && panelLoader.item && panelLoader.item.countText("Một phần") === 1
+                               && panelLoader.item.countText("Đã nhận 43") === 2 && chat.width > 0) {''',
+    )
+    replace_exact(
+        tc,
+        '''        AgentPanel {
+            id: panel
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            Layout.minimumHeight: 0
+            Layout.preferredHeight: 0
+            colors: theme
+            placeholderText: chat.phase === "ready"
+                ? "Nhập câu hỏi đầu tiên bên dưới."
+                : (chat.phase === "offline"
+                    ? "Mở Konsole để bắt đầu hoặc nhấn Thử lại."
+                    : "Xác nhận trong Konsole và đăng nhập Google trong Firefox của máy ảo.")
+        }''',
+        '''        Rectangle {
+            id: panelHost
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            Layout.minimumHeight: 0
+            Layout.preferredHeight: 0
+            radius: 6
+            color: theme.field
+            border.width: 1
+            border.color: theme.border
+            clip: true
+
+            readonly property string emptyPlaceholder: chat.phase === "ready"
+                ? "Nhập câu hỏi đầu tiên bên dưới."
+                : (chat.phase === "offline"
+                    ? "Mở Konsole để bắt đầu hoặc nhấn Thử lại."
+                    : "Xác nhận trong Konsole và đăng nhập Google trong Firefox của máy ảo.")
+
+            Text {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.margins: 14
+                visible: !panelLoader.active
+                text: panelHost.emptyPlaceholder
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                horizontalAlignment: Text.AlignHCenter
+                font.pixelSize: 12
+                color: theme.muted
+            }
+
+            Loader {
+                id: panelLoader
+                anchors.fill: parent
+                active: chat.panelNeeded
+                visible: active
+                sourceComponent: Component {
+                    AgentPanel {
+                        colors: theme
+                        placeholderText: panelHost.emptyPlaceholder
+                    }
+                }
+            }
+        }''',
+    )
+    replace_exact(
+        ui_dir / "main.qml",
+        '                if (item && item.used === 3 && item.phase === "ready" && !item.morePending) {\n',
+        '                if (item && item.phase === "ready" && root.qaWaitTicks >= 24) {\n',
+    )
+PY
+
+echo "PREPARED variant=$variant view=$view cycles=$cycles work=$work qml_dir=$qml_dir"

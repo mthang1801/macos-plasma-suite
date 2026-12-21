@@ -1,0 +1,155 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+ulimit -c 0
+
+# Pinned Fedora 43 KDE Live ISO SHA-256 shared with interactive/run.sh.
+readonly ISO_SHA256="181fe3e265fb5850c929f5afb7bdca91bb433b570ef39ece4a7076187435fdab"
+
+usage() {
+    echo "usage: $0 [--work DIR] [--disk FILE] [--iso FILE]" >&2
+    echo "   or: $0 <work-dir> <guest-disk.raw> <target.iso>" >&2
+    echo "  env alternatives: WORK_DIR, GUEST_IMAGE, TARGET_ISO, CYCLES" >&2
+}
+
+work="${WORK_DIR:-}"
+disk="${GUEST_IMAGE:-}"
+iso="${TARGET_ISO:-}"
+pos=()
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --work)
+            [[ $# -ge 2 ]] || { echo "missing value for --work" >&2; usage; exit 2; }
+            work="$2"; shift 2 ;;
+        --work=*) work="${1#--work=}"; shift ;;
+        --disk)
+            [[ $# -ge 2 ]] || { echo "missing value for --disk" >&2; usage; exit 2; }
+            disk="$2"; shift 2 ;;
+        --disk=*) disk="${1#--disk=}"; shift ;;
+        --iso)
+            [[ $# -ge 2 ]] || { echo "missing value for --iso" >&2; usage; exit 2; }
+            iso="$2"; shift 2 ;;
+        --iso=*) iso="${1#--iso=}"; shift ;;
+        -h|--help) usage; exit 0 ;;
+        --) shift; pos+=("$@"); break ;;
+        -*) echo "unknown option: $1" >&2; usage; exit 2 ;;
+        *) pos+=("$1"); shift ;;
+    esac
+done
+
+if [[ ${#pos[@]} -eq 3 ]]; then
+    work="${pos[0]}"
+    disk="${pos[1]}"
+    iso="${pos[2]}"
+elif [[ ${#pos[@]} -ne 0 ]]; then
+    usage
+    exit 2
+fi
+
+[[ -n "$work" ]] || { echo "WORK_DIR (or --work) is required" >&2; usage; exit 2; }
+[[ -n "$disk" ]] || { echo "GUEST_IMAGE (or --disk) is required" >&2; usage; exit 2; }
+[[ -n "$iso" ]] || { echo "TARGET_ISO (or --iso) is required" >&2; usage; exit 2; }
+
+[[ $EUID != 0 && -w /dev/kvm ]] || { echo "must run as non-root with writable /dev/kvm" >&2; exit 1; }
+work=$(realpath -e -- "$work")
+disk=$(realpath -e -- "$disk")
+iso=$(realpath -e -- "$iso")
+[[ -d "$work" ]] || { echo "work dir not found: $work" >&2; exit 1; }
+[[ -f "$disk" && "$disk" != *,* && $(blkid -p -s LABEL -o value "$disk") == ISLAND43 ]] || {
+    echo "invalid ISLAND43 guest disk image: $disk" >&2
+    exit 1
+}
+[[ -f "$iso" && "$iso" != *,* ]] || { echo "invalid ISO file: $iso" >&2; exit 1; }
+[[ $(sha256sum < "$iso") == "${ISO_SHA256}"* ]] || {
+    echo "ISO SHA-256 mismatch (expected Fedora 43 KDE Live $ISO_SHA256)" >&2
+    exit 1
+}
+awk '/^MemAvailable:/ {ok=$2>=7864320} END {exit !ok}' /proc/meminfo || {
+    echo "insufficient host memory (need >= 7864320 KiB MemAvailable)" >&2
+    exit 1
+}
+
+cd "$work"
+[[ -x overlay/fixture/broker ]] || { echo "missing $work/overlay/fixture/broker (run prep-cycles first)" >&2; exit 1; }
+[[ -f guest ]] || { echo "missing $work/guest (run prep-cycles first)" >&2; exit 1; }
+[[ -f overlay/fixture/plasmoids/island/contents/ui/TrialChat.qml ]] || {
+    echo "missing staged plasmoid under $work/overlay/fixture (run prep-cycles first)" >&2
+    exit 1
+}
+
+default_cycles=$(sed -n 's/^cycles="\${CYCLES:-\([0-9][0-9]*\)}"$/\1/p' guest 2>/dev/null | head -n 1 || true)
+cycles="${CYCLES:-${default_cycles:-6}}"
+[[ $cycles =~ ^[0-9]+$ && $cycles -ge 1 ]] || { echo "invalid CYCLES: $cycles" >&2; exit 2; }
+max_wait=$((40 + cycles * 24 + 140))
+if ((max_wait < 330)); then
+    max_wait=330
+fi
+
+mkdir -p overlay/var/lib/dracut/hooks/pre-pivot overlay/fixture
+cp guest overlay/fixture/guest
+chmod +x overlay/fixture/guest
+cat > overlay/var/lib/dracut/hooks/pre-pivot/95-island.sh <<'END'
+if [ -e /etc/initrd-release ] && [ -d /fixture ] && [ -d /sysroot/etc/xdg ]; then
+ cp -r /fixture /run/island
+ if [ -s /fixture/plasmashell.env ]; then
+  mkdir -p /run/systemd/user/plasma-plasmashell.service.d
+  chmod 755 /run/systemd/user/plasma-plasmashell.service.d
+  {
+   echo '[Service]'
+   while IFS= read -r kv || [ -n "$kv" ]; do
+    [ -n "$kv" ] && printf 'Environment=%s\n' "$kv"
+   done < /fixture/plasmashell.env
+  } > /run/systemd/user/plasma-plasmashell.service.d/99-island-variant.conf
+  chmod 644 /run/systemd/user/plasma-plasmashell.service.d/99-island-variant.conf
+ fi
+ mkdir -p /run/systemd/user/plasma-workspace.target.wants
+ cat >/run/systemd/user/island-check.service <<'UNIT'
+[Unit]
+ConditionVirtualization=kvm
+ConditionKernelCommandLine=island.qa=1
+After=plasma-plasmashell.service
+[Service]
+ExecStart=/usr/bin/bash /run/island/guest
+UNIT
+ ln -s ../island-check.service /run/systemd/user/plasma-workspace.target.wants/island-check.service
+ chmod 600 /dev/ttyS0
+ chown 1000 /dev/ttyS0
+ echo 'HOOK' >/dev/ttyS0
+fi
+END
+chmod -R a+rX overlay
+
+if [[ ! -s baseinit || ! -s kernel ]]; then
+    isoinfo -R -i "$iso" -x /boot/x86_64/loader/linux > kernel
+    isoinfo -R -i "$iso" -x /boot/x86_64/loader/initrd > baseinit
+    truncate -s %4 baseinit
+fi
+cp --reflink=auto baseinit initrd
+(cd overlay && find . -print0 | cpio --null --quiet -o -H newc --owner=0:0) >> initrd
+
+export TMPDIR="$work"
+rm -f -- status
+nice -n 10 qemu-system-x86_64 -no-user-config -nodefaults -no-reboot \
+    -name 'Island AI Cycles QA' -machine q35,accel=kvm -cpu host -smp 2 -m 5120 -nic none \
+    -sandbox on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny \
+    -device virtio-vga -display none -monitor none -serial file:status \
+    -drive "file=$disk,format=raw,if=virtio,snapshot=on" -kernel kernel -initrd initrd \
+    -append "root=LABEL=ISLAND43 rw island.qa=1 systemd.mask=serial-getty@ttyS0.service console=tty0 quiet" </dev/null &
+pid=$!
+trap 'kill -TERM "$pid" 2>/dev/null || :; wait "$pid" 2>/dev/null || :' EXIT
+
+for ((i = 1; i <= max_wait; i++)); do
+    sleep 1
+    awk '/^MemAvailable:/ {ok=$2>=2097152} END {exit !ok}' /proc/meminfo || { echo "host memory reserve low" >&2; exit 1; }
+    if [[ -s status ]] && grep -aq '^FINISHED' status; then
+        tail -10 status
+        grep -aq '^FINISHED PASS' status
+        exit
+    fi
+    kill -0 "$pid" 2>/dev/null || break
+done
+if [[ -f status ]]; then
+    tail -15 status
+fi
+exit 1
