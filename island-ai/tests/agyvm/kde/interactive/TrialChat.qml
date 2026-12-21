@@ -12,6 +12,8 @@ Item {
     clip: true
     readonly property bool smoke: false
     property bool transportEnabled: true
+    property var sessionBus: DBus.SessionBus
+    readonly property string protocolErrorNote: "Phản hồi từ dịch vụ không hợp lệ."
     property bool pending: false
     property string phase: "offline"
     property string note: ""
@@ -108,6 +110,54 @@ Item {
         morePending = false
         hasHydrated = false
         stopQueued = false
+        if (note === protocolErrorNote)
+            note = ""
+    }
+
+    function protocolError() {
+        pollTimer.stop()
+        morePending = false
+        stopQueued = false
+        if (phase !== "closed")
+            phase = "failed"
+        note = protocolErrorNote
+    }
+
+    function parseReply(raw, requirePage) {
+        if (raw === null || raw === undefined)
+            return null
+        let s
+        try {
+            s = JSON.parse(String(raw))
+        } catch (e) {
+            return null
+        }
+        if (!s || typeof s !== "object" || Array.isArray(s))
+            return null
+        if (typeof s.State !== "string" || !Object.prototype.hasOwnProperty.call(statusLabels, s.State))
+            return null
+        if (typeof s.Used !== "number" || !isFinite(s.Used) || Math.floor(s.Used) !== s.Used || s.Used < 0)
+            return null
+        if (s.Model !== undefined && typeof s.Model !== "string")
+            return null
+        if (requirePage || s.Next !== undefined) {
+            if (typeof s.Next !== "string" || !/^\d+:\d+$/.test(s.Next))
+                return null
+            if (typeof s.More !== "boolean")
+                return null
+            if (s.Blocks !== undefined && s.Blocks !== null) {
+                if (!Array.isArray(s.Blocks))
+                    return null
+                for (let i = 0; i < s.Blocks.length; ++i) {
+                    const b = s.Blocks[i]
+                    if (!b || typeof b !== "object" || Array.isArray(b))
+                        return null
+                }
+            }
+            if (s.Delta !== undefined && typeof s.Delta !== "string")
+                return null
+        }
+        return s
     }
 
     function reconnect() {
@@ -146,9 +196,10 @@ Item {
                 if (!chat.transportActive)
                     return
                 if (call.isError) {
+                    const errName = call.error && call.error.name !== undefined ? String(call.error.name) : ""
                     if (chat.smoke)
-                        console.warn("TRIAL_ERROR", call.error.name)
-                    if (call.error.name === "org.example.InvalidTurn") {
+                        console.warn("TRIAL_ERROR", errName)
+                    if (errName === "org.example.InvalidTurn") {
                         chat.note = "Kiểm tra nội dung và giới hạn 4 KiB."
                         if (chat.stopQueued && chat.phase === "streaming") {
                             chat.stopQueued = false
@@ -161,7 +212,13 @@ Item {
                     chat.disconnected()
                     return
                 }
-                const s = JSON.parse(String(call.value))
+                const s = chat.parseReply(call.value, isPoll)
+                if (!s) {
+                    chat.protocolError()
+                    return
+                }
+                if (chat.note === chat.protocolErrorNote)
+                    chat.note = ""
                 if (request.indexOf("send:") === 0 && s.Used > chat.used && composer.text === request.slice(5))
                     composer.clear()
                 if (isPoll)
@@ -205,7 +262,7 @@ Item {
                     call.destroy()
             }
         }
-        DBus.SessionBus.asyncCall({
+        sessionBus.asyncCall({
             service: "org.example.IslandTrial",
             path: "/Chat",
             iface: "org.example.IslandTrial",
