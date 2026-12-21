@@ -22,6 +22,7 @@ Rectangle {
     property bool followTail: true
     property bool hasNewMessages: false
     property bool autoScrolling: false
+    property bool disposed: false
     readonly property int maxChunkChars: 512
     readonly property int maxPreviewChunks: 128
     readonly property int blockCount: blockModel.count
@@ -133,14 +134,24 @@ Rectangle {
         id: tailLayout
         objectName: "tailLayout"
         interval: 0
-        onTriggered: if (panel.followTail) panel.jumpToEnd()
+        onTriggered: if (!panel.disposed && panel.followTail) panel.jumpToEnd()
+    }
+
+    function scheduleTailLayout() {
+        if (!disposed)
+            tailLayout.start()
+    }
+
+    Component.onDestruction: {
+        disposed = true
+        tailLayout.stop()
     }
 
     function scrollToLatest() {
         hasNewMessages = false
         followTail = true
         jumpToEnd()
-        tailLayout.start()
+        scheduleTailLayout()
     }
 
     // Only the offline smoke fixture checks committed response markers.
@@ -206,7 +217,7 @@ Rectangle {
         followTail = shouldStick
         hasNewMessages = !shouldStick
         if (shouldStick)
-            tailLayout.start()
+            scheduleTailLayout()
     }
 
     Text {
@@ -399,6 +410,8 @@ Rectangle {
                 onTriggered: codeBox.copied = false
             }
 
+            Component.onDestruction: copiedReset.stop()
+
             Column {
                 id: codeCol
                 width: parent.width
@@ -534,12 +547,12 @@ Rectangle {
 
         onContentHeightChanged: {
             if (panel.followTail && !panel.autoScrolling)
-                tailLayout.start()
+                panel.scheduleTailLayout()
         }
 
         onHeightChanged: {
             if (panel.followTail && !panel.autoScrolling)
-                tailLayout.start()
+                panel.scheduleTailLayout()
         }
 
         delegate: Item {
@@ -625,7 +638,7 @@ Rectangle {
 
             onHeightChanged: {
                 if (panel.followTail && !panel.autoScrolling)
-                    tailLayout.start()
+                    panel.scheduleTailLayout()
             }
 
             Column {

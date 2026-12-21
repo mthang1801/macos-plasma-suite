@@ -2091,3 +2091,80 @@ including popup and graphics allocations. The final sample was taken
 with the panel open. A matched desktop baseline, repeated open/close
 cycles and a long stream are still needed to judge the idle memory
 budget and complete S35. G0 remains blocked.
+
+## P0.5N.3
+
+**Repeated open and close · 21 December 2026.** This round measured the
+memory left in plasmashell after the AI tab is closed. It fixed one leak
+and two lifecycle defects. The Quick Chat budget in section 06 of the
+specification is still not met in IslandPopup.
+
+### Changes
+
+* [TrialChat.qml](tests/agyvm/kde/interactive/TrialChat.qml) issued each
+  D-Bus request with the one-argument `asyncCall` and connected a closure
+  that captured the reply. The reply object was never collected. A probe on
+  Qt 6.10.3 collected 0 of 20 such replies after unload and `gc()`, and 20
+  of 20 with the three-argument form. Dispatch now uses
+  `asyncCall(message, received, received)` and destroys the reply on every
+  path.
+* A reply that arrived after the Loader unloaded the chat raised a
+  `TypeError`, because `deleteLater` leaves the item reachable while its
+  context is gone. The chat sets `disposed` on destruction and ignores late
+  replies.
+* [AgentPanel.qml](tests/agyvm/kde/interactive/AgentPanel.qml) could fire
+  its zero-interval `tailLayout` timer after destruction, in about 1 of 20
+  Fusion 200% runs. It now stops `tailLayout` and the copy-label timer on
+  destruction and refuses to restart them.
+
+### Offline checks
+
+[tst_DbusReplyLifecycle.qml](tests/agyvm/kde/interactive/tst_DbusReplyLifecycle.qml)
+drives the real dispatch path. Its unload-before-reply case failed 5 of 5
+times before the fix. A separate contract case checks reply collection on
+`DBus.SessionBus` directly. It cannot observe the reply inside TrialChat,
+so the leak itself is covered by the probe and the KVM runs below.
+[tst_AgentLifecycle.qml](tests/agyvm/kde/interactive/tst_AgentLifecycle.qml)
+checks that hidden panels stop timers and polls, that 20 load and unload
+cycles destroy every panel, and that replay after reopening adds no
+duplicates. All three Qt Quick test files passed 21 of 21 cases on Qt
+Basic and Fusion offscreen at 100%, 150% and 200%. The flaky case passed
+20 of 20 repeated Fusion 200% runs after the timer change, against 19 of
+20 before. `./test-offline.sh` passed.
+
+### Repeated open and close in KVM
+
+A temporary guest harness ran in no-NIC Fedora 43 Plasma 6.7.6 Wayland
+snapshots (2 vCPUs, 5 GiB RAM). Each cycle opened the AI tab, streamed
+three synthetic replies, collapsed the view and sampled PSS, then switched
+to Timer, called `gc()` and sampled again. The baseline is the median of
+five samples on Timer before the AI tab was first opened. Values cover all
+of plasmashell and come from a single run each.
+
+| Run | First cycle step | Growth after release | Released, last 3 cycles vs baseline |
+| --- | ---: | ---: | ---: |
+| Timer only, 15 cycles | 0.4 MiB | 60 KiB/cycle | +1.9 MiB |
+| IslandMorphWindow, previous code, 15 cycles | 9.4 MiB | 441 KiB/cycle | +16.8 MiB |
+| IslandMorphWindow, fixed, 15 cycles | 10.1 MiB | 204 KiB/cycle | +12.9 MiB |
+| IslandMorphWindow, fixed, 40 cycles | 9.4 MiB | 96 KiB/cycle (cycles 20–40) | +7.7 MiB |
+| IslandPopup, fixed, 15 cycles | 10.8 MiB | 246 KiB/cycle | +15.4 MiB |
+
+* In the 40-cycle run plasmashell returned about 7.8 MiB between cycles 19
+  and 20. The cause is unknown. The whole-run slope is negative because of
+  that drop, so the table uses cycles 20–40.
+* In IslandPopup and in a run that opened the tab without replies, PSS
+  with the panel collapsed stayed nearly flat, at 62 and 64 KiB per cycle.
+  Released PSS rose towards that level and did not exceed it. This looks
+  like memory freed by the panel and kept by the allocator rather than a
+  second leak. It still counts against the budget.
+* The first opening costs about 10 MiB, roughly 3 MiB without replies.
+  Markdown, code fonts and text controls add the rest. Preloading fonts and
+  controls before the baseline moved about 3 MiB of that step into the
+  baseline and left the later growth unchanged. These single runs vary by
+  up to ±100 KiB per cycle.
+
+The D-Bus leak and the two lifecycle defects are fixed. S35 stays open.
+IslandPopup keeps about 15 MiB after use, above the 10 MiB Quick Chat
+budget and below the 20 MiB warning. The next step is to reduce the peak
+footprint of the open panel, then repeat both views over 40 cycles. G0
+remains blocked.

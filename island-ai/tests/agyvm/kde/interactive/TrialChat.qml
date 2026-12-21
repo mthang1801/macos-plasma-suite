@@ -20,6 +20,7 @@ Item {
     property bool autoDemo: false
 
     property bool readyFlag: false
+    property bool disposed: false
     readonly property bool transportActive: readyFlag && transportEnabled
     readonly property bool isShown: visible && Window.window !== null && Window.window.visible
     property bool wasShown: false
@@ -137,78 +138,81 @@ Item {
             return
         const isPoll = request.indexOf("poll:") === 0
         pending = true
-        const call = DBus.SessionBus.asyncCall({
+        function received(call) {
+            try {
+                if (!chat || chat.disposed)
+                    return
+                chat.pending = false
+                if (!chat.transportActive)
+                    return
+                if (call.isError) {
+                    if (chat.smoke)
+                        console.warn("TRIAL_ERROR", call.error.name)
+                    if (call.error.name === "org.example.InvalidTurn") {
+                        chat.note = "Kiểm tra nội dung và giới hạn 4 KiB."
+                        if (chat.stopQueued && chat.phase === "streaming") {
+                            chat.stopQueued = false
+                            chat.dispatch("stop")
+                            return
+                        }
+                        chat.schedulePoll()
+                        return
+                    }
+                    chat.disconnected()
+                    return
+                }
+                const s = JSON.parse(String(call.value))
+                if (request.indexOf("send:") === 0 && s.Used > chat.used && composer.text === request.slice(5))
+                    composer.clear()
+                if (isPoll)
+                    chat.hasHydrated = true
+                chat.acceptPage(s, replay)
+
+                if (chat.stopQueued) {
+                    chat.stopQueued = false
+                    if (chat.phase !== "offline" && chat.phase !== "closed") {
+                        chat.dispatch("stop")
+                        return
+                    }
+                }
+
+                if (!isPoll) {
+                    if (chat.phase === "closed") {
+                        panel.clearAll()
+                        composer.clear()
+                    } else if (request !== "verified" && chat.phase !== "offline")
+                        chat.schedulePoll(true)
+                    return
+                }
+
+                if (chat.smoke && chat.isShown && s.Model === "fixture") {
+                    if (s.State === "interrupted" && s.Used === 1 && panel.countText("Một phần") === 1) {
+                        chat.dispatch("reset")
+                        return
+                    } else if (s.State === "ready" && s.Used < 3 && !chat.morePending) {
+                        composer.text = "Kiểm tra 43"
+                        chat.submit()
+                        return
+                    } else if (s.State === "ready" && s.Used === 3 && panel.countText("Một phần") === 1
+                               && panel.countText("Đã nhận 43") === 2 && chat.width > 0) {
+                        chat.dispatch("verified")
+                        return
+                    }
+                }
+                chat.schedulePoll()
+            } finally {
+                if (call)
+                    call.destroy()
+            }
+        }
+        DBus.SessionBus.asyncCall({
             service: "org.example.IslandTrial",
             path: "/Chat",
             iface: "org.example.IslandTrial",
             member: "Dispatch",
             signature: "(s)",
             arguments: [String(request)]
-        })
-        function received() {
-            chat.pending = false
-            if (!chat.transportActive)
-                return
-            if (call.isError) {
-                if (chat.smoke)
-                    console.warn("TRIAL_ERROR", call.error.name)
-                if (call.error.name === "org.example.InvalidTurn") {
-                    chat.note = "Kiểm tra nội dung và giới hạn 4 KiB."
-                    if (chat.stopQueued && chat.phase === "streaming") {
-                        chat.stopQueued = false
-                        chat.dispatch("stop")
-                        return
-                    }
-                    chat.schedulePoll()
-                    return
-                }
-                chat.disconnected()
-                return
-            }
-            const s = JSON.parse(String(call.value))
-            if (request.indexOf("send:") === 0 && s.Used > chat.used && composer.text === request.slice(5))
-                composer.clear()
-            if (isPoll)
-                chat.hasHydrated = true
-            chat.acceptPage(s, replay)
-
-            if (chat.stopQueued) {
-                chat.stopQueued = false
-                if (chat.phase !== "offline" && chat.phase !== "closed") {
-                    chat.dispatch("stop")
-                    return
-                }
-            }
-
-            if (!isPoll) {
-                if (chat.phase === "closed") {
-                    panel.clearAll()
-                    composer.clear()
-                } else if (request !== "verified" && chat.phase !== "offline")
-                    chat.schedulePoll(true)
-                return
-            }
-
-            if (chat.smoke && chat.isShown && s.Model === "fixture") {
-                if (s.State === "interrupted" && s.Used === 1 && panel.countText("Một phần") === 1) {
-                    chat.dispatch("reset")
-                    return
-                } else if (s.State === "ready" && s.Used < 3 && !chat.morePending) {
-                    composer.text = "Kiểm tra 43"
-                    chat.submit()
-                    return
-                } else if (s.State === "ready" && s.Used === 3 && panel.countText("Một phần") === 1
-                           && panel.countText("Đã nhận 43") === 2 && chat.width > 0) {
-                    chat.dispatch("verified")
-                    return
-                }
-            }
-            chat.schedulePoll()
-        }
-        if (call.isFinished)
-            received()
-        else
-            call.finished.connect(received)
+        }, received, received)
     }
 
     function submit() {
@@ -225,6 +229,12 @@ Item {
         wasShown = isShown
         if (transportActive && isShown)
             reconnect()
+    }
+
+    Component.onDestruction: {
+        disposed = true
+        readyFlag = false
+        pollTimer.stop()
     }
 
     onTransportActiveChanged: {
