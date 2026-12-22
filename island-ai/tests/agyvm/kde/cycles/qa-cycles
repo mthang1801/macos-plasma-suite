@@ -15,6 +15,13 @@
     property int qaResizeCycleStepIdx: 0
     property int qaResizeFramesLeft: 0
     property string qaResizeStepName: ""
+    // Set by prep-cycles --attach. Each cycle then attaches four files, records a clip,
+    // opens and closes every popup and removes all items before it leaves the tab.
+    property bool qaAttachEnabled: false
+    property int qaAttachStep: 0
+    property int qaAttachItems: 0
+    property int qaAttachPopups: 0
+    readonly property var qaAttachPopupNames: ["aiAttachMenu", "aiFolderPopup", "aiModelMenu", "aiMention", "aiSettingsMenu"]
     readonly property var qaResizeSteps: ["min", "600x800", "480x600", "min2", "timer"]
     readonly property var qaResizeCycleSteps: ["600x800", "min", "600x800", "min", "600x800", "min", "600x800", "min", "600x800", "min"]
 
@@ -106,31 +113,94 @@
         }
     }
 
-    function qaFindAiLoader(node, seen) {
+    function qaFindNamed(node, name, seen) {
         if (!node || seen.indexOf(node) !== -1)
             return null
         seen.push(node)
-        if (node.objectName === "aiTrialLoader")
+        if (node.objectName === name)
             return node
         if (node.contentItem) {
-            const hit = qaFindAiLoader(node.contentItem, seen)
+            const hit = qaFindNamed(node.contentItem, name, seen)
             if (hit) return hit
         }
         for (let i = 0; node.data && i < node.data.length; ++i) {
-            const hit = qaFindAiLoader(node.data[i], seen)
+            const hit = qaFindNamed(node.data[i], name, seen)
             if (hit) return hit
         }
         for (let i = 0; node.children && i < node.children.length; ++i) {
-            const hit = qaFindAiLoader(node.children[i], seen)
+            const hit = qaFindNamed(node.children[i], name, seen)
             if (hit) return hit
         }
         return null
     }
 
+    function qaSetPopup(item, name, open) {
+        if (name === "aiFolderPopup") {
+            if (open) item.openFolderPopup()
+            else item.closeFolderPopup(false)
+        } else if (name === "aiModelMenu") {
+            if (open) item.activateModelChip()
+            else item.closeModelMenu(false)
+        } else if (name === "aiMention") {
+            const composer = qaFindNamed(item, "qaComposer", [])
+            composer.text = open ? "@sa" : ""
+            composer.cursorPosition = composer.text.length
+        } else {
+            const menu = qaFindNamed(item, name, [])
+            if (open) menu.open()
+            else menu.close()
+        }
+    }
+
+    // One step per tick. True when all steps are done.
+    function qaAttachTick(item) {
+        const popups = qaAttachPopupNames.length
+        const step = qaAttachStep
+        const ids = item.stagedIds()
+        if (step === 0) {
+            // The fixture gains its microphone after the first page, so ask again as a new showing does.
+            item.smoke = false
+            item.recCheckOwed = true
+            const dir = "file:///run/island/samples/"
+            item.attachUrls([dir + "sample.png", dir + "sample.pdf", dir + "note.txt", dir + "second.png"])
+        } else if (step === 1) {
+            if (ids.length < 4 || !item.micUsable)
+                return false
+            item.startRecording()
+        } else if (step === 2) {
+            if (!item.recording || item.recordSeconds < 0.7)
+                return false
+            item.endRecording("rec-stop")
+        } else if (step === 3) {
+            if (ids.length < 5)
+                return false
+            qaAttachItems = ids.length
+        } else if (step < 4 + 2 * popups) {
+            const name = qaAttachPopupNames[Math.floor((step - 4) / 2)]
+            if (step % 2 === 0) {
+                qaSetPopup(item, name, true)
+            } else {
+                const popup = qaFindNamed(item, name, [])
+                if (!popup || !popup.opened)
+                    return false
+                qaAttachPopups += 1
+                qaSetPopup(item, name, false)
+            }
+        } else if (ids.length > 0) {
+            if (!item.pending)
+                item.detachItem(ids[0], 0)
+            return false
+        } else {
+            return true
+        }
+        qaAttachStep += 1
+        return false
+    }
+
     function qaGetAiLoader() {
         if (root.useMonolithicMorph)
-            return qaFindAiLoader(morphOverlay.contentItem, [])
-        return qaFindAiLoader(root.popupCardRef, [])
+            return qaFindNamed(morphOverlay.contentItem, "aiTrialLoader", [])
+        return qaFindNamed(root.popupCardRef, "aiTrialLoader", [])
     }
 
     function qaCountRunningTimers(node, seen) {
@@ -186,7 +256,15 @@
                 const aiLoader = root.qaGetAiLoader()
                 const item = aiLoader ? aiLoader.item : null
                 root.qaWaitTicks += 1
-                if (item && item.used === 3 && item.phase === "ready" && !item.morePending) {
+                if (item && item.used === 3 && item.phase === "ready" && !item.morePending && root.qaAttachEnabled) {
+                    root.qaAttachStep = 0
+                    root.qaAttachItems = 0
+                    root.qaAttachPopups = 0
+                    root.qaWaitTicks = 0
+                    root.qaStage = "attach"
+                    interval = 500
+                    restart()
+                } else if (item && item.used === 3 && item.phase === "ready" && !item.morePending) {
                     // Let TrialChat dispatch("verified") finish before resizing or collapsing.
                     if (root.qaResizeEnabled && root.qaCycle === 1 && !root.qaResizeDone) {
                         root.qaResizeStepIdx = 0
@@ -228,6 +306,23 @@
                     interval = 250
                     restart()
                 }
+            } else if (root.qaStage === "attach") {
+                const aiLoader = root.qaGetAiLoader()
+                const item = aiLoader ? aiLoader.item : null
+                root.qaWaitTicks += 1
+                const done = item ? root.qaAttachTick(item) : false
+                if (done || root.qaWaitTicks >= 80) {
+                    console.error("QA_ATTACH " + root.qaCycle + " items=" + root.qaAttachItems + " popups=" + root.qaAttachPopups
+                        + " left=" + (item ? item.stagedIds().length : -1) + " step=" + root.qaAttachStep
+                        + (done || !item ? "" : " stuck: phase=" + item.phase + " mic=" + item.canRecord + "/" + item.micUsable
+                            + " rec=" + item.recording + "/" + item.recStartPending + "/" + item.recordSeconds
+                            + " wire=" + item.inFlightRequest + "/" + item.requestQueue + " share=" + item.shareNoticeOpen))
+                    root.qaStage = "cycle_collapse"
+                    interval = 300
+                } else {
+                    interval = 150
+                }
+                restart()
             } else if (root.qaStage === "resize_apply") {
                 const step = root.qaResizeSteps[root.qaResizeStepIdx]
                 root.qaResizeStepName = step

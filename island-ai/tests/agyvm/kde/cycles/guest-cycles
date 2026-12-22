@@ -157,6 +157,18 @@ measure_stage() {
     fi
 }
 
+# Written by prep-cycles --attach. Every cycle removes its items one by one, and
+# their staged files must go with them. Sign-out is covered by the broker tests.
+stage_dir="$XDG_RUNTIME_DIR/island-ai"
+if [[ -d /run/island/samples ]]; then
+    export ISLAND_QA_ATTACH=1
+    echo ATTACH_MODE
+fi
+emit_staging() {
+    [[ -n ${ISLAND_QA_ATTACH:-} ]] || return 0
+    echo "STAGING $1 files=$(find "$stage_dir" -type f 2>/dev/null | wc -l)"
+}
+
 rpm -q plasma-workspace
 cd /run/island
 if [[ -s /run/island/plasmashell.env ]]; then
@@ -194,7 +206,7 @@ seen_base=0
 while IFS= read -r -t 30 line <&"${JLOG[0]}"; do
     line=${line%$'\r'}
     case "$line" in
-        *QA_PANEL*|*QA_RESIZE*|*QA_SHOT*|*TRIAL_ERROR*|*TypeError*|*ReferenceError*|*"Binding loop"*|*TrialChat.qml*|*AgentPanel.qml*|*com.macosglass.island*Error*|*com.macosglass.island*error*)
+        *QA_PANEL*|*QA_ATTACH*|*QA_RESIZE*|*QA_SHOT*|*TRIAL_ERROR*|*TypeError*|*ReferenceError*|*"Binding loop"*|*TrialChat.qml*|*AgentPanel.qml*|*com.macosglass.island*Error*|*com.macosglass.island*error*)
             echo "$line"
             ;;
     esac
@@ -210,6 +222,7 @@ while IFS= read -r -t 30 line <&"${JLOG[0]}"; do
         elif [[ $stage == released ]]; then
             measure_stage "$cycle" released 3 0.25
             emit_session "$cycle"
+            emit_staging "$cycle"
             stop_broker
             flush_broker_log "$cycle"
             if ((cycle < cycles)); then

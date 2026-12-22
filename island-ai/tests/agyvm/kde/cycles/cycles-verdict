@@ -49,6 +49,16 @@ $1 == "SESSION" && $2 ~ /^[0-9]+$/ {
     if ($0 !~ / locked=no( |$)/) locked_at[c] = 1
     if ($0 !~ / dpms=On( |$)/) blank_at[c] = 1
 }
+$1 == "ATTACH_MODE" { attach = 1 }
+$1 == "STAGING" && $2 ~ /^[0-9]+$/ && $3 ~ /^files=[0-9]+$/ {
+    has_staging[$2 + 0] = 1
+    if ($3 != "files=0") staged_at[$2 + 0] = 1
+}
+/QA_ATTACH [0-9]+ / {
+    s = $0
+    sub(/.*QA_ATTACH /, "", s)
+    if (s ~ / items=5 popups=5 left=0 /) attached_at[s + 0] = 1
+}
 $1 == "PSS_BASE" && NF >= 2 && $2 ~ /^[0-9]+$/ {
     pss_base = $2 + 0
     has_pss_base = 1
@@ -395,6 +405,30 @@ END {
         printf "display_off_cycles=%s\n", session_blank
         reasons = reasons " display_off"
         fail = 1
+    }
+
+    if (attach) {
+        attach_miss = ""; staging_miss = ""; staging_left = ""
+        for (c = 1; c <= N; c++) {
+            if (!attached_at[c]) attach_miss = attach_miss (attach_miss == "" ? "" : ",") c
+            if (!has_staging[c]) staging_miss = staging_miss (staging_miss == "" ? "" : ",") c
+            if (staged_at[c]) staging_left = staging_left (staging_left == "" ? "" : ",") c
+        }
+        if (attach_miss != "") {
+            printf "attach_incomplete_cycles=%s\n", attach_miss
+            reasons = reasons " attach_incomplete"
+            fail = 1
+        }
+        if (staging_miss != "") {
+            printf "staging_missing=%s\n", staging_miss
+            reasons = reasons " missing_staging"
+            fail = 1
+        }
+        if (staging_left != "") {
+            printf "staging_left_cycles=%s\n", staging_left
+            reasons = reasons " staging_not_empty"
+            fail = 1
+        }
     }
 
     if (fail) {
