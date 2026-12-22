@@ -40,7 +40,8 @@ first `miss`.
 
 ## Results
 
-**Image and audio pass with a real account. PDF is not tested.** Run 7, 2026-12-22, CLI 1.6.2,
+**Image and audio pass with a real account. This probe never got to the PDF**; the
+composer read one later, see [P0.5N.6](../../../../README.md#p05n6-real). Run 7, 2026-12-22, CLI 1.6.2,
 `gemini-4-hydrogen` with `medium`, every deny rule in place.
 
 All 8 approved real turns are spent. Runs 1 to 6 used CLI 1.6.1. The user signed in each time.

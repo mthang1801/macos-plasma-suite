@@ -2341,9 +2341,8 @@ the user choose a Gemini model and its effort. It follows the
 [decisions](../docs/specs/2026-12-16-island-ai.html#composer-context) of
 22 December. It exists only in the VM trial.
 
-**Not accepted yet.** Three of the five acceptance turns with a real account are
-used, see [Real account](#p05n6-real). Stopping an answer with ■ and changing the
-model in the middle of a conversation are still open.
+**The five acceptance turns with a real account are done**, see
+[Real account](#p05n6-real). What was not tried is under [Limits](#p05n6-limits).
 
 ### How content travels
 
@@ -2392,18 +2391,20 @@ the limit. It now reads "Mới tìm trong một phần thư mục".
 <a id="p05n6-real"></a>
 ### Real account
 
-On 23 December the user signed in inside the VM, on two sessions, and sent three
-turns with CLI 1.6.2 and `gemini-helium`. The files came from the project, the
-microphone was virtual. The broker's trace names the markers found in a reply,
-and the user's screen recordings show the replies.
+On 23 December the user signed in inside the VM, on two sessions, and sent five
+turns with CLI 1.6.2, the first three with `gemini-helium`. The files came from
+the project, the microphone was virtual. The broker's trace names the markers found in a reply,
+and the user's screen recordings show all five.
 
 | Turn | Sent | Result |
 | --- | --- | --- |
 | 1 | an image, a note, a PDF and two voice clips in one message | pass: `CAM 47`, `KIWI 58`, `LAM 82` and "lemon 36" for both clips |
 | 2 | a PDF found with `@` | pass: `LAM 82` |
-| 3 | a long answer, to be stopped with ■ | ended by itself before ■ was pressed, so ■ is not tested |
+| 3 | a long answer, to be stopped with ■ | ended by itself before ■ was pressed |
+| 4 | the model changed to `gemini-4-hydrogen`, effort High, in the same conversation, then a question about the earlier PDF | pass: `LAM 82` |
+| 5 | a long answer, stopped with ■ after it had begun | pass: the text stayed, followed by "[Đã dừng.]" |
 
-In both sessions the model was changed before the first message, and the share
+In both sessions the model was also changed before the first message, and the share
 notice appeared before the first files left the VM. In turn 3 the trace also
 says `saw=voice`. That is a false match on the 36 streets of old Hanoi.
 
@@ -2449,8 +2450,10 @@ released and closed.
 <a id="p05n6-limits"></a>
 ### Limits
 
-* With the real service, stopping an answer and changing the model in the middle
-  of a conversation were never tried. Two approved turns are left.
+* Turn 5 was the last one, so no message was sent to the real service after a
+  stop. All approved turns are spent.
+* The file dialog fix has tests and was tried by the user, but no second reviewer
+  has read it.
 * No real microphone was used, and no Bluetooth headset, whose delay before the
   first sound is unknown.
 * These were tested only offscreen or by the harness: dragging files in, typing Vietnamese with an input method, pasting an image, and

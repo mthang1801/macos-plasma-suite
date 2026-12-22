@@ -339,7 +339,7 @@ Starts only if Task 2 recorded `audio=pass`.
 - [ ] **Step 2:** Full check, independent parts in parallel: nine QML configs, `test-offline.sh`, `tests/qml`, `check_command_names.sh`, `test_morph_geometry.py`, `verdict_test.sh`, `test_judge.py`, `test_popup_screen.sh`.
 - [ ] **Step 3:** KVM memory: 3 runs each for IslandMorphWindow and IslandPopup, two VMs at a time when at least 8.4 GB is free. Expected: PASS at ≤ 128 KiB/cycle with an unlocked, lit screen.
 - [ ] **Step 4:** Screenshots of cards, `@`, model menu, recording and consent, light and dark, at 368 px and 600 px. Compare them with the drawing accepted in Task 1B.
-- [ ] **Step 5: Real run, at most 5 turns,** signed in by the user: image and text file; `@` PDF; voice clip; another model with a follow-up; a long answer stopped with `■`. Record pass or fail only.
+- [x] **Step 5: Real run, at most 5 turns,** signed in by the user: image and text file; `@` PDF; voice clip; another model with a follow-up; a long answer stopped with `■`. Record pass or fail only.
 - [ ] **Step 6:** Whole-branch review by Neon, then by a fresh Claude reviewer. Fix the findings and repeat the affected checks.
 - [ ] **Step 7:** Update the docs with measured results and what stays unverified (a real microphone, real drag and drop on the desktop, Business accounts).
 - [ ] **Step 8: Commit.** `docs(island-ai): record the composer acceptance`. Push or merge only when the user asks.
