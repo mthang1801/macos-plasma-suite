@@ -47,6 +47,73 @@ Item {
     readonly property bool shareNoticeOpen: shareNoticeMode.length > 0
     property var dockNoticeLines: []
     property bool dockNoticeTight: false
+    property string dockNoticeGlyph: "warn"
+    property var modelList: []
+    property var effortList: []
+    property string modelNotice: ""
+    property string requestedModelName: ""
+    property bool modelFailedDismissed: false
+    property bool showingModelFailed: false
+    readonly property bool hasModelList: Array.isArray(modelList) && modelList.length > 0
+    readonly property bool modelLocked: hasModelList && (phase === "streaming" || phase === "connecting" || phase === "limit")
+    readonly property bool modelCanOpen: hasModelList && (phase === "ready" || phase === "choose")
+    readonly property bool modelInteractive: modelCanOpen || modelLocked
+    readonly property var currentModelChoice: {
+        if (!Array.isArray(modelList))
+            return null
+        for (let i = 0; i < modelList.length; ++i) {
+            if (modelList[i] && modelList[i].Current === true)
+                return modelList[i]
+        }
+        return null
+    }
+    readonly property var currentEffortChoice: {
+        if (!Array.isArray(effortList))
+            return null
+        for (let i = 0; i < effortList.length; ++i) {
+            if (effortList[i] && effortList[i].Current === true)
+                return effortList[i]
+        }
+        return null
+    }
+    readonly property string chipModelText: {
+        if (phase === "choose")
+            return "Chọn mô hình"
+        if (!hasModelList)
+            return modelName
+        if (!currentModelChoice)
+            return modelName
+        const raw = String(currentModelChoice.Name)
+        return raw.indexOf("Gemini 4 ") === 0 ? raw.slice(9) : raw
+    }
+    readonly property string chipEffortText: {
+        if (phase === "choose")
+            return ""
+        if (!hasModelList)
+            return "Medium"
+        return currentEffortChoice ? String(currentEffortChoice.Name) : ""
+    }
+    readonly property string modelLockReason: {
+        if (phase === "streaming")
+            return "Chờ Gemini trả lời xong để đổi mô hình."
+        if (phase === "connecting")
+            return "Đang kết nối, chờ xong để đổi mô hình."
+        if (phase === "limit")
+            return "Đã đủ " + trialLimit + " lượt, không thể đổi mô hình."
+        return ""
+    }
+    readonly property string chipAccessibleName: {
+        if (phase === "choose")
+            return "Chọn mô hình"
+        if (modelLocked) {
+            if (phase === "streaming")
+                return "Khoá mô hình khi đang trả lời"
+            if (phase === "connecting")
+                return "Khoá mô hình khi đang mở"
+            return "Khoá mô hình khi đã đủ lượt"
+        }
+        return chipModelText + (chipEffortText.length > 0 ? (" · " + chipEffortText) : "")
+    }
     property bool dragActive: false
     property bool attachSuppressFocus: false
     property int pendingFocusIndex: -1
@@ -83,6 +150,7 @@ Item {
         login: "Đăng nhập",
         interrupted: "Bị ngắt",
         connecting: "Đang mở",
+        choose: "Chọn mô hình",
         failed: "Đã dừng",
         ready: "Sẵn sàng",
         streaming: "Đang trả lời",
@@ -133,8 +201,31 @@ Item {
             chat.used = Number(p.Used)
         if (p.Model !== undefined)
             chat.modelName = String(p.Model).replace("gemini-4-hydrogen", "Hydrogen").replace("-medium", "") || "Gemini"
+        if (p.Models !== undefined)
+            chat.modelList = cloneChoices(p.Models)
+        if (p.Efforts !== undefined)
+            chat.effortList = cloneChoices(p.Efforts)
+        chat.modelNotice = p.ModelNotice !== undefined ? String(p.ModelNotice) : ""
         if (p.Items !== undefined && p.Items !== null)
             chat.syncItems(p.Items)
+        if (chat.phase === "choose" && chat.modelNotice === "failed") {
+            const wasOpen = modelMenu.opened || modelMenu.visible
+            closeModelMenu(wasOpen)
+            if (!chat.modelFailedDismissed) {
+                const failedName = chat.requestedModelName
+                    || (chat.currentModelChoice ? String(chat.currentModelChoice.Name) : "")
+                    || "mô hình đã chọn"
+                chat.showingModelFailed = true
+                chat.showDockNotice(["Không đổi được sang " + chat.shortName(failedName) + ". Hãy chọn lại mô hình."], false, "warn")
+            }
+        } else if (chat.phase === "ready") {
+            chat.requestedModelName = ""
+            chat.modelFailedDismissed = false
+            if (chat.showingModelFailed)
+                chat.clearDockNotice()
+        } else if (chat.phase === "closed") {
+            chat.clearModelCatalog()
+        }
         // Action acknowledgements contain status only. Advance the
         // cursor and change the transcript exclusively on poll replies.
         if (p.Next === undefined)
@@ -142,6 +233,99 @@ Item {
         chat.morePending = Boolean(p.More)
         panel.acceptPage(p, Boolean(isReplay))
         chat.cursor = panel.committedCount + ":" + panel.previewOffset
+    }
+
+    function cloneChoices(list) {
+        if (!Array.isArray(list))
+            return []
+        const out = []
+        for (let i = 0; i < list.length; ++i) {
+            const c = list[i]
+            out.push({ Value: String(c.Value), Name: String(c.Name), Current: Boolean(c.Current) })
+        }
+        return out
+    }
+
+    function clearModelCatalog() {
+        modelList = []
+        effortList = []
+        modelNotice = ""
+        requestedModelName = ""
+        modelFailedDismissed = false
+        showingModelFailed = false
+    }
+
+    function defaultModelDisplayName() {
+        if (Array.isArray(modelList)) {
+            for (let i = 0; i < modelList.length; ++i) {
+                if (modelList[i] && modelList[i].Value === "gemini-4-hydrogen")
+                    return String(modelList[i].Name)
+            }
+        }
+        return "Gemini 4 Hydrogen"
+    }
+
+    function closeModelMenu(restoreFocus) {
+        modelMenu.closeSilently()
+        if (restoreFocus && !disposed && isShown && modelInteractive)
+            modelChip.forceActiveFocus()
+    }
+
+    function activateModelChip() {
+        if (disposed)
+            return
+        closeMention(false)
+        closeFolderPopup(false)
+        if (attachMenu.visible || attachMenu.opened) {
+            attachSuppressFocus = true
+            attachMenu.close()
+        }
+        if (settingsMenu.visible || settingsMenu.opened)
+            settingsMenu.close()
+        if (modelLocked) {
+            closeModelMenu(false)
+            showDockNotice([modelLockReason], false, "lock")
+            return
+        }
+        if (!modelCanOpen)
+            return
+        if (modelMenu.opened)
+            modelMenu.close()
+        else
+            modelMenu.open()
+    }
+
+    function chooseModel(value, name, isCurrent) {
+        // After a failure the old model is still marked. Choosing it again must leave this state.
+        if (!transportActive || !modelCanOpen || (isCurrent && phase !== "choose"))
+            return
+        requestedModelName = String(name)
+        modelFailedDismissed = false
+        showingModelFailed = false
+        clearDockNotice()
+        enqueue("model:" + String(value))
+    }
+
+    function chooseEffort(value, name, isCurrent) {
+        // After a failure the old model is still marked. Choosing it again must leave this state.
+        if (!transportActive || !modelCanOpen || (isCurrent && phase !== "choose"))
+            return
+        const curName = currentModelChoice ? String(currentModelChoice.Name) : ""
+        requestedModelName = curName ? (curName + " · " + String(name)) : String(name)
+        modelFailedDismissed = false
+        showingModelFailed = false
+        clearDockNotice()
+        enqueue("effort:" + String(value))
+    }
+
+    function chooseDefaultModel() {
+        if (!transportActive || !modelCanOpen)
+            return
+        requestedModelName = defaultModelDisplayName()
+        modelFailedDismissed = false
+        showingModelFailed = false
+        clearDockNotice()
+        enqueue("model:default")
     }
 
     function isTurnRequest(req) {
@@ -232,17 +416,24 @@ Item {
     }
 
     function clearDockNotice() {
+        if (showingModelFailed) {
+            showingModelFailed = false
+            modelFailedDismissed = true
+        }
         if (dockNoticeLines.length > 0)
             dockNoticeLines = []
         if (dockNoticeTight)
             dockNoticeTight = false
+        if (dockNoticeGlyph !== "warn")
+            dockNoticeGlyph = "warn"
         if (folderRefused)
             folderRefused = false
     }
 
-    function showDockNotice(lines, tight) {
+    function showDockNotice(lines, tight, glyph) {
         if (chat.note !== chat.protocolErrorNote)
             chat.note = ""
+        dockNoticeGlyph = glyph ? String(glyph) : "warn"
         dockNoticeTight = Boolean(tight)
         dockNoticeLines = lines
     }
@@ -294,6 +485,7 @@ Item {
     function openShareNotice(mode, turnObj) {
         closeMention(false)
         closeFolderPopup(false)
+        closeModelMenu(false)
         if (attachMenu.visible || attachMenu.opened) {
             attachSuppressFocus = true
             attachMenu.close()
@@ -496,7 +688,7 @@ Item {
         if (!draftReady || disposed || pickingMention)
             return
         mentionPopup.composing = Boolean(composing)
-        if (!canAttach || !transportActive || !isShown || shareNoticeOpen || folderPopup.opened || attachMenu.opened) {
+        if (!canAttach || !transportActive || !isShown || shareNoticeOpen || folderPopup.opened || attachMenu.opened || modelMenu.opened) {
             if (mentionOpen)
                 closeMention(false)
             return
@@ -588,6 +780,7 @@ Item {
         if (disposed || !canAttach)
             return
         closeMention(false)
+        closeModelMenu(false)
         if (attachMenu.visible || attachMenu.opened) {
             attachSuppressFocus = true
             attachMenu.close()
@@ -736,6 +929,8 @@ Item {
         closeShareNotice(false)
         closeMention(false)
         closeFolderPopup(false)
+        closeModelMenu(false)
+        clearModelCatalog()
         if (attachMenu.visible || attachMenu.opened) {
             attachSuppressFocus = true
             attachMenu.close()
@@ -756,6 +951,7 @@ Item {
         closeShareNotice(false)
         closeMention(false)
         closeFolderPopup(false)
+        closeModelMenu(false)
         folderDialogLoader.active = false
         mentionAwaitsFolder = false
         clearQueue()
@@ -854,6 +1050,33 @@ Item {
         }
         if (s.Partial !== undefined && typeof s.Partial !== "boolean")
             return null
+        if (s.ModelNotice !== undefined) {
+            if (typeof s.ModelNotice !== "string"
+                || (s.ModelNotice !== "" && s.ModelNotice !== "missing" && s.ModelNotice !== "failed"))
+                return null
+        }
+        if (s.Models !== undefined) {
+            if (!Array.isArray(s.Models) || s.Models.length > 32)
+                return null
+            for (let i = 0; i < s.Models.length; ++i) {
+                const m = s.Models[i]
+                if (!m || typeof m !== "object" || Array.isArray(m))
+                    return null
+                if (typeof m.Value !== "string" || typeof m.Name !== "string" || typeof m.Current !== "boolean")
+                    return null
+            }
+        }
+        if (s.Efforts !== undefined) {
+            if (!Array.isArray(s.Efforts) || s.Efforts.length > 8)
+                return null
+            for (let i = 0; i < s.Efforts.length; ++i) {
+                const e = s.Efforts[i]
+                if (!e || typeof e !== "object" || Array.isArray(e))
+                    return null
+                if (typeof e.Value !== "string" || typeof e.Name !== "string" || typeof e.Current !== "boolean")
+                    return null
+            }
+        }
         return s
     }
 
@@ -943,6 +1166,8 @@ Item {
                             chat.requestQueue.shift()
                             chat.refreshTurnQueued()
                         }
+                        if (req.indexOf("model:") === 0 || req.indexOf("effort:") === 0)
+                            chat.requestedModelName = ""
                         chat.showDockNotice(["Thao tác không hợp lệ."], false)
                         if (chat.drainQueue())
                             return
@@ -1129,6 +1354,7 @@ Item {
         closeShareNotice(false)
         closeMention(false)
         closeFolderPopup(false)
+        closeModelMenu(false)
         fileDialogLoader.active = false
         folderDialogLoader.active = false
         pollTimer.stop()
@@ -1154,7 +1380,9 @@ Item {
                 attachMenu.close()
             }
         }
-        if (phase === "offline" || phase === "closed" || phase === "failed" || phase === "limit")
+        if (!modelCanOpen)
+            closeModelMenu(false)
+        if (phase === "offline" || phase === "closed" || phase === "failed" || phase === "limit" || phase === "choose")
             closeShareNotice(false)
     }
 
@@ -1169,6 +1397,7 @@ Item {
         if (narrow) {
             closeMention(false)
             closeFolderPopup(false)
+            closeModelMenu(false)
         }
         if (narrow && (settingsMenu.visible || settingsMenu.opened))
             settingsMenu.close()
@@ -1194,6 +1423,7 @@ Item {
             closeShareNotice(false)
             closeMention(false)
             closeFolderPopup(false)
+            closeModelMenu(false)
         }
         if (!transportActive) {
             wasShown = isShown
@@ -1740,7 +1970,7 @@ Item {
                 ? "Nhập câu hỏi đầu tiên bên dưới."
                 : (chat.phase === "offline"
                     ? "Mở Konsole để bắt đầu hoặc nhấn Thử lại."
-                    : "Xác nhận trong Konsole và đăng nhập Google trong Firefox của máy ảo.")
+                    : chat.hasModelList ? "" : "Xác nhận trong Konsole và đăng nhập Google trong Firefox của máy ảo.")
         }
 
         ColumnLayout {
@@ -1798,7 +2028,7 @@ Item {
                                 Layout.preferredWidth: 18
                                 Layout.preferredHeight: 18
                                 Layout.alignment: Qt.AlignVCenter
-                                name: "warn"
+                                name: chat.dockNoticeGlyph
                                 color: theme.accent
                             }
 
@@ -1854,6 +2084,8 @@ Item {
                 readonly property real mentionMaxHeight: Math.max(36, topEdgeInChat - 6 - (aiFrame.border.width + aiFrame.padding))
                 readonly property real folderBottomOffset: dockNotice.visible ? (dockNotice.height + dockLayout.spacing) : 0
                 readonly property real folderMaxHeight: Math.max(73, topEdgeInChat - folderBottomOffset - 6 - (aiFrame.border.width + aiFrame.padding))
+                readonly property real modelBottomOffset: (dockNotice.visible && chat.showingModelFailed) ? (dockNotice.height + dockLayout.spacing) : 0
+                readonly property real modelMaxHeight: Math.max(73, topEdgeInChat - modelBottomOffset - 6 - (aiFrame.border.width + aiFrame.padding))
                 radius: 14
                 color: theme.card
                 border.width: 1
@@ -1910,6 +2142,26 @@ Item {
                             folderDialogLoader.active = true
                     }
                     onClosedByUser: chat.closeFolderPopup(true)
+                }
+
+                AiModelMenu {
+                    id: modelMenu
+                    parent: aiComposer
+                    theme: chat.theme
+                    compact: chat.compact
+                    maxWidth: aiComposer.width
+                    maxHeight: aiComposer.modelMaxHeight
+                    bottomOffset: aiComposer.modelBottomOffset
+                    modelList: chat.modelList
+                    effortList: chat.effortList
+                    missingNotice: chat.phase === "choose" && chat.modelNotice === "missing"
+                    onModelChosen: (value, name, isCurrent) => chat.chooseModel(value, name, isCurrent)
+                    onEffortChosen: (value, name, isCurrent) => chat.chooseEffort(value, name, isCurrent)
+                    onDefaultChosen: chat.chooseDefaultModel()
+                    onClosedByUser: {
+                        if (!chat.disposed && chat.isShown && chat.modelInteractive)
+                            modelChip.forceActiveFocus()
+                    }
                 }
 
                 C.Menu {
@@ -2105,6 +2357,7 @@ Item {
 
                         C.TextArea {
                             id: composer
+                            onActiveFocusChanged: if (activeFocus) chat.closeModelMenu(false)
                             function handleMentionKey(event, composing) {
                                 if (!chat.mentionOpen || composing) {
                                     event.accepted = false
@@ -2278,27 +2531,156 @@ Item {
                             }
                             Keys.onReturnPressed: if (enabled) clicked()
                             Keys.onEnterPressed: if (enabled) clicked()
-                            Keys.onDownPressed: if (enabled && !attachMenu.opened) { chat.closeMention(false); attachMenu.open() }
-                            onClicked: { chat.closeMention(false); attachMenu.opened ? attachMenu.close() : attachMenu.open() }
+                            Keys.onDownPressed: if (enabled && !attachMenu.opened) { chat.closeMention(false); chat.closeModelMenu(false); attachMenu.open() }
+                            onClicked: { chat.closeMention(false); chat.closeModelMenu(false); attachMenu.opened ? attachMenu.close() : attachMenu.open() }
                         }
 
-                        C.Label {
+                        C.ToolButton {
                             id: modelChip
                             objectName: "aiModelChip"
+                            readonly property real chipGap: chat.hideModelSpark ? 2 : 4
+                            readonly property color chipColor: chat.modelLocked ? theme.sub : (modelMenu.opened ? theme.accent : theme.fg)
+                            readonly property real leadW: chat.modelLocked ? 14 : (!chat.hideModelSpark ? Math.ceil(modelSparkLabel.implicitWidth) : 0)
+                            readonly property real leadGap: leadW > 0 ? chipGap : 0
+                            readonly property real effortW: chat.chipEffortText.length > 0 ? Math.ceil(modelEffortLabel.implicitWidth) : 0
+                            readonly property real caretW: Math.ceil(modelCaretLabel.implicitWidth)
+                            readonly property real nameMaxW: Math.max(0, width - leadW - leadGap - effortW - chipGap - caretW)
                             x: attachBtn.x + attachBtn.width + toolsRow.toolGap
                             anchors.verticalCenter: parent.verticalCenter
-                            width: Math.min(Math.ceil(implicitWidth), toolsRow.maxModelW)
-                            height: Math.ceil(font.pixelSize * 1.5)
-                            text: (chat.hideModelSpark ? "" : "✦ ") + chat.modelName + " · Medium ▾"
-                            textFormat: Text.PlainText
-                            elide: Text.ElideRight
-                            maximumLineCount: 1
-                            verticalAlignment: Text.AlignTop
+                            height: 26
+                            implicitHeight: 26
+                            implicitWidth: leadW + leadGap + Math.ceil(modelNameLabel.implicitWidth) + effortW + chipGap + caretW
+                            width: Math.min(implicitWidth, toolsRow.maxModelW)
+                            padding: 0
+                            topPadding: 0
+                            bottomPadding: 0
+                            leftPadding: 0
+                            rightPadding: 0
+                            topInset: 0
+                            bottomInset: 0
+                            // The focus ring stays clear of the lock and the arrow.
+                            leftInset: -5
+                            rightInset: -5
+                            opacity: 1
+                            enabled: chat.modelInteractive
+                            focusPolicy: chat.modelInteractive ? Qt.StrongFocus : Qt.NoFocus
+                            activeFocusOnTab: chat.modelInteractive
+                            Accessible.name: chat.chipAccessibleName
+                            Accessible.role: chat.modelLocked ? Accessible.Button : Accessible.ButtonMenu
                             font.family: "Noto Sans Symbols 2"
                             font.pixelSize: 13
-                            lineHeightMode: Text.FixedHeight
-                            lineHeight: font.pixelSize * 1.5
-                            color: theme.fg
+                            baselineOffset: modelChipContent.y + modelNameLabel.y + modelNameLabel.baselineOffset
+                            background: Rectangle {
+                                radius: 10
+                                color: "transparent"
+                                border.width: modelChip.activeFocus ? 2 : 0
+                                border.color: theme.accent
+                            }
+                            contentItem: Item {
+                                id: modelChipContent
+                                readonly property real lineH: Math.ceil(13 * 1.5)
+                                readonly property real lineY: Math.floor((height - lineH) / 2)
+
+                                AiGlyph {
+                                    objectName: "aiModelLock"
+                                    visible: chat.modelLocked
+                                    x: 0
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: 14
+                                    height: 14
+                                    name: "lock"
+                                    color: theme.sub
+                                }
+
+                                Text {
+                                    id: modelSparkLabel
+                                    objectName: "aiModelSpark"
+                                    visible: !chat.modelLocked && !chat.hideModelSpark
+                                    x: 0
+                                    y: modelChipContent.lineY
+                                    height: modelChipContent.lineH
+                                    text: "✦"
+                                    textFormat: Text.PlainText
+                                    font.family: "Noto Sans Symbols 2"
+                                    font.pixelSize: 13
+                                    lineHeightMode: Text.FixedHeight
+                                    lineHeight: 13 * 1.5
+                                    verticalAlignment: Text.AlignTop
+                                    color: modelChip.chipColor
+                                    Accessible.ignored: true
+                                }
+
+                                Text {
+                                    id: modelNameLabel
+                                    objectName: "aiModelName"
+                                    x: modelChip.leadW + modelChip.leadGap
+                                    y: modelChipContent.lineY
+                                    width: Math.min(Math.ceil(implicitWidth), modelChip.nameMaxW)
+                                    height: modelChipContent.lineH
+                                    text: chat.chipModelText
+                                    textFormat: Text.PlainText
+                                    elide: Text.ElideRight
+                                    maximumLineCount: 1
+                                    font.pixelSize: 13
+                                    lineHeightMode: Text.FixedHeight
+                                    lineHeight: 13 * 1.5
+                                    verticalAlignment: Text.AlignTop
+                                    color: modelChip.chipColor
+                                }
+
+                                Text {
+                                    id: modelEffortLabel
+                                    objectName: "aiModelEffort"
+                                    visible: chat.chipEffortText.length > 0
+                                    x: modelNameLabel.x + Math.min(modelNameLabel.width, Math.ceil(modelNameLabel.contentWidth))
+                                    y: modelChipContent.lineY
+                                    height: modelChipContent.lineH
+                                    text: chat.chipEffortText.length > 0 ? (" · " + chat.chipEffortText) : ""
+                                    textFormat: Text.PlainText
+                                    maximumLineCount: 1
+                                    font.pixelSize: 13
+                                    lineHeightMode: Text.FixedHeight
+                                    lineHeight: 13 * 1.5
+                                    verticalAlignment: Text.AlignTop
+                                    color: modelChip.chipColor
+                                }
+
+                                Text {
+                                    id: modelCaretLabel
+                                    objectName: "aiModelCaret"
+                                    x: modelEffortLabel.x + modelChip.effortW + modelChip.chipGap
+                                    y: modelChipContent.lineY
+                                    height: modelChipContent.lineH
+                                    text: "▾"
+                                    textFormat: Text.PlainText
+                                    font.family: "Noto Sans Symbols 2"
+                                    font.pixelSize: 13
+                                    lineHeightMode: Text.FixedHeight
+                                    lineHeight: 13 * 1.5
+                                    verticalAlignment: Text.AlignTop
+                                    color: modelChip.chipColor
+                                    Accessible.ignored: true
+                                }
+                            }
+                            Keys.onReturnPressed: event => {
+                                event.accepted = true
+                                chat.activateModelChip()
+                            }
+                            Keys.onEnterPressed: event => {
+                                event.accepted = true
+                                chat.activateModelChip()
+                            }
+                            Keys.onSpacePressed: event => {
+                                event.accepted = true
+                                chat.activateModelChip()
+                            }
+                            Keys.onDownPressed: event => {
+                                if (event.modifiers & Qt.AltModifier) {
+                                    event.accepted = true
+                                    chat.activateModelChip()
+                                }
+                            }
+                            onClicked: chat.activateModelChip()
                         }
 
                         C.ComboBox {

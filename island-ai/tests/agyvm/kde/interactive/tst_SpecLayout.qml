@@ -500,10 +500,17 @@ Item {
             compare(attach.opacity, 1, "Disabled attach must keep full opacity")
             compare(colorHex(labelColor(attach)), data.sub, "Disabled attach color must equal sub")
 
-            compare(modelChip.text, "✦ Hydrogen · Medium ▾", "Model chip text must match mockup")
-            compare(modelChip.font.pixelSize, 13, "Model chip font must be 13 px")
-            compare(modelChip.elide, Text.ElideRight, "Model chip must elide right")
-            compare(colorHex(labelColor(modelChip)), data.fg, "Model chip color must equal fg")
+            const chipSpark = findByName(modelChip, "aiModelSpark", [], false)
+            const chipName = findByName(modelChip, "aiModelName", [], false)
+            const chipEffort = findByName(modelChip, "aiModelEffort", [], false)
+            const chipCaret = findByName(modelChip, "aiModelCaret", [], false)
+            verify(chipSpark && chipName && chipEffort && chipCaret, "Expected model chip spark, name, effort and caret")
+            compare(chipSpark.text + " " + chipName.text + chipEffort.text + " " + chipCaret.text, "✦ Hydrogen · Medium ▾", "Model chip text must match mockup")
+            compare(chipName.font.pixelSize, 13, "Model chip font must be 13 px")
+            compare(chipName.elide, Text.ElideRight, "Model chip must elide right")
+            compare(colorHex(chipName.color), data.fg, "Model chip color must equal fg")
+            compare(colorHex(chipEffort.color), data.fg, "Model effort color must equal fg")
+            compare(colorHex(chipCaret.color), data.fg, "Model caret color must equal fg")
 
             verify(review instanceof T.ComboBox, "aiReviewMode must stay a ComboBox")
             compare(review.displayText, "Ask Review", "Default review mode must be Ask Review")
@@ -517,7 +524,7 @@ Item {
 
             // acceptPage model normalization still maps gemini-4-hydrogen-medium -> Hydrogen.
             chat.acceptPage({ State: "ready", Model: "gemini-4-hydrogen-medium", Used: 0, Next: "0:0", More: false, Blocks: [], Delta: "" }, true)
-            compare(modelChip.text, "✦ Hydrogen · Medium ▾", "Model normalization must feed aiModelChip")
+            compare(chipSpark.text + " " + chipName.text + chipEffort.text + " " + chipCaret.text, "✦ Hydrogen · Medium ▾", "Model normalization must feed aiModelChip")
 
             // Send button: 26 x 26 accent circle, ↑ bold in bg.
             compare(send.width, 26, "aiSend width must be 26")
@@ -702,7 +709,13 @@ Item {
             // Model chip elides first while ＋, Ask Review ▾ and ↑ stay whole.
             const modelChip = findByName(compBox, "aiModelChip", [], false)
             verify(modelChip !== null)
-            compare(modelChip.truncated, true, "Long model chip must elide first at width 368")
+            const chipName = findByName(modelChip, "aiModelName", [], false)
+            const chipEffort = findByName(modelChip, "aiModelEffort", [], false)
+            const chipCaret = findByName(modelChip, "aiModelCaret", [], false)
+            verify(chipName && chipEffort && chipCaret)
+            compare(chipName.truncated, true, "Long model chip must elide first at width 368")
+            compare(chipEffort.truncated, false, "Effort must stay whole at width 368")
+            compare(chipCaret.truncated, false, "Caret must stay whole at width 368")
             verifyToolsRow(compBox, 12, 10, 5, "w=368 long model")
         }
 

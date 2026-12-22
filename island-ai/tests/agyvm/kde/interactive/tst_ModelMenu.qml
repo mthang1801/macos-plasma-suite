@@ -1,0 +1,1184 @@
+import QtQuick
+import QtQuick.Controls as C
+import QtQuick.Layouts
+import QtQuick.Templates as T
+import QtTest
+import "AiDraft.js" as AiDraft
+
+Item {
+    id: scene
+    width: 640
+    height: 520
+
+    property var sentRequests: []
+    property var queuedReplies: []
+    property bool holdReplies: false
+    property var heldCallbacks: []
+    property bool autoAnswerPolls: false
+    property string autoPollReply: ""
+    property int destroyedChats: 0
+    property int destroyedOverlays: 0
+
+    Component {
+        id: replyObj
+        QtObject {
+            property bool isError: false
+            property var value: ""
+            property var error: ({ name: "" })
+        }
+    }
+
+    Component {
+        id: chatSentinel
+        QtObject {
+            Component.onDestruction: scene.destroyedChats += 1
+        }
+    }
+
+    Component {
+        id: overlaySentinel
+        QtObject {
+            Component.onDestruction: scene.destroyedOverlays += 1
+        }
+    }
+
+    function flushHeldReplies() {
+        const list = scene.heldCallbacks.slice()
+        scene.heldCallbacks = []
+        for (let i = 0; i < list.length; ++i)
+            list[i]()
+    }
+
+    function flushOneReply() {
+        if (scene.heldCallbacks.length === 0)
+            return false
+        const fn = scene.heldCallbacks.shift()
+        fn()
+        return true
+    }
+
+    property var fakeBus: ({
+        asyncCall: function(msg, resolve, reject) {
+            const req = String(msg.arguments[0])
+            if (scene.autoAnswerPolls && req.indexOf("poll:") === 0) {
+                const pReply = replyObj.createObject(scene, {
+                    isError: false,
+                    value: scene.autoPollReply,
+                    error: ({ name: "" })
+                })
+                Qt.callLater(function() { resolve(pReply) })
+                return
+            }
+            scene.sentRequests.push(req)
+            const next = scene.queuedReplies.shift()
+            const reply = replyObj.createObject(scene, {
+                isError: Boolean(next && next.isError),
+                value: next ? next.value : "",
+                error: next && next.error !== undefined ? next.error : ({ name: "" })
+            })
+            const deliver = function() {
+                if (reply.isError)
+                    reject(reply)
+                else
+                    resolve(reply)
+            }
+            if (scene.holdReplies)
+                scene.heldCallbacks.push(deliver)
+            else
+                Qt.callLater(deliver)
+        }
+    })
+
+    T.Control {
+        id: host
+        width: 368
+        height: popupLayout.implicitHeight
+        padding: 0
+        property color bgColor: "#191e27"
+        background: Rectangle { color: host.bgColor }
+        ColumnLayout {
+            id: popupLayout
+            width: parent.width
+            Loader { id: loader; Layout.fillWidth: true }
+        }
+    }
+
+    TestCase {
+        name: "ModelMenu"
+        when: windowShown
+
+        function init() {
+            AiDraft.clear()
+            scene.holdReplies = false
+            scene.autoAnswerPolls = false
+            scene.autoPollReply = ""
+            scene.heldCallbacks = []
+            scene.sentRequests = []
+            scene.queuedReplies = []
+            scene.destroyedChats = 0
+            scene.destroyedOverlays = 0
+            host.visible = true
+            host.width = 368
+            applyPalette("#f5f7fc", "#191e27", "#191e27")
+            if (Window.window)
+                Window.window.requestActivate()
+        }
+
+        function cleanup() {
+            scene.holdReplies = false
+            scene.autoAnswerPolls = false
+            scene.heldCallbacks = []
+            loader.Layout.preferredHeight = -1
+            loader.setSource("")
+            AiDraft.clear()
+            scene.sentRequests = []
+            scene.queuedReplies = []
+            if (Window.window)
+                Window.window.requestActivate()
+        }
+
+        function applyPalette(textCol, baseCol, hostBg) {
+            host.bgColor = hostBg
+            const groups = [host.palette, host.palette.active, host.palette.inactive]
+            for (let i = 0; i < groups.length; ++i) {
+                if (!groups[i]) continue
+                groups[i].text = textCol
+                groups[i].windowText = textCol
+                groups[i].base = baseCol
+                groups[i].window = baseCol
+            }
+        }
+
+        function loadChat(availH, transportOn) {
+            loader.Layout.preferredHeight = availH > 350 ? availH : -1
+            loader.setSource("")
+            loader.setSource("TrialChat.qml", {
+                transportEnabled: Boolean(transportOn),
+                sessionBus: scene.fakeBus
+            })
+            tryVerify(() => loader.status === Loader.Ready || loader.status === Loader.Error, 2000)
+            verify(loader.status === Loader.Ready && loader.item !== null, "TrialChat must load")
+            const chat = loader.item
+            chat.availableHeight = availH
+            waitForPolish(popupLayout)
+            wait(20)
+            return chat
+        }
+
+        function findByName(node, target, seen, includeHidden) {
+            if (!node || (!includeHidden && !node.visible) || seen.indexOf(node) !== -1)
+                return null
+            seen.push(node)
+            if (node.objectName === target)
+                return node
+            if (node.contentItem) {
+                const hit = findByName(node.contentItem, target, seen, includeHidden)
+                if (hit) return hit
+            }
+            if (node.footerItem) {
+                const hit = findByName(node.footerItem, target, seen, includeHidden)
+                if (hit) return hit
+            }
+            for (let i = 0; node.data && i < node.data.length; ++i) {
+                const hit = findByName(node.data[i], target, seen, includeHidden)
+                if (hit) return hit
+            }
+            for (let i = 0; node.children && i < node.children.length; ++i) {
+                const hit = findByName(node.children[i], target, seen, includeHidden)
+                if (hit) return hit
+            }
+            return null
+        }
+
+        function findAll(node, pred, out, seen, includeHidden) {
+            if (!node || (!includeHidden && !node.visible) || seen.indexOf(node) !== -1)
+                return out
+            seen.push(node)
+            if (pred(node))
+                out.push(node)
+            if (node.contentItem)
+                findAll(node.contentItem, pred, out, seen, includeHidden)
+            if (node.footerItem)
+                findAll(node.footerItem, pred, out, seen, includeHidden)
+            for (let i = 0; node.data && i < node.data.length; ++i)
+                findAll(node.data[i], pred, out, seen, includeHidden)
+            for (let i = 0; node.children && i < node.children.length; ++i)
+                findAll(node.children[i], pred, out, seen, includeHidden)
+            return out
+        }
+
+        function findComposer(node, seen) {
+            if (!node || seen.indexOf(node) !== -1)
+                return null
+            seen.push(node)
+            if (node instanceof TextEdit && !node.readOnly)
+                return node
+            if (node.contentItem) {
+                const hit = findComposer(node.contentItem, seen)
+                if (hit) return hit
+            }
+            for (let i = 0; node.data && i < node.data.length; ++i) {
+                const hit = findComposer(node.data[i], seen)
+                if (hit) return hit
+            }
+            for (let i = 0; node.children && i < node.children.length; ++i) {
+                const hit = findComposer(node.children[i], seen)
+                if (hit) return hit
+            }
+            return null
+        }
+
+        function findTimers(node, out, seen) {
+            if (!node || seen.indexOf(node) !== -1)
+                return out
+            seen.push(node)
+            if (node instanceof T.ScrollBar)
+                return out
+            if (node instanceof Timer)
+                out.push(node)
+            if (node.contentItem)
+                findTimers(node.contentItem, out, seen)
+            if (node.footerItem)
+                findTimers(node.footerItem, out, seen)
+            for (let i = 0; node.data && i < node.data.length; ++i)
+                findTimers(node.data[i], out, seen)
+            for (let i = 0; node.children && i < node.children.length; ++i)
+                findTimers(node.children[i], out, seen)
+            return out
+        }
+
+        function allTexts(node) {
+            return findAll(node, n => n instanceof Text && n.visible && String(n.text).length > 0, [], [], false)
+                .map(n => String(n.text))
+        }
+
+        function colorHex(c) {
+            function h2(v) {
+                const n = Math.max(0, Math.min(255, Math.round(v * 255)))
+                return (n < 16 ? "0" : "") + n.toString(16)
+            }
+            return "#" + h2(c.r) + h2(c.g) + h2(c.b)
+        }
+
+        function inside(chat, node, label) {
+            const item = node.background ? node.background : node
+            const p = item.mapToItem(chat, 0, 0)
+            verify(p.x >= -0.5 && p.x + item.width <= chat.width + 0.5,
+                label + " leaves panel horizontally: " + p.x + " + " + item.width + " vs " + chat.width)
+            verify(p.y >= -0.5 && p.y + item.height <= chat.height + 0.5,
+                label + " leaves panel vertically: " + p.y + " + " + item.height + " vs " + chat.height)
+        }
+
+        function twoModels(cur) {
+            return [
+                { Value: "gemini-4-hydrogen", Name: "Gemini 4 Hydrogen", Current: cur === undefined ? true : cur === "hydrogen" },
+                { Value: "gemini-4-helium", Name: "Gemini 4 Helium", Current: cur === "helium" }
+            ]
+        }
+
+        function threeEfforts(cur) {
+            const c = cur || "medium"
+            return [
+                { Value: "low", Name: "Low", Current: c === "low" },
+                { Value: "medium", Name: "Medium", Current: c === "medium" },
+                { Value: "high", Name: "High", Current: c === "high" }
+            ]
+        }
+
+        function sixEfforts(cur) {
+            const c = cur || "medium"
+            return [
+                { Value: "minimal", Name: "Minimal", Current: c === "minimal" },
+                { Value: "low", Name: "Low", Current: c === "low" },
+                { Value: "medium", Name: "Medium", Current: c === "medium" },
+                { Value: "high", Name: "High", Current: c === "high" },
+                { Value: "max", Name: "Max", Current: c === "max" },
+                { Value: "turbo", Name: "Turbo", Current: c === "turbo" }
+            ]
+        }
+
+        function twelveModels(curIdx) {
+            const names = [
+                "Gemini 4 Hydrogen Pro Extended Preview",
+                "Gemini 4 Helium Flash Preview 12-2026",
+                "Gemini 4 Lithium Pro Long Context Preview",
+                "Gemini 4 Beryllium Flash Lite Experimental",
+                "Gemini 4 Boron Pro Latest Preview",
+                "Gemini 4 Carbon Flash Multimodal Preview",
+                "Gemini 4 Nitrogen Pro Experimental 12-2026",
+                "Gemini 4 Oxygen Flash Long Context Preview",
+                "Gemini 4 Fluorine Pro Extended Preview",
+                "Gemini 4 Neon Flash Lite Preview 12-2026",
+                "Gemini 4 Sodium Pro Multimodal Preview",
+                "Gemini 4 Magnesium Flash Extended Preview"
+            ]
+            const out = []
+            for (let i = 0; i < names.length; ++i)
+                out.push({ Value: "gemini-4-m" + i, Name: names[i], Current: i === curIdx })
+            return out
+        }
+
+        function threeCards() {
+            return [
+                { ID: "i1", Kind: "pdf", Name: "t1.pdf", Bytes: 4096, Warn: "", Thumb: "" },
+                { ID: "i2", Kind: "text", Name: "t2.txt", Bytes: 4096, Warn: "", Thumb: "" },
+                { ID: "i3", Kind: "image", Name: "t3.png", Bytes: 4096, Warn: "", Thumb: "" }
+            ]
+        }
+
+        function replyObjJson(opts) {
+            const o = {
+                State: opts.state || "ready",
+                Model: opts.model !== undefined ? opts.model : "gemini-4-hydrogen",
+                Used: opts.used !== undefined ? opts.used : 0
+            }
+            if (opts.items !== undefined)
+                o.Items = opts.items
+            if (opts.models !== undefined)
+                o.Models = opts.models
+            if (opts.efforts !== undefined)
+                o.Efforts = opts.efforts
+            if (opts.notice !== undefined)
+                o.ModelNotice = opts.notice
+            if (opts.page) {
+                o.Next = opts.next || "0:0"
+                o.More = Boolean(opts.more)
+                o.Blocks = opts.blocks !== undefined ? opts.blocks : null
+                o.Delta = opts.delta || ""
+            }
+            return o
+        }
+
+        function applyReply(chat, opts) {
+            const parsed = chat.parseReply(JSON.stringify(replyObjJson(opts)), Boolean(opts.page))
+            verify(parsed !== null, "reply must parse: " + JSON.stringify(replyObjJson(opts)))
+            chat.acceptPage(parsed, false)
+            waitForPolish(popupLayout)
+            wait(15)
+        }
+
+        function activateWindow() {
+            if (Window.window) {
+                Window.window.requestActivate()
+                tryVerify(() => Window.window.active, 500)
+            }
+        }
+
+        function test_parse_reply_and_catalog_updates() {
+            failOnWarning(/TypeError|ReferenceError|Binding loop|Cannot read|Cannot assign/)
+            const chat = loadChat(350, false)
+
+            // Valid choose + Models + Efforts + ModelNotice values.
+            for (const notice of ["", "missing", "failed"]) {
+                const raw = JSON.stringify({
+                    State: "choose",
+                    Model: "",
+                    Used: 0,
+                    Models: twoModels(),
+                    Efforts: threeEfforts(),
+                    ModelNotice: notice
+                })
+                const ok = chat.parseReply(raw, false)
+                verify(ok !== null, "parseReply must accept ModelNotice=" + JSON.stringify(notice))
+            }
+
+            // Bounds: 32 models and 8 efforts pass; 33 and 9 fail.
+            const m32 = []
+            for (let i = 0; i < 32; ++i)
+                m32.push({ Value: "gemini-m" + i, Name: "Model " + i, Current: i === 0 })
+            const e8 = []
+            for (let i = 0; i < 8; ++i)
+                e8.push({ Value: "e" + i, Name: "E" + i, Current: i === 0 })
+            verify(chat.parseReply(JSON.stringify({ State: "ready", Used: 0, Models: m32, Efforts: e8 }), false) !== null)
+            verify(chat.parseReply(JSON.stringify({ State: "ready", Used: 0, Models: m32.concat([{ Value: "gemini-x", Name: "X", Current: false }]) }), false) === null,
+                "33 models must be rejected")
+            verify(chat.parseReply(JSON.stringify({ State: "ready", Used: 0, Efforts: e8.concat([{ Value: "e8", Name: "E8", Current: false }]) }), false) === null,
+                "9 efforts must be rejected")
+
+            // Invalid shapes rejected.
+            const bad = [
+                { State: "ready", Used: 0, Models: null },
+                { State: "ready", Used: 0, Efforts: null },
+                { State: "ready", Used: 0, Models: "bad" },
+                { State: "ready", Used: 0, Efforts: {} },
+                { State: "ready", Used: 0, Models: [{ Value: 1, Name: "A", Current: false }] },
+                { State: "ready", Used: 0, Models: [{ Value: "gemini-a", Name: 2, Current: false }] },
+                { State: "ready", Used: 0, Models: [{ Value: "gemini-a", Name: "A", Current: "yes" }] },
+                { State: "ready", Used: 0, Efforts: [{ Value: "low", Name: "Low" }] },
+                { State: "ready", Used: 0, Models: [null] },
+                { State: "choose", Used: 0, ModelNotice: "other" },
+                { State: "choose", Used: 0, ModelNotice: 42 }
+            ]
+            for (let i = 0; i < bad.length; ++i)
+                compare(chat.parseReply(JSON.stringify(bad[i]), false), null, "bad reply #" + i + " must be rejected")
+
+            // Reply without Models or Efforts changes nothing.
+            applyReply(chat, { state: "ready", model: "gemini-4-hydrogen", models: twoModels(), efforts: threeEfforts() })
+            compare(chat.modelList.length, 2)
+            compare(chat.effortList.length, 3)
+
+            applyReply(chat, { state: "ready", model: "gemini-4-hydrogen" })
+            compare(chat.modelList.length, 2, "missing Models key must change nothing")
+            compare(chat.effortList.length, 3, "missing Efforts key must change nothing")
+
+            // Empty list means empty.
+            applyReply(chat, { state: "ready", model: "gemini-4-hydrogen", efforts: [] })
+            compare(chat.modelList.length, 2)
+            compare(chat.effortList.length, 0, "empty Efforts must clear efforts")
+            applyReply(chat, { state: "ready", model: "gemini-4-hydrogen", models: [] })
+            compare(chat.modelList.length, 0, "empty Models must clear models")
+        }
+
+        function test_chip_text_elision_and_no_list_data() {
+            return [
+                { tag: "348", w: 348, spark: false },
+                { tag: "368", w: 368, spark: false },
+                { tag: "600", w: 600, spark: true }
+            ]
+        }
+
+        function test_chip_text_elision_and_no_list(data) {
+            failOnWarning(/TypeError|ReferenceError|Binding loop|Cannot read|Cannot assign/)
+            scene.holdReplies = true
+            host.width = data.w
+            const chat = loadChat(data.w === 600 ? 472 : 350, false)
+            chat.transportEnabled = true
+            const chip = findByName(chat, "aiModelChip", [], false)
+            const menu = findByName(chat, "aiModelMenu", [], true)
+            verify(chip !== null, "aiModelChip must exist")
+            verify(chip instanceof T.AbstractButton, "aiModelChip must be one button")
+            verify(menu !== null, "aiModelMenu must exist")
+
+            // Without a list (offline, login, smoke fixture): shows legacy label, no tab stop, does not open.
+            for (const st of [{ state: "offline", model: "Gemini" }, { state: "login", model: "" }, { state: "ready", model: "fixture" }]) {
+                chat.phase = st.state
+                chat.modelName = st.model || "Gemini"
+                waitForPolish(popupLayout)
+                compare(chip.activeFocusOnTab, false, "no list in " + st.state + " must not open/tab")
+                const spark = findByName(chip, "aiModelSpark", [], false)
+                compare(spark !== null, data.spark, "spark visibility without list at " + data.w)
+                compare(findByName(chip, "aiModelName", [], false).text, st.model || "Gemini")
+                compare(findByName(chip, "aiModelEffort", [], false).text, " · Medium")
+                mouseClick(chip)
+                wait(15)
+                compare(menu.opened, false, "no list in " + st.state + " must not open menu")
+            }
+
+            // With a list: strips leading "Gemini 4 ", shows effort with " · ", one tab stop only.
+            applyReply(chat, { state: "ready", model: "gemini-4-hydrogen", models: twoModels(), efforts: threeEfforts("high") })
+            compare(chip.activeFocusOnTab, true)
+            const innerTabStops = findAll(chip.contentItem, n => n.activeFocusOnTab === true, [], [], true)
+            compare(innerTabStops.length, 0, "chip must have only one tab stop")
+            const nameLbl = findByName(chip, "aiModelName", [], false)
+            const effLbl = findByName(chip, "aiModelEffort", [], false)
+            const caretLbl = findByName(chip, "aiModelCaret", [], false)
+            verify(nameLbl && effLbl && caretLbl)
+            compare(nameLbl.text, "Hydrogen")
+            compare(effLbl.text, " · High")
+            compare(caretLbl.text, "▾")
+            compare(nameLbl.textFormat, Text.PlainText)
+            compare(effLbl.textFormat, Text.PlainText)
+
+            // No prefix stripped when not starting with "Gemini 4 "; no separator when no efforts.
+            applyReply(chat, {
+                state: "ready",
+                model: "gemini-other",
+                models: [{ Value: "gemini-other", Name: "<b>Other</b>", Current: true }],
+                efforts: []
+            })
+            compare(nameLbl.text, "<b>Other</b>")
+            compare(findByName(chip, "aiModelEffort", [], false), null, "effort and separator must hide when Efforts empty")
+
+            // Long model name: ONLY model name elides; " · ", effort and arrow stay complete.
+            applyReply(chat, {
+                state: "ready",
+                model: "gemini-4-m1",
+                models: twelveModels(1),
+                efforts: threeEfforts("medium")
+            })
+            waitForPolish(popupLayout)
+            compare(nameLbl.text, "Helium Flash Preview 12-2026")
+            compare(nameLbl.elide, Text.ElideRight)
+            if (data.w < 600)
+                compare(nameLbl.truncated, true, "long model name must elide at " + data.w)
+            const effNow = findByName(chip, "aiModelEffort", [], false)
+            verify(effNow !== null && effNow.truncated === false, "effort must never truncate at " + data.w)
+            compare(effNow.text, " · Medium")
+            compare(caretLbl.truncated, false, "arrow must never truncate at " + data.w)
+            const cRight = caretLbl.mapToItem(chip, caretLbl.width, 0).x
+            verify(cRight <= chip.width + 0.5, "arrow must stay inside chip at " + data.w)
+
+            // In state choose: says "Chọn mô hình".
+            applyReply(chat, { state: "choose", model: "", models: twoModels("none"), efforts: [], notice: "missing" })
+            compare(nameLbl.text, "Chọn mô hình")
+            compare(findByName(chip, "aiModelEffort", [], false), null)
+        }
+
+        function test_open_close_keys_and_actions() {
+            failOnWarning(/TypeError|ReferenceError|Binding loop|Cannot read|Cannot assign/)
+            scene.holdReplies = true
+            const chat = loadChat(350, false)
+            chat.transportEnabled = true
+            applyReply(chat, { state: "ready", model: "gemini-4-helium", models: [
+                { Value: "gemini-4-hydrogen", Name: "Gemini 4 Hydrogen", Current: false },
+                { Value: "gemini-4-helium", Name: "Gemini 4 Helium", Current: true }
+            ], efforts: threeEfforts("medium") })
+            const chip = findByName(chat, "aiModelChip", [], false)
+            const menu = findByName(chat, "aiModelMenu", [], true)
+            const composer = findComposer(chat, [])
+            const nameLbl = findByName(chip, "aiModelName", [], false)
+            verify(chip && menu && composer && nameLbl)
+
+            // Keep draft, cards and transcript across connecting.
+            composer.text = "Bản nháp giữ nguyên"
+            applyReply(chat, {
+                state: "ready",
+                model: "gemini-4-helium",
+                items: threeCards(),
+                page: true,
+                next: "1:0",
+                blocks: [{ ID: 1, Conversation: 1, Role: "user", Kind: "text", Text: "Câu cũ", Language: "" }]
+            })
+            compare(findByName(chat, "aiStripList", [], false).count, 3)
+
+            // Open by click; opens at current model (index 1); chip text turns accent while open.
+            activateWindow()
+            mouseClick(chip)
+            tryCompare(menu, "opened", true, 500)
+            compare(menu.focusZone, "model")
+            compare(menu.focusedModelIndex, 1, "menu must open at current model")
+            compare(colorHex(nameLbl.color), colorHex(chat.theme.accent), "open chip uses accent color")
+
+            // Esc closes and returns focus to chip.
+            keyClick(Qt.Key_Escape)
+            tryCompare(menu, "opened", false, 500)
+            tryCompare(chip, "activeFocus", true, 500)
+            compare(colorHex(nameLbl.color), colorHex(chat.theme.fg), "closed chip returns to fg")
+
+            // Open by Space, Return, Enter, and Alt+Down.
+            for (const opener of [
+                { key: Qt.Key_Space, mod: Qt.NoModifier, label: "Space" },
+                { key: Qt.Key_Return, mod: Qt.NoModifier, label: "Return" },
+                { key: Qt.Key_Enter, mod: Qt.NoModifier, label: "Enter" },
+                { key: Qt.Key_Down, mod: Qt.AltModifier, label: "Alt+Down" }
+            ]) {
+                chip.forceActiveFocus()
+                keyClick(opener.key, opener.mod)
+                tryCompare(menu, "opened", true, 500, opener.label + " must open model menu")
+                keyClick(Qt.Key_Escape)
+                tryCompare(menu, "opened", false, 500)
+                tryCompare(chip, "activeFocus", true, 500)
+            }
+
+            // Choosing the CURRENT model only closes the menu (no request).
+            scene.sentRequests = []
+            chip.forceActiveFocus()
+            keyClick(Qt.Key_Space)
+            tryCompare(menu, "opened", true, 500)
+            compare(menu.focusedModelIndex, 1)
+            keyClick(Qt.Key_Return)
+            tryCompare(menu, "opened", false, 500)
+            wait(20)
+            compare(scene.sentRequests.length, 0, "choosing current model must enqueue nothing")
+            tryCompare(chip, "activeFocus", true, 500)
+
+            // Choosing a DIFFERENT model enqueues model:<value> once, closes menu, keeps draft/cards/transcript in connecting.
+            scene.queuedReplies = [{ isError: false, value: JSON.stringify(replyObjJson({ state: "connecting", model: "gemini-4-helium" })) }]
+            keyClick(Qt.Key_Space)
+            tryCompare(menu, "opened", true, 500)
+            keyClick(Qt.Key_Up)
+            compare(menu.focusedModelIndex, 0)
+            keyClick(Qt.Key_Return)
+            tryCompare(menu, "opened", false, 500)
+            tryVerify(() => scene.sentRequests.length === 1, 500)
+            compare(scene.sentRequests, ["model:gemini-4-hydrogen"])
+            scene.flushOneReply()
+            wait(20)
+            compare(chat.phase, "connecting")
+            compare(composer.text, "Bản nháp giữ nguyên", "connecting after choice must keep draft")
+            compare(findByName(chat, "aiStripList", [], false).count, 3, "connecting after choice must keep cards")
+            verify(allTexts(chat).indexOf("Câu cũ") !== -1, "connecting after choice must keep transcript")
+
+            // InvalidAction keeps previous model on chip.
+            applyReply(chat, { state: "ready", model: "gemini-4-helium" })
+            scene.sentRequests = []
+            scene.queuedReplies = [{ isError: true, value: "", error: { name: "org.example.InvalidAction" } }]
+            chip.forceActiveFocus()
+            keyClick(Qt.Key_Space)
+            tryCompare(menu, "opened", true, 500)
+            keyClick(Qt.Key_Up)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => scene.sentRequests.length === 1, 500)
+            scene.flushOneReply()
+            wait(20)
+            compare(nameLbl.text, "Helium", "InvalidAction must keep previous model on chip")
+
+            // Choosing an effort enqueues effort:<value>; choosing current effort only closes.
+            scene.sentRequests = []
+            chip.forceActiveFocus()
+            keyClick(Qt.Key_Space)
+            tryCompare(menu, "opened", true, 500)
+            keyClick(Qt.Key_Down) // effort row 0, col 0 (Low)
+            compare(menu.focusZone, "effort")
+            compare(menu.focusedEffortIndex, 0)
+            keyClick(Qt.Key_Right) // Medium (current!)
+            compare(menu.focusedEffortIndex, 1)
+            keyClick(Qt.Key_Return)
+            tryCompare(menu, "opened", false, 500)
+            wait(20)
+            compare(scene.sentRequests.length, 0, "choosing current effort must enqueue nothing")
+
+            scene.queuedReplies = [{ isError: false, value: JSON.stringify(replyObjJson({ state: "connecting", model: "gemini-4-helium" })) }]
+            chip.forceActiveFocus()
+            keyClick(Qt.Key_Space)
+            tryCompare(menu, "opened", true, 500)
+            keyClick(Qt.Key_Down) // Low
+            keyClick(Qt.Key_Right) // Medium
+            keyClick(Qt.Key_Right) // High
+            compare(menu.focusedEffortIndex, 2)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => scene.sentRequests.length === 1, 500)
+            compare(scene.sentRequests, ["effort:high"])
+            scene.flushOneReply()
+
+            // "Đặt lại mặc định" enqueues model:default.
+            applyReply(chat, { state: "ready", model: "gemini-4-helium" })
+            scene.sentRequests = []
+            scene.queuedReplies = [{ isError: false, value: JSON.stringify(replyObjJson({ state: "connecting", model: "gemini-4-helium" })) }]
+            chip.forceActiveFocus()
+            keyClick(Qt.Key_Space)
+            tryCompare(menu, "opened", true, 500)
+            keyClick(Qt.Key_Down) // effort
+            keyClick(Qt.Key_Down) // reset
+            compare(menu.focusZone, "reset")
+            keyClick(Qt.Key_Return)
+            tryVerify(() => scene.sentRequests.length === 1, 500)
+            compare(scene.sentRequests, ["model:default"])
+            scene.flushOneReply()
+
+            // Outside click / closing tab closes menu.
+            applyReply(chat, { state: "ready", model: "gemini-4-helium" })
+            chip.forceActiveFocus()
+            keyClick(Qt.Key_Space)
+            tryCompare(menu, "opened", true, 500)
+            host.visible = false
+            tryCompare(menu, "opened", false, 500)
+        }
+
+        function test_effort_wrapping_and_keyboard_navigation() {
+            failOnWarning(/TypeError|ReferenceError|Binding loop|Cannot read|Cannot assign/)
+            scene.holdReplies = true
+            const chat = loadChat(350, false)
+            chat.transportEnabled = true
+            const chip = findByName(chat, "aiModelChip", [], false)
+            const menu = findByName(chat, "aiModelMenu", [], true)
+            activateWindow()
+
+            // Empty efforts hides "Mức suy luận" section completely.
+            applyReply(chat, { state: "ready", model: "gemini-4-hydrogen", models: twoModels(), efforts: [] })
+            chip.forceActiveFocus()
+            keyClick(Qt.Key_Space)
+            tryCompare(menu, "opened", true, 500)
+            verify(allTexts(menu).indexOf("Mức suy luận") === -1, "Mức suy luận must hide when Efforts is empty")
+            keyClick(Qt.Key_Down) // model 1
+            keyClick(Qt.Key_Down) // reset (skips effort)
+            compare(menu.focusZone, "reset")
+            keyClick(Qt.Key_Up)
+            compare(menu.focusZone, "model")
+            compare(menu.focusedModelIndex, 1)
+            keyClick(Qt.Key_Escape)
+
+            // 6 efforts wrap into 2 rows of 3 cells; Up/Down move between rows, Left/Right between cells.
+            applyReply(chat, { state: "ready", model: "gemini-4-hydrogen", models: twoModels(), efforts: sixEfforts("medium") })
+            chip.forceActiveFocus()
+            keyClick(Qt.Key_Space)
+            tryCompare(menu, "opened", true, 500)
+            verify(allTexts(menu).indexOf("Mức suy luận") !== -1)
+            compare(menu.effortRows.length, 2, "6 efforts must wrap to 2 rows")
+            compare(menu.effortRows[0].length, 3)
+            compare(menu.effortRows[1].length, 3)
+
+            keyClick(Qt.Key_Down) // model 1
+            keyClick(Qt.Key_Down) // effort row 0 col 0 (idx 0)
+            compare(menu.focusZone, "effort")
+            compare(menu.focusedEffortIndex, 0)
+            keyClick(Qt.Key_Right) // idx 1
+            compare(menu.focusedEffortIndex, 1)
+            keyClick(Qt.Key_Down) // row 1 col 1 (idx 4)
+            compare(menu.focusedEffortIndex, 4)
+            keyClick(Qt.Key_Right) // idx 5
+            compare(menu.focusedEffortIndex, 5)
+            keyClick(Qt.Key_Left) // idx 4
+            compare(menu.focusedEffortIndex, 4)
+            keyClick(Qt.Key_Up) // row 0 col 1 (idx 1)
+            compare(menu.focusedEffortIndex, 1)
+            keyClick(Qt.Key_Down) // row 1 col 1 (idx 4)
+            keyClick(Qt.Key_Down) // reset
+            compare(menu.focusZone, "reset")
+            keyClick(Qt.Key_Escape)
+
+            // 3 efforts with one very long label wraps when it does not fit in 254 px.
+            applyReply(chat, {
+                state: "ready",
+                model: "gemini-4-hydrogen",
+                models: twoModels(),
+                efforts: [
+                    { Value: "low", Name: "Low", Current: false },
+                    { Value: "ext", Name: "Very Extended Reasoning Level", Current: true },
+                    { Value: "high", Name: "High", Current: false }
+                ]
+            })
+            chip.forceActiveFocus()
+            keyClick(Qt.Key_Space)
+            tryCompare(menu, "opened", true, 500)
+            verify(menu.effortRows.length >= 2, "long effort label must wrap to a second row")
+            keyClick(Qt.Key_Escape)
+        }
+
+        function test_locked_states_and_reason_notice() {
+            failOnWarning(/TypeError|ReferenceError|Binding loop|Cannot read|Cannot assign/)
+            scene.holdReplies = true
+            host.width = 368 // below 400 px: lock MUST still show!
+            const chat = loadChat(350, false)
+            chat.transportEnabled = true
+            const chip = findByName(chat, "aiModelChip", [], false)
+            const menu = findByName(chat, "aiModelMenu", [], true)
+            const composer = findComposer(chat, [])
+            activateWindow()
+
+            const lockedCases = [
+                { state: "streaming", used: 1, want: "Chờ Gemini trả lời xong để đổi mô hình." },
+                { state: "connecting", used: 1, want: "Đang kết nối, chờ xong để đổi mô hình." },
+                { state: "limit", used: 5, want: "Đã đủ 5 lượt, không thể đổi mô hình." }
+            ]
+            for (const c of lockedCases) {
+                applyReply(chat, { state: c.state, used: c.used, model: "gemini-4-hydrogen", models: twoModels(), efforts: threeEfforts("medium") })
+                const lockGlyph = findByName(chip, "aiModelLock", [], false)
+                verify(lockGlyph !== null, "lock glyph must show below 400 px in " + c.state)
+                compare(lockGlyph.name, "lock")
+                compare(lockGlyph.width, 14)
+                compare(colorHex(lockGlyph.color), colorHex(chat.theme.sub))
+                compare(findByName(chip, "aiModelSpark", [], false), null, "spark must hide when locked in " + c.state)
+                compare(colorHex(findByName(chip, "aiModelName", [], false).color), colorHex(chat.theme.sub))
+                compare(chip.activeFocusOnTab, true, "locked chip stays reachable by Tab in " + c.state)
+                compare(chip.enabled, true, "locked chip stays reachable by mouse in " + c.state)
+
+                // Click shows reason with lock glyph; Space too; menu never opens.
+                mouseClick(chip)
+                wait(15)
+                compare(menu.opened, false, "locked chip must not open menu in " + c.state)
+                const notice = findByName(chat, "aiDockNotice", [], false)
+                verify(notice !== null, "locked chip must show dock notice in " + c.state)
+                verify(allTexts(notice).indexOf(c.want) !== -1, "expected '" + c.want + "' got " + JSON.stringify(allTexts(notice)))
+                const glyphs = findAll(notice, n => n.objectName === "aiGlyph", [], [], false)
+                compare(glyphs.length, 1)
+                compare(glyphs[0].name, "lock", "locked notice must use lock glyph")
+
+                // Editing composer clears notice like other notices.
+                composer.text = "edit-" + c.state
+                wait(10)
+                compare(findByName(chat, "aiDockNotice", [], false), null, "lock notice must clear on edit")
+                chip.forceActiveFocus()
+                keyClick(Qt.Key_Space)
+                wait(15)
+                compare(menu.opened, false)
+                verify(findByName(chat, "aiDockNotice", [], false) !== null, "Space on locked chip must show notice")
+                composer.text = ""
+                wait(10)
+            }
+        }
+
+        function test_choose_missing_and_failed_states() {
+            failOnWarning(/TypeError|ReferenceError|Binding loop|Cannot read|Cannot assign/)
+            scene.holdReplies = true
+            const chat = loadChat(350, false)
+            chat.transportEnabled = true
+            const chip = findByName(chat, "aiModelChip", [], false)
+            const menu = findByName(chat, "aiModelMenu", [], true)
+            const composer = findComposer(chat, [])
+            const attach = findByName(chat, "aiAttach", [], false)
+            const send = findByName(chat, "aiSend", [], false)
+            const dropArea = findByName(chat, "aiDropArea", [], true)
+            const mention = findByName(chat, "aiMention", [], true)
+            activateWindow()
+
+            // Stage a card and draft before entering choose.
+            composer.text = "Gợi ý lịch trình"
+            applyReply(chat, { state: "ready", model: "gemini-4-hydrogen", items: threeCards(), models: twoModels(), efforts: [] })
+
+            // Enter choose/missing: draft & cards stay, send disabled, Enter does nothing, +, drop, paste, @ disabled.
+            applyReply(chat, { state: "choose", model: "", items: threeCards(), models: twoModels("none"), efforts: [], notice: "missing" })
+            compare(composer.text, "Gợi ý lịch trình")
+            compare(findByName(chat, "aiStripList", [], false).count, 3)
+            compare(send.enabled, false, "send must be disabled in choose")
+            compare(attach.enabled, false, "+ must be disabled in choose")
+            compare(findByName(chip, "aiModelName", [], false).text, "Chọn mô hình")
+
+            const drag = { hasUrls: true, urls: ["file:///tmp/a.png"], accepted: true, accept: function() { this.accepted = true } }
+            dropArea.handleDragEnter(drag)
+            compare(drag.accepted, false, "drop must be rejected in choose")
+
+            scene.sentRequests = []
+            composer.forceActiveFocus()
+            keyClick(Qt.Key_Return)
+            wait(15)
+            compare(scene.sentRequests.length, 0, "Enter must not send in choose")
+
+            const evPaste = { key: Qt.Key_V, modifiers: Qt.ControlModifier, matches: function(k) { return k === StandardKey.Paste }, accepted: false }
+            composer.handlePasteKey(evPaste, false)
+            compare(evPaste.accepted, false, "paste must not run in choose")
+            compare(scene.sentRequests.length, 0)
+
+            composer.text = "@bao"
+            composer.cursorPosition = 4
+            wait(20)
+            compare(mention.opened, false, "@ must not open in choose")
+            composer.text = "Gợi ý lịch trình"
+
+            // Removing a card still works in choose!
+            scene.queuedReplies = [{ isError: false, value: JSON.stringify(replyObjJson({ state: "choose", model: "", items: threeCards().slice(1), models: twoModels("none"), efforts: [], notice: "missing" })) }]
+            const removeBtn = findByName(findByName(chat, "aiStripList", [], false), "aiItemRemove", [], false)
+            verify(removeBtn !== null)
+            removeBtn.clicked()
+            tryVerify(() => scene.sentRequests.length === 1, 500)
+            compare(scene.sentRequests, ["detach:i1"])
+            scene.flushOneReply()
+            wait(15)
+            compare(findByName(chat, "aiStripList", [], false).count, 2)
+
+            // Opening menu in missing shows warning line of model-choose.
+            chip.forceActiveFocus()
+            keyClick(Qt.Key_Space)
+            tryCompare(menu, "opened", true, 500)
+            verify(allTexts(menu).indexOf("Cần chọn lại mô hình.") !== -1, "missing menu must show warning line")
+            compare(menu.height, 155, "model-choose menu height must be 155")
+            keyClick(Qt.Key_Escape)
+            tryCompare(menu, "opened", false, 500)
+
+            // Now pick a model with untrusted long name -> connecting -> failed.
+            const xssLong = "<b>Gemini 4 Super Long Experimental Model</b>"
+            applyReply(chat, {
+                state: "ready",
+                model: "gemini-4-hydrogen",
+                models: [
+                    { Value: "gemini-4-hydrogen", Name: "Gemini 4 Hydrogen", Current: true },
+                    { Value: "gemini-4-bad", Name: xssLong, Current: false }
+                ],
+                efforts: []
+            })
+            scene.sentRequests = []
+            scene.queuedReplies = [{ isError: false, value: JSON.stringify(replyObjJson({ state: "connecting", model: "gemini-4-hydrogen" })) }]
+            chip.forceActiveFocus()
+            keyClick(Qt.Key_Space)
+            tryCompare(menu, "opened", true, 500)
+            keyClick(Qt.Key_Down) // xssLong
+            keyClick(Qt.Key_Return)
+            tryCompare(menu, "opened", false, 500)
+            tryVerify(() => scene.sentRequests.length === 1, 500)
+            compare(scene.sentRequests, ["model:gemini-4-bad"])
+            scene.flushOneReply()
+
+            // connecting -> failed keeps menu closed and shows exact PlainText shortName sentence.
+            applyReply(chat, { state: "choose", model: "gemini-4-hydrogen", notice: "failed" })
+            compare(menu.opened, false, "failed must keep menu closed")
+            const notice = findByName(chat, "aiDockNotice", [], false)
+            verify(notice !== null, "failed must show dock notice")
+            const wantFail = "Không đổi được sang " + chat.shortName(xssLong) + ". Hãy chọn lại mô hình."
+            const failNodes = findAll(notice, n => n instanceof Text && n.text === wantFail, [], [], false)
+            compare(failNodes.length, 1, "expected exact failure sentence: " + wantFail + " got " + JSON.stringify(allTexts(notice)))
+            compare(failNodes[0].textFormat, Text.PlainText, "failure notice must use PlainText")
+            compare(findAll(notice, n => n.objectName === "aiGlyph", [], [], false)[0].name, "warn")
+
+            // Failed arriving while menu is open closes it immediately and keeps focus on chip.
+            chip.forceActiveFocus()
+            keyClick(Qt.Key_Space)
+            tryCompare(menu, "opened", true, 500)
+            applyReply(chat, { state: "choose", model: "gemini-4-hydrogen", notice: "failed", page: true })
+            compare(menu.opened, false, "failed must close open menu")
+            tryCompare(chip, "activeFocus", true, 500)
+            verify(findByName(chat, "aiDockNotice", [], false) !== null, "failure notice must stay until choice or edit")
+
+            // Edit clears failure notice and keeps it cleared across polls.
+            composer.text = "Đã sửa"
+            wait(10)
+            compare(findByName(chat, "aiDockNotice", [], false), null, "edit must clear failure notice")
+            applyReply(chat, { state: "choose", model: "gemini-4-hydrogen", notice: "failed", page: true })
+            compare(findByName(chat, "aiDockNotice", [], false), null, "dismissed failure notice must stay cleared on poll")
+
+            // Next choice resets dismissal so a new failure shows again.
+            scene.sentRequests = []
+            scene.queuedReplies = [{ isError: false, value: JSON.stringify(replyObjJson({ state: "connecting", model: "gemini-4-hydrogen" })) }]
+            chip.forceActiveFocus()
+            keyClick(Qt.Key_Space)
+            tryCompare(menu, "opened", true, 500)
+            keyClick(Qt.Key_Down) // xssLong
+            keyClick(Qt.Key_Return)
+            scene.flushOneReply()
+            applyReply(chat, { state: "choose", model: "gemini-4-hydrogen", notice: "failed" })
+            verify(findByName(chat, "aiDockNotice", [], false) !== null, "new failed choice must show notice again")
+        }
+
+        function test_current_model_can_be_chosen_again_after_a_failure() {
+            failOnWarning(/TypeError|ReferenceError|Binding loop|Cannot read|Cannot assign/)
+            scene.holdReplies = true
+            const chat = loadChat(350, false)
+            chat.transportEnabled = true
+            const chip = findByName(chat, "aiModelChip", [], false)
+            const menu = findByName(chat, "aiModelMenu", [], true)
+            activateWindow()
+            // A refused change leaves the CLI on the old model, so the catalogue still marks it.
+            applyReply(chat, { state: "choose", model: "gemini-4-hydrogen", models: twoModels(), efforts: threeEfforts("medium"), notice: "failed" })
+            const current = chat.modelList.filter(m => m.Current)[0].Value
+            const connecting = { isError: false, value: JSON.stringify(replyObjJson({ state: "connecting", model: "gemini-4-hydrogen" })) }
+
+            scene.sentRequests = []
+            scene.queuedReplies = [connecting]
+            chip.forceActiveFocus()
+            keyClick(Qt.Key_Space)
+            tryCompare(menu, "opened", true, 500)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => scene.sentRequests.length === 1, 500)
+            compare(scene.sentRequests, ["model:" + current])
+            scene.flushOneReply()
+
+            applyReply(chat, { state: "choose", model: "gemini-4-hydrogen", notice: "failed" })
+            const effort = chat.effortList.filter(e => e.Current)[0]
+            scene.sentRequests = []
+            scene.queuedReplies = [connecting]
+            chat.chooseEffort(effort.Value, effort.Name, true)
+            tryVerify(() => scene.sentRequests.length === 1, 500)
+            compare(scene.sentRequests, ["effort:" + effort.Value])
+            scene.flushOneReply()
+        }
+
+        function test_no_login_hint_once_signed_in() {
+            scene.holdReplies = true
+            const chat = loadChat(350, false)
+            chat.transportEnabled = true
+            const hint = () => allTexts(chat).filter(t => t.indexOf("đăng nhập Google") !== -1).length
+            applyReply(chat, { state: "login", model: "" })
+            compare(hint(), 1, "The hint belongs to the login")
+            applyReply(chat, { state: "choose", model: "", models: twoModels("none"), efforts: [], notice: "missing" })
+            compare(hint(), 0, "The drawing has no text here")
+            applyReply(chat, { state: "connecting", model: "" })
+            compare(hint(), 0, "A model change is not a login")
+        }
+
+        function test_clicking_the_composer_closes_the_menu() {
+            failOnWarning(/TypeError|ReferenceError|Binding loop|Cannot read|Cannot assign/)
+            scene.holdReplies = true
+            const chat = loadChat(350, false)
+            chat.transportEnabled = true
+            const chip = findByName(chat, "aiModelChip", [], false)
+            const menu = findByName(chat, "aiModelMenu", [], true)
+            const composer = findComposer(chat, [])
+            activateWindow()
+            applyReply(chat, { state: "ready", models: twoModels(), efforts: [] })
+            chip.forceActiveFocus()
+            keyClick(Qt.Key_Space)
+            tryCompare(menu, "opened", true, 500)
+            mouseClick(composer, 20, 8)
+            tryCompare(menu, "opened", false, 500)
+            compare(composer.activeFocus, true, "The click must keep the focus in the composer")
+        }
+
+        function test_chip_ring_digits_and_whole_rows() {
+            failOnWarning(/TypeError|ReferenceError|Binding loop|Cannot read|Cannot assign/)
+            scene.holdReplies = true
+            host.width = 600
+            const chat = loadChat(350, false)
+            chat.transportEnabled = true
+            const chip = findByName(chat, "aiModelChip", [], false)
+            const menu = findByName(chat, "aiModelMenu", [], true)
+            activateWindow()
+            applyReply(chat, { state: "ready", models: twelveModels(6), efforts: sixEfforts("high") })
+            const name = findByName(chip, "aiModelName", [], false)
+            const effort = findByName(chip, "aiModelEffort", [], false)
+            const caret = findByName(chip, "aiModelCaret", [], false)
+            // The symbol font has its own small digits.
+            verify(name.font.family !== "Noto Sans Symbols 2", "Names with digits need the text font")
+            verify(effort.font.family !== "Noto Sans Symbols 2")
+            chip.forceActiveFocus()
+            const ringLeft = chip.background.mapToItem(chip, 0, 0).x
+            verify(ringLeft <= -4, "The focus ring must not touch the first glyph: " + ringLeft)
+            const caretRight = caret.mapToItem(chip, caret.width, 0).x
+            verify(ringLeft + chip.background.width >= caretRight + 4, "The focus ring must not touch the arrow")
+
+            host.width = 368
+            waitForPolish(popupLayout)
+            wait(20)
+            compare(name.truncated, true)
+            verify(effort.x - (name.x + name.contentWidth) <= 1.5, "No hole between the elided name and the effort")
+
+            keyClick(Qt.Key_Space)
+            tryCompare(menu, "opened", true, 500)
+            waitForPolish(popupLayout)
+            const list = findByName(menu, "aiModelList", [], false)
+            verify(list.height >= 26)
+            compare(list.height % 26, 0, "Only whole rows")
+            compare(list.contentY % 26, 0, "The first row is not cut")
+        }
+
+        function test_menu_geometry_and_desktop_style_data() {
+            return [
+                { tag: "348", w: 348, h: 350, x: 42, catX: 0, catW: 326, catH: 199, listH: 78 },
+                { tag: "368", w: 368, h: 350, x: 42, catX: 0, catW: 346, catH: 199, listH: 78 },
+                { tag: "600", w: 600, h: 472, x: 45, catX: 45, catW: 420, catH: 303, listH: 182 }
+            ]
+        }
+
+        function test_menu_geometry_and_desktop_style(data) {
+            failOnWarning(/TypeError|ReferenceError|Binding loop|Cannot read|Cannot assign/)
+            scene.holdReplies = true
+            host.width = data.w
+            const chat = loadChat(data.h, false)
+            chat.transportEnabled = true
+            const chip = findByName(chat, "aiModelChip", [], false)
+            const menu = findByName(chat, "aiModelMenu", [], true)
+            const compBox = findByName(chat, "aiComposer", [], false)
+            activateWindow()
+
+            // 1. model-effort: 268 x 173, left 42/45, padding 7 on all four sides, exact colors.
+            applyReply(chat, { state: "ready", model: "gemini-4-hydrogen", models: twoModels(), efforts: threeEfforts("medium") })
+            chip.forceActiveFocus()
+            keyClick(Qt.Key_Space)
+            tryCompare(menu, "opened", true, 500)
+            waitForPolish(popupLayout)
+            compare(menu.width, 268)
+            compare(menu.height, 173)
+            compare(menu.x, data.x)
+            compare(menu.topInset, 0)
+            compare(menu.bottomInset, 0)
+            compare(menu.leftInset, 0)
+            compare(menu.rightInset, 0)
+            compare(colorHex(menu.background.color), colorHex(chat.theme.card))
+            compare(colorHex(menu.background.border.color), colorHex(chat.theme.line))
+            compare(menu.background.border.width, 1)
+            compare(menu.background.radius, 14)
+
+            const rows = findAll(menu, n => n.objectName === "aiModelRow", [], [], false)
+            compare(rows.length, 2)
+            const r0At = rows[0].mapToItem(menu.background, 0, 0)
+            compare(r0At.x, 7, "left padding (1 border + 6 pad = 7)")
+            compare(r0At.y, 7 + 22, "top padding (7) + header (22)")
+            compare(menu.background.width - (r0At.x + rows[0].width), 7, "right padding 7")
+            compare(colorHex(rows[0].color), colorHex(chat.theme.bg), "focused row uses bg")
+            compare(rows[0].border.width, 2)
+            compare(colorHex(rows[0].border.color), colorHex(chat.theme.accent))
+            const resetBtn = findByName(menu, "aiModelReset", [], false)
+            verify(resetBtn !== null)
+            const resetBR = resetBtn.mapToItem(menu.background, resetBtn.width, resetBtn.height)
+            compare(menu.background.width - resetBR.x, 7, "reset right padding 7")
+            compare(menu.background.height - resetBR.y, 7, "bottom padding 7")
+            inside(chat, menu, "model-effort at " + data.w)
+            keyClick(Qt.Key_Escape)
+
+            // 2. model-simple: 268 x 125.
+            applyReply(chat, { state: "ready", model: "gemini-4-hydrogen", models: twoModels(), efforts: [] })
+            chip.forceActiveFocus()
+            keyClick(Qt.Key_Space)
+            tryCompare(menu, "opened", true, 500)
+            waitForPolish(popupLayout)
+            compare(menu.width, 268)
+            compare(menu.height, 125)
+            keyClick(Qt.Key_Escape)
+
+            // 3. model-many: 12 models, opens at index 9 scrolled into view, opacity rule for offscreen rows.
+            applyReply(chat, { state: "ready", model: "gemini-4-m9", models: twelveModels(9), efforts: threeEfforts("medium") })
+            chip.forceActiveFocus()
+            keyClick(Qt.Key_Space)
+            tryCompare(menu, "opened", true, 500)
+            waitForPolish(popupLayout)
+            wait(20)
+            compare(menu.width, data.catW)
+            compare(menu.height, data.catH)
+            compare(menu.x, data.catX)
+            const listView = findByName(menu, "aiModelList", [], false)
+            verify(listView !== null)
+            compare(listView.height, data.listH)
+            verify(listView.contentHeight > listView.height, "12 models must scroll")
+            compare(menu.focusedModelIndex, 9, "must open at current model index 9")
+            const curRow = listView.itemAtIndex(9)
+            verify(curRow !== null && curRow.opacity === 1, "current model row 9 must be visible on open")
+            verify(curRow.y >= listView.contentY - 0.5 && curRow.y + curRow.height <= listView.contentY + listView.height + 0.5,
+                "current model row 9 must be inside viewport")
+            const allModelRows = findAll(listView, n => n.objectName === "aiModelRow", [], [], true)
+            for (const mr of allModelRows) {
+                const offscreen = mr.y >= listView.contentY + listView.height || mr.y + mr.height <= listView.contentY
+                if (offscreen)
+                    compare(mr.opacity, 0, "offscreen model row must have opacity 0 for software renderer")
+            }
+            verify(allTexts(menu).indexOf("12 mục") !== -1, "catalogue must show count '12 mục'")
+            inside(chat, menu, "model-many at " + data.w)
+            keyClick(Qt.Key_Escape)
+
+            // 4. At 348x350 with 12 models, 6 efforts, and 3 cards: stays inside panel, list scrolls, rest visible.
+            if (data.w === 348) {
+                applyReply(chat, { state: "ready", model: "gemini-4-m1", items: threeCards(), models: twelveModels(1), efforts: sixEfforts("high") })
+                chip.forceActiveFocus()
+                keyClick(Qt.Key_Space)
+                tryCompare(menu, "opened", true, 500)
+                waitForPolish(popupLayout)
+                wait(20)
+                inside(chat, menu, "12 models + 6 efforts + 3 cards at 348x350")
+                verify(listView.contentHeight > listView.height, "model list must scroll")
+                const rReset = findByName(menu, "aiModelReset", [], false)
+                const rResetP = rReset.mapToItem(menu.background, 0, 0)
+                verify(rResetP.y + rReset.height <= menu.background.height - 6.5, "reset row must stay in view")
+                verify(allTexts(menu).indexOf("Mức suy luận") !== -1)
+                verify(allTexts(menu).indexOf("Turbo") !== -1)
+                keyClick(Qt.Key_Escape)
+            }
+        }
+
+        function test_glyphs_idle_timers_and_destroy_open_menu() {
+            failOnWarning(/TypeError|ReferenceError|Binding loop|Cannot read|Cannot assign/)
+            scene.holdReplies = true
+            const chat = loadChat(350, false)
+            chat.transportEnabled = true
+            applyReply(chat, { state: "ready", model: "gemini-4-m1", models: twelveModels(1), efforts: sixEfforts("medium") })
+
+            // AiGlyph check & lock: absolute commands only, no rect/circle, check strokeWidth 2.5.
+            const glyphs = findAll(chat, n => n.objectName === "aiGlyph", [], [], true)
+            verify(glyphs.length >= 1)
+            for (const gName of ["check", "lock"]) {
+                verify(typeof glyphs[0].paths[gName] === "string" && glyphs[0].paths[gName].length > 0, "AiGlyph must define " + gName)
+                verify(!/[mlhvcsqtaz]/.test(glyphs[0].paths[gName]), gName + " must use absolute SVG commands only")
+                verify(glyphs[0].paths[gName].indexOf("rect") === -1)
+            }
+
+            // No running timers when idle (closed or open).
+            for (const t of findTimers(chat, [], []))
+                verify(!t.running, "no timer may run when idle: " + t.objectName)
+
+            const chip = findByName(chat, "aiModelChip", [], false)
+            const menu = findByName(chat, "aiModelMenu", [], true)
+            activateWindow()
+            chip.forceActiveFocus()
+            keyClick(Qt.Key_Space)
+            tryCompare(menu, "opened", true, 500)
+            for (const t of findTimers(chat, [], []))
+                verify(!t.running, "no timer may run with model menu open: " + t.objectName)
+
+            // Verify check glyph uses strokeWidth 2.5 (scaled).
+            const checkGlyphs = findAll(menu, n => n.objectName === "aiGlyph" && n.name === "check", [], [], false)
+            verify(checkGlyphs.length >= 1)
+            const sp = checkGlyphs[0].data.find(d => d.strokeWidth !== undefined)
+            verify(sp !== undefined)
+            verify(Math.abs(sp.strokeWidth - (2.5 * checkGlyphs[0].width / 24)) <= 0.01, "check stroke width must be 2.5 * size / 24")
+
+            // Destroy chat with menu open -> zero warnings, zero leaks.
+            chatSentinel.createObject(chat)
+            overlaySentinel.createObject(menu)
+            const overlay = T.Overlay.overlay
+            loader.setSource("")
+            tryCompare(scene, "destroyedChats", 1, 2000)
+            tryCompare(scene, "destroyedOverlays", 1, 2000)
+            if (typeof gc === "function")
+                gc()
+            wait(50)
+            if (overlay)
+                compare(overlay.children.filter(c => c.visible).length, 0, "no visible overlay child may leak on destroy")
+        }
+    }
+}

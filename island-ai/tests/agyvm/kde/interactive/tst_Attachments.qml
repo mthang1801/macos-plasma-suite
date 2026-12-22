@@ -922,12 +922,18 @@ Item {
             compare(notice.text, "Sandbox · Không MCP")
             const chip = findByName(chat, "aiModelChip", [], false)
             verify(chip !== null)
-            verify(chip.text.indexOf("✦") === -1, "Model chip must hide ✦ at width < 400, got: " + chip.text)
-            compare(chip.text, "Hydrogen · Medium ▾")
+            const chipName = findByName(chip, "aiModelName", [], false)
+            const chipEffort = findByName(chip, "aiModelEffort", [], false)
+            const chipCaret = findByName(chip, "aiModelCaret", [], false)
+            verify(chipName && chipEffort && chipCaret)
+            compare(findByName(chip, "aiModelSpark", [], false), null, "Model chip must hide ✦ at width < 400")
+            compare(chipName.text + chipEffort.text + " " + chipCaret.text, "Hydrogen · Medium ▾")
 
             host.width = 550
             waitForPolish(popupLayout)
-            compare(chip.text, "✦ Hydrogen · Medium ▾")
+            const sparkWide = findByName(chip, "aiModelSpark", [], false)
+            verify(sparkWide !== null, "Model chip must show ✦ at width >= 400")
+            compare(sparkWide.text + " " + chipName.text + chipEffort.text + " " + chipCaret.text, "✦ Hydrogen · Medium ▾")
         }
 
         function test_lifecycle_no_idle_timers_and_destroy_open_ui() {
