@@ -40,7 +40,10 @@ first `miss`.
 
 ## Results
 
-CLI 1.6.1, 2026-12-22. The user signed in each time. 6 of the 8 approved real turns are spent.
+**Image and audio pass with a real account. PDF is not tested.** Run 7, 2026-12-22, CLI 1.6.2,
+`gemini-4-hydrogen` with `medium`, every deny rule in place.
+
+All 8 approved real turns are spent. Runs 1 to 6 used CLI 1.6.1. The user signed in each time.
 
 | Run | Turns sent | Result |
 | --- | --- | --- |
@@ -50,12 +53,22 @@ CLI 1.6.1, 2026-12-22. The user signed in each time. 6 of the 8 approved real tu
 | 4 | 1 | Without the `read_file(*)` deny rule: `turn=image text=27 tools=0 tool=none asked=0 saved=1 said=text`, `image=miss`. |
 | 5 | 1 | Same setting as run 4. `turn=image text=266 tools=0 tool=none asked=0 saved=1 same=1 said=unseen`. The answer was an account refusal, see below. |
 | 6 | 0 | `usage=license`, `session=access`. The user had activated the account in the meantime. `/usage` showed the refusal before any turn. |
+| 7 | 2 | CLI 1.6.2. `usage=ok`. Image: `CAM 47`, `image=pass`. Audio: `eleven thirty-six`, `audio=pass`. |
+
+The audio sample says "lemon thirty six". The number was understood and the first word was
+not. The voice is synthetic (`espeak-ng`), so this says little about real speech.
+
+Catalogue in run 7: 23 entries in the older `models` field, 17 of them Gemini. The `model` option had eight values, six of
+them Gemini: `gemini-4-neon`, `gemini-4-carbon`, `gemini-helium`, `gemini-4-hydrogen`,
+`gemini-pro-orchestrator-neon` and `gemini-pro-orchestrator`. Effort is again a separate `thought_level`. Whether the
+larger list comes from the account or from CLI 1.6.2 is not known, and neither is which of the two
+ended the refusal.
 
 Catalogue in run 2: `model` with `gemini-helium` and `gemini-4-hydrogen`, a
 separate `thought_level` with `low`, `medium`, `high` and `xhigh`, and a `mode`
 option with three values. The probe used `gemini-4-hydrogen` with `medium`.
 
-**No run has shown whether Gemini can read an image, a PDF or audio.** In run 5 the
+**Runs 1 to 6 say nothing about images, PDF or audio.** In run 5 the
 CLI returned this text as an ordinary answer that ended normally:
 
 > You do not have a valid license of this product. Please contact your administrator to
@@ -78,4 +91,4 @@ the free one, with a weekly quota. The two models in the catalogue match the fre
 The [FAQ](https://antigravity.google/docs/faq) requires an age of 18 and a supported country, and Vietnam is listed.
 It does not mention this refusal or a waiting time for new accounts.
 
-Task 9 (voice) stays closed until a real `audio=pass`.
+Task 9 (voice) is open since run 7.
