@@ -173,6 +173,8 @@ func (t *trial) page(n, k int) ([]byte, bool) {
 	if err == nil && len(data) > trialOutput && includeCatalog && (len(res.Blocks) == 1 || (len(res.Blocks) == 0 && len(res.Delta) > 0)) {
 		res.Models, res.Efforts = nil, nil
 		includeCatalog = false
+		// A new tab has no other way to get the list.
+		t.catalogDirty, res.More = true, true
 		data, err = marshalPage(res)
 	}
 	for err == nil && len(data) > trialOutput && len(res.Blocks) == 0 && len(res.Delta) > 0 {

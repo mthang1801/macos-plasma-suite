@@ -756,3 +756,40 @@ func TestWorkerSurvivesBrokenSwitch(t *testing.T) {
 		}
 	}
 }
+
+// A page too full for the model list must not lose it: a new tab has no other.
+func TestCatalogFollowsAFullFirstPage(t *testing.T) {
+	ms := make([]acp.Choice, 32)
+	for i := range ms {
+		ms[i] = acp.Choice{Value: fmt.Sprintf("gemini-%s%02d", strings.Repeat("v", maxModelValueBytes-9), i), Name: strings.Repeat("ề", maxModelNameRunes), Current: i == 0}
+	}
+	raw, _ := json.Marshal(struct{ Models, Efforts []acp.Choice }{ms, []acp.Choice{}})
+	h := newModelHarness(t, "ready", 0, string(raw))
+	h.mustCall(t, "poll:0:0")
+	h.mustCall(t, "send:"+strings.Repeat("\x01", 4000)) // 24 KB as JSON
+	for _, state := range []string{"streaming", "choose"} {
+		h.tr.mu.Lock()
+		h.tr.view.State = state
+		h.tr.mu.Unlock()
+		cur, got := "0:0", 0
+		for range 5 {
+			page := h.mustCall(t, "poll:"+cur)
+			var p struct {
+				Next   string
+				More   bool
+				Models []acp.Choice
+			}
+			if err := json.Unmarshal([]byte(page), &p); err != nil || len(page) > trialOutput {
+				t.Fatalf("page of %d bytes: %v", len(page), err)
+			}
+			got += len(p.Models)
+			cur = p.Next
+			if !p.More {
+				break
+			}
+		}
+		if got != 32 {
+			t.Errorf("%s: a new tab got %d models, want 32", state, got)
+		}
+	}
+}

@@ -575,6 +575,11 @@ func TestStagingIsPrivateAndRemoved(t *testing.T) {
 	tr := newTrial(trialView{State: "ready", Model: "gemini-4-hydrogen-medium"}, nil, pw, cancel, t.TempDir(), stageRoot)
 	tr.ownerCheck = func(sender dbus.Sender) bool { return sender == ":1.ui" }
 
+	// Those pictures may belong to a running broker until this one owns the name.
+	if _, err := os.Stat(staleOnlyPNG); err != nil {
+		t.Fatalf("removed before the bus name was ours: %v", err)
+	}
+	cleanStaleStaging(stageRoot)
 	if _, err := os.Stat(staleOnlyPNG); !os.IsNotExist(err) {
 		t.Fatalf("stale png-only dir was not removed: %v", err)
 	}

@@ -87,7 +87,6 @@ func newTrial(view trialView, bus *dbus.Conn, pipe *os.File, cancel context.Canc
 	if stageRoot == "" {
 		stageRoot = defaultStageRoot()
 	}
-	cleanStaleStaging(stageRoot)
 	voiceCtx, voiceCancel := context.WithCancel(context.Background())
 	t := &trial{
 		view:        view,
@@ -1244,6 +1243,11 @@ func (t *trial) subscribeScreenLock() {
 	t.lockSubscribed = true
 	go func() {
 		defer t.bus.RemoveSignal(ch)
+		// It may be locked already. A change after this answer waits in ch.
+		var active bool
+		if t.bus.Object(iface, "/ScreenSaver").Call(iface+".GetActive", dbus.FlagNoAutoStart).Store(&active) == nil && active {
+			t.handleScreenLock(true)
+		}
 		for {
 			select {
 			case <-t.voiceCtx.Done():

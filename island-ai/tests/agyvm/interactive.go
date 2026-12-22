@@ -473,6 +473,8 @@ func interactive() int {
 	if result, err := bus.RequestName(trialName, dbus.NameFlagDoNotQueue); err != nil || result != dbus.RequestNameReplyPrimaryOwner {
 		return 77
 	}
+	// Only now is no other broker using these files.
+	cleanStaleStaging(broker.stageRoot)
 	cmd := sandbox(ctx, false, mode)
 	if mode == "manual" {
 		if m, e := broker.savedModelPref(); m != "" {
