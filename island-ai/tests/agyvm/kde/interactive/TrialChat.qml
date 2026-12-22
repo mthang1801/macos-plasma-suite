@@ -45,6 +45,7 @@ Item {
     property string inFlightRequest: ""
     property bool draftReady: false
     property bool stopQueued: false
+    property int callSerial: 0
     property bool turnQueued: false
     property var inFlightTurn: null
     property var pendingShareTurn: null
@@ -141,6 +142,9 @@ Item {
     property bool mentionHasReply: false
     property bool mentionPartial: false
     property var mentionMatches: []
+    property string mentionMatchesQuery: ""
+    // The list still shows the previous query until the next answer.
+    readonly property bool mentionStale: mentionMatches.length > 0 && mentionMatchesQuery !== mentionQuery
     property var rawFolders: []
     property var decoratedFolders: []
     property int suppressedMentionPos: -1
@@ -889,6 +893,8 @@ Item {
             chooseFirstFolder()
             return
         }
+        if (mentionStale)
+            return
         const item = mentionPopup.selectedMatch()
         if (!item) {
             dismissMention()
@@ -898,7 +904,7 @@ Item {
     }
 
     function pickMentionAt(index) {
-        if (!mentionOpen || index < 0 || index >= mentionMatches.length)
+        if (!mentionOpen || mentionStale || index < 0 || index >= mentionMatches.length)
             return
         pickMentionItem(mentionMatches[index])
     }
@@ -999,6 +1005,11 @@ Item {
         return true
     }
 
+    // These read files or search, for seconds at worst. Stop and sign-out do not wait for them.
+    function isSlow(req) {
+        return /^(attach:|mention:|find:|folder-add:|paste$)/.test(req)
+    }
+
     function enqueue(request) {
         if (disposed || !transportActive)
             return false
@@ -1008,7 +1019,8 @@ Item {
         if (req === "logout") {
             if (inFlightRequest === "logout" || requestQueue.indexOf("logout") !== -1)
                 return false
-            if (!pending) {
+            if (!pending || isSlow(inFlightRequest)) {
+                pending = false
                 clearQueue()
                 dispatch("logout")
                 return true
@@ -1019,6 +1031,12 @@ Item {
         }
         if (req === stopCommand && (stopQueued || inFlightRequest === stopCommand || requestQueue.indexOf(stopCommand) !== -1))
             return false
+        if (req === stopCommand && isSlow(inFlightRequest)) {
+            stopQueued = true
+            // The next poll shows the result, and a lost service.
+            sessionBus.asyncCall(serviceCall(req), AiDraft.release, AiDraft.release)
+            return true
+        }
         if (isTurnRequest(req) && (isTurnRequest(inFlightRequest) || turnQueued))
             return false
         if (!pending && requestQueue.length === 0) {
@@ -1301,11 +1319,15 @@ Item {
         } else {
             inFlightTurn = null
         }
+        if (isTurnRequest(req))
+            AiDraft.sent = { text: inFlightTurn ? inFlightTurn.Text : req.slice(5), used: used }
         pending = true
         inFlightRequest = req
+        const serial = ++callSerial
         function received(call) {
             try {
-                if (!chat || chat.disposed)
+                // Sign-out does not wait for a slow call, whose answer then means nothing.
+                if (!chat || chat.disposed || serial !== chat.callSerial)
                     return
                 const sentTurn = chat.inFlightTurn
                 chat.inFlightTurn = null
@@ -1401,10 +1423,12 @@ Item {
                 }
                 if (chat.note === chat.protocolErrorNote)
                     chat.note = ""
-                if (req.indexOf("send:") === 0 && s.Used > chat.used && composer.text === req.slice(5))
-                    chat.clearDraft()
-                else if (req.indexOf("turn:") === 0 && sentTurn && s.Used > chat.used && composer.text === sentTurn.Text)
-                    chat.clearDraft()
+                // The tab may have been closed or hidden before the answer came.
+                if (AiDraft.sent) {
+                    if (s.Used > AiDraft.sent.used && composer.text === AiDraft.sent.text)
+                        chat.clearDraft()
+                    AiDraft.sent = null
+                }
                 if (s.Rejected !== undefined && s.Rejected !== null) {
                     if (s.Rejected.length > 0)
                         chat.showDockNotice(chat.formatRejectedLines(s.Rejected), false)
@@ -1429,6 +1453,7 @@ Item {
                         if (s.Folders !== undefined && s.Folders !== null)
                             chat.applyFolders(s.Folders)
                         chat.mentionMatches = (s.Matches !== undefined && s.Matches !== null) ? s.Matches : []
+                        chat.mentionMatchesQuery = sentQuery
                         chat.mentionPartial = Boolean(s.Partial)
                         chat.mentionHasReply = true
                     }
@@ -2136,11 +2161,6 @@ Item {
                         border.width: 1
                         border.color: theme.line
                     }
-                    onOpened: {
-                        attachMenu.currentIndex = 0
-                        if (attachMenu.contentItem)
-                            attachMenu.contentItem.forceActiveFocus()
-                    }
                     onClosed: {
                         if (!chat.disposed && chat.isShown)
                             composer.forceActiveFocus()
@@ -2183,7 +2203,7 @@ Item {
                         text: chat.phase === "offline" ? "Thử lại" : "Đăng xuất"
                         enabled: chat.phase === "offline"
                             ? !chat.pending
-                            : (chat.phase !== "closed" && !chat.pending)
+                            : chat.phase !== "closed"
                         leftPadding: 10
                         rightPadding: 10
                         topPadding: 6
@@ -2206,11 +2226,10 @@ Item {
                             verticalAlignment: Text.AlignVCenter
                         }
                         onTriggered: {
-                            if (chat.pending)
-                                return
-                            if (chat.phase === "offline")
-                                chat.reconnect()
-                            else if (chat.phase !== "closed")
+                            if (chat.phase === "offline") {
+                                if (!chat.pending)
+                                    chat.reconnect()
+                            } else if (chat.phase !== "closed")
                                 chat.enqueue("logout")
                         }
                     }
@@ -2356,6 +2375,17 @@ Item {
                 border.width: 1
                 border.color: composer.activeFocus ? theme.accent : theme.line
                 clip: true
+
+                Rectangle {
+                    objectName: "aiComposerFocus"
+                    anchors.fill: parent
+                    z: 1
+                    visible: composer.activeFocus
+                    radius: parent.radius
+                    color: "transparent"
+                    border.width: 2
+                    border.color: theme.accent
+                }
 
                 AiMentionPopup {
                     id: mentionPopup

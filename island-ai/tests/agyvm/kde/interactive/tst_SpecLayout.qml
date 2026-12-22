@@ -462,6 +462,19 @@ Item {
             // .ap-input box model: radius 14, 1 px line border, card bg, border-box padding 10 x 12.
             compare(compBox.radius, 14, "aiComposer radius must be 14")
             compare(compBox.border.width, 1, "aiComposer border.width must be 1")
+            // The drawing marks the focused composer with a 2 px ring and no layout change.
+            const ring = findByName(compBox, "aiComposerFocus", [], true)
+            verify(ring !== null, "aiComposerFocus must exist")
+            const ringBefore = compBox.height
+            composer.forceActiveFocus()
+            compare(ring.visible, true)
+            compare(ring.border.width, 2)
+            compare(String(ring.border.color), String(chat.theme.accent))
+            compare(ring.width, compBox.width)
+            compare(ring.height, compBox.height)
+            compare(compBox.height, ringBefore)
+            attach.forceActiveFocus()
+            compare(ring.visible, false)
             compare(colorHex(compBox.color), data.card, "aiComposer background must equal card")
             compare(colorHex(compBox.border.color), data.line, "aiComposer border color must equal line when unfocused")
             const rBox = rectIn(compBox, frame)

@@ -2,6 +2,8 @@
 
 var text = ""
 var cursor = 0
+// The turn on its way: its text, and the turns used before it.
+var sent = null
 // The last voice notice shown. The broker repeats it until the next verb.
 var voiceNotice = ""
 

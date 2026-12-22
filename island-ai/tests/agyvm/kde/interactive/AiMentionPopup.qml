@@ -134,6 +134,16 @@ C.Popup {
         return ""
     }
 
+    // Files with the same name differ only in their folder.
+    function location(match) {
+        const label = folderLabel(match.Folder)
+        const rel = String(match.Rel || "")
+        const slash = rel.lastIndexOf("/")
+        if (slash < 0 || matches.filter(m => m.Name === match.Name).length < 2)
+            return label
+        return label + "/" + rel.slice(0, slash)
+    }
+
     function fileGlyph(name) {
         const lower = String(name || "").toLowerCase()
         if (lower.endsWith(".pdf"))
@@ -222,8 +232,7 @@ C.Popup {
                     required property int index
                     readonly property bool isActive: popup.currentIndex === index
                     readonly property string fileName: String(modelData && modelData.Name !== undefined ? modelData.Name : "")
-                    readonly property string folderId: String(modelData && modelData.Folder !== undefined ? modelData.Folder : "")
-                    readonly property string locText: popup.folderLabel(folderId)
+                    readonly property string locText: modelData ? popup.location(modelData) : ""
 
                     width: resultsList.width
                     height: popup.rowHeight
@@ -267,7 +276,7 @@ C.Popup {
                             Layout.alignment: Qt.AlignVCenter
                             text: rowRect.locText
                             textFormat: Text.PlainText
-                            elide: Text.ElideRight
+                            elide: Text.ElideMiddle
                             maximumLineCount: 1
                             font.pixelSize: 13
                             lineHeightMode: Text.FixedHeight
@@ -443,7 +452,7 @@ C.Popup {
                 Text {
                     Layout.fillWidth: true
                     Layout.alignment: Qt.AlignVCenter
-                    text: "Chỉ tìm trong 50.000 tệp đầu"
+                    text: "Mới tìm trong một phần thư mục"
                     textFormat: Text.PlainText
                     elide: Text.ElideRight
                     maximumLineCount: 1

@@ -928,6 +928,56 @@ Item {
             compare(chat.pending, false)
         }
 
+        // Reading files or searching can take seconds. Stop and sign-out do not wait for it.
+        function test_stop_and_logout_pass_slow_calls() {
+            const chat = loadChat(350, false)
+            chat.transportEnabled = true
+            chat.phase = "streaming"
+            chat.used = 1
+            scene.holdReplies = true
+            const streaming = pollReply("streaming", 1, [])
+            scene.queuedReplies = [
+                { isError: false, value: streaming },
+                { isError: false, value: JSON.stringify({ State: "streaming", Model: "fixture", Used: 1 }) },
+                { isError: false, value: streaming },
+                { isError: false, value: streaming },
+                { isError: false, value: JSON.stringify({ State: "closed", Model: "", Used: 1 }) }
+            ]
+            const slow = 'attach:["file:///tmp/a.png"]'
+            compare(chat.enqueue(slow), true)
+            compare(chat.enqueue("detach:x"), true)
+            chat.requestStop()
+            chat.requestStop()
+            compare(scene.sentRequests, [slow, "cancel"], "■ must not wait for a slow call, and is sent once")
+            scene.heldCallbacks.splice(1, 1)[0]()
+            compare(chat.pending, true, "the slow call is still on its way")
+            compare(chat.stopQueued, true, "■ stays off until the answer ends")
+            compare(scene.sentRequests.length, 2)
+            scene.flushHeldReplies()
+            compare(scene.sentRequests, [slow, "cancel", "detach:x"])
+            scene.flushHeldReplies()
+
+            chat.phase = "ready"
+            compare(chat.enqueue("paste"), true)
+            const settings = findByName(chat, "aiHeaderSettings", [], false)
+            const menu = findByName(chat, "aiSettingsMenu", [], true)
+            mouseClick(settings)
+            tryCompare(menu, "opened", true, 1000)
+            const logout = findByName(menu, "aiLogoutMenuItem", [], true)
+            compare(logout.enabled, true, "Đăng xuất must work during a slow call")
+            mouseClick(logout)
+            compare(scene.sentRequests.slice(3), ["paste", "logout"])
+            const late = scene.heldCallbacks.shift()
+            scene.flushHeldReplies()
+            compare(chat.phase, "closed")
+            wait(20)
+            const destroyed = scene.destroyedReplies
+            late()
+            tryCompare(scene, "destroyedReplies", destroyed + 1, 1000)
+            compare(chat.phase, "closed", "the answer of a dropped call must change nothing")
+            compare(chat.pending, false)
+        }
+
         function test_footer_and_narrow_model_chip() {
             host.width = 368
             let chat = loadChat(350, false)

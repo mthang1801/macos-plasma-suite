@@ -99,7 +99,7 @@ elif [[ ! -e /run/island/smoke ]]; then
     used=$(grep -oE 'island[.]used=[0-4]\b' /proc/cmdline)
     used=${used#*=}
     [[ $used =~ ^[0-4]$ ]]
-    echo "$((5-used)) manual text prompts remaining. No files, tools or MCP. Stop ends the session."
+    echo "$((5-used)) manual prompts remaining. Test files only, no tools or MCP. Signing out ends the session."
     echo "Type 1 + Enter to confirm overages OFF, or 0 to exit."
     stage consent
     while read -r choice; do

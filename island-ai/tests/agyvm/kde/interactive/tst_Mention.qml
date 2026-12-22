@@ -610,6 +610,57 @@ Item {
             compare(composer.text, "@phu luc 9")
         }
 
+        function test_only_matches_of_the_shown_query_are_picked() {
+            const chat = loadChat(350, false)
+            chat.transportEnabled = true
+            chat.phase = "ready"
+            scene.holdReplies = true
+            const composer = findComposer(chat, [])
+            const mention = findByName(chat, "aiMention", [], true)
+            const folders = [{ ID: "f1", Name: "Dự án", Parent: "" }]
+            composer.forceActiveFocus()
+            scene.queuedReplies = [
+                { isError: false, value: findReply(folders, [{ Folder: "f1", Rel: "old.pdf", Name: "old.pdf" }], false) },
+                { isError: false, value: findReply(folders, [{ Folder: "f1", Rel: "new.pdf", Name: "new.pdf" }], false) }
+            ]
+            setDraft(composer, "@o", 2)
+            tryVerify(() => scene.sentRequests.length === 1, 500)
+            scene.flushOneReply()
+            composer.insert(2, "n")
+            compare(mention.matches.length, 1, "the previous answer stays until the next one")
+            for (const key of [Qt.Key_Return, Qt.Key_Tab])
+                keyClick(key)
+            mention.pickRequested(0)
+            compare(composer.text, "@on", "a match of the previous query must not be picked")
+            compare(mention.opened, true)
+            tryVerify(() => scene.sentRequests.length === 2, 500)
+            compare(scene.sentRequests[1], "find:on")
+            scene.flushOneReply()
+            keyClick(Qt.Key_Return)
+            tryVerify(() => scene.sentRequests.length === 3, 500)
+            compare(scene.sentRequests[2], 'mention:{"Folder":"f1","Rel":"new.pdf"}')
+        }
+
+        function test_same_names_show_where_they_are() {
+            const chat = loadChat(350, false)
+            chat.transportEnabled = true
+            chat.phase = "ready"
+            const composer = findComposer(chat, [])
+            const mention = findByName(chat, "aiMention", [], true)
+            composer.forceActiveFocus()
+            scene.queuedReplies = [{ isError: false, value: findReply([{ ID: "f1", Name: "Dự án", Parent: "" }], [
+                { Folder: "f1", Rel: "README.md", Name: "README.md" },
+                { Folder: "f1", Rel: "web/README.md", Name: "README.md" },
+                { Folder: "f1", Rel: "api/v2/README.md", Name: "README.md" },
+                { Folder: "f1", Rel: "api/khác.md", Name: "khác.md" }
+            ], false) }]
+            setDraft(composer, "@m", 2)
+            tryVerify(() => mention.matches.length === 4, 1000)
+            waitForPolish(popupLayout)
+            const shown = allTexts(mention).filter(t => t.indexOf("Dự án") === 0)
+            compare(shown.sort(), ["Dự án", "Dự án", "Dự án/api/v2", "Dự án/web"])
+        }
+
         function test_mention_states_and_geometry_data() {
             return [
                 { tag: "348", w: 348, h: 350, popupW: 326 },
@@ -667,7 +718,7 @@ Item {
             waitForPolish(popupLayout)
             wait(20)
             compare(mention.height, 173, "mention height with 3 results + partial footer")
-            verify(allTexts(mention).indexOf("Chỉ tìm trong 50.000 tệp đầu") !== -1)
+            verify(allTexts(mention).indexOf("Mới tìm trong một phần thư mục") !== -1)
 
             // 3. Empty -> height 66, find glyph & copy.
             scene.sentRequests = []

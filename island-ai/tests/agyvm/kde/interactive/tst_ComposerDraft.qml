@@ -298,6 +298,52 @@ Item {
             compare(composer.text, "")
         }
 
+        // The tab can go away between sending and the answer. What was sent must not come back as a draft.
+        function test_sent_text_does_not_return_as_draft_data() {
+            return [
+                { tag: "accepted", used: 2, edit: "", left: "" },
+                { tag: "not accepted", used: 1, edit: "", left: "Đã gửi" },
+                { tag: "changed since", used: 2, edit: "Câu mới", left: "Câu mới" }
+            ]
+        }
+
+        function test_sent_text_does_not_return_as_draft(data) {
+            for (const how of ["destroyed", "hidden"]) {
+                let chat = loadChat(false)
+                chat.transportEnabled = true
+                chat.phase = "ready"
+                chat.used = 1
+                findComposer(chat, []).text = "Đã gửi"
+                scene.holdReplies = true
+                scene.queuedReplies = [
+                    { isError: false, value: JSON.stringify({ State: "streaming", Model: "fixture", Used: data.used }) },
+                    { isError: false, value: pollPage("streaming", data.used) }
+                ]
+                chat.submit()
+                compare(scene.heldCallbacks.length, 1)
+                if (how === "destroyed") {
+                    loader.setSource("")
+                    scene.flushHeldReplies()
+                    chat = loadChat(false)
+                } else {
+                    chat.transportEnabled = false
+                    scene.flushHeldReplies()
+                }
+                const composer = findComposer(chat, [])
+                compare(composer.text, "Đã gửi")
+                if (data.edit)
+                    composer.text = data.edit
+                chat.transportEnabled = true
+                if (!chat.pending)
+                    chat.pollNow()
+                scene.flushHeldReplies()
+                compare(composer.text, data.left, how)
+                compare(AiDraft.text, data.left, how)
+                chat.transportEnabled = false
+                scene.heldCallbacks = []
+            }
+        }
+
         function test_keypad_enter_sends_data() {
             return [
                 { tag: "return", key: Qt.Key_Return },
