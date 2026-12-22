@@ -76,6 +76,18 @@ panel.addWidget("org.kde.plasma.panelspacer");
 panel.addWidget("com.macosglass.island");
 panel.addWidget("org.kde.plasma.panelspacer");'
     stage panel
+    if [[ -d /run/island/samples ]]; then
+        # Files to attach, and a microphone that repeats the spoken sample.
+        # qemu has no audio device, so nothing from the host can be heard.
+        mkdir "$HOME/Mau"
+        cp /run/island/samples/sample.{png,pdf} "$HOME/Mau/"
+        echo 'Mã ghi chú: KIWI 58' >"$HOME/Mau/ghi-chu.txt"
+        pw-loopback --channels 1 \
+            --capture-props 'media.class=Audio/Sink node.name=island_in' \
+            --playback-props 'media.class=Audio/Source node.name=island_mic' </dev/null >/dev/null 2>&1 &
+        (while sleep 2; do pw-play --target island_in /run/island/samples/sample.wav || :; done) </dev/null >/dev/null 2>&1 &
+        stage samples
+    fi
 fi
 echo "Internet OK via virtual Ethernet. Ctrl+click the CLI link to open Firefox."
 echo "Copy from Konsole: Ctrl+Shift+C. Paste here: Ctrl+Shift+V."

@@ -82,6 +82,8 @@ elif [[ $3 == voice ]]; then
 elif [[ $3 == media ]]; then
     "$here/../media/make-samples.sh" overlay/fixture/samples
     extra_cmdline=" island.media=1"
+elif [[ $3 == manual ]]; then
+    "$here/../media/make-samples.sh" overlay/fixture/samples
 fi
 # The CLI updates itself. ISLAND_AGY names a kept copy of the pinned version.
 cp -L "${ISLAND_AGY:-$(type -P agy)}" overlay/fixture/agy
