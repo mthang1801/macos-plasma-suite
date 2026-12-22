@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -161,13 +163,13 @@ var mediaSetupLine = regexp.MustCompile(`^setup (options=(none|\d{1,3}) models=(
 
 var (
 	mediaTurnLine = regexp.MustCompile(`^turn=(image|pdf|audio) text=\d{1,5} tools=\d{1,3} ` +
-		`tool=(read|edit|delete|move|search|execute|think|fetch|other|none) asked=\d{1,3} said=(empty|unseen|number|text)$`)
+		`tool=(read|edit|delete|move|search|execute|think|fetch|other|none) asked=\d{1,3} saved=\d{1,3} said=(empty|unseen|number|text)$`)
 	mediaUnseen = regexp.MustCompile(`(?i)\b(can(no|['’])t|unable|not able|do(n['’]t| not) (see|have)|no (image|picture|file|pdf|document|audio|attachment)|not? (attached|provided))\b`)
 	mediaNumber = regexp.MustCompile(`\d`)
 )
 
 // writeMediaTurn says how a turn went. The reply itself is never written.
-func writeMediaTurn(w io.Writer, kind, reply string, r acp.TurnReport) {
+func writeMediaTurn(w io.Writer, kind, reply string, r acp.TurnReport, saved int) {
 	said := "text"
 	switch {
 	case strings.TrimSpace(reply) == "":
@@ -177,8 +179,24 @@ func writeMediaTurn(w io.Writer, kind, reply string, r acp.TurnReport) {
 	case mediaNumber.MatchString(reply):
 		said = "number"
 	}
-	writeMediaLine(w, fmt.Sprintf("ISLAND_MEDIA turn=%s text=%d tools=%d tool=%s asked=%d said=%s",
-		kind, min(len(reply), 99999), min(r.Tools, 999), r.Tool, min(r.Asked, 999), said))
+	writeMediaLine(w, fmt.Sprintf("ISLAND_MEDIA turn=%s text=%d tools=%d tool=%s asked=%d saved=%d said=%s",
+		kind, min(len(reply), 99999), min(r.Tools, 999), r.Tool, min(r.Asked, 999), min(saved, 999), said))
+}
+
+// savedMedia counts files in the disposable profile that look like the sample,
+// by extension or size. It never opens a file.
+func savedMedia(root, name string, size int) (n int) {
+	_ = filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || !entry.Type().IsRegular() {
+			return nil
+		}
+		info, err := entry.Info()
+		if err == nil && (filepath.Ext(path) == filepath.Ext(name) || info.Size() == int64(size)) {
+			n++
+		}
+		return nil
+	})
+	return n
 }
 
 // writeMediaSetup says what the CLI offered after sign-in: counts and fixed
@@ -370,7 +388,7 @@ func runMediaPrompts(ctx context.Context, client prompter, out io.Writer, sample
 		turnErr := turnCtx.Err()
 		stop()
 		if tr, ok := client.(interface{ TurnReport() acp.TurnReport }); ok {
-			writeMediaTurn(out, s.kind, reply.String(), tr.TurnReport())
+			writeMediaTurn(out, s.kind, reply.String(), tr.TurnReport(), savedMedia(home, s.filename, len(atts[i].Data)))
 		}
 		if err != nil {
 			writeMediaLine(out, "ISLAND_MEDIA "+s.kind+"="+mediaFailureStage(err, turnErr, client))

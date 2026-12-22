@@ -3,12 +3,14 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"image"
 	"image/png"
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -380,14 +382,14 @@ func TestMediaTurnReport(t *testing.T) {
 	const ask = `{"jsonrpc":"2.0","id":"p","method":"session/request_permission","params":{"sessionId":"m","toolCall":{"toolCallId":"t","title":"Read /home/secret"},"options":[{"kind":"allow_once","optionId":"y"},{"kind":"reject_once","optionId":"n"}]}}` + "\n"
 	for _, tc := range []struct{ name, wire, want string }{
 		{"split marker", say("CAM 4") + say("7"),
-			"ISLAND_MEDIA turn=image text=6 tools=0 tool=none asked=0 said=number\nISLAND_MEDIA image=pass\n"},
+			"ISLAND_MEDIA turn=image text=6 tools=0 tool=none asked=0 saved=0 said=number\nISLAND_MEDIA image=pass\n"},
 		{"nothing", "",
-			"ISLAND_MEDIA turn=image text=0 tools=0 tool=none asked=0 said=empty\nISLAND_MEDIA image=miss\n"},
+			"ISLAND_MEDIA turn=image text=0 tools=0 tool=none asked=0 saved=0 said=empty\nISLAND_MEDIA image=miss\n"},
 		{"tried to read a file", event(`"sessionUpdate":"tool_call","toolCallId":"t","kind":"read","title":"/home/secret"`) + ask +
 			event(`"sessionUpdate":"tool_call_update","toolCallId":"t","kind":"read","content":[{"type":"content"}]`) + say("I can't see an image."),
-			"ISLAND_MEDIA turn=image text=21 tools=1 tool=read asked=1 said=unseen\nISLAND_MEDIA image=miss\n"},
+			"ISLAND_MEDIA turn=image text=21 tools=1 tool=read asked=1 saved=0 said=unseen\nISLAND_MEDIA image=miss\n"},
 		{"unknown tool", event(`"sessionUpdate":"tool_call","toolCallId":"t","kind":"/home/secret"`) + say("hello"),
-			"ISLAND_MEDIA turn=image text=5 tools=1 tool=other asked=0 said=text\nISLAND_MEDIA image=miss\n"},
+			"ISLAND_MEDIA turn=image text=5 tools=1 tool=other asked=0 saved=0 said=text\nISLAND_MEDIA image=miss\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -413,8 +415,8 @@ func TestMediaTurnReport(t *testing.T) {
 		})
 	}
 	for _, line := range []string{
-		"ISLAND_MEDIA turn=image text=5 tools=1 tool=/home/x asked=0 said=text",
-		"ISLAND_MEDIA turn=image text=5 tools=1 tool=read asked=0 said=CAM 47",
+		"ISLAND_MEDIA turn=image text=5 tools=1 tool=/home/x asked=0 saved=0 said=text",
+		"ISLAND_MEDIA turn=image text=5 tools=1 tool=read asked=0 saved=0 said=CAM 47",
 		"ISLAND_MEDIA turn=image text=5",
 	} {
 		if isMediaLine(line) {
@@ -430,4 +432,53 @@ func tinyPNG(t *testing.T) []byte {
 		t.Fatal(err)
 	}
 	return b.Bytes()
+}
+
+// The media run differs from every other mode by one rule. All other deny
+// rules, strict permissions and the credit setting must stay.
+func TestMediaSettingsOnlyDropReadDeny(t *testing.T) {
+	type rules struct {
+		AgentMode, ToolPermission string
+		UseG1Credits              bool
+		Permissions               struct{ Allow, Ask, Deny []string }
+	}
+	parse := func(raw string) (r rules) {
+		if err := json.Unmarshal([]byte(raw), &r); err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	for _, mode := range []string{"manual", "login", "prompt", "tools", "auth"} {
+		if settingsFor(mode) != settings {
+			t.Fatalf("%s must keep every deny rule", mode)
+		}
+	}
+	base, media := parse(settings), parse(settingsFor("media"))
+	if base.Permissions.Deny[0] != "read_file(*)" {
+		t.Fatal("read_file must be denied by default")
+	}
+	base.Permissions.Deny = base.Permissions.Deny[1:]
+	if !reflect.DeepEqual(base, media) || media.UseG1Credits || media.ToolPermission != "strict" {
+		t.Fatalf("got %+v, want %+v", media, base)
+	}
+}
+
+// Counts by extension or size only. No file is opened.
+func TestMediaSavedCount(t *testing.T) {
+	dir := t.TempDir()
+	for name, size := range map[string]int{"a/x.png": 3, "b/media_1": 77, "settings.json": 5, "token": 9} {
+		path := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, make([]byte, size), 0000); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := savedMedia(dir, "sample.png", 77); got != 2 {
+		t.Fatalf("got %d, want 2", got)
+	}
+	if got := savedMedia(filepath.Join(dir, "none"), "sample.png", 77); got != 0 {
+		t.Fatalf("missing directory: got %d", got)
+	}
 }

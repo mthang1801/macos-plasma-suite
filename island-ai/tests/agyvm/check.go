@@ -11,6 +11,17 @@ import (
 // A test input, not proof that the runtime honors its permission settings.
 const settings = `{"agentMode":"","toolPermission":"strict","useG1Credits":false,"permissions":{"deny":["read_file(*)","write_file(*)","command(*)","unsandboxed(*)","read_url(*)","execute_url(*)"]}}`
 
+// Since 1.5.32 the CLI stores prompt media as files and reads them back when
+// it sends the turn. Since 1.5.30 its ACP server applies these deny rules. The
+// media run tests whether read_file(*) is what hides attachments. Without the
+// rule strict mode still asks before a read, and the probe rejects every ask.
+func settingsFor(mode string) string {
+	if mode == "media" {
+		return strings.Replace(settings, `"read_file(*)",`, "", 1)
+	}
+	return settings
+}
+
 // Check the actual worker namespaces and replace this process in place.
 // Interactive login is confined to the dedicated prompt worker.
 func check() int {
@@ -79,7 +90,7 @@ func check() int {
 	case "tools", "acp", "auth", "fresh", "login", "prompt", "manual", "media":
 		const profile = home + "/.gemini/island"
 		syscall.Umask(0077)
-		if os.MkdirAll(profile, 0700) != nil || os.WriteFile(profile+"/settings.json", []byte(settings), 0600) != nil {
+		if os.MkdirAll(profile, 0700) != nil || os.WriteFile(profile+"/settings.json", []byte(settingsFor(os.Args[2])), 0600) != nil {
 			return 8
 		}
 		args = append(args, "acp", "--app-data-dir=island", "--gemini-dir=.gemini", "--include-default-customizations=false")
