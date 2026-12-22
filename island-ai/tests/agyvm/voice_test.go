@@ -708,3 +708,23 @@ func TestVoiceStartLooksForTheMicrophone(t *testing.T) {
 	eventuallyVoice(t, func() bool { raw, _ := os.ReadFile(file); return string(raw) == "--target usb\n" })
 	h.mustCall(t, "rec-cancel")
 }
+
+// Esc can cross the end of a recording: the panel still shows Huỷ.
+func TestVoiceCancelAfterItEnded(t *testing.T) {
+	h := voiceReady(t, voiceHold)
+	finish := func() {
+		h.tr.recorder = voice.New(fakeVoice(t, halfSecond), nil) // ends by itself
+		h.mustCall(t, "rec-start")
+		eventuallyVoice(t, func() bool { return len(h.tr.snapshotView().Items) == 1 })
+	}
+	finish()
+	if v := voiceView(t, h, "rec-cancel"); len(v.Items) != 0 {
+		t.Fatal("cancelled clip stays attached")
+	}
+	h.mustCall(t, "rec-check")
+	finish()
+	h.mustCall(t, "poll:0:0") // now the panel shows the card
+	if v := voiceView(t, h, "rec-cancel"); len(v.Items) != 1 {
+		t.Fatal("removed a clip the user has seen")
+	}
+}

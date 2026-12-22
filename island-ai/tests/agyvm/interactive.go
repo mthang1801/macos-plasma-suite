@@ -76,6 +76,7 @@ type trial struct {
 	recDone        chan struct{}
 	discardClip    bool
 	recCount       int
+	unseenClip     string // ended by itself and no poll has shown it yet
 	turnWriting    bool
 	turnCancel     bool
 	hasCatalog     bool
@@ -125,6 +126,9 @@ func (t *trial) Dispatch(sender dbus.Sender, request string) (string, *dbus.Erro
 			t.mu.Lock()
 		}
 		data, ok := t.page(n, k)
+		if ok {
+			t.unseenClip = ""
+		}
 		t.mu.Unlock()
 		if !ok {
 			return "", dbus.NewError("org.example.InvalidAction", nil)

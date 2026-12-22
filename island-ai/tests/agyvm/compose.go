@@ -729,6 +729,15 @@ func (t *trial) dispatchCompose(request string) (bool, string, *dbus.Error) {
 		// A concurrent cancellation can still win while the child shuts down.
 		if done != nil {
 			<-done
+		} else if request == "rec-cancel" {
+			// The recording ended by itself while the panel still offered Huỷ.
+			t.mu.Lock()
+			id := t.unseenClip
+			t.unseenClip = ""
+			t.mu.Unlock()
+			if id != "" {
+				_, _ = t.handleDetach(id)
+			}
 		}
 		data, _ := json.Marshal(t.snapshotView())
 		return true, string(data), nil
@@ -1312,6 +1321,7 @@ func (t *trial) startRecording() (string, *dbus.Error) {
 	gen := t.gen
 	t.view.VoiceNotice = ""
 	t.view.Playing = ""
+	t.unseenClip = ""
 	t.view.Recording = &recView{} // reserves one item and the full WAV size
 	t.mu.Unlock()
 
@@ -1373,6 +1383,9 @@ func (t *trial) collectRecording(gen uint64, r *voice.Recorder, done <-chan stru
 	}
 	t.staged = append(t.staged, internalStaged{meta: meta, att: att})
 	t.rebuildItemsLocked()
+	if info.Reason != "" {
+		t.unseenClip = meta.ID
+	}
 }
 
 // Caller holds voiceMu. Keep the reservation until the collector exits.
