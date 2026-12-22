@@ -43,6 +43,8 @@ type Client struct {
 	confirmed    bool
 	defaultID    string
 	failureStage string
+	shape        SetupShape
+	updates      int
 }
 
 func (c *Client) writeFrame(v any) error {
@@ -234,6 +236,9 @@ func (c *Client) event(ctx, cancelCtx context.Context, turn prompt, f *frame, ca
 	if f.Method != "session/update" || f.ID != nil {
 		return ErrProtocol
 	}
+	if f.Params.Update.SessionUpdate == "config_option_update" {
+		c.updates++
+	}
 	if turn.SessionID != "" && f.Params.SessionID == turn.SessionID {
 		update := f.Params.Update
 		if update.SessionUpdate == "agent_message_chunk" && update.Content.Type == "text" && turn.Delta != nil && (cancelled == nil || !cancelled.Load()) {
@@ -328,10 +333,7 @@ func (c *Client) Open(ctx context.Context, session string) error {
 }
 
 func (c *Client) openSession(ctx context.Context, session string) error {
-	var res struct {
-		SessionID string
-		settings
-	}
+	var res sessionReply
 	method := "session/new"
 	params := map[string]any{"cwd": "/workspace", "mcpServers": []string{}}
 	if session != "" {
@@ -346,7 +348,7 @@ func (c *Client) openSession(ctx context.Context, session string) error {
 		return ErrProtocol
 	}
 	c.auth = false
-	c.session, c.config = res.SessionID, res.settings
+	c.session, c.config, c.shape = res.SessionID, res.settings, res.shape
 	c.defaultID = c.config.model().CurrentValue
 	return nil
 }

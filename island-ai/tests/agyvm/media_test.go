@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/acp"
 )
@@ -261,5 +262,90 @@ func TestMediaSessionLines(t *testing.T) {
 		if isMediaLine(line) != want {
 			t.Errorf("%q: want %t", line, want)
 		}
+	}
+}
+
+// The first signed-in run on 2026-12-22 stopped with session=model and no
+// option line. These lines must say what the CLI offered, never its content.
+func TestMediaSetupShape(t *testing.T) {
+	const init = `{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"promptCapabilities":{"image":true}},"authMethods":[{"id":"oauth-personal"}]}}` + "\n"
+	const update = `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"m","update":{"sessionUpdate":"config_option_update","configOptions":[]}}}` + "\n"
+	for _, tc := range []struct{ name, before, result, want string }{
+		{"no config options at all", "", `"sessionId":"m"`,
+			"ISLAND_MEDIA setup options=none models=none gemini=0 updates=0\n"},
+		{"empty list and an update", update, `"sessionId":"m","configOptions":[]`,
+			"ISLAND_MEDIA setup options=0 models=none gemini=0 updates=1\n"},
+		{"models field", "", `"sessionId":"m","models":{"currentModelId":"gemini-4-hydrogen","availableModels":[{"modelId":"gemini-4-hydrogen","name":"private"},{"modelId":"other-1"}]}`,
+			"ISLAND_MEDIA setup options=none models=2 gemini=1 updates=0\n"},
+		{"models field of another type", "", `"sessionId":"m","models":["x"]`,
+			"ISLAND_MEDIA setup options=none models=other gemini=0 updates=0\n"},
+		{"unknown and grouped options", "", `"sessionId":"m","configOptions":[` +
+			`{"id":"/home/x","category":"secret@example.com","type":"radio","options":[{"value":"a"}]},` +
+			`{"id":"m","category":"model","type":"select","options":[{"group":"g","name":"n","options":[{"value":"gemini-4-neon"},{"value":"b"}]}]}]`,
+			"ISLAND_MEDIA setup options=2 models=none gemini=0 updates=0\n" +
+				"ISLAND_MEDIA setup option=other/other/1/0\n" +
+				"ISLAND_MEDIA setup option=model/select/2/1\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var wire, out bytes.Buffer
+			c := acp.New(io.NopCloser(strings.NewReader(init+tc.before+`{"jsonrpc":"2.0","id":2,"result":{`+tc.result+`}}`+"\n")), nopSink{&wire})
+			if err := c.Open(t.Context(), ""); err != nil {
+				t.Fatal(err)
+			}
+			writeMediaSetup(&out, c.SetupShape())
+			if out.String() != tc.want {
+				t.Fatalf("got %q, want %q", out.String(), tc.want)
+			}
+		})
+	}
+	for _, line := range []string{
+		"ISLAND_MEDIA setup options=a@b.c models=none gemini=0 updates=0",
+		"ISLAND_MEDIA setup option=model/select/1/1/x",
+		"ISLAND_MEDIA setup option=mail/select/1/1",
+		"ISLAND_MEDIA setup ",
+	} {
+		if isMediaLine(line) {
+			t.Errorf("accepted %q", line)
+		}
+	}
+}
+
+// Setup sends no turn, so it may be repeated. A run that sent one may not.
+func TestMediaSetupRetry(t *testing.T) {
+	type step struct {
+		sent bool
+		err  error
+	}
+	for _, tc := range []struct {
+		name  string
+		steps []step
+		calls int
+		want  error
+	}{
+		{"works at once", []step{{true, nil}}, 1, nil},
+		{"works on the second try", []step{{false, acp.ErrChooseModel}, {true, nil}}, 2, nil},
+		{"gives up after three", []step{{false, acp.ErrChooseModel}, {false, acp.ErrChooseModel}, {false, acp.ErrChooseModel}, {true, nil}}, 3, acp.ErrChooseModel},
+		{"never after a turn", []step{{true, acp.ErrChooseModel}, {true, nil}}, 1, acp.ErrChooseModel},
+		{"never on quota", []step{{false, acp.ErrQuota}, {true, nil}}, 1, acp.ErrQuota},
+		{"never on a refused sign-in", []step{{false, acp.ErrSignIn}, {true, nil}}, 1, acp.ErrSignIn},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			err := retryMediaSetup(t.Context(), 0, func(sent *bool) error {
+				s := tc.steps[calls]
+				calls++
+				*sent = s.sent
+				return s.err
+			})
+			if err != tc.want || calls != tc.calls {
+				t.Fatalf("err=%v calls=%d, want %v and %d", err, calls, tc.want, tc.calls)
+			}
+		})
+	}
+	ctx, stop := context.WithCancel(t.Context())
+	calls := 0
+	err := retryMediaSetup(ctx, time.Hour, func(*bool) error { calls++; stop(); return acp.ErrChooseModel })
+	if calls != 1 || err == nil {
+		t.Fatalf("cancelled wait: calls=%d err=%v", calls, err)
 	}
 }

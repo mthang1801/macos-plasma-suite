@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"regexp"
@@ -19,6 +20,8 @@ const (
 	mediaLimit      = 3
 	maxMediaLineLen = 4096
 	maxMediaValues  = 32
+	mediaSetupTries = 3
+	mediaSetupWait  = 10 * time.Second
 )
 
 type mediaSample struct {
@@ -99,6 +102,9 @@ func isMediaLine(line string) bool {
 		return false
 	}
 	rest := strings.TrimPrefix(line, "ISLAND_MEDIA ")
+	if strings.HasPrefix(rest, "setup ") {
+		return mediaSetupLine.MatchString(rest)
+	}
 	if strings.HasPrefix(rest, "option=") {
 		id, values, ok := strings.Cut(strings.TrimPrefix(rest, "option="), " values=")
 		if !ok || !isSafeMediaToken(id) {
@@ -144,6 +150,45 @@ func isMediaLine(line string) bool {
 		return true
 	default:
 		return false
+	}
+}
+
+var mediaSetupLine = regexp.MustCompile(`^setup (options=(none|\d{1,3}) models=(none|other|\d{1,3}) gemini=\d{1,3} updates=\d{1,3}|` +
+	`option=(model|mode|thought_level|model_config|other|none)/(select|boolean|other|none)/\d{1,3}/\d{1,3})$`)
+
+// writeMediaSetup says what the CLI offered after sign-in: counts and fixed
+// words only. It explains a run that stops before the first turn.
+func writeMediaSetup(w io.Writer, s acp.SetupShape) {
+	count := func(n int) string {
+		switch n {
+		case -1:
+			return "none"
+		case -2:
+			return "other"
+		}
+		return fmt.Sprint(min(n, 999))
+	}
+	writeMediaLine(w, fmt.Sprintf("ISLAND_MEDIA setup options=%s models=%s gemini=%s updates=%s",
+		count(s.Options), count(s.Models), count(s.GeminiModels), count(s.Updates)))
+	for _, k := range s.Kinds {
+		writeMediaLine(w, fmt.Sprintf("ISLAND_MEDIA setup option=%s/%s/%s/%s", k.Category, k.Type, count(k.Values), count(k.Gemini)))
+	}
+}
+
+// retryMediaSetup starts a fresh CLI process when no Gemini model was offered.
+// Opening a session sends no turn. After a turn it never runs again.
+func retryMediaSetup(ctx context.Context, wait time.Duration, run func(sent *bool) error) error {
+	for try := 1; ; try++ {
+		sent := false
+		err := run(&sent)
+		if err != acp.ErrChooseModel || sent || try == mediaSetupTries {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(wait):
+		}
 	}
 }
 
@@ -314,12 +359,14 @@ func runMediaPrompts(ctx context.Context, client prompter, out io.Writer, sample
 
 // FD 0 belongs to the CLI login terminal. FD 1 is the broker socketpair that
 // forwards only whitelisted ISLAND_MEDIA lines.
-func mediaProbe(ctx context.Context, c *acp.Client, term *os.File) error {
+// sent is set before the first turn can leave.
+func mediaProbe(ctx context.Context, c *acp.Client, term *os.File, sent *bool) error {
 	setup, stop := context.WithTimeout(ctx, 35*time.Second)
 	if err := c.Open(setup, ""); err != nil {
 		stop()
 		return err
 	}
+	writeMediaSetup(os.Stdout, c.SetupShape())
 	for _, opt := range c.ConfigOptions() {
 		if line, ok := formatMediaOptionLine(opt); ok {
 			writeMediaLine(os.Stdout, line)
@@ -335,6 +382,7 @@ func mediaProbe(ctx context.Context, c *acp.Client, term *os.File) error {
 	}
 	writeMediaLine(os.Stdout, "ISLAND_MEDIA session=opened")
 	return runMediaPrompts(ctx, c, os.Stdout, mediaSamplesDir, func() bool {
-		return confirmMediaTurn(term)
+		*sent = confirmMediaTurn(term)
+		return *sent
 	})
 }
