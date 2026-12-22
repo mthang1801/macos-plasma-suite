@@ -95,7 +95,7 @@ Added on 2026-12-22 at the user's request: GPT-6.3 Astra high draws, then the dr
 **Files:** Create `docs/specs/assets/2026-12-22-composer-mockup.html`
 
 - [x] **Step 1: Astra draws** one self-contained HTML page from the `#agent-panel` markup and CSS, without scripts from elsewhere and without new colours. Every state in dark and light, at 368 px and 600 px: empty composer with 🎙; `＋` menu; cards (image, text, PDF, voice, secret warning, refused file, five items overflowing); `@` popup (results, no folder, nothing found, partial); model menu (with effort, without effort, locked, `Chọn mô hình`); recording, finished clip, silent clip, no microphone; first-time consent; secret confirmation; streaming with `■`.
-- [ ] **Step 2: Claude checks** against the spec tokens and copy: contrast ≥ 4.5:1 for text and ≥ 3:1 for borders, no overflow at 368 px, the tools row stays on one line, keyboard focus visible, targets ≥ 24 px, at least 80 px of transcript with cards shown. Neon reviews for missing states. (Claude's checks passed on 2026-12-22. Neon's review was still running when the user approved the drawing. States it adds go to the user as a separate change.)
+- [ ] **Step 2: Claude checks** against the spec tokens and copy: contrast ≥ 4.5:1 for text and ≥ 3:1 for borders, no overflow at 368 px, the tools row stays on one line, keyboard focus visible, targets ≥ 24 px, at least 80 px of transcript with cards shown. Neon reviews for missing states. (Claude's checks passed on 2026-12-22. Neon's review ended after the user approved the drawing. Its accepted findings are in Tasks 5 to 9 below and in round 3 of the drawing, which the user sees as a separate change.)
 - [x] **Step 3:** Astra fixes the findings. Send the user screenshots and wait for approval of the drawing.
 - [x] **Step 4: Commit.** `docs(island-ai): draw the composer context, model and voice UI`. The spec section links to the page, and Tasks 6 to 10 compare the QML with it.
 
@@ -190,12 +190,12 @@ Added on 2026-12-22 at the user's request: GPT-6.3 Astra high draws, then the dr
 
 | Verb | Effect |
 | --- | --- |
-| `attach:["file:///…",…]` | Load and stage. Field `Rejected: [{Name, Reason}]` with reason `type`, `size`, `unreadable`, `count` |
+| `attach:["file:///…",…]` | Load and stage. Field `Rejected: [{Name, Reason}]` with reason `type`, `text-size`, `image-size`, `pdf-size`, `total`, `unreadable`, `count`, because each limit has its own sentence |
 | `mention:{"Folder":"…","Rel":"…"}` | Same, for one search result |
 | `paste` | `wl-paste` image, once, 2 s and 25 MB limit |
 | `detach:<id>` | Remove an item |
 | `find:<query>` | Field `Matches`, `Partial` |
-| `folder-add:file:///…`, `folder-remove:<id>` | Field `Folders` |
+| `folder-add:file:///…`, `folder-remove:<id>` | Field `Folders: [{ID, Name, Parent}]`. `Parent` is only the name of the parent directory, set when two folders share a name. A refused folder gives `org.example.FolderRejected` |
 | `share-accept` | Store the first-time consent |
 | `turn:{"Text":"…","Items":["id",…],"Confirm":false}` | Send. `Items` must equal the staged list exactly |
 | `cancel` | Stop the current answer only |
@@ -255,7 +255,9 @@ Added on 2026-12-22 at the user's request: GPT-6.3 Astra high draws, then the dr
   - `＋` is enabled in `ready` and `streaming`, with the two menu entries. The file dialog is created only on click.
   - Cards show the thumbnail or type, the name elided in the middle, the size and `✕`. `✕` dispatches `detach:<id>`. The strip scrolls sideways at the 368 px minimum and the transcript keeps at least 80 px.
   - Dropping URLs dispatches one `attach:` with all of them and does not switch to the Shelf tab. Ctrl+V dispatches `paste` only if the clipboard has no text. Neither sends a turn.
-  - Each `Rejected` reason has its own Vietnamese sentence with the file name.
+  - Each `Rejected` reason has its own Vietnamese sentence with the file name. `FolderRejected` and `ItemsChanged` have one too.
+  - The footer line reads `Sandbox · Không MCP`, since `Chỉ văn bản` is no longer true.
+  - Removing a card while a confirmation is open closes it and keeps the draft. A button filled with the accent colour shows focus with an inner border in the text colour.
   - Send is enabled with an item and no text.
   - `ConsentRequired` opens the notice. `Đồng ý và gửi` dispatches `share-accept`, then the same `turn:`. `Huỷ` keeps the draft and the items. `SecretWarning` asks with the file name and sends with `Confirm: true`.
 - [ ] **Step 2: Write the failing tests** in `tst_Mention.qml`:
@@ -264,8 +266,9 @@ Added on 2026-12-22 at the user's request: GPT-6.3 Astra high draws, then the dr
   - Up, Down, Enter, Tab and Esc work. Enter picks and does not send. The pick removes `@query` from the text and adds a card.
   - With no folder, the popup offers `Chọn thư mục…`. `Partial` shows `Chỉ tìm trong 50.000 tệp đầu`.
   - Telex composition inside a query does not close the popup.
+  - The composer keeps `activeFocus` and its caret while the popup is open. Enter never sends while it is open, also with no result.
 - [ ] **Step 3:** Run both on Basic, scale 1. Expected: FAIL.
-- [ ] **Step 4: Implement.** Consent copy, exact: title `Gửi tệp tới Google?`; body `Nội dung tệp, ảnh và ghi âm bạn đính kèm sẽ được gửi tới Gemini qua tài khoản Google của bạn. Google có thể lưu lại theo cài đặt tài khoản. Không thu hồi được sau khi gửi.`
+- [ ] **Step 4: Implement.** `Thumb` becomes a square crop with rounded corners made in Go, since `Image` has no radius. The dashed drop border exists only while dragging. Consent copy, exact: title `Gửi tệp tới Google?`; body `Nội dung tệp, ảnh và ghi âm bạn đính kèm sẽ được gửi tới Gemini qua tài khoản Google của bạn. Google có thể lưu lại theo cài đặt tài khoản. Không thu hồi được sau khi gửi.`
 - [ ] **Step 5:** Pin `wl-clipboard` in `extras.sha256` and install it in the VM snapshot the way the trial browser is installed. Check once in the VM, with a synthetic image on the clipboard, that `paste` creates a card.
 - [ ] **Step 6:** Run all nine configs. Expected: 0 failed.
 - [ ] **Step 7: Commit.** `feat(island-ai): attach files, images and @ mentions`
@@ -287,7 +290,7 @@ Added on 2026-12-22 at the user's request: GPT-6.3 Astra high draws, then the dr
   - `TestCatalogIsBounded`: at most 32 entries and 64 characters per name, no control characters.
   - `TestRememberedModel`: stored after success and used at the next start. If it is gone, the state is `choose` and no turn is sent.
   - `TestFailedSwitchBlocksSending`, `TestNoSwitchWhileStreaming`, and quota errors leave the model unchanged.
-- [ ] **Step 2: Write the failing QML tests:** the chip opens the menu by mouse, Space and Alt+Down; it has the sections `Mô hình` and `Mức suy luận`, the latter hidden when `Efforts` is empty; a check marks the current one; it is locked with a reason while streaming; `choose` shows `Chọn mô hình`; the chip text follows the real effort instead of the fixed `Medium`; `Đặt lại mặc định` selects Hydrogen · Medium.
+- [ ] **Step 2: Write the failing QML tests:** the chip opens the menu by mouse, Space and Alt+Down; it has the sections `Mô hình` and `Mức suy luận`, the latter hidden when `Efforts` is empty; a check marks the current one; while streaming it is locked but still reachable by mouse and Tab, and activating it shows the reason; it stays locked at 5 turns; a failed switch shows its reason and `choose`; more than three efforts wrap to a second row; `choose` shows `Chọn mô hình`; the chip text follows the real effort instead of the fixed `Medium`; `Đặt lại mặc định` selects Hydrogen · Medium.
 - [ ] **Step 3:** Run both suites. Expected: FAIL.
 - [ ] **Step 4: Implement.** Reuse the popup settings of `reviewModeBox` (`exit: Transition {}`, zero insets), which fixed the KDE style.
 - [ ] **Step 5:** Run `test-offline.sh` and the nine QML configs. Expected: rc=0 and 0 failed.
@@ -304,6 +307,7 @@ Starts only if Task 2 recorded `audio=pass`.
 **Interfaces:**
 - Produces: `voice.New(record, play []string) *Recorder`, `Start(ctx) error`, `Beat()`, `Stop() (acp.Attachment, Info, error)`, `Cancel()`, `Play(wav []byte) error`, `type Info struct { Seconds float64; Silent bool }`, errors `ErrNoMicrophone`, `ErrTooShort`.
 - Produces: verbs `rec-start`, `rec-stop`, `rec-cancel`, `rec-play:<id>`, `rec-play-stop`; `trialView.Recording { Active bool; Seconds, Level float64 }`.
+- Produces: `trialView.Playing string`, the item ID or empty. The UI polls while it is set, so the button returns to play when the clip ends.
 - Produces: `voice.Available(ctx, dump []string) bool` and `trialView.CanRecord bool`. True only if all three hold:
   1. the CLI advertised `audio` in this session;
   2. `pw-dump`, `pw-record` and `pw-play` are installed;
@@ -319,7 +323,7 @@ Starts only if Task 2 recorded `audio=pass`.
   - `TestRecorderKillsStuckProcess`: a child ignoring SIGINT is gone within 1 s.
   - `TestSilentAndMissingMicrophone`: all samples below −60 dBFS set `Silent`. An early exit gives `ErrNoMicrophone`. Under 0.5 s gives `ErrTooShort`.
   - `TestLockStopsRecording`: `org.freedesktop.ScreenSaver.ActiveChanged(true)` stops it.
-- [ ] **Step 2: Write the failing QML tests:** with `CanRecord` false or absent, 🎙 is not visible, takes no width and is skipped by Tab; a later true shows it without losing the draft or focus; a false during a recording does not hide the recorder; 🎙 sits left of `↑` and is reachable by keyboard; recording replaces the tools row with a red dot, the time, a level bar, `Huỷ` and `Xong`; `Xong` creates a card with play and `✕` and does not send; Esc cancels; leaving the tab stops and keeps the clip; a silent clip shows `Không nghe thấy tiếng`; there is no animation or timer when idle.
+- [ ] **Step 2: Write the failing QML tests:** with `CanRecord` false or absent, 🎙 is not visible, takes no width and is skipped by Tab; a later true shows it without losing the draft or focus; a false during a recording does not hide the recorder; 🎙 sits left of `↑` and is reachable by keyboard; 🎙 works only in `ready` with fewer than 5 items, so it can never hide `■`; Enter does not send while recording; `Xong` has the first focus; a clip under 0.5 s shows a reason; recording replaces the tools row with a dot in the accent colour, as drawn, the time, a level bar, `Huỷ` and `Xong`; `Xong` creates a card with play and `✕` and does not send; Esc cancels; leaving the tab stops and keeps the clip; a silent clip shows `Không nghe thấy tiếng`; there is no animation or timer when idle.
 - [ ] **Step 3:** Run both suites. Expected: FAIL.
 - [ ] **Step 4: Implement.** `pw-record` writes raw samples to a pipe and Go adds the WAV header. Playback uses `pw-play`, so plasmashell does not load QtMultimedia. The UI polls every 250 ms while recording, which is also the heartbeat.
 - [ ] **Step 5: Give the VM audio.** Add `pipewire`, `pipewire-utils`, `wireplumber` and their missing dependencies to `extras.sha256`. A PipeWire null sink monitor plays `sample.wav` as the virtual microphone. The host microphone is never passed to the VM.
