@@ -1,0 +1,44 @@
+{
+ "cases": [
+  {
+   "name": "running",
+   "pipewire": [],
+   "video_users": [],
+   "inhibitions": null,
+   "night_light": {
+    "available": true,
+    "enabled": true,
+    "running": true,
+    "inhibited": false,
+    "currentTemperature": 3400,
+    "mode": 1,
+    "daylight": false
+   },
+   "location": null
+  },
+  {
+   "name": "inhibited",
+   "pipewire": [],
+   "video_users": [],
+   "inhibitions": null,
+   "night_light": {
+    "available": true,
+    "enabled": true,
+    "running": false,
+    "inhibited": true,
+    "currentTemperature": 6500
+   },
+   "location": null
+  },
+  {
+   "name": "properties missing",
+   "pipewire": [],
+   "video_users": [],
+   "inhibitions": null,
+   "night_light": {
+    "enabled": true
+   },
+   "location": null
+  }
+ ]
+}

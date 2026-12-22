@@ -1,0 +1,50 @@
+{
+ "cases": [
+  {
+   "name": "window thumbnails",
+   "pipewire": [
+    {
+     "id": 50,
+     "type": "PipeWire:Interface:Node",
+     "version": 3,
+     "info": {
+      "state": "running",
+      "props": {
+       "media.class": "Stream/Input/Video",
+       "application.name": "plasmashell",
+       "node.name": "plasma-screencast-77",
+       "media.name": "window preview"
+      }
+     }
+    }
+   ],
+   "video_users": [],
+   "inhibitions": null,
+   "night_light": null,
+   "location": null
+  },
+  {
+   "name": "other video of plasmashell counts",
+   "pipewire": [
+    {
+     "id": 50,
+     "type": "PipeWire:Interface:Node",
+     "version": 3,
+     "info": {
+      "state": "running",
+      "props": {
+       "media.class": "Stream/Input/Video",
+       "application.name": "plasmashell",
+       "node.name": "plasmashell-video",
+       "media.name": "something"
+      }
+     }
+    }
+   ],
+   "video_users": [],
+   "inhibitions": null,
+   "night_light": null,
+   "location": null
+  }
+ ]
+}

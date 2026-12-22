@@ -1,0 +1,72 @@
+[
+ {
+  "ok": true,
+  "dotCategory": "microphone",
+  "dotColor": "#FF9F0A",
+  "pillLabel": "System Services (6)",
+  "activeCount": 6,
+  "nightLight": {
+   "available": false,
+   "enabled": false,
+   "running": false,
+   "inhibited": false,
+   "temperature": 6500
+  },
+  "services": [
+   {
+    "id": "pw:audio_capture:app-bool",
+    "category": "audio_capture",
+    "categoryLabel": "System Audio Capture",
+    "appName": "app-bool",
+    "detail": "system audio",
+    "color": "#BF5AF2",
+    "active": true
+   },
+   {
+    "id": "pw:audio_capture:app-string-true",
+    "category": "audio_capture",
+    "categoryLabel": "System Audio Capture",
+    "appName": "app-string-true",
+    "detail": "system audio",
+    "color": "#BF5AF2",
+    "active": true
+   },
+   {
+    "id": "pw:audio_capture:app-string-one",
+    "category": "audio_capture",
+    "categoryLabel": "System Audio Capture",
+    "appName": "app-string-one",
+    "detail": "system audio",
+    "color": "#BF5AF2",
+    "active": true
+   },
+   {
+    "id": "pw:audio_capture:app-number",
+    "category": "audio_capture",
+    "categoryLabel": "System Audio Capture",
+    "appName": "app-number",
+    "detail": "system audio",
+    "color": "#BF5AF2",
+    "active": true
+   },
+   {
+    "id": "pw:audio_capture:app-yes",
+    "category": "audio_capture",
+    "categoryLabel": "System Audio Capture",
+    "appName": "app-yes",
+    "detail": "system audio",
+    "color": "#BF5AF2",
+    "active": true
+   },
+   {
+    "id": "pw:microphone:app-false",
+    "category": "microphone",
+    "categoryLabel": "Microphone",
+    "appName": "app-false",
+    "detail": "a microphone",
+    "color": "#FF9F0A",
+    "active": true
+   }
+  ]
+ }
+]

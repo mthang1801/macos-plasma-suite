@@ -1,0 +1,36 @@
+[
+ {
+  "ok": true,
+  "dotCategory": "camera",
+  "dotColor": "#30D158",
+  "pillLabel": "System Services (2)",
+  "activeCount": 2,
+  "nightLight": {
+   "available": false,
+   "enabled": false,
+   "running": false,
+   "inhibited": false,
+   "temperature": 6500
+  },
+  "services": [
+   {
+    "id": "pw:cam-hw:Integrated Camera",
+    "category": "camera",
+    "categoryLabel": "Camera",
+    "appName": "Video Device",
+    "detail": "Integrated Camera",
+    "color": "#30D158",
+    "active": true
+   },
+   {
+    "id": "pw:cam-hw:v4l2_input.b",
+    "category": "camera",
+    "categoryLabel": "Camera",
+    "appName": "Video Device",
+    "detail": "v4l2_input.b",
+    "color": "#30D158",
+    "active": true
+   }
+  ]
+ }
+]

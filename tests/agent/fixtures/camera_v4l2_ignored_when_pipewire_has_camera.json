@@ -1,0 +1,87 @@
+{
+ "cases": [
+  {
+   "name": "a stream",
+   "pipewire": [
+    {
+     "id": 50,
+     "type": "PipeWire:Interface:Node",
+     "version": 3,
+     "info": {
+      "state": "running",
+      "props": {
+       "media.class": "Stream/Input/Video",
+       "application.name": "Zoom",
+       "node.name": "zoom-video",
+       "media.name": "Zoom camera"
+      }
+     }
+    }
+   ],
+   "video_users": [
+    [
+     "ffmpeg",
+     "/dev/video0"
+    ]
+   ],
+   "inhibitions": null,
+   "night_light": null,
+   "location": null
+  },
+  {
+   "name": "a running device alone",
+   "pipewire": [
+    {
+     "id": 40,
+     "type": "PipeWire:Interface:Node",
+     "version": 3,
+     "info": {
+      "state": "running",
+      "props": {
+       "media.class": "Video/Source",
+       "node.name": "v4l2_input.a",
+       "node.description": "Integrated Camera"
+      }
+     }
+    }
+   ],
+   "video_users": [
+    [
+     "ffmpeg",
+     "/dev/video0"
+    ]
+   ],
+   "inhibitions": null,
+   "night_light": null,
+   "location": null
+  },
+  {
+   "name": "a screen cast does not count as a camera",
+   "pipewire": [
+    {
+     "id": 50,
+     "type": "PipeWire:Interface:Node",
+     "version": 3,
+     "info": {
+      "state": "running",
+      "props": {
+       "media.class": "Stream/Input/Video",
+       "application.name": "Spectacle",
+       "node.name": "recorder",
+       "media.name": "video"
+      }
+     }
+    }
+   ],
+   "video_users": [
+    [
+     "ffmpeg",
+     "/dev/video0"
+    ]
+   ],
+   "inhibitions": null,
+   "night_light": null,
+   "location": null
+  }
+ ]
+}

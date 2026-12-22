@@ -1,0 +1,103 @@
+{
+ "cases": [
+  {
+   "name": "every spelling of stream.capture.sink",
+   "pipewire": [
+    {
+     "id": 50,
+     "type": "PipeWire:Interface:Node",
+     "version": 3,
+     "info": {
+      "state": "running",
+      "props": {
+       "media.class": "Stream/Input/Audio",
+       "application.name": "app-bool",
+       "node.name": "node-50",
+       "stream.capture.sink": true,
+       "media.name": "system audio"
+      }
+     }
+    },
+    {
+     "id": 51,
+     "type": "PipeWire:Interface:Node",
+     "version": 3,
+     "info": {
+      "state": "running",
+      "props": {
+       "media.class": "Stream/Input/Audio",
+       "application.name": "app-string-true",
+       "node.name": "node-51",
+       "stream.capture.sink": "true",
+       "media.name": "system audio"
+      }
+     }
+    },
+    {
+     "id": 52,
+     "type": "PipeWire:Interface:Node",
+     "version": 3,
+     "info": {
+      "state": "running",
+      "props": {
+       "media.class": "Stream/Input/Audio",
+       "application.name": "app-string-one",
+       "node.name": "node-52",
+       "stream.capture.sink": "1",
+       "media.name": "system audio"
+      }
+     }
+    },
+    {
+     "id": 53,
+     "type": "PipeWire:Interface:Node",
+     "version": 3,
+     "info": {
+      "state": "running",
+      "props": {
+       "media.class": "Stream/Input/Audio",
+       "application.name": "app-number",
+       "node.name": "node-53",
+       "stream.capture.sink": 1,
+       "media.name": "system audio"
+      }
+     }
+    },
+    {
+     "id": 54,
+     "type": "PipeWire:Interface:Node",
+     "version": 3,
+     "info": {
+      "state": "running",
+      "props": {
+       "media.class": "Stream/Input/Audio",
+       "application.name": "app-yes",
+       "node.name": "node-54",
+       "stream.capture.sink": "yes",
+       "media.name": "system audio"
+      }
+     }
+    },
+    {
+     "id": 55,
+     "type": "PipeWire:Interface:Node",
+     "version": 3,
+     "info": {
+      "state": "running",
+      "props": {
+       "media.class": "Stream/Input/Audio",
+       "application.name": "app-false",
+       "node.name": "node-55",
+       "stream.capture.sink": "false",
+       "media.name": "a microphone"
+      }
+     }
+    }
+   ],
+   "video_users": [],
+   "inhibitions": null,
+   "night_light": null,
+   "location": null
+  }
+ ]
+}

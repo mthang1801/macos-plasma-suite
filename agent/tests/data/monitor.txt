@@ -1,0 +1,30 @@
+[
+  {
+    "id": 0,
+    "type": "PipeWire:Interface:Core",
+    "info": { "name": "pipewire-0", "props": { "core.name": "pipewire-0" } }
+  },
+  {
+    "id": 50,
+    "type": "PipeWire:Interface:Node",
+    "info": {
+      "state": "running",
+      "props": {
+        "media.class": "Stream/Input/Audio",
+        "application.name": "brackets ] [ } { in a string",
+        "media.name": "a quote \" then a bracket ] and a backslash at the end \\",
+        "node.name": "Cuộc họp 📞 \u00e9 \ud83c\udf99 \\\" ]["
+      },
+      "params": { "Props": [ { "channelVolumes": [ 1.0, 1.0 ] } ] }
+    }
+  }
+]
+[
+  {
+    "id": 50,
+    "info": null
+  }
+]
+[
+]
+[{"id":51,"type":"PipeWire:Interface:Node","info":{"state":"running","props":{"media.name":"[\"nested\"]"}}}][]

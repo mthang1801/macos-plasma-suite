@@ -1,0 +1,42 @@
+[
+ {
+  "ok": true,
+  "dotCategory": "none",
+  "dotColor": "transparent",
+  "pillLabel": "System Services",
+  "activeCount": 0,
+  "nightLight": {
+   "available": false,
+   "enabled": false,
+   "running": false,
+   "inhibited": false,
+   "temperature": 6500
+  },
+  "services": []
+ },
+ {
+  "ok": true,
+  "dotCategory": "camera",
+  "dotColor": "#30D158",
+  "pillLabel": "plasmashell · Camera",
+  "activeCount": 1,
+  "nightLight": {
+   "available": false,
+   "enabled": false,
+   "running": false,
+   "inhibited": false,
+   "temperature": 6500
+  },
+  "services": [
+   {
+    "id": "pw:camera:plasmashell",
+    "category": "camera",
+    "categoryLabel": "Camera",
+    "appName": "plasmashell",
+    "detail": "something",
+    "color": "#30D158",
+    "active": true
+   }
+  ]
+ }
+]

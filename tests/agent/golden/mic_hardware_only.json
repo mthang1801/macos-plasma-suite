@@ -1,0 +1,36 @@
+[
+ {
+  "ok": true,
+  "dotCategory": "microphone",
+  "dotColor": "#FF9F0A",
+  "pillLabel": "System Services (2)",
+  "activeCount": 2,
+  "nightLight": {
+   "available": false,
+   "enabled": false,
+   "running": false,
+   "inhibited": false,
+   "temperature": 6500
+  },
+  "services": [
+   {
+    "id": "pw:mic-hw:Built-in Microphone",
+    "category": "microphone",
+    "categoryLabel": "Microphone",
+    "appName": "Audio Input",
+    "detail": "Built-in Microphone",
+    "color": "#FF9F0A",
+    "active": true
+   },
+   {
+    "id": "pw:mic-hw:alsa_input.b",
+    "category": "microphone",
+    "categoryLabel": "Microphone",
+    "appName": "Audio Input",
+    "detail": "alsa_input.b",
+    "color": "#FF9F0A",
+    "active": true
+   }
+  ]
+ }
+]

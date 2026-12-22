@@ -1,0 +1,139 @@
+{
+ "cases": [
+  {
+   "name": "level meters are not microphone use",
+   "pipewire": [
+    {
+     "id": 50,
+     "type": "PipeWire:Interface:Node",
+     "version": 3,
+     "info": {
+      "state": "running",
+      "props": {
+       "media.class": "Stream/Input/Audio",
+       "application.name": "plasmashell",
+       "node.name": "node-50",
+       "media.name": "meter"
+      }
+     }
+    },
+    {
+     "id": 51,
+     "type": "PipeWire:Interface:Node",
+     "version": 3,
+     "info": {
+      "state": "running",
+      "props": {
+       "media.class": "Stream/Input/Audio",
+       "application.name": "pavucontrol",
+       "node.name": "node-51",
+       "media.name": "meter"
+      }
+     }
+    },
+    {
+     "id": 52,
+     "type": "PipeWire:Interface:Node",
+     "version": 3,
+     "info": {
+      "state": "running",
+      "props": {
+       "media.class": "Stream/Input/Audio",
+       "application.name": "pavucontrol-qt",
+       "node.name": "node-52",
+       "media.name": "meter"
+      }
+     }
+    },
+    {
+     "id": 53,
+     "type": "PipeWire:Interface:Node",
+     "version": 3,
+     "info": {
+      "state": "running",
+      "props": {
+       "media.class": "Stream/Input/Audio",
+       "application.name": "pw-top",
+       "node.name": "node-53",
+       "media.name": "meter"
+      }
+     }
+    },
+    {
+     "id": 54,
+     "type": "PipeWire:Interface:Node",
+     "version": 3,
+     "info": {
+      "state": "running",
+      "props": {
+       "media.class": "Stream/Input/Audio",
+       "application.name": "pw-dump",
+       "node.name": "node-54",
+       "media.name": "meter"
+      }
+     }
+    },
+    {
+     "id": 55,
+     "type": "PipeWire:Interface:Node",
+     "version": 3,
+     "info": {
+      "state": "running",
+      "props": {
+       "media.class": "Stream/Input/Audio",
+       "application.name": "systemsettings",
+       "node.name": "node-55",
+       "media.name": "meter"
+      }
+     }
+    },
+    {
+     "id": 56,
+     "type": "PipeWire:Interface:Node",
+     "version": 3,
+     "info": {
+      "state": "running",
+      "props": {
+       "media.class": "Stream/Input/Audio",
+       "application.name": "PlasmaShell",
+       "node.name": "node-56",
+       "media.name": "meter, other case"
+      }
+     }
+    },
+    {
+     "id": 57,
+     "type": "PipeWire:Interface:Node",
+     "version": 3,
+     "info": {
+      "state": "running",
+      "props": {
+       "media.class": "Stream/Input/Audio",
+       "application.name": "plasmashell",
+       "node.name": "Peak detect",
+       "media.name": "meter"
+      }
+     }
+    },
+    {
+     "id": 58,
+     "type": "PipeWire:Interface:Node",
+     "version": 3,
+     "info": {
+      "state": "running",
+      "props": {
+       "media.class": "Stream/Input/Audio",
+       "application.name": "Recorder",
+       "node.name": "node-58",
+       "media.name": "a real recording"
+      }
+     }
+    }
+   ],
+   "video_users": [],
+   "inhibitions": null,
+   "night_light": null,
+   "location": null
+  }
+ ]
+}

@@ -1,0 +1,47 @@
+[
+ {
+  "ok": true,
+  "dotCategory": "none",
+  "dotColor": "transparent",
+  "pillLabel": "System Services",
+  "activeCount": 0,
+  "nightLight": {
+   "available": true,
+   "enabled": true,
+   "running": true,
+   "inhibited": false,
+   "temperature": 3400
+  },
+  "services": []
+ },
+ {
+  "ok": true,
+  "dotCategory": "none",
+  "dotColor": "transparent",
+  "pillLabel": "System Services",
+  "activeCount": 0,
+  "nightLight": {
+   "available": true,
+   "enabled": true,
+   "running": false,
+   "inhibited": true,
+   "temperature": 6500
+  },
+  "services": []
+ },
+ {
+  "ok": true,
+  "dotCategory": "none",
+  "dotColor": "transparent",
+  "pillLabel": "System Services",
+  "activeCount": 0,
+  "nightLight": {
+   "available": false,
+   "enabled": true,
+   "running": false,
+   "inhibited": false,
+   "temperature": 6500
+  },
+  "services": []
+ }
+]

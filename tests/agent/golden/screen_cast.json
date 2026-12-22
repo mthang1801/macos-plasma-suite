@@ -1,0 +1,63 @@
+[
+ {
+  "ok": true,
+  "dotCategory": "screen",
+  "dotColor": "#BF5AF2",
+  "pillLabel": "System Services (5)",
+  "activeCount": 5,
+  "nightLight": {
+   "available": false,
+   "enabled": false,
+   "running": false,
+   "inhibited": false,
+   "temperature": 6500
+  },
+  "services": [
+   {
+    "id": "pw:screen:OBS",
+    "category": "screen",
+    "categoryLabel": "Screen Recording",
+    "appName": "OBS",
+    "detail": "capture",
+    "color": "#BF5AF2",
+    "active": true
+   },
+   {
+    "id": "pw:screen:Screen Cast",
+    "category": "screen",
+    "categoryLabel": "Screen Recording",
+    "appName": "Screen Cast",
+    "detail": "kwin",
+    "color": "#BF5AF2",
+    "active": true
+   },
+   {
+    "id": "pw:screen:Spectacle",
+    "category": "screen",
+    "categoryLabel": "Screen Recording",
+    "appName": "Spectacle",
+    "detail": "video",
+    "color": "#BF5AF2",
+    "active": true
+   },
+   {
+    "id": "pw:screen:Chrome",
+    "category": "screen",
+    "categoryLabel": "Screen Recording",
+    "appName": "Chrome",
+    "detail": "Screen share",
+    "color": "#BF5AF2",
+    "active": true
+   },
+   {
+    "id": "pw:screen:Teams",
+    "category": "screen",
+    "categoryLabel": "Screen Recording",
+    "appName": "Teams",
+    "detail": "Desktop capture",
+    "color": "#BF5AF2",
+    "active": true
+   }
+  ]
+ }
+]

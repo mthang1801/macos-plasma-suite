@@ -1,0 +1,214 @@
+{
+ "cases": [
+  {
+   "name": "odd objects and names",
+   "pipewire": [
+    {
+     "id": 20,
+     "type": "PipeWire:Interface:Node"
+    },
+    {
+     "id": 21,
+     "type": "PipeWire:Interface:Client"
+    },
+    {
+     "id": 22,
+     "type": "PipeWire:Interface:Client",
+     "info": {
+      "props": null
+     }
+    },
+    {
+     "id": 23,
+     "type": "PipeWire:Interface:Node",
+     "info": {
+      "state": "suspended",
+      "props": null
+     }
+    },
+    {
+     "id": 24,
+     "type": "PipeWire:Interface:Node",
+     "info": {}
+    },
+    {
+     "id": 25,
+     "type": "PipeWire:Interface:Node",
+     "info": {
+      "state": "running"
+     }
+    },
+    {
+     "id": 26,
+     "type": "PipeWire:Interface:Node",
+     "info": {
+      "state": "running",
+      "props": {}
+     }
+    },
+    {
+     "id": 27
+    },
+    {
+     "id": 28,
+     "type": "PipeWire:Interface:Port",
+     "info": {
+      "props": {
+       "port.name": "x"
+      }
+     }
+    },
+    {
+     "id": 30,
+     "type": "PipeWire:Interface:Node",
+     "version": 3,
+     "info": {
+      "state": "running",
+      "props": {
+       "media.class": 5,
+       "application.name": "class is a number"
+      }
+     }
+    },
+    {
+     "id": 31,
+     "type": "PipeWire:Interface:Node",
+     "version": 3,
+     "info": {
+      "state": "running",
+      "props": {
+       "media.class": "Stream/Input/Audio",
+       "application.name": 42,
+       "media.name": 7
+      }
+     }
+    },
+    {
+     "id": 32,
+     "type": "PipeWire:Interface:Node",
+     "version": 3,
+     "info": {
+      "state": "running",
+      "props": {
+       "media.class": "Stream/Input/Audio",
+       "node.name": 7,
+       "media.name": 0
+      }
+     }
+    },
+    {
+     "id": 33,
+     "type": "PipeWire:Interface:Node",
+     "version": 3,
+     "info": {
+      "state": "running",
+      "props": {
+       "media.class": "Stream/Input/Audio",
+       "application.name": 0,
+       "application.process.binary": 9
+      }
+     }
+    },
+    {
+     "id": 34,
+     "type": "PipeWire:Interface:Node",
+     "version": 3,
+     "info": {
+      "state": "running",
+      "props": {
+       "media.class": "Audio/Source",
+       "node.description": 12
+      }
+     }
+    },
+    {
+     "id": 35,
+     "type": "PipeWire:Interface:Node",
+     "version": 3,
+     "info": {
+      "state": "running",
+      "props": {
+       "media.class": "Stream/Input/Audio",
+       "application.name": "Trình ghi âm 🎙️",
+       "media.name": "Cuộc họp 📞",
+       "client.id": "31"
+      }
+     }
+    },
+    {
+     "id": 36,
+     "type": "PipeWire:Interface:Node",
+     "version": 3,
+     "info": {
+      "state": "running",
+      "props": {
+       "media.class": "Stream/Input/Video",
+       "application.name": "Máy ảnh 📷",
+       "node.name": "cam",
+       "media.name": ""
+      }
+     }
+    }
+   ],
+   "video_users": [],
+   "inhibitions": [
+    [
+     "sleep",
+     "Trình phát nhạc 🎵",
+     "Đang phát",
+     "block",
+     1
+    ]
+   ],
+   "night_light": null,
+   "location": null
+  },
+  {
+   "name": "odd device descriptions",
+   "pipewire": [
+    {
+     "id": 40,
+     "type": "PipeWire:Interface:Node",
+     "version": 3,
+     "info": {
+      "state": "running",
+      "props": {
+       "media.class": "Audio/Source",
+       "node.description": 12
+      }
+     }
+    },
+    {
+     "id": 41,
+     "type": "PipeWire:Interface:Node",
+     "version": 3,
+     "info": {
+      "state": "running",
+      "props": {
+       "media.class": "Audio/Source",
+       "node.description": 0,
+       "node.name": "Micrô dự phòng"
+      }
+     }
+    },
+    {
+     "id": 42,
+     "type": "PipeWire:Interface:Node",
+     "version": 3,
+     "info": {
+      "state": "running",
+      "props": {
+       "media.class": "Video/Source",
+       "node.description": null,
+       "node.name": null
+      }
+     }
+    }
+   ],
+   "video_users": [],
+   "inhibitions": null,
+   "night_light": null,
+   "location": null
+  }
+ ]
+}

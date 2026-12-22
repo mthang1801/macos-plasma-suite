@@ -1,0 +1,36 @@
+[
+ {
+  "ok": true,
+  "dotCategory": "camera",
+  "dotColor": "#30D158",
+  "pillLabel": "System Services (2)",
+  "activeCount": 2,
+  "nightLight": {
+   "available": false,
+   "enabled": false,
+   "running": false,
+   "inhibited": false,
+   "temperature": 6500
+  },
+  "services": [
+   {
+    "id": "v4l2:zoom",
+    "category": "camera",
+    "categoryLabel": "Camera",
+    "appName": "zoom",
+    "detail": "/dev/video0",
+    "color": "#30D158",
+    "active": true
+   },
+   {
+    "id": "v4l2:ffmpeg",
+    "category": "camera",
+    "categoryLabel": "Camera",
+    "appName": "ffmpeg",
+    "detail": "/dev/video2",
+    "color": "#30D158",
+    "active": true
+   }
+  ]
+ }
+]

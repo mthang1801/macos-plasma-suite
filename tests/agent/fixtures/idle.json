@@ -1,0 +1,67 @@
+{
+ "cases": [
+  {
+   "name": "idle",
+   "pipewire": [
+    {
+     "id": 31,
+     "type": "PipeWire:Interface:Client",
+     "version": 3,
+     "info": {
+      "props": {
+       "application.name": "Firefox"
+      }
+     }
+    },
+    {
+     "id": 40,
+     "type": "PipeWire:Interface:Node",
+     "version": 3,
+     "info": {
+      "state": "suspended",
+      "props": {
+       "media.class": "Audio/Source",
+       "node.name": "alsa_input.pci",
+       "node.description": "Built-in Microphone"
+      }
+     }
+    },
+    {
+     "id": 41,
+     "type": "PipeWire:Interface:Node",
+     "version": 3,
+     "info": {
+      "state": "idle",
+      "props": {
+       "media.class": "Audio/Sink",
+       "node.name": "alsa_output.pci"
+      }
+     }
+    },
+    {
+     "id": 42,
+     "type": "PipeWire:Interface:Node",
+     "version": 3,
+     "info": {
+      "state": "idle",
+      "props": {
+       "media.class": "Stream/Input/Audio",
+       "application.name": "Firefox",
+       "node.name": "Firefox"
+      }
+     }
+    }
+   ],
+   "video_users": [],
+   "inhibitions": [],
+   "night_light": {
+    "available": true,
+    "enabled": false,
+    "running": false,
+    "inhibited": false,
+    "currentTemperature": 6500
+   },
+   "location": false
+  }
+ ]
+}

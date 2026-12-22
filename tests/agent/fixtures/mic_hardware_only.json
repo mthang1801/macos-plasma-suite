@@ -1,0 +1,64 @@
+{
+ "cases": [
+  {
+   "name": "running microphones without a stream",
+   "pipewire": [
+    {
+     "id": 40,
+     "type": "PipeWire:Interface:Node",
+     "version": 3,
+     "info": {
+      "state": "running",
+      "props": {
+       "media.class": "Audio/Source",
+       "node.name": "alsa_input.a",
+       "node.description": "Built-in Microphone"
+      }
+     }
+    },
+    {
+     "id": 41,
+     "type": "PipeWire:Interface:Node",
+     "version": 3,
+     "info": {
+      "state": "running",
+      "props": {
+       "media.class": "Audio/Source",
+       "node.name": "alsa_input.b"
+      }
+     }
+    },
+    {
+     "id": 42,
+     "type": "PipeWire:Interface:Node",
+     "version": 3,
+     "info": {
+      "state": "running",
+      "props": {
+       "media.class": "Audio/Source",
+       "node.name": "alsa_input.c",
+       "node.description": "Third Microphone"
+      }
+     }
+    },
+    {
+     "id": 43,
+     "type": "PipeWire:Interface:Node",
+     "version": 3,
+     "info": {
+      "state": "suspended",
+      "props": {
+       "media.class": "Audio/Source",
+       "node.name": "alsa_input.d",
+       "node.description": "Suspended Microphone"
+      }
+     }
+    }
+   ],
+   "video_users": [],
+   "inhibitions": null,
+   "night_light": null,
+   "location": null
+  }
+ ]
+}

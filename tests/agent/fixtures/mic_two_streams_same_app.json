@@ -1,0 +1,41 @@
+{
+ "cases": [
+  {
+   "name": "two streams of one app are one entry",
+   "pipewire": [
+    {
+     "id": 50,
+     "type": "PipeWire:Interface:Node",
+     "version": 3,
+     "info": {
+      "state": "running",
+      "props": {
+       "media.class": "Stream/Input/Audio",
+       "application.name": "Discord",
+       "node.name": "node-50",
+       "media.name": "first stream"
+      }
+     }
+    },
+    {
+     "id": 51,
+     "type": "PipeWire:Interface:Node",
+     "version": 3,
+     "info": {
+      "state": "running",
+      "props": {
+       "media.class": "Stream/Input/Audio",
+       "application.name": "Discord",
+       "node.name": "node-51",
+       "media.name": "second stream"
+      }
+     }
+    }
+   ],
+   "video_users": [],
+   "inhibitions": null,
+   "night_light": null,
+   "location": null
+  }
+ ]
+}

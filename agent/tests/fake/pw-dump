@@ -1,0 +1,69 @@
+#!/usr/bin/python3 -I
+"""Stands in for `pw-dump --monitor`.
+
+Run through a link in a test directory. It records its start in `starts` there
+and then executes `behaviour.py` from there with the helpers below. RUN is 1 for
+the first start in that directory, 2 for the second, and so on."""
+
+import json
+import os
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+LIFETIME = 60  # nothing outlives a broken test for longer
+
+
+def path(name):
+    return os.path.join(HERE, name)
+
+
+def write(text):
+    sys.stdout.write(text)
+    sys.stdout.flush()
+
+
+def emit(*objects):
+    write(json.dumps(list(objects), indent=2, ensure_ascii=False) + "\n")
+
+
+def node(ident, media_class, state="running", **props):
+    props = {key.replace("_", "."): value for key, value in props.items()}
+    props["media.class"] = media_class
+    return {"id": ident, "type": "PipeWire:Interface:Node",
+            "info": {"state": state, "props": props}}
+
+
+def mic(ident, app, **props):
+    return node(ident, "Stream/Input/Audio", application_name=app, **props)
+
+
+def client(ident, app):
+    return {"id": ident, "type": "PipeWire:Interface:Client",
+            "info": {"props": {"application.name": app}}}
+
+
+def touch(name):
+    open(path(name), "w").close()
+
+
+def wait_for(name):
+    deadline = time.monotonic() + LIFETIME
+    while not os.path.exists(path(name)):
+        if time.monotonic() > deadline:
+            sys.exit(1)
+        time.sleep(0.01)
+
+
+def stay():
+    time.sleep(LIFETIME)
+    sys.exit(1)
+
+
+with open(path("starts"), "a") as log:
+    log.write(json.dumps({"pid": os.getpid(), "args": sys.argv[1:]}) + "\n")
+with open(path("starts")) as log:
+    RUN = sum(1 for _ in log)
+
+with open(path("behaviour.py")) as source:
+    exec(compile(source.read(), path("behaviour.py"), "exec"))

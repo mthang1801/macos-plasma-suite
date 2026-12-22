@@ -1,0 +1,298 @@
+{
+ "cases": [
+  {
+   "name": "all at once",
+   "pipewire": [
+    {
+     "id": 50,
+     "type": "PipeWire:Interface:Node",
+     "version": 3,
+     "info": {
+      "state": "running",
+      "props": {
+       "media.class": "Stream/Input/Video",
+       "application.name": "Zoom",
+       "node.name": "zoom-video",
+       "media.name": "Zoom camera"
+      }
+     }
+    },
+    {
+     "id": 51,
+     "type": "PipeWire:Interface:Node",
+     "version": 3,
+     "info": {
+      "state": "running",
+      "props": {
+       "media.class": "Stream/Input/Audio",
+       "application.name": "Discord",
+       "node.name": "node-51",
+       "media.name": "voice"
+      }
+     }
+    },
+    {
+     "id": 52,
+     "type": "PipeWire:Interface:Node",
+     "version": 3,
+     "info": {
+      "state": "running",
+      "props": {
+       "media.class": "Stream/Input/Video",
+       "application.name": "Spectacle",
+       "node.name": "recorder",
+       "media.name": "video"
+      }
+     }
+    },
+    {
+     "id": 53,
+     "type": "PipeWire:Interface:Node",
+     "version": 3,
+     "info": {
+      "state": "running",
+      "props": {
+       "media.class": "Stream/Input/Audio",
+       "application.name": "OBS",
+       "node.name": "node-53",
+       "stream.capture.sink": true,
+       "media.name": "desktop audio"
+      }
+     }
+    }
+   ],
+   "video_users": [],
+   "inhibitions": [
+    [
+     "sleep",
+     "vlc",
+     "Playing",
+     "block",
+     1
+    ]
+   ],
+   "night_light": {
+    "available": true,
+    "enabled": true,
+    "running": true,
+    "inhibited": false,
+    "currentTemperature": 3400
+   },
+   "location": true
+  },
+  {
+   "name": "without camera",
+   "pipewire": [
+    {
+     "id": 51,
+     "type": "PipeWire:Interface:Node",
+     "version": 3,
+     "info": {
+      "state": "running",
+      "props": {
+       "media.class": "Stream/Input/Audio",
+       "application.name": "Discord",
+       "node.name": "node-51",
+       "media.name": "voice"
+      }
+     }
+    },
+    {
+     "id": 52,
+     "type": "PipeWire:Interface:Node",
+     "version": 3,
+     "info": {
+      "state": "running",
+      "props": {
+       "media.class": "Stream/Input/Video",
+       "application.name": "Spectacle",
+       "node.name": "recorder",
+       "media.name": "video"
+      }
+     }
+    },
+    {
+     "id": 53,
+     "type": "PipeWire:Interface:Node",
+     "version": 3,
+     "info": {
+      "state": "running",
+      "props": {
+       "media.class": "Stream/Input/Audio",
+       "application.name": "OBS",
+       "node.name": "node-53",
+       "stream.capture.sink": true,
+       "media.name": "desktop audio"
+      }
+     }
+    }
+   ],
+   "video_users": [],
+   "inhibitions": [
+    [
+     "sleep",
+     "vlc",
+     "Playing",
+     "block",
+     1
+    ]
+   ],
+   "night_light": {
+    "available": true,
+    "enabled": true,
+    "running": true,
+    "inhibited": false,
+    "currentTemperature": 3400
+   },
+   "location": true
+  },
+  {
+   "name": "from screen on",
+   "pipewire": [
+    {
+     "id": 52,
+     "type": "PipeWire:Interface:Node",
+     "version": 3,
+     "info": {
+      "state": "running",
+      "props": {
+       "media.class": "Stream/Input/Video",
+       "application.name": "Spectacle",
+       "node.name": "recorder",
+       "media.name": "video"
+      }
+     }
+    },
+    {
+     "id": 53,
+     "type": "PipeWire:Interface:Node",
+     "version": 3,
+     "info": {
+      "state": "running",
+      "props": {
+       "media.class": "Stream/Input/Audio",
+       "application.name": "OBS",
+       "node.name": "node-53",
+       "stream.capture.sink": true,
+       "media.name": "desktop audio"
+      }
+     }
+    }
+   ],
+   "video_users": [],
+   "inhibitions": [
+    [
+     "sleep",
+     "vlc",
+     "Playing",
+     "block",
+     1
+    ]
+   ],
+   "night_light": {
+    "available": true,
+    "enabled": true,
+    "running": true,
+    "inhibited": false,
+    "currentTemperature": 3400
+   },
+   "location": true
+  },
+  {
+   "name": "from system audio on",
+   "pipewire": [
+    {
+     "id": 53,
+     "type": "PipeWire:Interface:Node",
+     "version": 3,
+     "info": {
+      "state": "running",
+      "props": {
+       "media.class": "Stream/Input/Audio",
+       "application.name": "OBS",
+       "node.name": "node-53",
+       "stream.capture.sink": true,
+       "media.name": "desktop audio"
+      }
+     }
+    }
+   ],
+   "video_users": [],
+   "inhibitions": [
+    [
+     "sleep",
+     "vlc",
+     "Playing",
+     "block",
+     1
+    ]
+   ],
+   "night_light": {
+    "available": true,
+    "enabled": true,
+    "running": true,
+    "inhibited": false,
+    "currentTemperature": 3400
+   },
+   "location": true
+  },
+  {
+   "name": "from location on",
+   "pipewire": [],
+   "video_users": [],
+   "inhibitions": [
+    [
+     "sleep",
+     "vlc",
+     "Playing",
+     "block",
+     1
+    ]
+   ],
+   "night_light": {
+    "available": true,
+    "enabled": true,
+    "running": true,
+    "inhibited": false,
+    "currentTemperature": 3400
+   },
+   "location": true
+  },
+  {
+   "name": "inhibition only",
+   "pipewire": [],
+   "video_users": [],
+   "inhibitions": [
+    [
+     "sleep",
+     "vlc",
+     "Playing",
+     "block",
+     1
+    ]
+   ],
+   "night_light": {
+    "available": true,
+    "enabled": true,
+    "running": true,
+    "inhibited": false,
+    "currentTemperature": 3400
+   },
+   "location": false
+  },
+  {
+   "name": "night light only",
+   "pipewire": [],
+   "video_users": [],
+   "inhibitions": [],
+   "night_light": {
+    "available": true,
+    "enabled": true,
+    "running": true,
+    "inhibited": false,
+    "currentTemperature": 3400
+   },
+   "location": false
+  }
+ ]
+}

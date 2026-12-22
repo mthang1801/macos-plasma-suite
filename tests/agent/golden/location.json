@@ -1,0 +1,42 @@
+[
+ {
+  "ok": true,
+  "dotCategory": "location",
+  "dotColor": "#0A84FF",
+  "pillLabel": "Location Services · Location Services",
+  "activeCount": 1,
+  "nightLight": {
+   "available": false,
+   "enabled": false,
+   "running": false,
+   "inhibited": false,
+   "temperature": 6500
+  },
+  "services": [
+   {
+    "id": "geoclue:inuse",
+    "category": "location",
+    "categoryLabel": "Location Services",
+    "appName": "Location Services",
+    "detail": "GeoClue2 active",
+    "color": "#0A84FF",
+    "active": true
+   }
+  ]
+ },
+ {
+  "ok": true,
+  "dotCategory": "none",
+  "dotColor": "transparent",
+  "pillLabel": "System Services",
+  "activeCount": 0,
+  "nightLight": {
+   "available": false,
+   "enabled": false,
+   "running": false,
+   "inhibited": false,
+   "temperature": 6500
+  },
+  "services": []
+ }
+]

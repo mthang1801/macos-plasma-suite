@@ -1,0 +1,37 @@
+{
+ "cases": [
+  {
+   "name": "direct opens",
+   "pipewire": [],
+   "video_users": [
+    [
+     "zoom",
+     "/dev/video0"
+    ],
+    [
+     "zoom",
+     "/dev/video1"
+    ],
+    [
+     "ffmpeg",
+     "/dev/video2"
+    ],
+    [
+     "pipewire",
+     "/dev/video0"
+    ],
+    [
+     "wireplumber",
+     "/dev/video0"
+    ],
+    [
+     "kwin_wayland",
+     "/dev/video0"
+    ]
+   ],
+   "inhibitions": null,
+   "night_light": null,
+   "location": null
+  }
+ ]
+}

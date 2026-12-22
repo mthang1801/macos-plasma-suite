@@ -1,0 +1,45 @@
+[
+ {
+  "ok": true,
+  "dotCategory": "microphone",
+  "dotColor": "#FF9F0A",
+  "pillLabel": "System Services (3)",
+  "activeCount": 3,
+  "nightLight": {
+   "available": false,
+   "enabled": false,
+   "running": false,
+   "inhibited": false,
+   "temperature": 6500
+  },
+  "services": [
+   {
+    "id": "pw:microphone:Zoom",
+    "category": "microphone",
+    "categoryLabel": "Microphone",
+    "appName": "Zoom",
+    "detail": "Microphone",
+    "color": "#FF9F0A",
+    "active": true
+   },
+   {
+    "id": "pw:microphone:Discord",
+    "category": "microphone",
+    "categoryLabel": "Microphone",
+    "appName": "Discord",
+    "detail": "Microphone",
+    "color": "#FF9F0A",
+    "active": true
+   },
+   {
+    "id": "geoclue:inuse",
+    "category": "location",
+    "categoryLabel": "Location Services",
+    "appName": "Location Services",
+    "detail": "GeoClue2 active",
+    "color": "#0A84FF",
+    "active": true
+   }
+  ]
+ }
+]

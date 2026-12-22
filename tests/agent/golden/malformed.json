@@ -1,0 +1,115 @@
+[
+ {
+  "ok": true,
+  "dotCategory": "camera",
+  "dotColor": "#30D158",
+  "pillLabel": "System Services (6)",
+  "activeCount": 6,
+  "nightLight": {
+   "available": false,
+   "enabled": false,
+   "running": false,
+   "inhibited": false,
+   "temperature": 6500
+  },
+  "services": [
+   {
+    "id": "pw:microphone:42",
+    "category": "microphone",
+    "categoryLabel": "Microphone",
+    "appName": "42",
+    "detail": "7",
+    "color": "#FF9F0A",
+    "active": true
+   },
+   {
+    "id": "pw:microphone:7",
+    "category": "microphone",
+    "categoryLabel": "Microphone",
+    "appName": "7",
+    "detail": "Microphone",
+    "color": "#FF9F0A",
+    "active": true
+   },
+   {
+    "id": "pw:microphone:9",
+    "category": "microphone",
+    "categoryLabel": "Microphone",
+    "appName": "9",
+    "detail": "Microphone",
+    "color": "#FF9F0A",
+    "active": true
+   },
+   {
+    "id": "pw:microphone:Trình ghi âm 🎙️",
+    "category": "microphone",
+    "categoryLabel": "Microphone",
+    "appName": "Trình ghi âm 🎙️",
+    "detail": "Cuộc họp 📞",
+    "color": "#FF9F0A",
+    "active": true
+   },
+   {
+    "id": "pw:camera:Máy ảnh 📷",
+    "category": "camera",
+    "categoryLabel": "Camera",
+    "appName": "Máy ảnh 📷",
+    "detail": "Camera",
+    "color": "#30D158",
+    "active": true
+   },
+   {
+    "id": "inh:sleep:Trình phát nhạc 🎵",
+    "category": "inhibition",
+    "categoryLabel": "Preventing Sleep",
+    "appName": "Trình phát nhạc 🎵",
+    "detail": "Đang phát (sleep)",
+    "color": "#0A84FF",
+    "active": true
+   }
+  ]
+ },
+ {
+  "ok": true,
+  "dotCategory": "camera",
+  "dotColor": "#30D158",
+  "pillLabel": "System Services (3)",
+  "activeCount": 3,
+  "nightLight": {
+   "available": false,
+   "enabled": false,
+   "running": false,
+   "inhibited": false,
+   "temperature": 6500
+  },
+  "services": [
+   {
+    "id": "pw:mic-hw:12",
+    "category": "microphone",
+    "categoryLabel": "Microphone",
+    "appName": "Audio Input",
+    "detail": "12",
+    "color": "#FF9F0A",
+    "active": true
+   },
+   {
+    "id": "pw:mic-hw:Micrô dự phòng",
+    "category": "microphone",
+    "categoryLabel": "Microphone",
+    "appName": "Audio Input",
+    "detail": "Micrô dự phòng",
+    "color": "#FF9F0A",
+    "active": true
+   },
+   {
+    "id": "pw:cam-hw:Camera",
+    "category": "camera",
+    "categoryLabel": "Camera",
+    "appName": "Video Device",
+    "detail": "Camera",
+    "color": "#30D158",
+    "active": true
+   }
+  ]
+ }
+]

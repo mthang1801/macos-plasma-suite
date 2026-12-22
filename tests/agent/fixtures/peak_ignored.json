@@ -1,0 +1,69 @@
+{
+ "cases": [
+  {
+   "name": "peak detectors",
+   "pipewire": [
+    {
+     "id": 50,
+     "type": "PipeWire:Interface:Node",
+     "version": 3,
+     "info": {
+      "state": "running",
+      "props": {
+       "media.class": "Stream/Input/Audio",
+       "application.name": "pipewire-pulse",
+       "node.name": "Peak detect",
+       "media.name": "Peak detect"
+      }
+     }
+    },
+    {
+     "id": 51,
+     "type": "PipeWire:Interface:Node",
+     "version": 3,
+     "info": {
+      "state": "running",
+      "props": {
+       "media.class": "Stream/Input/Audio",
+       "application.name": "plasmashell",
+       "node.name": "Peak detect",
+       "media.name": "Peak detect"
+      }
+     }
+    },
+    {
+     "id": 52,
+     "type": "PipeWire:Interface:Node",
+     "version": 3,
+     "info": {
+      "state": "running",
+      "props": {
+       "media.class": "Stream/Input/Audio",
+       "application.name": "   ",
+       "node.name": "peak-nameless",
+       "media.name": "Peak detect"
+      }
+     }
+    },
+    {
+     "id": 53,
+     "type": "PipeWire:Interface:Node",
+     "version": 3,
+     "info": {
+      "state": "running",
+      "props": {
+       "media.class": "Stream/Input/Audio",
+       "application.name": "OBS",
+       "node.name": "peak meter",
+       "media.name": "a meter of another app"
+      }
+     }
+    }
+   ],
+   "video_users": [],
+   "inhibitions": null,
+   "night_light": null,
+   "location": null
+  }
+ ]
+}

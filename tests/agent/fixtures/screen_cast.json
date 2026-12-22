@@ -1,0 +1,83 @@
+{
+ "cases": [
+  {
+   "name": "each of the five screen rules",
+   "pipewire": [
+    {
+     "id": 50,
+     "type": "PipeWire:Interface:Node",
+     "version": 3,
+     "info": {
+      "state": "running",
+      "props": {
+       "media.class": "Stream/Output/Video",
+       "application.name": "OBS",
+       "node.name": "obs-screencast-1",
+       "media.name": "capture"
+      }
+     }
+    },
+    {
+     "id": 51,
+     "type": "PipeWire:Interface:Node",
+     "version": 3,
+     "info": {
+      "state": "running",
+      "props": {
+       "media.class": "Stream/Output/Video",
+       "application.name": "kwin_wayland",
+       "node.name": "kwin-output",
+       "media.name": "kwin"
+      }
+     }
+    },
+    {
+     "id": 52,
+     "type": "PipeWire:Interface:Node",
+     "version": 3,
+     "info": {
+      "state": "running",
+      "props": {
+       "media.class": "Stream/Input/Video",
+       "application.name": "Spectacle",
+       "node.name": "recorder",
+       "media.name": "video"
+      }
+     }
+    },
+    {
+     "id": 53,
+     "type": "PipeWire:Interface:Node",
+     "version": 3,
+     "info": {
+      "state": "running",
+      "props": {
+       "media.class": "Stream/Input/Video",
+       "application.name": "Chrome",
+       "node.name": "chrome-1",
+       "media.name": "Screen share"
+      }
+     }
+    },
+    {
+     "id": 54,
+     "type": "PipeWire:Interface:Node",
+     "version": 3,
+     "info": {
+      "state": "running",
+      "props": {
+       "media.class": "Stream/Input/Video",
+       "application.name": "Teams",
+       "node.name": "teams-1",
+       "media.name": "Desktop capture"
+      }
+     }
+    }
+   ],
+   "video_users": [],
+   "inhibitions": null,
+   "night_light": null,
+   "location": null
+  }
+ ]
+}

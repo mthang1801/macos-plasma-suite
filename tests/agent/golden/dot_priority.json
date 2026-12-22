@@ -1,0 +1,302 @@
+[
+ {
+  "ok": true,
+  "dotCategory": "camera",
+  "dotColor": "#30D158",
+  "pillLabel": "System Services (6)",
+  "activeCount": 6,
+  "nightLight": {
+   "available": true,
+   "enabled": true,
+   "running": true,
+   "inhibited": false,
+   "temperature": 3400
+  },
+  "services": [
+   {
+    "id": "pw:camera:Zoom",
+    "category": "camera",
+    "categoryLabel": "Camera",
+    "appName": "Zoom",
+    "detail": "Zoom camera",
+    "color": "#30D158",
+    "active": true
+   },
+   {
+    "id": "pw:microphone:Discord",
+    "category": "microphone",
+    "categoryLabel": "Microphone",
+    "appName": "Discord",
+    "detail": "voice",
+    "color": "#FF9F0A",
+    "active": true
+   },
+   {
+    "id": "pw:screen:Spectacle",
+    "category": "screen",
+    "categoryLabel": "Screen Recording",
+    "appName": "Spectacle",
+    "detail": "video",
+    "color": "#BF5AF2",
+    "active": true
+   },
+   {
+    "id": "pw:audio_capture:OBS",
+    "category": "audio_capture",
+    "categoryLabel": "System Audio Capture",
+    "appName": "OBS",
+    "detail": "desktop audio",
+    "color": "#BF5AF2",
+    "active": true
+   },
+   {
+    "id": "inh:sleep:vlc",
+    "category": "inhibition",
+    "categoryLabel": "Preventing Sleep",
+    "appName": "vlc",
+    "detail": "Playing (sleep)",
+    "color": "#0A84FF",
+    "active": true
+   },
+   {
+    "id": "geoclue:inuse",
+    "category": "location",
+    "categoryLabel": "Location Services",
+    "appName": "Location Services",
+    "detail": "GeoClue2 active",
+    "color": "#0A84FF",
+    "active": true
+   }
+  ]
+ },
+ {
+  "ok": true,
+  "dotCategory": "microphone",
+  "dotColor": "#FF9F0A",
+  "pillLabel": "System Services (5)",
+  "activeCount": 5,
+  "nightLight": {
+   "available": true,
+   "enabled": true,
+   "running": true,
+   "inhibited": false,
+   "temperature": 3400
+  },
+  "services": [
+   {
+    "id": "pw:microphone:Discord",
+    "category": "microphone",
+    "categoryLabel": "Microphone",
+    "appName": "Discord",
+    "detail": "voice",
+    "color": "#FF9F0A",
+    "active": true
+   },
+   {
+    "id": "pw:screen:Spectacle",
+    "category": "screen",
+    "categoryLabel": "Screen Recording",
+    "appName": "Spectacle",
+    "detail": "video",
+    "color": "#BF5AF2",
+    "active": true
+   },
+   {
+    "id": "pw:audio_capture:OBS",
+    "category": "audio_capture",
+    "categoryLabel": "System Audio Capture",
+    "appName": "OBS",
+    "detail": "desktop audio",
+    "color": "#BF5AF2",
+    "active": true
+   },
+   {
+    "id": "inh:sleep:vlc",
+    "category": "inhibition",
+    "categoryLabel": "Preventing Sleep",
+    "appName": "vlc",
+    "detail": "Playing (sleep)",
+    "color": "#0A84FF",
+    "active": true
+   },
+   {
+    "id": "geoclue:inuse",
+    "category": "location",
+    "categoryLabel": "Location Services",
+    "appName": "Location Services",
+    "detail": "GeoClue2 active",
+    "color": "#0A84FF",
+    "active": true
+   }
+  ]
+ },
+ {
+  "ok": true,
+  "dotCategory": "screen",
+  "dotColor": "#BF5AF2",
+  "pillLabel": "System Services (4)",
+  "activeCount": 4,
+  "nightLight": {
+   "available": true,
+   "enabled": true,
+   "running": true,
+   "inhibited": false,
+   "temperature": 3400
+  },
+  "services": [
+   {
+    "id": "pw:screen:Spectacle",
+    "category": "screen",
+    "categoryLabel": "Screen Recording",
+    "appName": "Spectacle",
+    "detail": "video",
+    "color": "#BF5AF2",
+    "active": true
+   },
+   {
+    "id": "pw:audio_capture:OBS",
+    "category": "audio_capture",
+    "categoryLabel": "System Audio Capture",
+    "appName": "OBS",
+    "detail": "desktop audio",
+    "color": "#BF5AF2",
+    "active": true
+   },
+   {
+    "id": "inh:sleep:vlc",
+    "category": "inhibition",
+    "categoryLabel": "Preventing Sleep",
+    "appName": "vlc",
+    "detail": "Playing (sleep)",
+    "color": "#0A84FF",
+    "active": true
+   },
+   {
+    "id": "geoclue:inuse",
+    "category": "location",
+    "categoryLabel": "Location Services",
+    "appName": "Location Services",
+    "detail": "GeoClue2 active",
+    "color": "#0A84FF",
+    "active": true
+   }
+  ]
+ },
+ {
+  "ok": true,
+  "dotCategory": "audio_capture",
+  "dotColor": "#BF5AF2",
+  "pillLabel": "System Services (3)",
+  "activeCount": 3,
+  "nightLight": {
+   "available": true,
+   "enabled": true,
+   "running": true,
+   "inhibited": false,
+   "temperature": 3400
+  },
+  "services": [
+   {
+    "id": "pw:audio_capture:OBS",
+    "category": "audio_capture",
+    "categoryLabel": "System Audio Capture",
+    "appName": "OBS",
+    "detail": "desktop audio",
+    "color": "#BF5AF2",
+    "active": true
+   },
+   {
+    "id": "inh:sleep:vlc",
+    "category": "inhibition",
+    "categoryLabel": "Preventing Sleep",
+    "appName": "vlc",
+    "detail": "Playing (sleep)",
+    "color": "#0A84FF",
+    "active": true
+   },
+   {
+    "id": "geoclue:inuse",
+    "category": "location",
+    "categoryLabel": "Location Services",
+    "appName": "Location Services",
+    "detail": "GeoClue2 active",
+    "color": "#0A84FF",
+    "active": true
+   }
+  ]
+ },
+ {
+  "ok": true,
+  "dotCategory": "location",
+  "dotColor": "#0A84FF",
+  "pillLabel": "System Services (2)",
+  "activeCount": 2,
+  "nightLight": {
+   "available": true,
+   "enabled": true,
+   "running": true,
+   "inhibited": false,
+   "temperature": 3400
+  },
+  "services": [
+   {
+    "id": "inh:sleep:vlc",
+    "category": "inhibition",
+    "categoryLabel": "Preventing Sleep",
+    "appName": "vlc",
+    "detail": "Playing (sleep)",
+    "color": "#0A84FF",
+    "active": true
+   },
+   {
+    "id": "geoclue:inuse",
+    "category": "location",
+    "categoryLabel": "Location Services",
+    "appName": "Location Services",
+    "detail": "GeoClue2 active",
+    "color": "#0A84FF",
+    "active": true
+   }
+  ]
+ },
+ {
+  "ok": true,
+  "dotCategory": "inhibition",
+  "dotColor": "#0A84FF",
+  "pillLabel": "vlc · Preventing Sleep",
+  "activeCount": 1,
+  "nightLight": {
+   "available": true,
+   "enabled": true,
+   "running": true,
+   "inhibited": false,
+   "temperature": 3400
+  },
+  "services": [
+   {
+    "id": "inh:sleep:vlc",
+    "category": "inhibition",
+    "categoryLabel": "Preventing Sleep",
+    "appName": "vlc",
+    "detail": "Playing (sleep)",
+    "color": "#0A84FF",
+    "active": true
+   }
+  ]
+ },
+ {
+  "ok": true,
+  "dotCategory": "none",
+  "dotColor": "transparent",
+  "pillLabel": "System Services",
+  "activeCount": 0,
+  "nightLight": {
+   "available": true,
+   "enabled": true,
+   "running": true,
+   "inhibited": false,
+   "temperature": 3400
+  },
+  "services": []
+ }
+]

@@ -1,0 +1,27 @@
+[
+ {
+  "ok": true,
+  "dotCategory": "microphone",
+  "dotColor": "#FF9F0A",
+  "pillLabel": "Recorder · Microphone",
+  "activeCount": 1,
+  "nightLight": {
+   "available": false,
+   "enabled": false,
+   "running": false,
+   "inhibited": false,
+   "temperature": 6500
+  },
+  "services": [
+   {
+    "id": "pw:microphone:Recorder",
+    "category": "microphone",
+    "categoryLabel": "Microphone",
+    "appName": "Recorder",
+    "detail": "a real recording",
+    "color": "#FF9F0A",
+    "active": true
+   }
+  ]
+ }
+]

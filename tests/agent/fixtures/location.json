@@ -1,0 +1,20 @@
+{
+ "cases": [
+  {
+   "name": "in use",
+   "pipewire": [],
+   "video_users": [],
+   "inhibitions": null,
+   "night_light": null,
+   "location": true
+  },
+  {
+   "name": "not in use",
+   "pipewire": [],
+   "video_users": [],
+   "inhibitions": null,
+   "night_light": null,
+   "location": false
+  }
+ ]
+}

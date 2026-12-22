@@ -1,0 +1,90 @@
+{
+ "cases": [
+  {
+   "name": "labels, reasons, duplicates",
+   "pipewire": [],
+   "video_users": [],
+   "inhibitions": [
+    [
+     "sleep",
+     "/usr/bin/vlc",
+     "Playing video",
+     "block",
+     1
+    ],
+    [
+     "idle",
+     "org.kde.PowerDevil",
+     "Watching",
+     "block",
+     2
+    ],
+    [
+     "sleep",
+     "com.obsproject.Studio",
+     "Recording",
+     "block",
+     3
+    ],
+    [
+     "sleep",
+     "firefox",
+     "",
+     "block",
+     4
+    ],
+    [
+     "sleep",
+     "/usr/local/bin/vlc",
+     "another reason, same key",
+     "block",
+     5
+    ],
+    [
+     "idle",
+     "vlc",
+     "same app, other what",
+     "block",
+     6
+    ],
+    [
+     "",
+     "",
+     "",
+     "block",
+     7
+    ],
+    [
+     "sleep",
+     ".hidden.app",
+     "starts with a dot",
+     "block",
+     8
+    ],
+    [
+     "sleep",
+     "python3.14",
+     "not reverse DNS",
+     "block",
+     9
+    ],
+    [
+     "  sleep  ",
+     "  spaced app  ",
+     "  spaced reason  ",
+     "block",
+     10
+    ],
+    [
+     "sleep",
+     "/trailing/slash/",
+     "no base name",
+     "block",
+     11
+    ]
+   ],
+   "night_light": null,
+   "location": null
+  }
+ ]
+}

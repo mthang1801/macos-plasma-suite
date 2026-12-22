@@ -1,0 +1,17 @@
+[
+ {
+  "ok": true,
+  "dotCategory": "none",
+  "dotColor": "transparent",
+  "pillLabel": "System Services",
+  "activeCount": 0,
+  "nightLight": {
+   "available": true,
+   "enabled": false,
+   "running": false,
+   "inhibited": false,
+   "temperature": 6500
+  },
+  "services": []
+ }
+]

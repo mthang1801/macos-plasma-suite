@@ -1,0 +1,63 @@
+[
+ {
+  "ok": true,
+  "dotCategory": "microphone",
+  "dotColor": "#FF9F0A",
+  "pillLabel": "System Services (5)",
+  "activeCount": 5,
+  "nightLight": {
+   "available": false,
+   "enabled": false,
+   "running": false,
+   "inhibited": false,
+   "temperature": 6500
+  },
+  "services": [
+   {
+    "id": "pw:microphone:Node Name",
+    "category": "microphone",
+    "categoryLabel": "Microphone",
+    "appName": "Node Name",
+    "detail": "from the node",
+    "color": "#FF9F0A",
+    "active": true
+   },
+   {
+    "id": "pw:microphone:Client Name",
+    "category": "microphone",
+    "categoryLabel": "Microphone",
+    "appName": "Client Name",
+    "detail": "Microphone",
+    "color": "#FF9F0A",
+    "active": true
+   },
+   {
+    "id": "pw:microphone:recorder-bin",
+    "category": "microphone",
+    "categoryLabel": "Microphone",
+    "appName": "recorder-bin",
+    "detail": "Microphone",
+    "color": "#FF9F0A",
+    "active": true
+   },
+   {
+    "id": "pw:microphone:only-node-name",
+    "category": "microphone",
+    "categoryLabel": "Microphone",
+    "appName": "only-node-name",
+    "detail": "Microphone",
+    "color": "#FF9F0A",
+    "active": true
+   },
+   {
+    "id": "pw:microphone:Unknown App",
+    "category": "microphone",
+    "categoryLabel": "Microphone",
+    "appName": "Unknown App",
+    "detail": "Microphone",
+    "color": "#FF9F0A",
+    "active": true
+   }
+  ]
+ }
+]

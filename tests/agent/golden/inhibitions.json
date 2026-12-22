@@ -1,0 +1,108 @@
+[
+ {
+  "ok": true,
+  "dotCategory": "inhibition",
+  "dotColor": "#0A84FF",
+  "pillLabel": "System Services (10)",
+  "activeCount": 10,
+  "nightLight": {
+   "available": false,
+   "enabled": false,
+   "running": false,
+   "inhibited": false,
+   "temperature": 6500
+  },
+  "services": [
+   {
+    "id": "inh:sleep:vlc",
+    "category": "inhibition",
+    "categoryLabel": "Preventing Sleep",
+    "appName": "vlc",
+    "detail": "Playing video (sleep)",
+    "color": "#0A84FF",
+    "active": true
+   },
+   {
+    "id": "inh:idle:Powerdevil",
+    "category": "inhibition",
+    "categoryLabel": "Preventing Sleep",
+    "appName": "Powerdevil",
+    "detail": "Watching (idle)",
+    "color": "#0A84FF",
+    "active": true
+   },
+   {
+    "id": "inh:sleep:Studio",
+    "category": "inhibition",
+    "categoryLabel": "Preventing Sleep",
+    "appName": "Studio",
+    "detail": "Recording (sleep)",
+    "color": "#0A84FF",
+    "active": true
+   },
+   {
+    "id": "inh:sleep:firefox",
+    "category": "inhibition",
+    "categoryLabel": "Preventing Sleep",
+    "appName": "firefox",
+    "detail": "Blocking sleep",
+    "color": "#0A84FF",
+    "active": true
+   },
+   {
+    "id": "inh:idle:vlc",
+    "category": "inhibition",
+    "categoryLabel": "Preventing Sleep",
+    "appName": "vlc",
+    "detail": "same app, other what (idle)",
+    "color": "#0A84FF",
+    "active": true
+   },
+   {
+    "id": "inh:sleep:Power Management",
+    "category": "inhibition",
+    "categoryLabel": "Preventing Sleep",
+    "appName": "Power Management",
+    "detail": "Blocking sleep",
+    "color": "#0A84FF",
+    "active": true
+   },
+   {
+    "id": "inh:sleep:.hidden.app",
+    "category": "inhibition",
+    "categoryLabel": "Preventing Sleep",
+    "appName": ".hidden.app",
+    "detail": "starts with a dot (sleep)",
+    "color": "#0A84FF",
+    "active": true
+   },
+   {
+    "id": "inh:sleep:python3.14",
+    "category": "inhibition",
+    "categoryLabel": "Preventing Sleep",
+    "appName": "python3.14",
+    "detail": "not reverse DNS (sleep)",
+    "color": "#0A84FF",
+    "active": true
+   },
+   {
+    "id": "inh:sleep:spaced app",
+    "category": "inhibition",
+    "categoryLabel": "Preventing Sleep",
+    "appName": "spaced app",
+    "detail": "spaced reason (sleep)",
+    "color": "#0A84FF",
+    "active": true
+   },
+   {
+    "id": "inh:sleep:System Service",
+    "category": "inhibition",
+    "categoryLabel": "Preventing Sleep",
+    "appName": "System Service",
+    "detail": "no base name (sleep)",
+    "color": "#0A84FF",
+    "active": true
+   }
+  ]
+ }
+]

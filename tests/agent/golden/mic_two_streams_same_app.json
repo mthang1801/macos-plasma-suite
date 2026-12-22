@@ -1,0 +1,27 @@
+[
+ {
+  "ok": true,
+  "dotCategory": "microphone",
+  "dotColor": "#FF9F0A",
+  "pillLabel": "Discord · Microphone",
+  "activeCount": 1,
+  "nightLight": {
+   "available": false,
+   "enabled": false,
+   "running": false,
+   "inhibited": false,
+   "temperature": 6500
+  },
+  "services": [
+   {
+    "id": "pw:microphone:Discord",
+    "category": "microphone",
+    "categoryLabel": "Microphone",
+    "appName": "Discord",
+    "detail": "first stream",
+    "color": "#FF9F0A",
+    "active": true
+   }
+  ]
+ }
+]

@@ -1,0 +1,12 @@
+{
+ "cases": [
+  {
+   "name": "no night light service",
+   "pipewire": [],
+   "video_users": [],
+   "inhibitions": null,
+   "night_light": null,
+   "location": null
+  }
+ ]
+}

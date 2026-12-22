@@ -1,0 +1,27 @@
+[
+ {
+  "ok": true,
+  "dotCategory": "microphone",
+  "dotColor": "#FF9F0A",
+  "pillLabel": "OBS · Microphone",
+  "activeCount": 1,
+  "nightLight": {
+   "available": false,
+   "enabled": false,
+   "running": false,
+   "inhibited": false,
+   "temperature": 6500
+  },
+  "services": [
+   {
+    "id": "pw:microphone:OBS",
+    "category": "microphone",
+    "categoryLabel": "Microphone",
+    "appName": "OBS",
+    "detail": "a meter of another app",
+    "color": "#FF9F0A",
+    "active": true
+   }
+  ]
+ }
+]

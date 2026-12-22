@@ -1,0 +1,30 @@
+[package]
+name = "macosglass-agent"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "Resident session service of the macOS Plasma suite"
+
+[lib]
+name = "macosglass_agent"
+
+[dependencies]
+futures-util = { version = "0.3", default-features = false }
+inotify = "0.11"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+zbus = { version = "5", default-features = false, features = ["tokio"] }
+
+[dev-dependencies]
+# Paused time, to test the backoff without waiting for it.
+tokio = { version = "1", features = ["test-util"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+indexing_slicing = "deny"
