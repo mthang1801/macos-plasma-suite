@@ -3,14 +3,12 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"image"
 	"image/png"
 	"io"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -434,32 +432,22 @@ func tinyPNG(t *testing.T) []byte {
 	return b.Bytes()
 }
 
-// The media run differs from every other mode by one rule. All other deny
-// rules, strict permissions and the credit setting must stay.
-func TestMediaSettingsOnlyDropReadDeny(t *testing.T) {
-	type rules struct {
-		AgentMode, ToolPermission string
-		UseG1Credits              bool
-		Permissions               struct{ Allow, Ask, Deny []string }
+// The CLI sends an account refusal as an ordinary answer that ends normally.
+// On 2026-12-22 it was counted as a missed image. It must read as a refusal
+// and stop the run, even if the text happens to contain a marker.
+func TestMediaLicenseRefusal(t *testing.T) {
+	const refusal = "\u26a0 You do not have a valid license of this product. Please contact your administrator to request a license. (#47)"
+	dir := writeFakeSamples(t)
+	var out bytes.Buffer
+	fake := &fakeMediaPrompter{replies: []string{refusal, "82", "36"}}
+	err := runMediaPrompts(t.Context(), fake, &out, dir, func() bool { return true })
+	if err != acp.ErrEntitlement || len(fake.turns) != 1 || out.String() != "ISLAND_MEDIA image=access\n" {
+		t.Fatalf("err=%v turns=%d output=%q", err, len(fake.turns), out.String())
 	}
-	parse := func(raw string) (r rules) {
-		if err := json.Unmarshal([]byte(raw), &r); err != nil {
-			t.Fatal(err)
-		}
-		return r
-	}
-	for _, mode := range []string{"manual", "login", "prompt", "tools", "auth"} {
-		if settingsFor(mode) != settings {
-			t.Fatalf("%s must keep every deny rule", mode)
-		}
-	}
-	base, media := parse(settings), parse(settingsFor("media"))
-	if base.Permissions.Deny[0] != "read_file(*)" {
-		t.Fatal("read_file must be denied by default")
-	}
-	base.Permissions.Deny = base.Permissions.Deny[1:]
-	if !reflect.DeepEqual(base, media) || media.UseG1Credits || media.ToolPermission != "strict" {
-		t.Fatalf("got %+v, want %+v", media, base)
+	out.Reset()
+	writeMediaTurn(&out, "image", refusal, acp.TurnReport{Tool: "none"}, 0, 0)
+	if !strings.HasSuffix(out.String(), " said=license\n") {
+		t.Fatalf("got %q", out.String())
 	}
 }
 

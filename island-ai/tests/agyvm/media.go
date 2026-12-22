@@ -166,9 +166,10 @@ var mediaSetupLine = regexp.MustCompile(`^setup (options=(none|\d{1,3}) models=(
 
 var (
 	mediaTurnLine = regexp.MustCompile(`^turn=(image|pdf|audio) text=\d{1,5} tools=\d{1,3} ` +
-		`tool=(read|edit|delete|move|search|execute|think|fetch|other|none) asked=\d{1,3} saved=\d{1,3} same=\d{1,3} said=(empty|unseen|number|text)$`)
-	mediaUnseen = regexp.MustCompile(`(?i)\b(can(no|['’])t|unable|not able|do(n['’]t| not) (see|have)|no (image|picture|file|pdf|document|audio|attachment)|not? (attached|provided))\b`)
-	mediaNumber = regexp.MustCompile(`\d`)
+		`tool=(read|edit|delete|move|search|execute|think|fetch|other|none) asked=\d{1,3} saved=\d{1,3} same=\d{1,3} said=(empty|license|unseen|number|text)$`)
+	mediaUnseen  = regexp.MustCompile(`(?i)\b(can(no|['’])t|unable|not able|do(n['’]t| not) (see|have)|no (image|picture|file|pdf|document|audio|attachment)|not? (attached|provided))\b`)
+	mediaLicense = regexp.MustCompile(`(?i)\bdo not have a valid license\b`)
+	mediaNumber  = regexp.MustCompile(`\d`)
 )
 
 // writeMediaTurn says how a turn went, in counts and fixed words.
@@ -177,6 +178,8 @@ func writeMediaTurn(w io.Writer, kind, reply string, r acp.TurnReport, saved, sa
 	switch {
 	case strings.TrimSpace(reply) == "":
 		said = "empty"
+	case mediaLicense.MatchString(reply):
+		said = "license"
 	case mediaUnseen.MatchString(reply):
 		said = "unseen"
 	case mediaNumber.MatchString(reply):
@@ -426,6 +429,10 @@ func runMediaPrompts(ctx context.Context, client prompter, out io.Writer, sample
 		if err != nil {
 			writeMediaLine(out, "ISLAND_MEDIA "+s.kind+"="+mediaFailureStage(err, turnErr, client))
 			return err
+		}
+		if mediaLicense.MatchString(reply.String()) {
+			writeMediaLine(out, "ISLAND_MEDIA "+s.kind+"=access")
+			return acp.ErrEntitlement
 		}
 		status := "miss"
 		if s.match.MatchString(reply.String()) {
