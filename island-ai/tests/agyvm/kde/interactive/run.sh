@@ -75,8 +75,12 @@ elif [[ $3 == media ]]; then
     "$here/../media/make-samples.sh" overlay/fixture/samples
     extra_cmdline=" island.media=1"
 fi
-cp -L "$(type -P agy)" overlay/fixture/agy
-[[ $(sha256sum <overlay/fixture/agy) == 93a2c733b736b700109b4efe9455e553fd97727d69f3dd3974cda0229b899a57* ]]
+# The CLI updates itself. ISLAND_AGY names a kept copy of the pinned version.
+cp -L "${ISLAND_AGY:-$(type -P agy)}" overlay/fixture/agy
+[[ $(sha256sum <overlay/fixture/agy) == 93a2c733b736b700109b4efe9455e553fd97727d69f3dd3974cda0229b899a57* ]] || {
+    echo 'agy is not the pinned 1.6.1. Set ISLAND_AGY to a copy of that version.' >&2
+    exit 1
+}
 cp -L /etc/pki/tls/certs/ca-bundle.crt overlay/fixture/ca.pem
 go -C "$here/../.." build -trimpath -buildvcs=false -o "$work/overlay/fixture/probe" .
 chmod -R a+rX overlay
