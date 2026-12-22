@@ -50,14 +50,33 @@ Item {
     property bool dragActive: false
     property bool attachSuppressFocus: false
     property int pendingFocusIndex: -1
+    property bool mentionOpen: false
+    property int mentionStart: -1
+    property int mentionEnd: -1
+    property string mentionQuery: ""
+    property bool mentionHasReply: false
+    property bool mentionPartial: false
+    property var mentionMatches: []
+    property var rawFolders: []
+    property var decoratedFolders: []
+    property int suppressedMentionPos: -1
+    property string lastDraftText: ""
+    property bool pickingMention: false
+    property bool mentionAwaitsFolder: false
+    property bool folderRefused: false
+    property string pendingFolderFocus: ""
+    property int pendingFolderRemoveIndex: -1
     readonly property int stagedCount: itemsModel.count
     readonly property bool canAttach: phase === "ready" || phase === "streaming" || phase === "interrupted"
-    readonly property bool fileDialogOpen: fileDialogLoader.item !== null && fileDialogLoader.item.visible === true
+    readonly property bool folderDialogOpen: folderDialogLoader.item !== null && folderDialogLoader.item.visible === true
+    readonly property bool fileDialogOpen: (fileDialogLoader.item !== null && fileDialogLoader.item.visible === true)
+        || folderDialogOpen
     readonly property bool hideModelSpark: width < 400
     readonly property bool turnInFlight: isTurnRequest(inFlightRequest) || turnQueued
     readonly property bool sendBlockedByPending: (pending && inFlightRequest.indexOf("poll:") !== 0) || turnInFlight
 
     signal foldersRequested()
+    onFoldersRequested: openFolderPopup()
 
     readonly property var statusLabels: ({
         offline: "Mở Konsole",
@@ -217,6 +236,8 @@ Item {
             dockNoticeLines = []
         if (dockNoticeTight)
             dockNoticeTight = false
+        if (folderRefused)
+            folderRefused = false
     }
 
     function showDockNotice(lines, tight) {
@@ -271,6 +292,8 @@ Item {
     }
 
     function openShareNotice(mode, turnObj) {
+        closeMention(false)
+        closeFolderPopup(false)
         if (attachMenu.visible || attachMenu.opened) {
             attachSuppressFocus = true
             attachMenu.close()
@@ -362,7 +385,249 @@ Item {
             })
     }
 
+    function decorateFolders(raw) {
+        if (!Array.isArray(raw))
+            return []
+        const counts = {}
+        for (let i = 0; i < raw.length; ++i) {
+            const name = String(raw[i].Name || "")
+            const parent = raw[i].Parent ? String(raw[i].Parent) : ""
+            const key = name + "\0" + parent
+            counts[key] = (counts[key] || 0) + 1
+        }
+        const seen = {}
+        const out = []
+        for (let i = 0; i < raw.length; ++i) {
+            const id = String(raw[i].ID || "")
+            const name = String(raw[i].Name || "")
+            const parent = raw[i].Parent ? String(raw[i].Parent) : ""
+            const key = name + "\0" + parent
+            let seq = 0
+            if (counts[key] > 1) {
+                seen[key] = (seen[key] || 0) + 1
+                seq = seen[key]
+            }
+            const suffix = seq > 0 ? " (" + seq + ")" : ""
+            const location = parent ? ("· " + parent + suffix) : (seq > 0 ? ("· " + seq) : "")
+            const mentionLabel = name + (parent ? (" · " + parent) : "") + suffix
+            const removeLabel = parent
+                ? ("Gỡ " + name + " trong " + parent + suffix)
+                : ("Gỡ " + name + suffix)
+            out.push({
+                folderId: id,
+                name: name,
+                parent: parent,
+                seq: seq,
+                location: location,
+                mentionLabel: mentionLabel,
+                removeLabel: removeLabel
+            })
+        }
+        return out
+    }
+
+    function applyFolders(raw) {
+        if (!Array.isArray(raw))
+            return
+        rawFolders = raw
+        decoratedFolders = decorateFolders(raw)
+    }
+
+    function detectMention(text, cursorPos) {
+        const s = String(text || "")
+        const pos = Math.max(0, Math.min(s.length, Math.floor(Number(cursorPos) || 0)))
+        const minIdx = Math.max(0, pos - 65)
+        for (let i = pos - 1; i >= minIdx; --i) {
+            const ch = s.charAt(i)
+            if (ch === "\n" || ch === "\r" || ch === "\u2028" || ch === "\u2029")
+                return null
+            if (ch === "@") {
+                if (i === 0 || /\s/.test(s.charAt(i - 1))) {
+                    const query = s.slice(i + 1, pos)
+                    if (query.length <= 64)
+                        return { start: i, end: pos, query: query }
+                    return null
+                }
+            }
+        }
+        return null
+    }
+
+    function trackSuppressedMention(prevText, nextText) {
+        if (suppressedMentionPos < 0)
+            return
+        const oldS = String(prevText || "")
+        const newS = String(nextText || "")
+        if (oldS === newS)
+            return
+        let p = 0
+        const minLen = Math.min(oldS.length, newS.length)
+        while (p < minLen && oldS.charAt(p) === newS.charAt(p))
+            p++
+        let s = 0
+        while (s < minLen - p && oldS.charAt(oldS.length - 1 - s) === newS.charAt(newS.length - 1 - s))
+            s++
+        const oldEnd = oldS.length - s
+        if (suppressedMentionPos >= p && suppressedMentionPos < oldEnd)
+            suppressedMentionPos = -1
+        else if (suppressedMentionPos >= oldEnd)
+            suppressedMentionPos += (newS.length - oldS.length)
+    }
+
+    function closeMention(suppressCurrent) {
+        if (suppressCurrent && mentionStart >= 0)
+            suppressedMentionPos = mentionStart
+        mentionOpen = false
+        mentionStart = -1
+        mentionEnd = -1
+        mentionQuery = ""
+        mentionHasReply = false
+        mentionPartial = false
+        mentionMatches = []
+        mentionPopup.stopFind()
+        mentionPopup.closeSilently()
+    }
+
+    function dismissMention() {
+        closeMention(true)
+    }
+
+    function updateMention(composing) {
+        if (!draftReady || disposed || pickingMention)
+            return
+        mentionPopup.composing = Boolean(composing)
+        if (!canAttach || !transportActive || !isShown || shareNoticeOpen || folderPopup.opened || attachMenu.opened) {
+            if (mentionOpen)
+                closeMention(false)
+            return
+        }
+        if (composing) {
+            if (mentionOpen)
+                mentionPopup.pauseFind()
+            return
+        }
+        const hit = detectMention(composer.text, composer.cursorPosition)
+        if (!hit || hit.start === suppressedMentionPos) {
+            if (mentionOpen)
+                closeMention(false)
+            return
+        }
+        const wasOpen = mentionOpen
+        const queryChanged = !wasOpen || hit.query !== mentionQuery
+        mentionStart = hit.start
+        mentionEnd = hit.end
+        mentionQuery = hit.query
+        if (!wasOpen) {
+            mentionHasReply = false
+            mentionPartial = false
+            mentionMatches = []
+            mentionOpen = true
+            mentionPopup.open()
+        }
+        if (queryChanged)
+            mentionPopup.scheduleFind(hit.query)
+        else
+            mentionPopup.resumeFind()
+    }
+
+    // The first folder is chosen from the @ popup. The search goes on after the answer.
+    function chooseFirstFolder() {
+        closeMention(false)
+        mentionAwaitsFolder = true
+        folderDialogLoader.active = true
+    }
+
+    function resumeMention() {
+        if (!mentionAwaitsFolder)
+            return
+        mentionAwaitsFolder = false
+        composer.forceActiveFocus()
+        updateMention(composer.inputMethodComposing)
+    }
+
+    function acceptMentionSelection() {
+        if (!mentionOpen)
+            return
+        if (mentionPopup.noFolder) {
+            chooseFirstFolder()
+            return
+        }
+        const item = mentionPopup.selectedMatch()
+        if (!item) {
+            dismissMention()
+            return
+        }
+        pickMentionItem(item)
+    }
+
+    function pickMentionAt(index) {
+        if (!mentionOpen || index < 0 || index >= mentionMatches.length)
+            return
+        pickMentionItem(mentionMatches[index])
+    }
+
+    function pickMentionItem(item) {
+        const start = mentionStart
+        const end = mentionEnd
+        const folder = String(item.Folder)
+        const rel = String(item.Rel)
+        pickingMention = true
+        closeMention(false)
+        if (start >= 0 && end >= start && end <= composer.text.length && composer.text.charAt(start) === "@") {
+            composer.remove(start, end)
+            composer.cursorPosition = start
+            AiDraft.text = composer.text
+            AiDraft.cursor = composer.cursorPosition
+            lastDraftText = composer.text
+        }
+        pickingMention = false
+        enqueue("mention:" + JSON.stringify({ Folder: folder, Rel: rel }))
+    }
+
+    function openFolderPopup() {
+        if (disposed || !canAttach)
+            return
+        closeMention(false)
+        if (attachMenu.visible || attachMenu.opened) {
+            attachSuppressFocus = true
+            attachMenu.close()
+        }
+        if (settingsMenu.visible || settingsMenu.opened)
+            settingsMenu.close()
+        folderRefused = false
+        pendingFolderFocus = "initial"
+        pendingFolderRemoveIndex = -1
+        if (!folderPopup.opened)
+            folderPopup.open()
+        folderPopup.focusInitial()
+        if (transportActive)
+            enqueue("folders")
+    }
+
+    function closeFolderPopup(restoreFocus) {
+        if (folderRefused) {
+            folderRefused = false
+            clearDockNotice()
+        }
+        pendingFolderFocus = ""
+        pendingFolderRemoveIndex = -1
+        folderPopup.closeSilently()
+        if (restoreFocus && !disposed && isShown)
+            attachBtn.forceActiveFocus()
+    }
+
+    function closeFolderDialog() {
+        if (folderDialogLoader.active)
+            Qt.callLater(function() {
+                if (chat && !chat.disposed)
+                    folderDialogLoader.active = false
+            })
+    }
+
     function clearDraft() {
+        suppressedMentionPos = -1
+        lastDraftText = ""
+        closeMention(false)
         composer.clear()
         AiDraft.clear()
     }
@@ -469,11 +734,15 @@ Item {
         dragActive = false
         clearDockNotice()
         closeShareNotice(false)
+        closeMention(false)
+        closeFolderPopup(false)
         if (attachMenu.visible || attachMenu.opened) {
             attachSuppressFocus = true
             attachMenu.close()
         }
         fileDialogLoader.active = false
+        folderDialogLoader.active = false
+        mentionAwaitsFolder = false
         inFlightTurn = null
         clearQueue()
         if (note === protocolErrorNote)
@@ -485,6 +754,10 @@ Item {
         morePending = false
         dragActive = false
         closeShareNotice(false)
+        closeMention(false)
+        closeFolderPopup(false)
+        folderDialogLoader.active = false
+        mentionAwaitsFolder = false
         clearQueue()
         if (phase !== "closed")
             phase = "failed"
@@ -555,6 +828,32 @@ Item {
                     return null
             }
         }
+        if (s.Folders !== undefined && s.Folders !== null) {
+            if (!Array.isArray(s.Folders))
+                return null
+            for (let i = 0; i < s.Folders.length; ++i) {
+                const f = s.Folders[i]
+                if (!f || typeof f !== "object" || Array.isArray(f))
+                    return null
+                if (typeof f.ID !== "string" || typeof f.Name !== "string")
+                    return null
+                if (f.Parent !== undefined && typeof f.Parent !== "string")
+                    return null
+            }
+        }
+        if (s.Matches !== undefined && s.Matches !== null) {
+            if (!Array.isArray(s.Matches))
+                return null
+            for (let i = 0; i < s.Matches.length; ++i) {
+                const m = s.Matches[i]
+                if (!m || typeof m !== "object" || Array.isArray(m))
+                    return null
+                if (typeof m.Folder !== "string" || typeof m.Rel !== "string" || typeof m.Name !== "string")
+                    return null
+            }
+        }
+        if (s.Partial !== undefined && typeof s.Partial !== "boolean")
+            return null
         return s
     }
 
@@ -629,6 +928,11 @@ Item {
                     }
                     if (errName === "org.example.FolderRejected") {
                         chat.showDockNotice(["Không thể thêm thư mục này. Hãy chọn một thư mục nhỏ hơn bên trong."], false)
+                        if (folderPopup.opened) {
+                            chat.folderRefused = true
+                            folderPopup.focusAdd()
+                        }
+                        chat.resumeMention()
                         if (chat.drainQueue())
                             return
                         chat.schedulePoll()
@@ -676,6 +980,40 @@ Item {
                 if (isPoll)
                     chat.hasHydrated = true
                 chat.acceptPage(s, replay)
+
+                if (req.indexOf("find:") === 0) {
+                    const sentQuery = req.slice(5)
+                    if (chat.mentionOpen && sentQuery === chat.mentionQuery) {
+                        if (s.Folders !== undefined && s.Folders !== null)
+                            chat.applyFolders(s.Folders)
+                        chat.mentionMatches = (s.Matches !== undefined && s.Matches !== null) ? s.Matches : []
+                        chat.mentionPartial = Boolean(s.Partial)
+                        chat.mentionHasReply = true
+                    }
+                } else if (req === "folders" || req.indexOf("folder-add:") === 0 || req.indexOf("folder-remove:") === 0) {
+                    if (req.indexOf("folder-add:") === 0 || req.indexOf("folder-remove:") === 0) {
+                        if (chat.folderRefused) {
+                            chat.folderRefused = false
+                            chat.clearDockNotice()
+                        }
+                    }
+                    if (s.Folders !== undefined && s.Folders !== null)
+                        chat.applyFolders(s.Folders)
+                    if (req.indexOf("folder-add:") === 0)
+                        chat.resumeMention()
+                    if (folderPopup.opened) {
+                        const mode = chat.pendingFolderFocus
+                        const rIdx = chat.pendingFolderRemoveIndex
+                        chat.pendingFolderFocus = ""
+                        chat.pendingFolderRemoveIndex = -1
+                        if (mode === "remove")
+                            folderPopup.focusRemoveAt(rIdx)
+                        else if (mode === "add")
+                            folderPopup.focusAdd()
+                        else if (mode === "initial")
+                            folderPopup.focusInitial()
+                    }
+                }
 
                 if (req.indexOf("detach:") === 0 && chat.pendingFocusIndex >= 0) {
                     const targetIdx = chat.pendingFocusIndex
@@ -772,6 +1110,7 @@ Item {
         composer.cursorPosition = (isFinite(savedCursor) && savedCursor >= 0)
             ? Math.min(Math.floor(savedCursor), composer.text.length)
             : composer.text.length
+        lastDraftText = composer.text
         draftReady = true
         readyFlag = true
         wasShown = isShown
@@ -788,7 +1127,10 @@ Item {
         clearQueue()
         clearDockNotice()
         closeShareNotice(false)
+        closeMention(false)
+        closeFolderPopup(false)
         fileDialogLoader.active = false
+        folderDialogLoader.active = false
         pollTimer.stop()
         if (settingsMenu.visible || settingsMenu.opened)
             settingsMenu.close()
@@ -805,6 +1147,8 @@ Item {
             stopQueued = false
         if (!canAttach) {
             dragActive = false
+            closeMention(false)
+            closeFolderPopup(false)
             if (attachMenu.visible || attachMenu.opened) {
                 attachSuppressFocus = true
                 attachMenu.close()
@@ -822,6 +1166,10 @@ Item {
     }
 
     onNarrowChanged: {
+        if (narrow) {
+            closeMention(false)
+            closeFolderPopup(false)
+        }
         if (narrow && (settingsMenu.visible || settingsMenu.opened))
             settingsMenu.close()
         if (narrow && (reviewModeBox.popup.visible || reviewModeBox.popup.opened))
@@ -844,6 +1192,8 @@ Item {
         if (!isShown) {
             dragActive = false
             closeShareNotice(false)
+            closeMention(false)
+            closeFolderPopup(false)
         }
         if (!transportActive) {
             wasShown = isShown
@@ -883,6 +1233,39 @@ Item {
                     chat.closeFileDialog()
                     if (!chat.disposed && chat.isShown)
                         attachBtn.forceActiveFocus()
+                }
+                Component.onCompleted: open()
+                Component.onDestruction: close()
+            }
+        }
+    }
+
+    Loader {
+        id: folderDialogLoader
+        objectName: "aiFolderDialogLoader"
+        active: false
+        sourceComponent: Component {
+            Dialogs.FolderDialog {
+                onAccepted: {
+                    const u = String(selectedFolder)
+                    chat.pendingFolderFocus = "add"
+                    if (u.indexOf("file://") === 0 && chat.transportActive && chat.canAttach)
+                        chat.enqueue("folder-add:" + u)
+                    else
+                        chat.mentionAwaitsFolder = false
+                    chat.closeFolderDialog()
+                    if (!chat.disposed && chat.isShown && folderPopup.opened)
+                        folderPopup.focusAdd()
+                }
+                onRejected: {
+                    chat.closeFolderDialog()
+                    if (chat.mentionAwaitsFolder) {
+                        chat.mentionAwaitsFolder = false
+                        if (!chat.disposed && chat.isShown)
+                            composer.forceActiveFocus()
+                    }
+                    if (!chat.disposed && chat.isShown && folderPopup.opened)
+                        folderPopup.focusAdd()
                 }
                 Component.onCompleted: open()
                 Component.onDestruction: close()
@@ -1466,11 +1849,68 @@ Item {
                 Layout.preferredHeight: composerInner.implicitHeight + 2 * border.width + 2 * padY
                 readonly property real padX: chat.narrow ? 8 : 12
                 readonly property real padY: chat.narrow ? 8 : 10
+                readonly property real composerBottomGap: aiFrame.border.width + aiFrame.padding
+                readonly property real topEdgeInChat: chat.height - composerBottomGap - height
+                readonly property real mentionMaxHeight: Math.max(36, topEdgeInChat - 6 - (aiFrame.border.width + aiFrame.padding))
+                readonly property real folderBottomOffset: dockNotice.visible ? (dockNotice.height + dockLayout.spacing) : 0
+                readonly property real folderMaxHeight: Math.max(73, topEdgeInChat - folderBottomOffset - 6 - (aiFrame.border.width + aiFrame.padding))
                 radius: 14
                 color: theme.card
                 border.width: 1
                 border.color: composer.activeFocus ? theme.accent : theme.line
                 clip: true
+
+                AiMentionPopup {
+                    id: mentionPopup
+                    parent: aiComposer
+                    theme: chat.theme
+                    compact: chat.compact
+                    maxWidth: aiComposer.width
+                    maxHeight: aiComposer.mentionMaxHeight
+                    composing: composer.inputMethodComposing
+                    matches: chat.mentionMatches
+                    decoratedFolders: chat.decoratedFolders
+                    hasReply: chat.mentionHasReply
+                    partial: chat.mentionPartial
+                    onFindRequested: query => {
+                        if (chat.mentionOpen && query === chat.mentionQuery)
+                            chat.enqueue("find:" + query)
+                    }
+                    onPickRequested: index => chat.pickMentionAt(index)
+                    onChooseFoldersRequested: {
+                        chat.chooseFirstFolder()
+                    }
+                    onClosedExternally: {
+                        if (chat.mentionOpen)
+                            chat.closeMention(true)
+                    }
+                }
+
+                AiFolderPopup {
+                    id: folderPopup
+                    parent: aiComposer
+                    theme: chat.theme
+                    compact: chat.compact
+                    maxWidth: aiComposer.width
+                    maxHeight: aiComposer.folderMaxHeight
+                    bottomOffset: aiComposer.folderBottomOffset
+                    canAttach: chat.canAttach
+                    refused: chat.folderRefused
+                    dialogOpen: chat.folderDialogOpen
+                    decoratedFolders: chat.decoratedFolders
+                    onRemoveRequested: (folderId, index) => {
+                        if (!chat.transportActive || !chat.canAttach)
+                            return
+                        chat.pendingFolderFocus = "remove"
+                        chat.pendingFolderRemoveIndex = index
+                        chat.enqueue("folder-remove:" + folderId)
+                    }
+                    onAddRequested: {
+                        if (chat.canAttach && chat.decoratedFolders.length < 8)
+                            folderDialogLoader.active = true
+                    }
+                    onClosedByUser: chat.closeFolderPopup(true)
+                }
 
                 C.Menu {
                     id: attachMenu
@@ -1665,8 +2105,50 @@ Item {
 
                         C.TextArea {
                             id: composer
+                            function handleMentionKey(event, composing) {
+                                if (!chat.mentionOpen || composing) {
+                                    event.accepted = false
+                                    return false
+                                }
+                                if (event.key === Qt.Key_Up) {
+                                    mentionPopup.moveSelection(-1)
+                                    event.accepted = true
+                                    return true
+                                }
+                                if (event.key === Qt.Key_Down) {
+                                    mentionPopup.moveSelection(1)
+                                    event.accepted = true
+                                    return true
+                                }
+                                if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                                    chat.acceptMentionSelection()
+                                    event.accepted = true
+                                    return true
+                                }
+                                if (event.key === Qt.Key_Tab) {
+                                    chat.acceptMentionSelection()
+                                    event.accepted = true
+                                    return true
+                                }
+                                if (event.key === Qt.Key_Escape) {
+                                    chat.dismissMention()
+                                    event.accepted = true
+                                    return true
+                                }
+                                event.accepted = false
+                                return false
+                            }
                             function handleEnter(event, composing) {
-                                if ((event.modifiers & Qt.ShiftModifier) || composing) {
+                                if (composing) {
+                                    event.accepted = false
+                                    return
+                                }
+                                if (chat.mentionOpen) {
+                                    chat.acceptMentionSelection()
+                                    event.accepted = true
+                                    return
+                                }
+                                if (event.modifiers & Qt.ShiftModifier) {
                                     event.accepted = false
                                     return
                                 }
@@ -1688,13 +2170,23 @@ Item {
                                     return
                                 chat.note = ""
                                 chat.clearDockNotice()
+                                const prev = chat.lastDraftText
+                                chat.lastDraftText = text
                                 AiDraft.text = text
                                 AiDraft.cursor = cursorPosition
+                                chat.trackSuppressedMention(prev, text)
+                                chat.updateMention(inputMethodComposing)
                             }
                             onCursorPositionChanged: {
                                 if (!chat.draftReady || chat.disposed)
                                     return
                                 AiDraft.cursor = cursorPosition
+                                chat.updateMention(inputMethodComposing)
+                            }
+                            onInputMethodComposingChanged: {
+                                if (!chat.draftReady || chat.disposed)
+                                    return
+                                chat.updateMention(inputMethodComposing)
                             }
                             textFormat: TextEdit.PlainText
                             wrapMode: TextEdit.Wrap
@@ -1714,6 +2206,8 @@ Item {
                             selectedTextColor: theme.accentText
                             placeholderText: "Nhập câu hỏi tiếp theo…"
                             Keys.onPressed: event => {
+                                if (handleMentionKey(event, inputMethodComposing))
+                                    return
                                 if (event.matches(StandardKey.Paste)
                                     || ((event.modifiers & Qt.ControlModifier)
                                         && !(event.modifiers & Qt.ShiftModifier)
@@ -1784,8 +2278,8 @@ Item {
                             }
                             Keys.onReturnPressed: if (enabled) clicked()
                             Keys.onEnterPressed: if (enabled) clicked()
-                            Keys.onDownPressed: if (enabled && !attachMenu.opened) attachMenu.open()
-                            onClicked: attachMenu.opened ? attachMenu.close() : attachMenu.open()
+                            Keys.onDownPressed: if (enabled && !attachMenu.opened) { chat.closeMention(false); attachMenu.open() }
+                            onClicked: { chat.closeMention(false); attachMenu.opened ? attachMenu.close() : attachMenu.open() }
                         }
 
                         C.Label {
