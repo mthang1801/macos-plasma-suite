@@ -68,6 +68,7 @@ type trial struct {
 	dumpCmd        []string
 	microphoneCmd  func(ctx context.Context, dump []string) string
 	lockSubscribed bool
+	screenLocked   bool
 	voiceCtx       context.Context
 	voiceCancel    context.CancelFunc
 	voiceChecking  chan struct{}
@@ -325,7 +326,7 @@ func (t *trial) event(e trialEvent) bool {
 			t.mu.Unlock()
 			return false
 		}
-	case e.Kind == "interrupted" && v.State == "streaming":
+	case e.Kind == "interrupted" && (v.State == "streaming" || (v.State == "connecting" && t.pendingModel)):
 		switch e.Value {
 		case "timeout", "session", "protocol", "event", "result", "frame", "response-id", "eof", "rpc", "rpc-internal", "max_tokens", "max_turn_requests", "refusal", "cancelled", "stop-reason":
 		default:
@@ -334,7 +335,12 @@ func (t *trial) event(e trialEvent) bool {
 		}
 		t.finishReply()
 		v.State = "interrupted"
-		t.appendNotice("[Lượt bị ngắt · " + e.Value + " · Đã tính lượt, không tự gửi lại.]")
+		if t.pendingModel {
+			t.pendingModel = false
+			t.appendNotice("[Không đổi được mô hình · " + e.Value + " · Bấm ＋ Cuộc mới để tiếp tục.]")
+		} else {
+			t.appendNotice("[Lượt bị ngắt · " + e.Value + " · Đã tính lượt, không tự gửi lại.]")
+		}
 		fmt.Println("ISLAND_TRIAL interrupted=" + e.Value)
 		if v.Used >= trialLimit {
 			v.State = "limit"

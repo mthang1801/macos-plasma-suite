@@ -181,6 +181,19 @@ func voiceCheck() (code int) {
 	v = p.poll(6*time.Second, idle)
 	report("lock", v.Recording == nil && len(v.Items) == 1 && v.VoiceNotice == "" && v.Items[0].Seconds < 6 && audioTools() == 0)
 	drop(v)
+	_, refused := t.Dispatch(":voice", "rec-start")
+	report("locked", refused != nil && audioTools() == 0)
+	if err := exec.Command("loginctl", "unlock-session", os.Getenv("XDG_SESSION_ID")).Run(); err != nil {
+		fmt.Println("ISLAND_VOICE unlock-call failed")
+	}
+	for i := 0; i < 40 && refused != nil; i++ {
+		time.Sleep(250 * time.Millisecond)
+		_, refused = t.Dispatch(":voice", "rec-start")
+	}
+	report("unlocked", refused == nil)
+	if refused == nil {
+		drop(p.call("rec-stop"))
+	}
 
 	// PipeWire would go on with the monitor of the speakers.
 	p.call("rec-start")

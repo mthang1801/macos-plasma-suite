@@ -1310,7 +1310,7 @@ func (t *trial) handleVoice(request string) (string, *dbus.Error) {
 
 func (t *trial) startRecording() (string, *dbus.Error) {
 	t.mu.Lock()
-	if t.view.State != "ready" || !t.view.CanRecord || t.view.Recording != nil || len(t.staged) >= maxTurnItems {
+	if t.view.State != "ready" || !t.view.CanRecord || t.screenLocked || t.view.Recording != nil || len(t.staged) >= maxTurnItems {
 		t.mu.Unlock()
 		return "", dbus.NewError("org.example.InvalidAction", nil)
 	}
@@ -1411,11 +1411,14 @@ func (t *trial) cancelVoice() {
 }
 
 func (t *trial) handleScreenLock(active bool) {
+	t.voiceMu.Lock()
+	defer t.voiceMu.Unlock()
+	t.mu.Lock()
+	t.screenLocked = active
+	t.mu.Unlock()
 	if !active {
 		return
 	}
-	t.voiceMu.Lock()
-	defer t.voiceMu.Unlock()
 	if done := t.requestRecordingEnd(false); done != nil {
 		<-done
 	}

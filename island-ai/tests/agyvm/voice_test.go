@@ -728,3 +728,14 @@ func TestVoiceCancelAfterItEnded(t *testing.T) {
 		t.Fatal("removed a clip the user has seen")
 	}
 }
+
+func TestNoRecordingBehindTheLockScreen(t *testing.T) {
+	h := voiceReady(t, halfSecond+voiceHold)
+	h.tr.handleScreenLock(true)
+	voiceReject(t, h, "rec-start", "InvalidAction")
+	if h.tr.recorder.Status().Active {
+		t.Fatal("microphone opened")
+	}
+	h.tr.handleScreenLock(false)
+	voiceStart(t, h, .5)
+}

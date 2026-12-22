@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -669,4 +670,89 @@ type interruptingModelPrompter struct{ *fakeModelPrompter }
 
 func (p *interruptingModelPrompter) Prompt(_ context.Context, _ acp.Turn) error {
 	return acp.ErrProtocol
+}
+
+// A switch can break the connection instead of being refused. The user keeps
+// the conversation, the attachments and the sign-in, and is told what happened.
+func TestBrokenSwitchKeepsConversation(t *testing.T) {
+	for _, before := range []int{0, 1} {
+		h := newModelHarness(t, "ready", 0, sampleCatalogJSON("gemini-4-hydrogen", "medium"))
+		if before == 1 {
+			h.mustCall(t, "send:hi")
+			if !h.tr.event(trialEvent{"delta", "ok"}) || !h.tr.event(trialEvent{"done", ""}) {
+				t.Fatal("first turn")
+			}
+		}
+		note := filepath.Join(t.TempDir(), "note.txt")
+		if err := os.WriteFile(note, []byte("ghi chú"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		mustAttach(t, h, note)
+		h.mustCall(t, "model:gemini-4-neon")
+		if !h.tr.event(trialEvent{"interrupted", "rpc"}) {
+			t.Fatal("broker ended the session")
+		}
+		v := h.tr.snapshotView()
+		if v.State != "interrupted" || v.Used != before || len(v.Items) != 1 {
+			t.Fatalf("view = %+v", v)
+		}
+		page := h.mustCall(t, "poll:0:0")
+		if !strings.Contains(page, "Không đổi được mô hình") || strings.Contains(page, "Đã tính lượt") {
+			t.Fatalf("notice missing or wrong: %s", page)
+		}
+		h.mustCall(t, "reset")
+		if !h.tr.event(trialEvent{Kind: "catalog", Value: sampleCatalogJSON("gemini-4-hydrogen", "medium")}) ||
+			!h.tr.event(trialEvent{"ready", "gemini-4-hydrogen"}) {
+			t.Fatal("no new conversation")
+		}
+		if v := h.tr.snapshotView(); v.State != "ready" || len(v.Items) != 1 {
+			t.Fatalf("after reset = %+v", v)
+		}
+	}
+	// Without a pending switch this event still means a broken worker.
+	h := newModelHarness(t, "ready", 0, sampleCatalogJSON("gemini-4-hydrogen", "medium"))
+	if h.tr.event(trialEvent{"interrupted", "rpc"}) {
+		t.Fatal("accepted while ready")
+	}
+}
+
+func TestWorkerSurvivesBrokenSwitch(t *testing.T) {
+	for _, broken := range []error{acp.ErrProtocol, context.DeadlineExceeded} {
+		inR, inW := io.Pipe()
+		outR, outW := io.Pipe()
+		state := modelState{Model: "gemini-4-hydrogen", Effort: "medium"}
+		runs, done := 0, make(chan error, 1)
+		go func() {
+			done <- dialogWithState(t.Context(), inR, outW, 0, &state, func(_ context.Context, send func(prompter) error) error {
+				runs++
+				fp := &fakeModelPrompter{curModel: state.Model, curEffort: state.Effort,
+					models: []acp.Choice{{Value: "gemini-4-hydrogen", Name: "Hydrogen"}, {Value: "gemini-4-neon", Name: "Neon"}}}
+				if runs == 1 {
+					fp.setErr = broken
+				}
+				_ = json.NewEncoder(outW).Encode(trialEvent{"ready", state.Model})
+				return send(fp)
+			})
+			_ = outW.Close()
+		}()
+		var seen []string
+		for dec := json.NewDecoder(outR); ; {
+			var ev trialEvent
+			if dec.Decode(&ev) != nil {
+				break
+			}
+			seen = append(seen, ev.Kind)
+			switch {
+			case ev.Kind == "ready" && runs == 1:
+				_ = json.NewEncoder(inW).Encode(workerMsg{Kind: "model", Value: "gemini-4-neon"})
+			case ev.Kind == "interrupted":
+				_ = json.NewEncoder(inW).Encode(workerMsg{Kind: "reset"})
+			case ev.Kind == "ready":
+				_ = inW.Close()
+			}
+		}
+		if err := <-done; err != nil || strings.Join(seen, " ") != "ready interrupted ready" || state.Model != "gemini-4-hydrogen" {
+			t.Errorf("%v: err=%v events=%v model=%s", broken, err, seen, state.Model)
+		}
+	}
 }

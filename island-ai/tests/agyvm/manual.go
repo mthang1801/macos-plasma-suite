@@ -43,6 +43,7 @@ type catalogPayload struct {
 type modelState struct {
 	Model, Effort string
 	NeedModel     bool
+	switchBroken  bool // the last switch lost the connection
 	catalogSent   bool // persists across ACP resets
 }
 type prompter interface {
@@ -373,7 +374,9 @@ func dialogWithState(ctx context.Context, r io.Reader, w io.Writer, used int, st
 			}
 			return err
 		})
-		if err == nil || ctx.Err() != nil || start == used {
+		broken := state.switchBroken
+		state.switchBroken = false
+		if err == nil || ctx.Err() != nil || (start == used && !broken) {
 			return err
 		}
 		switch err {
@@ -525,6 +528,7 @@ func handleModelSwitch(ctx context.Context, out *json.Encoder, client prompter, 
 			}
 			return out.Encode(trialEvent{"choose", "failed"})
 		}
+		state.switchBroken = true
 		return err
 	}
 	cm := currentChoice(ms.Models())
