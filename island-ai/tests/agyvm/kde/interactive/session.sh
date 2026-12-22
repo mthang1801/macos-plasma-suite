@@ -53,21 +53,41 @@ if [[ -f /run/island/smoke ]]; then
     kill -TERM "$browser_pid"
     wait "$browser_pid" || :
 fi
-plugin="$HOME/.local/share/plasma/plasmoids/com.macosglass.island"
-mkdir -p "$(dirname "$plugin")"
-cp -r /run/island/plasmoids/island "$plugin"
-sleep 4
-busctl --timeout=60s --user call org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell evaluateScript s '
+media_mode=0
+if grep -qw 'island.media=1' /proc/cmdline; then
+    media_mode=1
+fi
+if (( ! media_mode )); then
+    plugin="$HOME/.local/share/plasma/plasmoids/com.macosglass.island"
+    mkdir -p "$(dirname "$plugin")"
+    cp -r /run/island/plasmoids/island "$plugin"
+    sleep 4
+    busctl --timeout=60s --user call org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell evaluateScript s '
 const panel = new Panel("org.kde.panel");
 panel.location = "top";
 panel.height = 36;
 panel.addWidget("org.kde.plasma.panelspacer");
 panel.addWidget("com.macosglass.island");
 panel.addWidget("org.kde.plasma.panelspacer");'
-stage panel
+    stage panel
+fi
 echo "Internet OK via virtual Ethernet. Ctrl+click the CLI link to open Firefox."
 echo "Copy from Konsole: Ctrl+Shift+C. Paste here: Ctrl+Shift+V."
-if [[ ! -e /run/island/smoke ]]; then
+if (( media_mode )) && [[ ! -e /run/island/smoke ]]; then
+    echo "Chỉ dùng tài khoản cá nhân để thử nghiệm. Đảm bảo đã TẮT trả phí vượt hạn mức (paid credit overages)."
+    echo "Sau khi bạn đồng ý, đúng 3 lượt thử bằng mẫu tự tạo (ảnh PNG, PDF, âm thanh WAV) sẽ được gửi. Không cần bảng điều khiển Plasma ở chế độ này."
+    echo "Nhập 1 + Enter để xác nhận đã tắt trả phí vượt hạn mức, hoặc 0 để thoát."
+    stage consent
+    while read -r choice; do
+        case "$choice" in
+            1) break ;;
+            0) exit 0 ;;
+            *) echo '1 để xác nhận, 0 để thoát' ;;
+        esac
+    done
+    [[ ${choice:-} == 1 ]] || exit 1
+    open_browser https://accounts.google.com/
+elif [[ ! -e /run/island/smoke ]]; then
     echo "Personal TEST account only. Verify paid credit overages are OFF."
     used=$(grep -oE 'island[.]used=[0-4]\b' /proc/cmdline)
     used=${used#*=}

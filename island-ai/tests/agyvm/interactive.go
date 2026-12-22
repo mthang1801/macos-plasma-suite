@@ -141,6 +141,12 @@ func interactive() int {
 	if !inGuest() || os.Getuid() != 1000 || !strings.Contains(" "+strings.TrimSpace(string(args))+" ", " island.interactive=1 ") {
 		return 70
 	}
+	media := hasMediaArg(string(args))
+	if media {
+		if _, err := os.Stat("/run/island/smoke"); err == nil {
+			return 70
+		}
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Minute)
 	defer cancel()
 	if os.Mkdir(bridgeDir, 0700) != nil {
@@ -165,6 +171,28 @@ func interactive() int {
 			return 73
 		}
 		fmt.Println("ISLAND_TRIAL " + mode)
+	}
+	if media {
+		pair, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
+		if err != nil {
+			return 75
+		}
+		pipe := os.NewFile(uintptr(pair[0]), "ui")
+		defer pipe.Close()
+		child := os.NewFile(uintptr(pair[1]), "worker")
+		defer child.Close()
+		cmd := sandbox(ctx, false, "media")
+		cmd.Stdin, cmd.Stdout = os.Stdin, child
+		if cmd.Start() != nil {
+			return 78
+		}
+		child.Close()
+		forwardMediaLines(pipe, os.Stdout)
+		pipe.Close()
+		if err := cmd.Wait(); err != nil || ctx.Err() != nil {
+			return 79
+		}
+		return 0
 	}
 	mode := "manual"
 	if _, err := os.Stat("/run/island/smoke"); err == nil {

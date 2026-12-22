@@ -4,7 +4,7 @@ set -euo pipefail
 umask 077
 ulimit -c 0
 export GOWORK=off GOPROXY=off GONOPROXY=none CGO_ENABLED=0 GOMAXPROCS=2
-[[ $EUID != 0 && -w /dev/kvm && ($# == 3 || $# == 4) && ($3 == check || $3 == manual) ]]
+[[ $EUID != 0 && -w /dev/kvm && ($# == 3 || $# == 4) && ($3 == check || $3 == manual || $3 == media) ]]
 used=${4:-0}
 [[ $used =~ ^[0-4]$ && ($3 == manual || $used == 0) ]]
 awk '/^MemAvailable:/ {ok=$2>=7864320} END {exit !ok}' /proc/meminfo
@@ -52,12 +52,16 @@ for item in IslandPopup IslandMorphWindow; do
 done
 display=gtk,gl=off
 limit=3000
+extra_cmdline=""
 if [[ $3 == check ]]; then
     display=none
     limit=135
     touch overlay/fixture/smoke
     sed -i '/property string activeTab:/a\    Timer { interval: 8500; running: true; onTriggered: root.openTab("ai") }' "$ui/main.qml"
     sed -i 's/readonly property bool smoke: false/readonly property bool smoke: true/' "$ui/TrialChat.qml"
+elif [[ $3 == media ]]; then
+    "$here/../media/make-samples.sh" overlay/fixture/samples
+    extra_cmdline=" island.media=1"
 fi
 cp -L "$(type -P agy)" overlay/fixture/agy
 [[ $(sha256sum <overlay/fixture/agy) == 93a2c733b736b700109b4efe9455e553fd97727d69f3dd3974cda0229b899a57* ]]
@@ -75,7 +79,7 @@ nice -n 10 qemu-system-x86_64 -no-user-config -nodefaults -no-reboot \
     -sandbox on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny \
     -device virtio-vga -device qemu-xhci -device usb-tablet -display "$display" -monitor none -serial file:status \
     -drive "file=$disk,format=raw,if=virtio,snapshot=on" -kernel kernel -initrd initrd \
-    -append "root=LABEL=ISLAND43 rw island.acp=isolated island.interactive=1 island.used=$used systemd.mask=serial-getty@ttyS0.service console=tty0 quiet" </dev/null &
+    -append "root=LABEL=ISLAND43 rw island.acp=isolated island.interactive=1 island.used=$used${extra_cmdline} systemd.mask=serial-getty@ttyS0.service console=tty0 quiet" </dev/null &
 vm=$!
 for ((i=0; i<limit; i++)); do
     sleep 1
@@ -93,8 +97,8 @@ for ((i=0; i<limit; i++)); do
     if ! kill -0 "$vm" 2>/dev/null; then
         wait "$vm"
         vm=
-        [[ $3 == manual ]] && exit 0
+        [[ $3 == manual || $3 == media ]] && exit 0
         break
     fi
 done
-[[ $3 == manual ]] || exit 1
+[[ $3 == manual || $3 == media ]] || exit 1

@@ -1,0 +1,340 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"io"
+	"os"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/acp"
+	"golang.org/x/sys/unix"
+)
+
+const (
+	mediaSamplesDir = "/samples"
+	mediaLimit      = 3
+	maxMediaLineLen = 4096
+	maxMediaValues  = 32
+)
+
+type mediaSample struct {
+	kind, filename, mime, prompt string
+	maxBytes                     int
+	match                        *regexp.Regexp
+}
+
+var mediaSamples = []mediaSample{
+	{
+		kind:     "image",
+		filename: "sample.png",
+		mime:     "image/png",
+		prompt:   "Read the text shown in the attached image and reply with it only.",
+		maxBytes: 5 << 20,
+		match:    regexp.MustCompile(`\b47\b`),
+	},
+	{
+		kind:     "pdf",
+		filename: "sample.pdf",
+		mime:     "application/pdf",
+		prompt:   "Read the text in the attached PDF and reply with it only.",
+		maxBytes: 10 << 20,
+		match:    regexp.MustCompile(`\b82\b`),
+	},
+	{
+		kind:     "audio",
+		filename: "sample.wav",
+		mime:     "audio/wav",
+		prompt:   "Listen to the attached audio and reply with the words spoken only.",
+		maxBytes: 10 << 20,
+		match:    regexp.MustCompile(`(?i)\b(?:36|thirty)\b`),
+	},
+}
+
+func hasMediaArg(cmdline string) bool {
+	return strings.Contains(" "+strings.TrimSpace(cmdline)+" ", " island.media=1 ")
+}
+
+func isSafeMediaToken(s string) bool {
+	if len(s) == 0 || len(s) > 64 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		isAlphaNum := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+		if !isAlphaNum && c != '.' && c != '_' && c != '-' {
+			return false
+		}
+	}
+	return true
+}
+
+func formatMediaOptionLine(o acp.ConfigOption) (string, bool) {
+	if !isSafeMediaToken(o.ID) {
+		return "", false
+	}
+	vals := make([]string, 0, min(len(o.Values), maxMediaValues))
+	for _, v := range o.Values {
+		if len(vals) >= maxMediaValues {
+			break
+		}
+		if !isSafeMediaToken(v) {
+			continue
+		}
+		if o.ID == "thought_level" || strings.HasPrefix(v, "gemini-") {
+			vals = append(vals, v)
+		}
+	}
+	if o.Category != "model" && o.ID != "thought_level" && len(vals) == 0 {
+		return "", false
+	}
+	return "ISLAND_MEDIA option=" + o.ID + " values=" + strings.Join(vals, ","), true
+}
+
+func isMediaLine(line string) bool {
+	if len(line) == 0 || len(line) > maxMediaLineLen || !strings.HasPrefix(line, "ISLAND_MEDIA ") {
+		return false
+	}
+	rest := strings.TrimPrefix(line, "ISLAND_MEDIA ")
+	if strings.HasPrefix(rest, "option=") {
+		id, values, ok := strings.Cut(strings.TrimPrefix(rest, "option="), " values=")
+		if !ok || !isSafeMediaToken(id) {
+			return false
+		}
+		if values == "" {
+			return true
+		}
+		parts := strings.Split(values, ",")
+		if len(parts) > maxMediaValues {
+			return false
+		}
+		for _, p := range parts {
+			if !isSafeMediaToken(p) {
+				return false
+			}
+			if id != "thought_level" && !strings.HasPrefix(p, "gemini-") {
+				return false
+			}
+		}
+		return true
+	}
+	kind, status, ok := strings.Cut(rest, "=")
+	if !ok {
+		return false
+	}
+	switch kind {
+	case "image", "pdf", "audio":
+	case "session":
+		switch status {
+		case "opened", "sign-in", "access", "quota", "model", "protocol", "timeout", "transport":
+			return true
+		}
+		return false
+	default:
+		return false
+	}
+	switch status {
+	case "pass", "miss", "quota", "access", "sign-in", "model", "timeout", "protocol",
+		"transport", "denied", "sample", "event", "result", "frame", "response-id",
+		"eof", "rpc", "rpc-internal", "max_tokens", "max_turn_requests", "refusal",
+		"cancelled", "stop-reason":
+		return true
+	default:
+		return false
+	}
+}
+
+func writeMediaLine(w io.Writer, line string) {
+	if isMediaLine(line) {
+		_, _ = io.WriteString(w, line+"\n")
+	}
+}
+
+func forwardMediaLines(r io.Reader, w io.Writer) {
+	br := bufio.NewReaderSize(r, maxMediaLineLen+1)
+	for {
+		chunk, err := br.ReadSlice('\n')
+		if err == bufio.ErrBufferFull {
+			for err == bufio.ErrBufferFull {
+				_, err = br.ReadSlice('\n')
+			}
+			if err != nil {
+				return
+			}
+			continue
+		}
+		if err != nil {
+			if err == io.EOF && len(chunk) > 0 {
+				writeMediaLine(w, string(chunk))
+			}
+			return
+		}
+		line := string(chunk[:len(chunk)-1])
+		writeMediaLine(w, line)
+	}
+}
+
+func confirmMediaTurn(term *os.File) bool {
+	if !setupTerminal() || unix.IoctlSetInt(0, unix.TCFLSH, unix.TCIFLUSH) != nil {
+		return false
+	}
+	const msg = "\nĐã mở phiên ACP. Nhập liệu được ẩn. Trong 60 giây:\n1 + Enter = gửi 3 lượt thử, 0 = thoát\n"
+	if _, err := io.WriteString(term, msg); err != nil {
+		return false
+	}
+	return readConsent(term, time.Now().Add(time.Minute))
+}
+
+func loadMediaSample(dir string, s mediaSample) (acp.Attachment, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return acp.Attachment{}, err
+	}
+	defer root.Close()
+	f, err := root.Open(s.filename)
+	if err != nil {
+		return acp.Attachment{}, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > int64(s.maxBytes) {
+		return acp.Attachment{}, acp.ErrDenied
+	}
+	data, err := io.ReadAll(io.LimitReader(f, int64(s.maxBytes)+1))
+	if err != nil || len(data) == 0 || len(data) > s.maxBytes {
+		return acp.Attachment{}, acp.ErrDenied
+	}
+	return acp.Attachment{Kind: s.kind, Name: s.filename, MIME: s.mime, Data: data}, nil
+}
+
+func mediaFailureStage(err error, ctxErr error, client any) string {
+	if ctxErr == context.DeadlineExceeded || errors.Is(err, context.DeadlineExceeded) {
+		return "timeout"
+	}
+	if errors.Is(err, context.Canceled) {
+		return "cancelled"
+	}
+	stage := ""
+	if fs, ok := client.(interface{ FailureStage() string }); ok {
+		stage = fs.FailureStage()
+	}
+	switch err {
+	case acp.ErrQuota:
+		return "quota"
+	case acp.ErrEntitlement, acp.ErrSuspended:
+		return "access"
+	case acp.ErrDenied:
+		if stage == "rpc" {
+			return "access"
+		}
+		return "denied"
+	case acp.ErrSignIn:
+		return "sign-in"
+	case acp.ErrChooseModel:
+		return "model"
+	case acp.ErrProtocol:
+		if stage != "" && isMediaLine("ISLAND_MEDIA image="+stage) {
+			return stage
+		}
+		return "protocol"
+	default:
+		return "transport"
+	}
+}
+
+func runMediaPrompts(ctx context.Context, client prompter, out io.Writer, samplesDir string, ask func() bool) error {
+	atts := make([]acp.Attachment, len(mediaSamples))
+	for i, s := range mediaSamples {
+		att, err := loadMediaSample(samplesDir, s)
+		if err != nil {
+			writeMediaLine(out, "ISLAND_MEDIA "+s.kind+"=sample")
+			return err
+		}
+		atts[i] = att
+	}
+	if ask == nil || !ask() {
+		return nil
+	}
+	hasCaps := false
+	var caps acp.Capabilities
+	if cp, ok := client.(interface{ Capabilities() acp.Capabilities }); ok {
+		hasCaps = true
+		caps = cp.Capabilities()
+	}
+	used := 0
+	for i, s := range mediaSamples {
+		if used >= mediaLimit {
+			break
+		}
+		if hasCaps {
+			allowed := (s.kind == "image" && caps.Image) ||
+				(s.kind == "pdf" && caps.Embedded) ||
+				(s.kind == "audio" && caps.Audio)
+			if !allowed {
+				writeMediaLine(out, "ISLAND_MEDIA "+s.kind+"=denied")
+				continue
+			}
+		}
+		if err := ctx.Err(); err != nil {
+			writeMediaLine(out, "ISLAND_MEDIA "+s.kind+"="+mediaFailureStage(err, ctx.Err(), client))
+			return err
+		}
+		used++
+		var reply strings.Builder
+		turnCtx, stop := context.WithTimeout(ctx, 65*time.Second)
+		err := client.Prompt(turnCtx, acp.Turn{
+			Text:        s.prompt,
+			Attachments: []acp.Attachment{atts[i]},
+			Share:       true,
+			Delta: func(delta string) error {
+				if len(delta) > trialOutput-reply.Len() {
+					return acp.ErrProtocol
+				}
+				reply.WriteString(delta)
+				return nil
+			},
+		})
+		turnErr := turnCtx.Err()
+		stop()
+		if err != nil {
+			writeMediaLine(out, "ISLAND_MEDIA "+s.kind+"="+mediaFailureStage(err, turnErr, client))
+			return err
+		}
+		status := "miss"
+		if s.match.MatchString(reply.String()) {
+			status = "pass"
+		}
+		writeMediaLine(out, "ISLAND_MEDIA "+s.kind+"="+status)
+	}
+	return nil
+}
+
+// FD 0 belongs to the CLI login terminal. FD 1 is the broker socketpair that
+// forwards only whitelisted ISLAND_MEDIA lines.
+func mediaProbe(ctx context.Context, c *acp.Client, term *os.File) error {
+	setup, stop := context.WithTimeout(ctx, 35*time.Second)
+	if err := c.Open(setup, ""); err != nil {
+		stop()
+		return err
+	}
+	for _, opt := range c.ConfigOptions() {
+		if line, ok := formatMediaOptionLine(opt); ok {
+			writeMediaLine(os.Stdout, line)
+		}
+	}
+	model, err := c.Select(setup, "")
+	stop()
+	if err != nil {
+		return err
+	}
+	if !strings.HasPrefix(model, "gemini-") {
+		return acp.ErrChooseModel
+	}
+	writeMediaLine(os.Stdout, "ISLAND_MEDIA session=opened")
+	return runMediaPrompts(ctx, c, os.Stdout, mediaSamplesDir, func() bool {
+		return confirmMediaTurn(term)
+	})
+}

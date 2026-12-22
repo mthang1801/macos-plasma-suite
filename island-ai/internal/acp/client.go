@@ -48,7 +48,7 @@ func New(in io.ReadCloser, out io.WriteCloser) *Client {
 // Capabilities contains only advertised flags, never account or prompt data.
 // A supported method does not establish an authenticated session.
 type Capabilities struct {
-	Image, LoadSession, OAuthPersonal, TerminalLogin bool
+	Image, Audio, Embedded, LoadSession, OAuthPersonal, TerminalLogin bool
 }
 
 func (c *Client) Capabilities() Capabilities { return c.caps }
@@ -234,7 +234,11 @@ func (c *Client) Open(ctx context.Context, session string) error {
 		ProtocolVersion   int
 		AgentCapabilities struct {
 			LoadSession        bool
-			PromptCapabilities struct{ Image bool }
+			PromptCapabilities struct {
+				Image           bool
+				Audio           bool
+				EmbeddedContext bool `json:"embeddedContext"`
+			}
 		}
 		AuthMethods []struct{ ID string }
 	}
@@ -245,6 +249,8 @@ func (c *Client) Open(ctx context.Context, session string) error {
 		return ErrProtocol
 	}
 	c.caps.Image = hello.AgentCapabilities.PromptCapabilities.Image
+	c.caps.Audio = hello.AgentCapabilities.PromptCapabilities.Audio
+	c.caps.Embedded = hello.AgentCapabilities.PromptCapabilities.EmbeddedContext
 	c.caps.LoadSession = hello.AgentCapabilities.LoadSession
 	for _, m := range hello.AuthMethods {
 		switch m.ID {

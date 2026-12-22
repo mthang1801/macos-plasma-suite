@@ -73,13 +73,15 @@ func personal(ctx context.Context, addr string, args []string, mode string) int 
 	// Keep credentials on the CLI terminal. Only an explicit choice after
 	// a failed interactive login may start one new authorization flow.
 	for attempt := 0; ; attempt++ {
-		fmt.Println("ISLAND_ACP phase=login")
+		if mode != "media" {
+			fmt.Println("ISLAND_ACP phase=login")
+		}
 		login := exec.CommandContext(ctx, args[0], append(args[1:], "--login")...)
 		login.Stdin, login.Stdout, login.Stderr = term, term, term
 		if login.Run() == nil {
 			break
 		}
-		if mode != "manual" || attempt != 0 || ctx.Err() != nil || !setupTerminal() ||
+		if (mode != "manual" && mode != "media") || attempt != 0 || ctx.Err() != nil || !setupTerminal() ||
 			unix.IoctlSetInt(0, unix.TCFLSH, unix.TCIFLUSH) != nil {
 			return 43
 		}
@@ -93,20 +95,25 @@ func personal(ctx context.Context, addr string, args []string, mode string) int 
 	if checkProfile(home) != nil {
 		return 44
 	}
-	fmt.Println("ISLAND_ACP phase=login-exited private=verified")
+	if mode != "media" {
+		fmt.Println("ISLAND_ACP phase=login-exited private=verified")
+	}
 	io.WriteString(term, "\nChecking a new ACP session in the same private profile...\n")
 	var ask func() bool
 	if mode == "prompt" {
 		ask = func() bool { return confirmTurn(term) }
 	}
 	limit := 130 * time.Second
-	if mode == "manual" {
+	if mode == "manual" || mode == "media" {
 		limit = 40 * time.Minute
 	}
 	turnCtx, stop := context.WithTimeout(ctx, limit)
 	defer stop()
 	run := func(ctx context.Context, send func(prompter) error) error {
 		return liveExchange(ctx, args, func(in io.ReadCloser, out io.WriteCloser) error {
+			if mode == "media" {
+				return mediaProbe(ctx, acp.New(in, out), term)
+			}
 			if mode == "manual" {
 				return manualSession(ctx, acp.New(in, out), term, send)
 			}
@@ -136,7 +143,11 @@ func personal(ctx context.Context, addr string, args []string, mode string) int 
 		if turnCtx.Err() != nil {
 			reason = "timeout"
 		}
-		fmt.Println("ISLAND_ACP session_failure=" + reason)
+		if mode == "media" {
+			writeMediaLine(os.Stdout, "ISLAND_MEDIA session="+reason)
+		} else {
+			fmt.Println("ISLAND_ACP session_failure=" + reason)
+		}
 		return 46
 	}
 	if checkProfile(home) != nil {

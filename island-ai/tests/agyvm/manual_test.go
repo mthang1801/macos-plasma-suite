@@ -15,7 +15,7 @@ import (
 type textOnly struct{ inputs []string }
 
 func (s *textOnly) Prompt(ctx context.Context, t acp.Turn) error {
-	if t.PNG != nil || t.ShareImage || t.Review != nil {
+	if len(t.Attachments) != 0 || t.Share || t.Review != nil {
 		return acp.ErrDenied
 	}
 	s.inputs = append(s.inputs, t.Text)

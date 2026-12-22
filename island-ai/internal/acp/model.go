@@ -63,6 +63,28 @@ func (c *Client) set(ctx context.Context, option option, value string) error {
 	return ErrChooseModel
 }
 
+// ConfigOption is a read-only summary of a selectable session config option.
+type ConfigOption struct {
+	ID, Category string
+	Values       []string
+}
+
+// ConfigOptions returns the select options advertised by the current session.
+func (c *Client) ConfigOptions() []ConfigOption {
+	var out []ConfigOption
+	for _, o := range c.config.ConfigOptions {
+		if o.Type != "select" || o.ID == "" {
+			continue
+		}
+		values := make([]string, 0, len(o.Options))
+		for _, v := range o.Options {
+			values = append(values, v.Value)
+		}
+		out = append(out, ConfigOption{ID: o.ID, Category: o.Category, Values: values})
+	}
+	return out
+}
+
 // Select accepts both combined model IDs and separate thought_level options.
 // A missing explicit preference always requires another user decision.
 func (c *Client) Select(ctx context.Context, choice string) (string, error) {

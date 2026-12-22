@@ -2,10 +2,14 @@ package tests
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/jpeg"
+	"image/png"
 	"io"
 	"os"
 	"os/exec"
@@ -270,11 +274,11 @@ func TestImageRequiresPermissionAndCapability(t *testing.T) {
 	}
 	c := openChat(t, `>{"jsonrpc":"2.0","id":4,"method":"session/prompt","params":{"sessionId":"chat","prompt":[{"type":"text","text":"check"},{"type":"image","mimeType":"image/png","data":"`+pixel+`"}]}}
 `+end)
-	req := acp.Turn{Text: "check", PNG: png}
+	req := acp.Turn{Text: "check", Attachments: []acp.Attachment{{Kind: "image", Name: "pixel.png", MIME: "image/png", Data: png}}}
 	if err := c.Prompt(t.Context(), req); err != acp.ErrDenied {
 		t.Fatalf("unapproved: %v", err)
 	}
-	req.ShareImage = true
+	req.Share = true
 	if err := c.Prompt(t.Context(), req); err != nil {
 		t.Fatal(err)
 	}
@@ -287,6 +291,201 @@ func TestImageRequiresPermissionAndCapability(t *testing.T) {
 	}
 	if err := noImage.Prompt(t.Context(), req); err != acp.ErrDenied {
 		t.Fatalf("unsupported: %v", err)
+	}
+}
+
+func testJPEG(t *testing.T, w, h int) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, image.NewNRGBA(image.Rect(0, 0, w, h)), nil); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func testPNG(t *testing.T, w, h int) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, image.NewNRGBA(image.Rect(0, 0, w, h))); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+const allCaps = `"promptCapabilities":{"image":true,"audio":true,"embeddedContext":true}`
+
+func openAllCaps(t *testing.T, script string) *acp.Client {
+	t.Helper()
+	c := worker(t, strings.Replace(selected, `"promptCapabilities":{"image":true}`, allCaps, 1)+script)
+	if err := c.Open(t.Context(), ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Select(t.Context(), ""); err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func TestCapabilitiesReadsAudioAndEmbedded(t *testing.T) {
+	c := worker(t, strings.Replace(initOK, `"promptCapabilities":{"image":true}`, allCaps, 1)+newChat+`<{"jsonrpc":"2.0","id":2,"error":{"code":-32000,"message":"login"}}
+`)
+	if err := c.Open(t.Context(), ""); err != acp.ErrSignIn {
+		t.Fatalf("open: %v", err)
+	}
+	got := c.Capabilities()
+	if !got.Image || !got.Audio || !got.Embedded || !got.LoadSession || !got.OAuthPersonal || got.TerminalLogin {
+		t.Fatalf("unexpected capabilities: %+v", got)
+	}
+}
+
+func TestAttachmentsBecomeContentBlocks(t *testing.T) {
+	const pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+	pngBytes, err := base64.StdEncoding.DecodeString(pixel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wavBytes := []byte("RIFF\x24\x00\x00\x00WAVEfmt ")
+	textBytes := []byte("Xin chào\n")
+	pdfBytes := []byte("%PDF-1.4\n%%EOF\n")
+	atts := []acp.Attachment{
+		{Kind: "image", Name: "anh.png", MIME: "image/png", Data: pngBytes},
+		{Kind: "audio", Name: "voice.wav", MIME: "audio/wav", Data: wavBytes},
+		{Kind: "text", Name: "ghi chú.md", MIME: "text/plain", Data: textBytes},
+		{Kind: "pdf", Name: "a.pdf", MIME: "application/pdf", Data: pdfBytes},
+	}
+	wavB64 := base64.StdEncoding.EncodeToString(wavBytes)
+	pdfB64 := base64.StdEncoding.EncodeToString(pdfBytes)
+	wantBlocks := `{"type":"image","mimeType":"image/png","data":"` + pixel + `"},` +
+		`{"type":"audio","mimeType":"audio/wav","data":"` + wavB64 + `"},` +
+		`{"type":"resource","resource":{"uri":"attachment:///ghi%20ch%C3%BA.md","mimeType":"text/plain","text":"Xin chào\n"}},` +
+		`{"type":"resource","resource":{"uri":"attachment:///a.pdf","mimeType":"application/pdf","blob":"` + pdfB64 + `"}}`
+
+	t.Run("with text first", func(t *testing.T) {
+		c := openAllCaps(t, `>{"jsonrpc":"2.0","id":4,"method":"session/prompt","params":{"sessionId":"chat","prompt":[{"type":"text","text":"check"},`+wantBlocks+`]}}
+`+end)
+		if err := c.Prompt(t.Context(), acp.Turn{Text: "check", Attachments: atts, Share: true}); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("without text", func(t *testing.T) {
+		c := openAllCaps(t, `>{"jsonrpc":"2.0","id":4,"method":"session/prompt","params":{"sessionId":"chat","prompt":[`+wantBlocks+`]}}
+`+end)
+		if err := c.Prompt(t.Context(), acp.Turn{Attachments: atts, Share: true}); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("jpeg image", func(t *testing.T) {
+		jpg := testJPEG(t, 4, 4)
+		jpgB64 := base64.StdEncoding.EncodeToString(jpg)
+		c := openAllCaps(t, `>{"jsonrpc":"2.0","id":4,"method":"session/prompt","params":{"sessionId":"chat","prompt":[{"type":"image","mimeType":"image/jpeg","data":"`+jpgB64+`"}]}}
+`+end)
+		if err := c.Prompt(t.Context(), acp.Turn{
+			Attachments: []acp.Attachment{{Kind: "image", Name: "photo.jpg", MIME: "image/jpeg", Data: jpg}},
+			Share:       true,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+func TestAttachmentsRequireShareAndCapability(t *testing.T) {
+	pngBytes := testPNG(t, 2, 2)
+	wavBytes := []byte("RIFF\x24\x00\x00\x00WAVE")
+	textBytes := []byte("hello")
+	pdfBytes := []byte("%PDF-1.4\n")
+
+	t.Run("share false and mismatch keep session usable", func(t *testing.T) {
+		c := openAllCaps(t, prompt+end)
+		for _, tc := range []struct {
+			name string
+			turn acp.Turn
+		}{
+			{"empty turn", acp.Turn{}},
+			{"share false", acp.Turn{Text: "check", Attachments: []acp.Attachment{{Kind: "text", Name: "a.txt", MIME: "text/plain", Data: textBytes}}}},
+			{"image wrong mime", acp.Turn{Share: true, Attachments: []acp.Attachment{{Kind: "image", Name: "a.png", MIME: "audio/wav", Data: pngBytes}}}},
+			{"audio wrong mime", acp.Turn{Share: true, Attachments: []acp.Attachment{{Kind: "audio", Name: "a.wav", MIME: "image/png", Data: wavBytes}}}},
+			{"text wrong mime", acp.Turn{Share: true, Attachments: []acp.Attachment{{Kind: "text", Name: "a.txt", MIME: "application/pdf", Data: textBytes}}}},
+			{"pdf wrong mime", acp.Turn{Share: true, Attachments: []acp.Attachment{{Kind: "pdf", Name: "a.pdf", MIME: "text/plain", Data: pdfBytes}}}},
+			{"unknown kind", acp.Turn{Share: true, Attachments: []acp.Attachment{{Kind: "video", Name: "a.mp4", MIME: "video/mp4", Data: textBytes}}}},
+			{"invalid utf8 text", acp.Turn{Share: true, Attachments: []acp.Attachment{{Kind: "text", Name: "a.txt", MIME: "text/plain", Data: []byte{0xff, 0xfe}}}}},
+		} {
+			if err := c.Prompt(t.Context(), tc.turn); err != acp.ErrDenied {
+				t.Errorf("%s: got %v, want ErrDenied", tc.name, err)
+			}
+		}
+		if err := c.Prompt(t.Context(), acp.Turn{Text: "check"}); err != nil {
+			t.Fatalf("session became unusable after refusal: %v", err)
+		}
+	})
+
+	for _, tc := range []struct {
+		name string
+		caps string
+		att  acp.Attachment
+	}{
+		{"no image", `"promptCapabilities":{"image":false,"audio":true,"embeddedContext":true}`, acp.Attachment{Kind: "image", Name: "a.png", MIME: "image/png", Data: pngBytes}},
+		{"no audio", `"promptCapabilities":{"image":true,"audio":false,"embeddedContext":true}`, acp.Attachment{Kind: "audio", Name: "a.wav", MIME: "audio/wav", Data: wavBytes}},
+		{"no embedded text", `"promptCapabilities":{"image":true,"audio":true,"embeddedContext":false}`, acp.Attachment{Kind: "text", Name: "a.txt", MIME: "text/plain", Data: textBytes}},
+		{"no embedded pdf", `"promptCapabilities":{"image":true,"audio":true,"embeddedContext":false}`, acp.Attachment{Kind: "pdf", Name: "a.pdf", MIME: "application/pdf", Data: pdfBytes}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := worker(t, strings.Replace(selected, `"promptCapabilities":{"image":true}`, tc.caps, 1)+prompt+end)
+			if err := c.Open(t.Context(), ""); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := c.Select(t.Context(), ""); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.Prompt(t.Context(), acp.Turn{Text: "check", Attachments: []acp.Attachment{tc.att}, Share: true}); err != acp.ErrDenied {
+				t.Fatalf("got %v, want ErrDenied", err)
+			}
+			if err := c.Prompt(t.Context(), acp.Turn{Text: "check"}); err != nil {
+				t.Fatalf("session became unusable after refusal: %v", err)
+			}
+		})
+	}
+}
+
+func TestAttachmentLimits(t *testing.T) {
+	c := openAllCaps(t, prompt+end)
+	six := make([]acp.Attachment, 6)
+	for i := range six {
+		six[i] = acp.Attachment{Kind: "text", Name: fmt.Sprintf("f%d.txt", i), MIME: "text/plain", Data: []byte("ok")}
+	}
+	tenMiB := make([]byte, 10<<20)
+	oversizedImage := make([]byte, (5<<20)+1)
+	bigPNG := testPNG(t, 4001, 2000)
+	bigJPG := testJPEG(t, 4001, 2000)
+
+	for _, tc := range []struct {
+		name string
+		atts []acp.Attachment
+	}{
+		{"six items", six},
+		{"20 MiB plus 1", []acp.Attachment{
+			{Kind: "pdf", Name: "1.pdf", MIME: "application/pdf", Data: tenMiB},
+			{Kind: "pdf", Name: "2.pdf", MIME: "application/pdf", Data: tenMiB},
+			{Kind: "text", Name: "3.txt", MIME: "text/plain", Data: []byte("x")},
+		}},
+		{"name with slash", []acp.Attachment{{Kind: "text", Name: "dir/a.txt", MIME: "text/plain", Data: []byte("ok")}}},
+		{"name with backslash", []acp.Attachment{{Kind: "text", Name: `dir\a.txt`, MIME: "text/plain", Data: []byte("ok")}}},
+		{"empty name", []acp.Attachment{{Kind: "text", Name: "", MIME: "text/plain", Data: []byte("ok")}}},
+		{"dotdot name", []acp.Attachment{{Kind: "text", Name: "..", MIME: "text/plain", Data: []byte("ok")}}},
+		{"png over 5 MiB", []acp.Attachment{{Kind: "image", Name: "a.png", MIME: "image/png", Data: oversizedImage}}},
+		{"jpeg over 5 MiB", []acp.Attachment{{Kind: "image", Name: "a.jpg", MIME: "image/jpeg", Data: oversizedImage}}},
+		{"png over 8M pixels", []acp.Attachment{{Kind: "image", Name: "big.png", MIME: "image/png", Data: bigPNG}}},
+		{"jpeg over 8M pixels", []acp.Attachment{{Kind: "image", Name: "big.jpg", MIME: "image/jpeg", Data: bigJPG}}},
+		{"jpeg corrupt", []acp.Attachment{{Kind: "image", Name: "bad.jpg", MIME: "image/jpeg", Data: testPNG(t, 2, 2)}}},
+		{"png corrupt", []acp.Attachment{{Kind: "image", Name: "bad.png", MIME: "image/png", Data: testJPEG(t, 2, 2)}}},
+	} {
+		if err := c.Prompt(t.Context(), acp.Turn{Text: "check", Attachments: tc.atts, Share: true}); err != acp.ErrDenied {
+			t.Errorf("%s: got %v, want ErrDenied", tc.name, err)
+		}
+	}
+	if err := c.Prompt(t.Context(), acp.Turn{Text: "check"}); err != nil {
+		t.Fatalf("session became unusable after refusal: %v", err)
 	}
 }
 
