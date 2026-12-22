@@ -2221,18 +2221,94 @@ Values cover all of plasmashell and come from a single run per view.
 | IslandMorphWindow | 10.0 MiB | +14.4 MiB | 83 KiB/cycle | +8.5 MiB |
 | IslandPopup | 10.7 MiB | +15.9 MiB | 59 KiB/cycle | +9.4 MiB |
 
-* Both views are within the 10 MiB Quick Chat budget at the end of the run
-  and below the 20 MiB warning throughout. No poll timer ran while the
-  view was collapsed.
-* Every 40-cycle run so far, including the N.3 build and the unreviewed N.4
-  version, returned 7 to 8 MiB between cycles 18 and 20, about six minutes
-  after the AI tab was first opened. Before that point the released level
-  exceeds 10 MiB. The cause is not identified. The result depends on it
-  until it is.
+* **Corrected on 22 December 2026.** These numbers are PSS, and the first
+  reading of them was wrong. The 7 to 8 MiB returned about six minutes after
+  the first opening is not memory freed by plasmashell: another guest process
+  starts sharing the Qt libraries, so the shared pages are divided by one more
+  process. Private_Dirty and RSS stay flat at that point, and it happens
+  without the AI tab too. Do not use the table as proof that the views fit the
+  10 MiB budget. [P0.5N.5](#p05n5) has the Private_Dirty results.
 * The unreviewed N.4 version measured +5.8 and +9.8 MiB. Runs of the same
   build differ by up to about 3 MiB.
 
-S35 memory checks pass in this harness with the caveats above. Open items:
-identify the reclaim at about six minutes, repeat the runs, and catch the
-non-JSON reply case in `TrialChat.qml`, where `JSON.parse` has no handler.
+The open items of this round were closed in [P0.5N.5](#p05n5). G0 remains
+blocked.
+
+## P0.5N.5
+
+**Resizable AI tab and leak check · 22 December 2026.** The AI tab follows the
+mockup in the [spec](../docs/specs/2026-12-16-island-ai.html#agent-panel) and
+can be resized. The other five tabs keep their size. The AI tab still exists
+only in the VM trial.
+
+| Smallest size | Dragged to 600 × 800 |
+| --- | --- |
+| ![AI tab at its natural size](../docs/media/island-ai-resize-min.png) | ![AI tab resized, stopped above the bottom panel](../docs/media/island-ai-resize-max.png) |
+
+### Changes
+
+* Header, composer, tool row, colours and message rows match the mockup. The
+  `✦`, `＋` and `↑` glyphs are back, with explicit symbol fonts.
+* The window can be dragged between its natural size and 600 × 800 logical
+  pixels, less when the screen has less room. IslandMorphWindow grows on both
+  sides of the pill and remembers the size until Plasma restarts. IslandPopup
+  uses the resizing of Plasma popups, and Plasma stores that size itself.
+* A reply that is not valid JSON shows an error instead of throwing.
+* With the KDE desktop style the review selector raised a `TypeError` each time
+  the tab opened. It is fixed, and the harness now prints such errors instead
+  of dropping them.
+
+### Memory
+
+Since 21 December 2026 only growth fails a run: more than 128 KiB per cycle of
+Private_Dirty over cycles 20–40 or over the last ten, released or closed. The
+level is reported, with a warning above 20 MiB. The rules are in the
+[harness README](tests/agyvm/kde/cycles/README.md).
+
+**The growth came from command names, not from the AI tab.** Plasma keeps every
+distinct command string of an `executable` data source for good, and the widgets
+numbered theirs. In an allocation trace of the old build, 91% of the tracked
+main-heap memory still held at cycle 40 was these names. Commit `698739a` reuses
+the names, and the same trace then showed none. All values below include that
+fix. Level is Private_Dirty after the last cycle, against the start.
+
+| Run, 40 cycles unless noted | Level | Growth, second half | Result |
+| --- | ---: | ---: | --- |
+| IslandMorphWindow, no resizing | +9.4 MiB | 2 KiB/cycle | pass |
+| IslandMorphWindow, no resizing | +11.9 MiB | 196 KiB/cycle | **fail** |
+| IslandMorphWindow, no resizing | +9.5 MiB | 24 KiB/cycle | pass |
+| IslandMorphWindow, no resizing | +8.2 MiB | 8 KiB/cycle | pass |
+| IslandMorphWindow, 10 resizes per cycle | +11.9 MiB | 36 KiB/cycle | pass |
+| IslandMorphWindow, 10 resizes per cycle | +10.7 MiB | 40 KiB/cycle | pass |
+| IslandMorphWindow, 10 resizes per cycle | +10.9 MiB | 42 KiB/cycle | pass |
+| IslandMorphWindow, 10 resizes per cycle | +10.8 MiB | 73 KiB/cycle | **fail** |
+| IslandMorphWindow, 10 resizes, 80 cycles | +9.3 MiB | 14 KiB/cycle | pass |
+| IslandMorphWindow, 50 resizes, 30 cycles | +8.9 MiB | 35 KiB/cycle | pass |
+| IslandPopup, 10 resizes per cycle | +16.8 MiB | 21 KiB/cycle | pass |
+| IslandPopup, 10 resizes per cycle | +16.6 MiB | 31 KiB/cycle | pass |
+| IslandPopup, 10 resizes per cycle | +16.5 MiB | 22 KiB/cycle | pass |
+
+* The first failure is a single 2.5 MiB step at cycle 28 with a flat line before
+  and after it. The second rose by about 1.1 MiB over the last ten cycles, which
+  put the closed level over the limit. Neither cause was identified.
+* Resizing does not leak. A leak would grow with the number of resizes. The run
+  with 50 per cycle, 1,500 in total, stayed level from cycle 16 on and grew
+  13 KiB per cycle over its last ten cycles.
+* IslandMorphWindow ends near the old 10 MiB target, IslandPopup above it.
+
+### Checks
+
+128 of 128 Qt Quick cases pass on Basic and Fusion at 100%, 150% and 200%. The
+geometry test for the other five tabs and the 18 verdict checks pass.
+
+### Limits
+
+* With the KDE desktop style, 20 of 128 cases fail offscreen. Most count a
+  one-second scroll bar timer that belongs to the style. The highlight colour of
+  the review menu, closing that menu on a narrow tab and the settings menu
+  differ and still need a look in the VM.
+* The VM renders in software. A real GPU driver was not measured.
+* plasmashell on a real desktop, without the AI tab, still grew from 306 to
+  507 MB in four hours with the fix. The source is unknown.
+
 G0 remains blocked.
