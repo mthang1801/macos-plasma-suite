@@ -2,9 +2,10 @@
 set -euo pipefail
 
 usage() {
-    echo "usage: $0 [--work DIR] [--qml-dir DIR] [--skip-broker] <morph|popup>" >&2
+    echo "usage: $0 [--work DIR] [--qml-dir DIR] [--skip-broker] [--attach] <morph|popup>" >&2
     echo "  WORK_DIR (or --work): staging directory for overlay/, guest, kernel, status" >&2
     echo "  QML_DIR (or --qml-dir): default island-ai/tests/agyvm/kde/interactive" >&2
+    echo "  --attach: attach files, record a clip and open every popup in each cycle" >&2
     echo "  CYCLES: positive integer cycle count (default: 6)" >&2
 }
 
@@ -13,6 +14,7 @@ repo=$(realpath "$here/../../../../..")
 work="${WORK_DIR:-}"
 qml_dir="${QML_DIR:-$here/../interactive}"
 skip_broker="${SKIP_BROKER:-0}"
+attach=0
 pos=()
 
 while [[ $# -gt 0 ]]; do
@@ -37,6 +39,10 @@ while [[ $# -gt 0 ]]; do
             ;;
         --skip-broker)
             skip_broker=1
+            shift
+            ;;
+        --attach)
+            attach=1
             shift
             ;;
         -h|--help)
@@ -73,10 +79,12 @@ cycles="${CYCLES:-6}"
     echo "missing plasmoid sources under $repo" >&2
     exit 1
 }
-[[ -f "$qml_dir/TrialChat.qml" && -f "$qml_dir/AgentPanel.qml" ]] || {
-    echo "missing TrialChat.qml or AgentPanel.qml in $qml_dir" >&2
-    exit 1
-}
+for req in TrialChat.qml AgentPanel.qml AiDraft.js; do
+    [[ -f "$qml_dir/$req" ]] || {
+        echo "missing $req in $qml_dir" >&2
+        exit 1
+    }
+done
 
 mkdir -p -- "$work"
 work=$(realpath "$work")
@@ -102,7 +110,15 @@ ui="$fixture_dir/plasmoids/island/contents/ui"
     echo "missing AiResizeModel.qml or AiResizeHandles.qml in $ui" >&2
     exit 1
 }
-cp "$qml_dir/TrialChat.qml" "$qml_dir/AgentPanel.qml" "$ui/"
+for req in TrialChat.qml AgentPanel.qml AiDraft.js; do
+    cp -- "$qml_dir/$req" "$ui/"
+done
+(
+    shopt -s nullglob
+    for f in "$qml_dir"/Ai*.qml; do
+        if [[ -f "$f" ]]; then cp -- "$f" "$ui/"; fi
+    done
+)
 
 sed -i '/function isTabEnabled(tabId) {/a\        if (tabId === "ai") return true;' "$ui/main.qml"
 grep -q 'if (tabId === "ai") return true;' "$ui/main.qml"
@@ -113,6 +129,8 @@ for item in IslandPopup IslandMorphWindow; do
     sed -i '/return tabs;/i\        tabs.push({id:"ai",label:"AI",icon:"tools-wizard-symbolic"});' "$file"
     sed -i '/text: tabBtn.modelData.label/a\                                        visible: tabBtn.isSelected || tabBtn.modelData.id === "ai"' "$file"
     sed -i "/DropShelfModule {/i\\                    Loader { id: aiTrialLoader; objectName: \"aiTrialLoader\"; Layout.fillWidth: true; active: $scope.resolvedTab === \"ai\"; visible: active; source: \"TrialChat.qml\" }" "$file"
+    sed -i 's/readonly property bool fileDialogOpen: shelfModule\.fileDialogOpen/readonly property bool fileDialogOpen: shelfModule.fileDialogOpen || (aiTrialLoader.item !== null \&\& aiTrialLoader.item.fileDialogOpen === true)/' "$file"
+    grep -Fq 'readonly property bool fileDialogOpen: shelfModule.fileDialogOpen || (aiTrialLoader.item !== null && aiTrialLoader.item.fileDialogOpen === true)' "$file" || { echo "failed to patch fileDialogOpen in $file" >&2; exit 1; }
     grep -q 'id: aiTrialLoader' "$file"
     grep -q 'objectName: "aiTrialLoader"' "$file"
 done
@@ -126,6 +144,22 @@ if [[ $view == popup ]]; then
 fi
 sed -i 's/readonly property bool smoke: false/readonly property bool smoke: true/' "$ui/TrialChat.qml"
 grep -q 'readonly property bool smoke: true' "$ui/TrialChat.qml"
+
+rm -rf -- "$fixture_dir/samples" "$fixture_dir/fake-record"
+if ((attach)); then
+    sed -i 's/property bool qaAttachEnabled: false/property bool qaAttachEnabled: true/' "$ui/main.qml"
+    grep -q 'property bool qaAttachEnabled: true' "$ui/main.qml"
+    sed -i 's/^\( *\)id: composer$/&\n\1objectName: "qaComposer"/' "$ui/TrialChat.qml"
+    grep -q 'objectName: "qaComposer"' "$ui/TrialChat.qml"
+    # The self test answers every idle poll and so ends the polling; the attach step turns it off.
+    sed -i 's/readonly property bool smoke: true/property bool smoke: true/' "$ui/TrialChat.qml"
+    grep -q '^ *property bool smoke: true' "$ui/TrialChat.qml"
+    "$here/../media/make-samples.sh" "$fixture_dir/samples"
+    cp -- "$fixture_dir/samples/sample.png" "$fixture_dir/samples/second.png"
+    echo 'Ghi chú thử.' > "$fixture_dir/samples/note.txt"
+    printf '#!/bin/sh\nwhile head -c 3200 /dev/urandom; do sleep 0.1; done\n' > "$fixture_dir/fake-record"
+    chmod +x "$fixture_dir/fake-record"
+fi
 
 cp "$here/guest-cycles" "$work/guest"
 sed -i "s/^cycles=\"\${CYCLES:-6}\"$/cycles=\"\${CYCLES:-${cycles}}\"/" "$work/guest"
@@ -141,4 +175,4 @@ elif [[ ! -x "$fixture_dir/broker" ]]; then
     echo "warning: --skip-broker set and $fixture_dir/broker is missing" >&2
 fi
 
-echo "PREPARED view=$view cycles=$cycles work=$work qml_dir=$qml_dir"
+echo "PREPARED view=$view attach=$attach cycles=$cycles work=$work qml_dir=$qml_dir"

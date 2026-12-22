@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls as C
 import QtTest
+import "AiDraft.js" as AiDraft
 
 Item {
     id: scene
@@ -468,6 +469,7 @@ Item {
             aiTrialLoader.active = false
             morphHost.resolvedTab = "media"
             aiResizeModel.reset()
+            AiDraft.clear()
         }
 
         function ensureHandlesReady() {

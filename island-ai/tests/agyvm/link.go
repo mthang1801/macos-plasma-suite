@@ -92,7 +92,7 @@ func runLink() error {
 
 func linkCheck(mode string, args []string) int {
 	limit := 9 * time.Minute
-	if mode == "manual" {
+	if mode == "manual" || mode == "media" {
 		limit = 40 * time.Minute
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), limit)
@@ -109,7 +109,7 @@ func linkCheck(mode string, args []string) int {
 				return
 			}
 			defer up.Close()
-			if mode != "manual" {
+			if mode != "manual" && mode != "media" {
 				c.SetDeadline(time.Now().Add(80 * time.Second))
 			} else {
 				deadline, _ := parent.Deadline()
@@ -125,7 +125,7 @@ func linkCheck(mode string, args []string) int {
 	}()
 	defer func() { cancel(); <-done }()
 	addr := l.Addr().String()
-	if mode == "login" || mode == "prompt" || mode == "manual" {
+	if mode == "login" || mode == "prompt" || mode == "manual" || mode == "media" {
 		return personal(ctx, addr, args, mode)
 	}
 	if mode == "fixture" {

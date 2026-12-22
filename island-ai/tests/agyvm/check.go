@@ -76,7 +76,7 @@ func check() int {
 		return 0
 	case "version":
 		args = append(args, "--version")
-	case "tools", "acp", "auth", "fresh", "login", "prompt", "manual":
+	case "tools", "acp", "auth", "fresh", "login", "prompt", "manual", "media":
 		const profile = home + "/.gemini/island"
 		syscall.Umask(0077)
 		if os.MkdirAll(profile, 0700) != nil || os.WriteFile(profile+"/settings.json", []byte(settings), 0600) != nil {
@@ -86,7 +86,7 @@ func check() int {
 		if os.Args[2] == "tools" {
 			return toolCheck(args)
 		}
-		if os.Args[2] == "manual" || os.Args[2] == "prompt" || os.Args[2] == "login" {
+		if os.Args[2] == "manual" || os.Args[2] == "media" || os.Args[2] == "prompt" || os.Args[2] == "login" {
 			return linkCheck(os.Args[2], args)
 		}
 		if os.Args[2] != "acp" {

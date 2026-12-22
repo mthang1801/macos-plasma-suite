@@ -224,6 +224,30 @@ check_fixture "missing-session.status" \
     "" \
     "exact:session_missing=12"
 
+# With --attach every cycle must attach, record, open each popup and leave no staged file.
+check_fixture "attach-ok.status" \
+    "verdict=PASS" \
+    "" \
+    "verdict_metric=Private_Dirty" \
+    "absent"
+
+check_fixture "attach-left.status" \
+    "verdict=FAIL (staging_not_empty)" \
+    "" \
+    "verdict_metric=Private_Dirty" \
+    "absent" \
+    "" \
+    "exact:staging_left_cycles=9"
+
+check_fixture "attach-unchecked.status" \
+    "verdict=FAIL (attach_incomplete missing_staging)" \
+    "" \
+    "verdict_metric=Private_Dirty" \
+    "absent" \
+    "" \
+    "exact:attach_incomplete_cycles=5" \
+    "exact:staging_missing=7"
+
 # Window fallback boundaries (N<10, N<12, 12<=N<20, N=20).
 check_fixture "plateau-over-warn.status" \
     "verdict=PASS" \

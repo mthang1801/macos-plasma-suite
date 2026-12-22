@@ -3,6 +3,7 @@ import QtQuick.Controls as C
 import QtQuick.Layouts
 import QtQuick.Templates as T
 import QtTest
+import "AiDraft.js" as AiDraft
 
 Item {
     id: scene
@@ -109,6 +110,7 @@ Item {
             scene.queuedReplies = []
             scene.menuDestroyed = 0
             scene.noticeDestroyed = 0
+            AiDraft.clear()
         }
 
         function applyPalette(textCol, baseCol, hostBg) {
@@ -460,6 +462,19 @@ Item {
             // .ap-input box model: radius 14, 1 px line border, card bg, border-box padding 10 x 12.
             compare(compBox.radius, 14, "aiComposer radius must be 14")
             compare(compBox.border.width, 1, "aiComposer border.width must be 1")
+            // The drawing marks the focused composer with a 2 px ring and no layout change.
+            const ring = findByName(compBox, "aiComposerFocus", [], true)
+            verify(ring !== null, "aiComposerFocus must exist")
+            const ringBefore = compBox.height
+            composer.forceActiveFocus()
+            compare(ring.visible, true)
+            compare(ring.border.width, 2)
+            compare(String(ring.border.color), String(chat.theme.accent))
+            compare(ring.width, compBox.width)
+            compare(ring.height, compBox.height)
+            compare(compBox.height, ringBefore)
+            attach.forceActiveFocus()
+            compare(ring.visible, false)
             compare(colorHex(compBox.color), data.card, "aiComposer background must equal card")
             compare(colorHex(compBox.border.color), data.line, "aiComposer border color must equal line when unfocused")
             const rBox = rectIn(compBox, frame)
@@ -493,15 +508,22 @@ Item {
 
             compare(attach.text, "＋", "Attach button must use U+FF0B '＋'")
             compare(attach.font.pixelSize, 18, "Attach glyph must be 18 px")
-            compare(attach.enabled, false, "Attach must stay disabled in trial")
-            compare(attach.Accessible.name, "Chỉ văn bản", "Attach Accessible.name mismatch")
+            compare(attach.enabled, false, "Attach must stay disabled when offline")
+            compare(attach.Accessible.name, "Chưa thể thêm", "Attach Accessible.name mismatch")
             compare(attach.opacity, 1, "Disabled attach must keep full opacity")
-            compare(colorHex(labelColor(attach)), data.fg, "Attach color must equal fg")
+            compare(colorHex(labelColor(attach)), data.sub, "Disabled attach color must equal sub")
 
-            compare(modelChip.text, "✦ Hydrogen · Medium ▾", "Model chip text must match mockup")
-            compare(modelChip.font.pixelSize, 13, "Model chip font must be 13 px")
-            compare(modelChip.elide, Text.ElideRight, "Model chip must elide right")
-            compare(colorHex(labelColor(modelChip)), data.fg, "Model chip color must equal fg")
+            const chipSpark = findByName(modelChip, "aiModelSpark", [], false)
+            const chipName = findByName(modelChip, "aiModelName", [], false)
+            const chipEffort = findByName(modelChip, "aiModelEffort", [], false)
+            const chipCaret = findByName(modelChip, "aiModelCaret", [], false)
+            verify(chipSpark && chipName && chipEffort && chipCaret, "Expected model chip spark, name, effort and caret")
+            compare(chipSpark.text + " " + chipName.text + chipEffort.text + " " + chipCaret.text, "✦ Hydrogen · Medium ▾", "Model chip text must match mockup")
+            compare(chipName.font.pixelSize, 13, "Model chip font must be 13 px")
+            compare(chipName.elide, Text.ElideRight, "Model chip must elide right")
+            compare(colorHex(chipName.color), data.fg, "Model chip color must equal fg")
+            compare(colorHex(chipEffort.color), data.fg, "Model effort color must equal fg")
+            compare(colorHex(chipCaret.color), data.fg, "Model caret color must equal fg")
 
             verify(review instanceof T.ComboBox, "aiReviewMode must stay a ComboBox")
             compare(review.displayText, "Ask Review", "Default review mode must be Ask Review")
@@ -515,13 +537,18 @@ Item {
 
             // acceptPage model normalization still maps gemini-4-hydrogen-medium -> Hydrogen.
             chat.acceptPage({ State: "ready", Model: "gemini-4-hydrogen-medium", Used: 0, Next: "0:0", More: false, Blocks: [], Delta: "" }, true)
-            compare(modelChip.text, "✦ Hydrogen · Medium ▾", "Model normalization must feed aiModelChip")
+            compare(chipSpark.text + " " + chipName.text + chipEffort.text + " " + chipCaret.text, "✦ Hydrogen · Medium ▾", "Model normalization must feed aiModelChip")
 
             // Send button: 26 x 26 accent circle, ↑ bold in bg.
             compare(send.width, 26, "aiSend width must be 26")
             compare(send.height, 26, "aiSend height must be 26")
             compare(send.Accessible.name, "Gửi", "aiSend Accessible.name when ready")
             verify(send.background && send.background.radius === 13, "aiSend background must be a 26 px circle (radius 13)")
+            // The 2026-12-22 drawing: an outline while there is nothing to send.
+            compare(send.enabled, false)
+            compare(colorHex(send.background.color), colorHex(compBox.color), "An empty composer has no accent fill")
+            composer.text = "a"
+            compare(send.enabled, true)
             compare(colorHex(send.background.color), data.accent, "aiSend background must equal accent")
             compare(send.opacity, 1, "aiSend must keep full opacity")
             const sendGlyph = findAll(send.contentItem, n => n instanceof Text && n.text === "↑", [], [], false)
@@ -631,7 +658,8 @@ Item {
             verify(Math.abs(rt.x - 11) <= 0.5, "Left inset at 261 must be 11, got " + rt.x)
             verify(Math.abs((frame.width - rs.r) - 11) <= 0.5, "Right inset at 261 must be 11, got " + (frame.width - rs.r))
             verify(rt.r <= rh.x + 0.5 && rh.r <= rn.x + 0.5 && rn.r <= rs.x + 0.5, "Header items must not overlap at width 261")
-            verifyToolsRow(compBox, 12, 10, 5, "w=261")
+            // Below 368 the tools row widens by 6 on each side and its gap is 3.
+            verifyToolsRow(compBox, 6, 10, 3, "w=261")
 
             // Width 260 (inclusive <= 260 boundary): ⚙ hidden, composer padding 8, tools gap 4.
             host.width = 260
@@ -695,7 +723,13 @@ Item {
             // Model chip elides first while ＋, Ask Review ▾ and ↑ stay whole.
             const modelChip = findByName(compBox, "aiModelChip", [], false)
             verify(modelChip !== null)
-            compare(modelChip.truncated, true, "Long model chip must elide first at width 368")
+            const chipName = findByName(modelChip, "aiModelName", [], false)
+            const chipEffort = findByName(modelChip, "aiModelEffort", [], false)
+            const chipCaret = findByName(modelChip, "aiModelCaret", [], false)
+            verify(chipName && chipEffort && chipCaret)
+            compare(chipName.truncated, true, "Long model chip must elide first at width 368")
+            compare(chipEffort.truncated, false, "Effort must stay whole at width 368")
+            compare(chipCaret.truncated, false, "Caret must stay whole at width 368")
             verifyToolsRow(compBox, 12, 10, 5, "w=368 long model")
         }
 
@@ -724,7 +758,7 @@ Item {
             compare(panel.blockCount, 0)
             let notices = liveNotices()
             compare(notices.length, 1, "Expected exactly one live notice row in transcript")
-            verify(findAll(notices[0], n => n instanceof Text && n.text === "Sandbox · Chỉ văn bản · Không MCP", [], [], false).length === 1,
+            verify(findAll(notices[0], n => n instanceof Text && n.text === "Sandbox · Không MCP", [], [], false).length === 1,
                 "Initial notice must show sandbox hint")
 
             // Auto hint replaces sandbox hint.
@@ -737,13 +771,13 @@ Item {
             verify(findAll(notices[0], n => n instanceof Text && n.text === "Auto chỉ minh họa · Công cụ bị khóa", [], [], false).length === 1,
                 "Auto selection must replace notice with Auto hint")
 
-            // Streaming hint replaces Auto hint.
+            // Streaming keeps the active mode hint without the old Stop-ends-session warning.
             chat.phase = "streaming"
             waitForPolish(popupLayout)
             notices = liveNotices()
             compare(notices.length, 1)
-            verify(findAll(notices[0], n => n instanceof Text && n.text === "Dừng sẽ kết thúc phiên thử.", [], [], false).length === 1,
-                "Streaming must replace notice with stop warning")
+            verify(findAll(notices[0], n => n instanceof Text && n.text === "Auto chỉ minh họa · Công cụ bị khóa", [], [], false).length === 1,
+                "Streaming must keep Auto hint instead of old stop warning")
 
             // chat.note replaces (never appends) without growing blockModel.
             chat.note = "Lỗi thứ nhất"
@@ -1026,7 +1060,7 @@ Item {
             chat.pollNow()
             tryCompare(chat, "pending", false, 2000)
             compare(chat.note, "", "Valid D-Bus poll reply must clear protocol error note")
-            compare(liveText.text, "Sandbox · Chỉ văn bản · Không MCP", "Cleared protocol error must leave liveNoticeText")
+            compare(liveText.text, "Sandbox · Không MCP", "Cleared protocol error must leave liveNoticeText")
 
             composer.text = "Nội dung lỗi"
             scene.queuedReplies = [{ isError: true, value: "", error: { name: "org.example.InvalidTurn" } }]
@@ -1035,7 +1069,7 @@ Item {
             compare(liveText.text, "Kiểm tra nội dung và giới hạn 4 KiB.", "InvalidTurn error must render in liveNoticeText")
             composer.text = "Sửa lại"
             compare(chat.note, "")
-            compare(liveText.text, "Sandbox · Chỉ văn bản · Không MCP", "Editing composer must clear InvalidTurn notice")
+            compare(liveText.text, "Sandbox · Không MCP", "Editing composer must clear InvalidTurn notice")
             chat.transportEnabled = false
 
             // 1000 notice updates lifecycle/leak check (fresh panel, 0 blocks).
@@ -1249,12 +1283,12 @@ Item {
             chat.stopQueued = false
             compare(send.enabled, true)
 
-            // Clicking stop dispatches 'stop'.
+            // Clicking stop dispatches 'cancel'.
             scene.queuedReplies = [{ isError: false, value: JSON.stringify({ State: "interrupted", Model: "fixture", Used: 1 }) }]
             mouseClick(send)
             tryCompare(chat, "pending", false, 2000)
             compare(scene.sentRequests.length, 2)
-            compare(scene.sentRequests[1], "stop", "Clicking stop must dispatch stop")
+            compare(scene.sentRequests[1], "cancel", "Clicking stop must dispatch cancel")
             compare(chat.phase, "interrupted")
             compare(send.enabled, false)
         }
@@ -2186,9 +2220,12 @@ Item {
                     const rr = rectIn(review.contentItem, compBox)
                     const mClusters = inkClustersIn(pxAt, rm.x, rm.y, rm.w, rm.h, chat.theme.card, 0.25)
                     const rClusters = inkClustersIn(pxAt, rr.x, rr.y, rr.w, rr.h, chat.theme.card, 0.25)
-                    verify(mClusters.length >= 2 && rClusters.length >= 1, "Expected ink clusters for modelChip and Ask Review")
-                    // Cluster 1 of modelChip is 'H' (after '✦'); cluster 0 of Ask Review is 'A'.
-                    const hBot = mClusters[1].bot
+                    const hasSpark = widths[i] >= 400
+                    verify(mClusters.length >= (hasSpark ? 2 : 1) && rClusters.length >= 1, "Expected ink clusters for modelChip and Ask Review")
+                    // At 1x/1.5x without '✦ ', 'H' and 'y' merge into one cluster with 'y' descender; use first tall non-descender cluster.
+                    const hCluster = mClusters.slice(hasSpark ? 1 : 0).find(c => c.w <= 10 && c.h >= 9)
+                    verify(hCluster !== undefined, "w=" + widths[i] + ": expected non-descender tall ink cluster in modelChip")
+                    const hBot = hCluster.bot
                     const aBot = rClusters[0].bot
                     verify(Math.abs(aBot - hBot) <= 0.5,
                         "w=" + widths[i] + ": rendered ink baseline of 'A' (" + aBot + ") must match 'H' (" + hBot + ")")

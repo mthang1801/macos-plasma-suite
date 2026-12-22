@@ -30,8 +30,11 @@ func inGuest() bool {
 
 func main() {
 	if os.Args[0] == kdeRunner && len(os.Args) == 2 {
-		if os.Args[1] == "interactive" {
+		switch os.Args[1] {
+		case "interactive":
 			os.Exit(interactive())
+		case "voice":
+			os.Exit(voiceCheck())
 		}
 		os.Exit(kde(os.Args[1]))
 	}
@@ -145,15 +148,18 @@ func sandbox(ctx context.Context, control bool, action string) *exec.Cmd {
 		"--ro-bind", probe, "/check",
 	}
 	switch action {
-	case "fixture", "tls", "login", "prompt", "manual", "egress", "missing":
+	case "fixture", "tls", "login", "prompt", "manual", "media", "egress", "missing":
 		flags = append(flags, "--ro-bind", bridgeDir, "/link")
 	}
-	if action == "manual" || action == "tls" || action == "prompt" || action == "login" {
+	if action == "manual" || action == "media" || action == "tls" || action == "prompt" || action == "login" {
 		flags = append(flags, "--ro-bind", ca, "/ca.pem")
 	}
 	switch action {
-	case "tools", "control", "version", "acp", "auth", "fresh", "login", "prompt", "manual":
+	case "tools", "control", "version", "acp", "auth", "fresh", "login", "prompt", "manual", "media":
 		flags = append(flags, "--ro-bind", cli, "/bin/agy")
+	}
+	if action == "media" {
+		flags = append(flags, "--ro-bind", "/run/island/samples", mediaSamplesDir)
 	}
 	if control {
 		flags = append(flags, "--ro-bind", "/canary", "/outside")
@@ -222,8 +228,7 @@ func probe() error {
 	in.Close()
 	wait := cmd.Wait()
 	fmt.Printf("ISLAND_ACP image=%t load=%t oauth=%t terminal=%t\n", caps.Image, caps.LoadSession, caps.OAuthPersonal, caps.TerminalLogin)
-	want := acp.Capabilities{Image: true, LoadSession: true, OAuthPersonal: true}
-	if err != acp.ErrSignIn || caps != want || wait != nil || ctx.Err() != nil {
+	if err != acp.ErrSignIn || !caps.Image || !caps.LoadSession || !caps.OAuthPersonal || caps.TerminalLogin || wait != nil || ctx.Err() != nil {
 		fmt.Printf("ISLAND_ACP unexpected-result exit=%d\n", cmd.ProcessState.ExitCode())
 		return acp.ErrProtocol
 	}

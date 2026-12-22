@@ -14,6 +14,12 @@ if [[ -f /run/island/smoke ]]; then
 fi
 [[ $XDG_SESSION_TYPE == wayland && $(rpm -q --qf '%{VERSION}' plasma-workspace) == 6.7.6 ]]
 echo 'Island AI  |  Fedora 43 KDE 6.7.6  |  Temporary session'
+if grep -qw 'island.voice=1' /proc/cmdline; then
+    # Voice clips only: no network, browser, CLI or panel.
+    stage voice
+    /run/island/probe voice >/dev/ttyS0
+    exit 0
+fi
 nm-online -q -t 45
 curl -4fsS --connect-timeout 8 --max-time 15 --retry 2 https://accounts.google.com/robots.txt -o /dev/null
 stage google
@@ -53,26 +59,59 @@ if [[ -f /run/island/smoke ]]; then
     kill -TERM "$browser_pid"
     wait "$browser_pid" || :
 fi
-plugin="$HOME/.local/share/plasma/plasmoids/com.macosglass.island"
-mkdir -p "$(dirname "$plugin")"
-cp -r /run/island/plasmoids/island "$plugin"
-sleep 4
-busctl --timeout=60s --user call org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell evaluateScript s '
+media_mode=0
+if grep -qw 'island.media=1' /proc/cmdline; then
+    media_mode=1
+fi
+if (( ! media_mode )); then
+    plugin="$HOME/.local/share/plasma/plasmoids/com.macosglass.island"
+    mkdir -p "$(dirname "$plugin")"
+    cp -r /run/island/plasmoids/island "$plugin"
+    sleep 4
+    busctl --timeout=60s --user call org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell evaluateScript s '
 const panel = new Panel("org.kde.panel");
 panel.location = "top";
 panel.height = 36;
 panel.addWidget("org.kde.plasma.panelspacer");
 panel.addWidget("com.macosglass.island");
 panel.addWidget("org.kde.plasma.panelspacer");'
-stage panel
+    stage panel
+    if [[ -d /run/island/samples ]]; then
+        # Files to attach, and a microphone that repeats the spoken sample.
+        # qemu has no audio device, so nothing from the host can be heard.
+        mkdir "$HOME/Mau"
+        cp /run/island/samples/sample.{png,pdf} "$HOME/Mau/"
+        echo 'Mã ghi chú: KIWI 58' >"$HOME/Mau/ghi-chu.txt"
+        pw-loopback --channels 1 \
+            --capture-props 'media.class=Audio/Sink node.name=island_in' \
+            --playback-props 'media.class=Audio/Source node.name=island_mic' </dev/null >/dev/null 2>&1 &
+        (while sleep 2; do pw-play --target island_in /run/island/samples/sample.wav || :; done) </dev/null >/dev/null 2>&1 &
+        stage samples
+    fi
+fi
 echo "Internet OK via virtual Ethernet. Ctrl+click the CLI link to open Firefox."
 echo "Copy from Konsole: Ctrl+Shift+C. Paste here: Ctrl+Shift+V."
-if [[ ! -e /run/island/smoke ]]; then
+if (( media_mode )) && [[ ! -e /run/island/smoke ]]; then
+    echo "Chỉ dùng tài khoản cá nhân để thử nghiệm. Đảm bảo đã TẮT trả phí vượt hạn mức (paid credit overages)."
+    used=$(grep -oE 'island[.]used=[0-2]\b' /proc/cmdline)
+    echo "Trước tiên hỏi hạn mức bằng /usage, không gọi mô hình. Sau khi bạn đồng ý, tối đa $((3-${used#*=})) lượt thử bằng mẫu tự tạo (ảnh PNG, âm thanh WAV, PDF) sẽ được gửi. Không cần bảng điều khiển Plasma ở chế độ này."
+    echo "Nhập 1 + Enter để xác nhận đã tắt trả phí vượt hạn mức, hoặc 0 để thoát."
+    stage consent
+    while read -r choice; do
+        case "$choice" in
+            1) break ;;
+            0) exit 0 ;;
+            *) echo '1 để xác nhận, 0 để thoát' ;;
+        esac
+    done
+    [[ ${choice:-} == 1 ]] || exit 1
+    open_browser https://accounts.google.com/
+elif [[ ! -e /run/island/smoke ]]; then
     echo "Personal TEST account only. Verify paid credit overages are OFF."
     used=$(grep -oE 'island[.]used=[0-4]\b' /proc/cmdline)
     used=${used#*=}
     [[ $used =~ ^[0-4]$ ]]
-    echo "$((5-used)) manual text prompts remaining. No files, tools or MCP. Stop ends the session."
+    echo "$((5-used)) manual prompts remaining. Test files only, no tools or MCP. Signing out ends the session."
     echo "Type 1 + Enter to confirm overages OFF, or 0 to exit."
     stage consent
     while read -r choice; do

@@ -11,7 +11,7 @@ Measures total **`plasmashell` private memory (`Private_Dirty`, fallback `Anonym
 - An `ISLAND43` guest raw disk image built by `../../../baseline/render/prepare43.sh` (used with `snapshot=on`, never modified).
 - A writable staging directory `WORK_DIR` (created per run).
 
-`prep-cycles` stages the plasmoid from this repository, copies `TrialChat.qml` and `AgentPanel.qml` from `../interactive/` (override with `--qml-dir` / `QML_DIR`), and builds the guest broker binary from `island-ai/tests/agyvm` using the `guestcycle` build tag (`guest_panel_test.go`, `TestGuestPanel`).
+`prep-cycles` stages the plasmoid from this repository, copies `TrialChat.qml`, `AgentPanel.qml`, `AiDraft.js` and any `Ai*.qml` files from `../interactive/` (override with `--qml-dir` / `QML_DIR`), and builds the guest broker binary from `island-ai/tests/agyvm` using the `guestcycle` build tag (`guest_panel_test.go`, `TestGuestPanel`). It fails loudly if any of those named files is missing.
 
 ## Commands
 
@@ -47,6 +47,18 @@ CYCLES=40 "$HARNESS/prep-cycles" --work "$WORK" popup
 CYCLES=40 "$HARNESS/vm-cycles" --work "$WORK" --disk "$DISK" --iso "$ISO"
 CYCLES=40 "$HARNESS/cycles-verdict" "$WORK/status"
 ```
+
+### Attachments and voice clips
+
+`prep-cycles --attach` adds a stage to every cycle. After the third answer it attaches an image, a PDF, a text file and a second image, records a clip of about 0.7 s, opens and closes the `＋` menu, the folder popup, the model menu, the `@` list and the settings menu, then removes all five items and leaves the tab.
+
+```bash
+CYCLES=40 "$HARNESS/prep-cycles" --work "$WORK" --attach morph
+CYCLES=40 "$HARNESS/vm-cycles" --work "$WORK" --disk "$DISK" --iso "$ISO"
+CYCLES=40 "$HARNESS/cycles-verdict" "$WORK/status"
+```
+
+The broker stages real files under `$XDG_RUNTIME_DIR/island-ai`. The microphone and the model list are fixtures: `fake-record` writes noise, so this run says nothing about PipeWire (use `../interactive/run.sh ... voice` for that). A cycle takes about 20 s instead of 12 s.
 
 ### Diagnostic variants
 
@@ -89,6 +101,7 @@ All primary `cycles-verdict` values are KiB of total `plasmashell` `Private_Dirt
 - `verdict_slope_window`: primary slope window checked against `slope_limit_kib_per_cycle` (`128 KiB/cycle` for `N >= 10`, `256` below `10`). Uses `N/2..N` when `N >= 20`, otherwise `2..N`. A run fails only on growth (primary or last-10 window exceeding the limit on `released` or `closed`), running pollers at collapse (`max_pollers_at_closed > 0`), or missing baseline/cycle/poller samples. Plateaus that settle before `N/2` pass; a large step inside `N/2..N` (e.g. +5 MiB at cycle 25) fails the half-run slope because a 40-cycle run cannot distinguish it from a stepwise leak.
 - `pss_info`, `pss_*`: informational PSS reference metrics (including `pss_file_delta_kib` to spot shared-library sharing shifts); never used for the pass/fail verdict when `SMAPS` lines are present.
 - `session_missing`, `session_locked_cycles`, `display_off_cycles`: from the `SESSION <cycle> locked=<no|yes|unknown> dpms=<On|...>` line printed after every `released` stage. Any cycle without `locked=no dpms=On` fails the run, because the panel was not on screen. `vm-cycles` turns off auto-lock, dimming and display-off in the guest. **Runs from before 22 December 2026 have no such line and were locked from about cycle 18 on (Plasma locks after 5 minutes), so their second-half slopes do not count.**
+- `attach_incomplete_cycles`, `staging_missing`, `staging_left_cycles`: only for `--attach` runs. A run fails when a cycle did not reach 5 items, 5 popups and 0 items left (`QA_ATTACH`), when its `STAGING <cycle> files=N` line is missing, or when a staged file was left behind. A stuck cycle prints the tab state after `stuck:`.
 - `poller_samples`, `max_pollers_at_closed`: count of running `Timer` / `FrameAnimation` objects inside `aiTrialLoader.item` when collapsed. Must be `0` on every cycle.
 
 Run `./verdict_test.sh` to verify `cycles-verdict` against the synthetic fixtures in `testdata/`.
