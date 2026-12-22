@@ -138,7 +138,7 @@ Kéo cạnh trái, cạnh phải, cạnh dưới hoặc hai góc dưới. Nội 
 
 **Bộ nhớ**
 
-Sau các lượt thử 40 chu kỳ trong máy ảo, `plasmashell` tăng thêm 8–12 MiB với bản trên panel và khoảng 17 MiB với bản popup. Lượt thử 1.500 lần kéo giãn cho thấy bộ nhớ đứng yên, nên kéo giãn không gây rò rỉ. 2 trong 13 lượt vẫn vượt giới hạn tăng, chưa rõ nguyên nhân. Xem [toàn bộ số đo và giới hạn](island-ai/README.md#p05n5) (tiếng Anh).
+Sau 30–80 chu kỳ mở và đóng trong máy ảo, `plasmashell` tăng thêm 8–11 MiB với bản trên panel và khoảng 14 MiB với bản popup. Cả 11 lượt đo đều nằm trong giới hạn tăng, và 1.500 lần kéo giãn không làm tăng thêm so với chỉ mở tab. Xem [toàn bộ số đo và giới hạn](island-ai/README.md#p05n5) (tiếng Anh).
 
 <details>
 <summary><b>Chạy thử trong máy ảo</b> (dành cho người đóng góp)</summary>

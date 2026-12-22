@@ -17,7 +17,9 @@ stop_broker() {
     fi
 }
 
+finished=0
 cleanup() {
+    ((finished)) || echo FINISHED FAIL
     stop_broker
     if [[ -n "$jlog_pid" ]]; then
         kill -TERM "$jlog_pid" 2>/dev/null || :
@@ -28,7 +30,6 @@ cleanup() {
 }
 
 trap cleanup EXIT
-trap 'echo FINISHED FAIL' ERR
 
 start_broker() {
     local cycle=$1
@@ -74,6 +75,7 @@ read_smaps_sample() {
         }' "/proc/${pid}/smaps_rollup"
 }
 
+# awk reads to the end; head would close the pipe early and pipefail would end the run.
 emit_smaps_maps() {
     local cycle=$1 pid=$2
     awk -v c="$cycle" '
@@ -87,7 +89,7 @@ emit_smaps_maps() {
             for (n in pss)
                 if (pss[n] >= 256)
                     printf "MAP %s %d %s\n", c, pss[n], n
-        }' "/proc/${pid}/smaps" | sort -k3,3nr | head -25
+        }' "/proc/${pid}/smaps" | sort -k3,3nr | awk 'NR <= 25'
     awk -v c="$cycle" '
         /^[0-9a-f]+-[0-9a-f]+ / {
             name = (NF >= 6) ? $6 : "[anon]"
@@ -98,7 +100,7 @@ emit_smaps_maps() {
             for (n in pd)
                 if (pd[n] >= 256)
                     printf "MAP_PRIV %s %d %s\n", c, pd[n], n
-        }' "/proc/${pid}/smaps" | sort -k3,3nr | head -15
+        }' "/proc/${pid}/smaps" | sort -k3,3nr | awk 'NR <= 15'
 }
 
 # The panel is only on screen while the session is unlocked and the display is on.
@@ -222,8 +224,8 @@ done
 
 if ((seen_base == 0 || seen_done == 0)); then
     echo "MEASUREMENT_INCOMPLETE base=$seen_base done=$seen_done"
-    echo FINISHED FAIL
     exit 1
 fi
 
+finished=1
 echo FINISHED PASS

@@ -2270,43 +2270,55 @@ distinct command string of an `executable` data source for good, and the widgets
 numbered theirs. In an allocation trace of the old build, 91% of the tracked
 main-heap memory still held at cycle 40 was these names. Commit `698739a` reuses
 the names, and the same trace then showed none. All values below include that
-fix. Level is Private_Dirty after the last cycle, against the start.
+fix. Level is Private_Dirty over the last three cycles, against the start.
 
 | Run, 40 cycles unless noted | Level | Growth, second half | Result |
 | --- | ---: | ---: | --- |
-| IslandMorphWindow, no resizing | +9.4 MiB | 2 KiB/cycle | pass |
-| IslandMorphWindow, no resizing | +11.9 MiB | 196 KiB/cycle | **fail** |
-| IslandMorphWindow, no resizing | +9.5 MiB | 24 KiB/cycle | pass |
-| IslandMorphWindow, no resizing | +8.2 MiB | 8 KiB/cycle | pass |
-| IslandMorphWindow, 10 resizes per cycle | +11.9 MiB | 36 KiB/cycle | pass |
-| IslandMorphWindow, 10 resizes per cycle | +10.7 MiB | 40 KiB/cycle | pass |
-| IslandMorphWindow, 10 resizes per cycle | +10.9 MiB | 42 KiB/cycle | pass |
-| IslandMorphWindow, 10 resizes per cycle | +10.8 MiB | 73 KiB/cycle | **fail** |
-| IslandMorphWindow, 10 resizes, 80 cycles | +9.3 MiB | 14 KiB/cycle | pass |
-| IslandMorphWindow, 50 resizes, 30 cycles | +8.9 MiB | 35 KiB/cycle | pass |
-| IslandPopup, 10 resizes per cycle | +16.8 MiB | 21 KiB/cycle | pass |
-| IslandPopup, 10 resizes per cycle | +16.6 MiB | 31 KiB/cycle | pass |
-| IslandPopup, 10 resizes per cycle | +16.5 MiB | 22 KiB/cycle | pass |
+| IslandMorphWindow, no resizing | +8.8 MiB | 28 KiB/cycle | pass |
+| IslandMorphWindow, no resizing | +10.3 MiB | 35 KiB/cycle | pass |
+| IslandMorphWindow, no resizing | +8.5 MiB | 42 KiB/cycle | pass |
+| IslandMorphWindow, 10 resizes per cycle | +10.0 MiB | 39 KiB/cycle | pass |
+| IslandMorphWindow, 10 resizes per cycle | +8.5 MiB | 41 KiB/cycle | pass |
+| IslandMorphWindow, 10 resizes per cycle | +8.3 MiB | 32 KiB/cycle | pass |
+| IslandMorphWindow, 10 resizes per cycle | +8.6 MiB | 36 KiB/cycle | pass |
+| IslandMorphWindow, 10 resizes, 80 cycles | +9.6 MiB | 12 KiB/cycle | pass |
+| IslandMorphWindow, 50 resizes, 30 cycles | +11.0 MiB | 2 KiB/cycle | pass |
+| IslandPopup, 10 resizes per cycle | +14.3 MiB | −11 KiB/cycle | pass |
+| IslandPopup, 10 resizes per cycle | +14.2 MiB | 31 KiB/cycle | pass |
 
-* The first failure is a single 2.5 MiB step at cycle 28 with a flat line before
-  and after it. The second rose by about 1.1 MiB over the last ten cycles, which
-  put the closed level over the limit. Neither cause was identified.
-* Resizing does not leak. A leak would grow with the number of resizes. The run
-  with 50 per cycle, 1,500 in total, stayed level from cycle 16 on and grew
-  13 KiB per cycle over its last ten cycles.
-* IslandMorphWindow ends near the old 10 MiB target, IslandPopup above it.
+* **Corrected on 22 December 2026.** An earlier version of this section listed
+  13 other runs, two of them failed. Plasma had locked the VM after five minutes
+  and then turned the display off, so from about cycle 18 on they measured a
+  hidden panel. None of them counts. The harness now keeps the session unlocked
+  and fails any run that was locked or blanked.
+* The two failures did not recur. They were a 2.5 MiB step at cycle 28 and a
+  1.1 MiB rise over the last ten cycles. No second-half step in the valid runs
+  is larger than 1.1 MiB, and the level came back down after it. What allocated that memory behind the lock screen was
+  not traced.
+* Resizing does not leak in these runs. Growth is the same with and without it,
+  and 1,500 resizes did not add more.
+* The 40-cycle runs still rise by about 30 to 40 KiB per cycle, with or without
+  resizing. The 80-cycle run shows this slowing down, to 12 KiB per cycle over
+  its second half and 3 over its last 20 cycles. The native heap did not grow
+  after cycle 20. The rest is the JavaScript heap, which moves up and down.
+* Two runs were discarded because the harness failed, not the tab. A broken pipe
+  in the guest script ended one at cycle 15, which is fixed. The other VM stalled
+  while booting, before the widget was installed.
 
 ### Checks
 
-128 of 128 Qt Quick cases pass on Basic and Fusion at 100%, 150% and 200%. The
-geometry test for the other five tabs and the 18 verdict checks pass.
+128 of 128 Qt Quick cases pass on Basic, Fusion and the KDE desktop style at
+100%, 150% and 200%. The geometry test for the other five tabs and the 21
+verdict checks pass.
+
+The KDE style exposed three defects, now fixed. A quick second click on the
+settings button was lost while its menu faded out, the review menu stayed
+visible for a moment on a narrow tab, and the highlight did not fill the row.
 
 ### Limits
 
-* With the KDE desktop style, 20 of 128 cases fail offscreen. Most count a
-  one-second scroll bar timer that belongs to the style. The highlight colour of
-  the review menu, closing that menu on a narrow tab and the settings menu
-  differ and still need a look in the VM.
+* Resizing was driven by the harness. Dragging with a real mouse was tested only
+  offscreen.
 * The VM renders in software. A real GPU driver was not measured.
 * plasmashell on a real desktop, without the AI tab, still grew from 306 to
   507 MB in four hours with the fix. The source is unknown.

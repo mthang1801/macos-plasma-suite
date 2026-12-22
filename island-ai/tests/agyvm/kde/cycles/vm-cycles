@@ -266,6 +266,7 @@ trap 'kill -TERM "$pid" 2>/dev/null || :; wait "$pid" 2>/dev/null || :; [[ -n "$
 
 declare -A dumped_shots=()
 deadline=$((SECONDS + max_wait))
+boot_deadline=$((SECONDS + 180))
 while ((SECONDS < deadline)); do
     sleep "$poll_sleep"
     awk '/^MemAvailable:/ {ok=$2>=2097152} END {exit !ok}' /proc/meminfo || { echo "host memory reserve low" >&2; exit 1; }
@@ -280,6 +281,10 @@ while ((SECONDS < deadline)); do
         tail -10 status
         grep -aq '^FINISHED PASS' status
         exit
+    fi
+    if ((SECONDS > boot_deadline)) && ! grep -aq '^PSS_BASE' status 2>/dev/null; then
+        echo "GUEST_BOOT_STALLED: no baseline after 180 s, rerun" >&2
+        break
     fi
     kill -0 "$pid" 2>/dev/null || break
 done

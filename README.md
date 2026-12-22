@@ -138,7 +138,7 @@ Drag the left, right or bottom edge, or a bottom corner. The text reflows and th
 
 **Memory**
 
-In 40-cycle VM tests, `plasmashell` ended 8 to 12 MiB higher with the panel version and about 17 MiB higher with the popup. A run with 1,500 resizes levelled off, so resizing does not leak. Two of the 13 runs still exceeded the growth limit for reasons not yet known. See [every run and its limits](island-ai/README.md#p05n5).
+In VM tests of 30 to 80 open and close cycles, `plasmashell` ended 8 to 11 MiB higher with the panel version and about 14 MiB higher with the popup. All 11 runs stayed within the growth limit, and 1,500 resizes added no more than opening the tab did. See [every run and its limits](island-ai/README.md#p05n5).
 
 <details>
 <summary><b>Try it in the VM</b> (for contributors)</summary>
