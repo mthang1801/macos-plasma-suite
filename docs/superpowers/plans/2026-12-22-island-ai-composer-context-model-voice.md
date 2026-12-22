@@ -129,7 +129,7 @@ Added on 2026-12-22 at the user's request: GPT-6.3 Astra high draws, then the dr
 - [ ] **Step 6: Write `TestMediaProbe`** against a fake prompter, then `mediaProbe(ctx, c, term)` in `media.go`, enabled by the kernel argument `island.media=1`:
   - after sign-in it lists the config option IDs and values (`gemini-` only) and asks in Konsole `1 + Enter = gửi 3 lượt thử, 0 = thoát`;
   - it sends the three samples one at a time, never retries, and stops at the first quota or access error;
-  - it prints only `ISLAND_MEDIA <kind>=pass|miss|<failure stage>`, never the reply. `pass` means that the reply contains the marker (47, 82; 36 or "thirty").
+  - it prints only `ISLAND_MEDIA <kind>=pass|miss|<failure stage>`, never the reply (changed after five real turns: the filtered answer about our own samples is recorded, see `media/README.md`). `pass` means that the reply contains the marker (47, 82; 36 or "thirty").
 - [ ] **Step 7: Real run.** Ask the user to sign in to the VM and confirm overages are off. Uses 3 of the 8 turns.
 - [ ] **Step 8: Decide and record in `media/README.md`.** Image and PDF pass: continue. Audio `miss` or refused: stop before Task 9 and ask the user about on-device dictation. PDF fails: ask whether to drop PDF from the first version. Tasks 3 to 8 do not depend on audio.
 - [ ] **Step 9: Commit.** `feat(island-ai): send images, audio, text and PDF as ACP content`

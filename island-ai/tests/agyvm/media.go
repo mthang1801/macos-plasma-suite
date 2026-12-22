@@ -107,6 +107,9 @@ func isMediaLine(line string) bool {
 	if strings.HasPrefix(rest, "setup ") {
 		return mediaSetupLine.MatchString(rest)
 	}
+	if strings.HasPrefix(rest, "reply=") {
+		return mediaReplyLine.MatchString(rest)
+	}
 	if strings.HasPrefix(rest, "turn=") {
 		return mediaTurnLine.MatchString(rest)
 	}
@@ -163,13 +166,13 @@ var mediaSetupLine = regexp.MustCompile(`^setup (options=(none|\d{1,3}) models=(
 
 var (
 	mediaTurnLine = regexp.MustCompile(`^turn=(image|pdf|audio) text=\d{1,5} tools=\d{1,3} ` +
-		`tool=(read|edit|delete|move|search|execute|think|fetch|other|none) asked=\d{1,3} saved=\d{1,3} said=(empty|unseen|number|text)$`)
+		`tool=(read|edit|delete|move|search|execute|think|fetch|other|none) asked=\d{1,3} saved=\d{1,3} same=\d{1,3} said=(empty|unseen|number|text)$`)
 	mediaUnseen = regexp.MustCompile(`(?i)\b(can(no|['’])t|unable|not able|do(n['’]t| not) (see|have)|no (image|picture|file|pdf|document|audio|attachment)|not? (attached|provided))\b`)
 	mediaNumber = regexp.MustCompile(`\d`)
 )
 
-// writeMediaTurn says how a turn went. The reply itself is never written.
-func writeMediaTurn(w io.Writer, kind, reply string, r acp.TurnReport, saved int) {
+// writeMediaTurn says how a turn went, in counts and fixed words.
+func writeMediaTurn(w io.Writer, kind, reply string, r acp.TurnReport, saved, same int) {
 	said := "text"
 	switch {
 	case strings.TrimSpace(reply) == "":
@@ -179,24 +182,52 @@ func writeMediaTurn(w io.Writer, kind, reply string, r acp.TurnReport, saved int
 	case mediaNumber.MatchString(reply):
 		said = "number"
 	}
-	writeMediaLine(w, fmt.Sprintf("ISLAND_MEDIA turn=%s text=%d tools=%d tool=%s asked=%d saved=%d said=%s",
-		kind, min(len(reply), 99999), min(r.Tools, 999), r.Tool, min(r.Asked, 999), min(saved, 999), said))
+	writeMediaLine(w, fmt.Sprintf("ISLAND_MEDIA turn=%s text=%d tools=%d tool=%s asked=%d saved=%d same=%d said=%s",
+		kind, min(len(reply), 99999), min(r.Tools, 999), r.Tool, min(r.Asked, 999), min(saved, 999), min(same, 999), said))
+}
+
+var mediaReplyLine = regexp.MustCompile(`^reply=(image|pdf|audio) [A-Za-z0-9 .,:;!?'()_-]{1,240}$`)
+
+// writeMediaReply records an answer about one of our own samples, never about
+// user content. Anything but plain words becomes "_".
+func writeMediaReply(w io.Writer, kind, reply string) {
+	words := strings.Map(func(r rune) rune {
+		switch {
+		case r == '"':
+			return '\''
+		case r == '\n', r < 128 && strings.ContainsRune(" .,:;!?'()-", r),
+			r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+			return r
+		}
+		return '_'
+	}, reply)
+	words = strings.TrimSpace(strings.ReplaceAll(words, "\n", " "))
+	if words == "" {
+		words = "-"
+	}
+	writeMediaLine(w, "ISLAND_MEDIA reply="+kind+" "+words[:min(len(words), 240)])
 }
 
 // savedMedia counts files in the disposable profile that look like the sample,
-// by extension or size. It never opens a file.
-func savedMedia(root, name string, size int) (n int) {
+// by extension or size, and those of exactly its size. It never opens a file.
+func savedMedia(root, name string, size int) (saved, same int) {
 	_ = filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil || !entry.Type().IsRegular() {
 			return nil
 		}
 		info, err := entry.Info()
-		if err == nil && (filepath.Ext(path) == filepath.Ext(name) || info.Size() == int64(size)) {
-			n++
+		if err != nil {
+			return nil
+		}
+		if info.Size() == int64(size) {
+			same++
+		}
+		if filepath.Ext(path) == filepath.Ext(name) || info.Size() == int64(size) {
+			saved++
 		}
 		return nil
 	})
-	return n
+	return saved, same
 }
 
 // writeMediaSetup says what the CLI offered after sign-in: counts and fixed
@@ -388,7 +419,9 @@ func runMediaPrompts(ctx context.Context, client prompter, out io.Writer, sample
 		turnErr := turnCtx.Err()
 		stop()
 		if tr, ok := client.(interface{ TurnReport() acp.TurnReport }); ok {
-			writeMediaTurn(out, s.kind, reply.String(), tr.TurnReport(), savedMedia(home, s.filename, len(atts[i].Data)))
+			saved, same := savedMedia(home, s.filename, len(atts[i].Data))
+			writeMediaTurn(out, s.kind, reply.String(), tr.TurnReport(), saved, same)
+			writeMediaReply(out, s.kind, reply.String())
 		}
 		if err != nil {
 			writeMediaLine(out, "ISLAND_MEDIA "+s.kind+"="+mediaFailureStage(err, turnErr, client))
