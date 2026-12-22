@@ -344,6 +344,53 @@ Item {
             }
         }
 
+        // Leaving the tab must not undo a sign-out, nor keep what was typed before it.
+        function test_logout_survives_leaving_the_tab_data() {
+            return [{ tag: "destroyed" }, { tag: "hidden" }]
+        }
+
+        function test_logout_survives_leaving_the_tab(data) {
+            for (const first of ["poll", "none"]) {
+                scene.sentRequests = []
+                scene.heldCallbacks = []
+                const chat = loadChat(false)
+                chat.transportEnabled = true
+                chat.phase = "ready"
+                findComposer(chat, []).text = "Riêng tư"
+                scene.holdReplies = true
+                if (first === "poll")
+                    chat.pollNow()
+                chat.enqueue("logout")
+                compare(AiDraft.text, "", first)
+                if (data.tag === "destroyed")
+                    loader.setSource("")
+                else
+                    chat.transportEnabled = false
+                compare(scene.sentRequests.filter(r => r === "logout").length, 1, first)
+            }
+        }
+
+        // A refused message was not sent, whatever the count of a later session says.
+        function test_refused_text_stays_a_draft() {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            chat.phase = "ready"
+            const composer = findComposer(chat, [])
+            composer.text = "Chưa gửi"
+            scene.holdReplies = true
+            scene.queuedReplies = [
+                { isError: true, value: "", error: { name: "org.example.InvalidTurn" } },
+                { isError: false, value: pollPage("ready", 1) }
+            ]
+            chat.submit()
+            scene.flushHeldReplies()
+            if (!chat.pending)
+                chat.pollNow()
+            scene.flushHeldReplies()
+            compare(chat.used, 1)
+            compare(composer.text, "Chưa gửi")
+        }
+
         function test_keypad_enter_sends_data() {
             return [
                 { tag: "return", key: Qt.Key_Return },

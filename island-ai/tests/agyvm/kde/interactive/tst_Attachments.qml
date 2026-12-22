@@ -11,6 +11,8 @@ Item {
     width: 620
     height: 520
 
+    // What FileDialog.selectedFiles is: a sequence, not a JavaScript array.
+    property list<url> pickedFiles
     property var sentRequests: []
     property var queuedReplies: []
     property bool holdReplies: false
@@ -928,6 +930,36 @@ Item {
             compare(chat.pending, false)
         }
 
+        function test_files_from_the_dialog_are_attached() {
+            const chat = loadChat(350, false)
+            chat.transportEnabled = true
+            chat.phase = "ready"
+            scene.pickedFiles = ["file:///tmp/a.png", "file:///tmp/b.txt"]
+            compare(scene.pickedFiles.length, 2)
+            scene.holdReplies = true
+            chat.attachUrls(scene.pickedFiles)
+            compare(scene.sentRequests, ['attach:["file:///tmp/a.png","file:///tmp/b.txt"]'])
+            for (const bad of [null, undefined, "file:///tmp/a.png", [], ["https://example.org/a.png"]])
+                chat.attachUrls(bad)
+            compare(chat.requestQueue.length, 0)
+        }
+
+        // What the user agrees to send is what the notice was opened for.
+        function test_items_do_not_change_under_the_share_notice() {
+            const chat = loadChat(350, false)
+            chat.transportEnabled = true
+            chat.phase = "ready"
+            const item = id => ({ ID: id, Kind: "text", Name: id + ".txt", Bytes: 1, Warn: "", Thumb: "" })
+            stageItems(chat, [item("a")])
+            chat.openShareNotice("consent", { Text: "", Items: ["a"] })
+            compare(chat.canAttach, false, "nothing can be added while the notice asks")
+            stageItems(chat, [item("a")])
+            compare(chat.shareNoticeOpen, true)
+            stageItems(chat, [item("a"), item("b")])
+            compare(chat.shareNoticeOpen, false, "an item that arrives late withdraws the question")
+            compare(chat.canAttach, true)
+        }
+
         // Reading files or searching can take seconds. Stop and sign-out do not wait for it.
         function test_stop_and_logout_pass_slow_calls() {
             const chat = loadChat(350, false)
@@ -1021,16 +1053,17 @@ Item {
             chat.transportEnabled = true
             chatSentinel.createObject(chat)
 
-            scene.queuedReplies = [{ isError: true, value: "", error: { name: "org.example.ConsentRequired" } }]
-            chat.submit()
-            tryVerify(() => findByName(chat, "aiShareNotice", [], false) !== null, 2000)
-            overlaySentinel.createObject(findByName(chat, "aiShareNotice", [], false))
-
+            // The answer that opens the notice can arrive while a file is dragged.
             let dropArea = findByName(chat, "aiDropArea", [], true)
             dropArea.handleDragEnter({ hasUrls: true, urls: ["file:///tmp/a.png"], accepted: false, accept: function() {} })
             let dropLoader = findByName(chat, "aiDropOverlayLoader", [], true)
             tryCompare(dropLoader, "active", true, 500)
             overlaySentinel.createObject(dropLoader.item)
+
+            scene.queuedReplies = [{ isError: true, value: "", error: { name: "org.example.ConsentRequired" } }]
+            chat.submit()
+            tryVerify(() => findByName(chat, "aiShareNotice", [], false) !== null, 2000)
+            overlaySentinel.createObject(findByName(chat, "aiShareNotice", [], false))
 
             let fdLoader = findByName(chat, "aiFileDialogLoader", [], true)
             fdLoader.active = true

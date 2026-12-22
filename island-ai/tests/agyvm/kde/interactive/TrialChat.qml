@@ -155,7 +155,7 @@ Item {
     property string pendingFolderFocus: ""
     property int pendingFolderRemoveIndex: -1
     readonly property int stagedCount: itemsModel.count
-    readonly property bool canAttach: !recordingActive && (phase === "ready" || phase === "streaming" || phase === "interrupted")
+    readonly property bool canAttach: !recordingActive && !shareNoticeOpen && (phase === "ready" || phase === "streaming" || phase === "interrupted")
     readonly property bool folderDialogOpen: folderDialogLoader.item !== null && folderDialogLoader.item.visible === true
     readonly property bool fileDialogOpen: (fileDialogLoader.item !== null && fileDialogLoader.item.visible === true)
         || folderDialogOpen
@@ -480,6 +480,7 @@ Item {
             newIds[String(newItems[i].ID)] = true
 
         let removedAny = false
+        let addedAny = false
         for (let i = itemsModel.count - 1; i >= 0; --i) {
             if (!newIds[itemsModel.get(i).itemId]) {
                 itemsModel.remove(i)
@@ -503,6 +504,7 @@ Item {
                 }
             }
             if (found === -1) {
+                addedAny = true
                 itemsModel.insert(i, {
                     itemId: id,
                     kind: kind,
@@ -533,7 +535,8 @@ Item {
                     itemsModel.setProperty(i, "seconds", seconds)
             }
         }
-        if (removedAny && chat.shareNoticeOpen)
+        // The notice asks about the items it was opened with.
+        if ((removedAny || addedAny) && chat.shareNoticeOpen)
             chat.closeShareNotice(false)
     }
 
@@ -692,7 +695,8 @@ Item {
     }
 
     function attachUrls(urls) {
-        if (!transportActive || !canAttach || !Array.isArray(urls) || urls.length === 0)
+        // The file dialog hands over a list<url>, which is not a JavaScript array.
+        if (!transportActive || !canAttach || !urls || typeof urls === "string" || !(urls.length > 0))
             return
         const clean = []
         for (let i = 0; i < urls.length && clean.length < 20; ++i) {
@@ -982,6 +986,12 @@ Item {
         turnQueued = list.some(isTurnRequest)
     }
 
+    // Leaving the tab drops what is queued, but not a sign-out.
+    function sendQueuedLogout() {
+        if (requestQueue.indexOf("logout") !== -1)
+            sessionBus.asyncCall(serviceCall("logout"), AiDraft.release, AiDraft.release)
+    }
+
     function clearQueue() {
         setQueue([])
         stopQueued = false
@@ -1019,6 +1029,7 @@ Item {
         if (req === "logout") {
             if (inFlightRequest === "logout" || requestQueue.indexOf("logout") !== -1)
                 return false
+            clearDraft()
             if (!pending || isSlow(inFlightRequest)) {
                 pending = false
                 clearQueue()
@@ -1342,6 +1353,9 @@ Item {
                 }
                 if (call.isError) {
                     const errName = call.error && call.error.name !== undefined ? String(call.error.name) : ""
+                    // The broker refused the turn, so its text was not sent.
+                    if (chat.isTurnRequest(req) && errName.indexOf("org.example.") === 0)
+                        AiDraft.sent = null
                     if (chat.smoke)
                         console.warn("TRIAL_ERROR", errName)
                     if (errName === "org.example.ConsentRequired" || errName === "org.example.SecretWarning") {
@@ -1656,6 +1670,7 @@ Item {
     onTransportActiveChanged: {
         if (!transportActive) {
             pollTimer.stop()
+            sendQueuedLogout()
             clearQueue()
         }
     }
@@ -2365,7 +2380,7 @@ Item {
                 readonly property real padY: chat.narrow ? 8 : 10
                 readonly property real composerBottomGap: aiFrame.border.width + aiFrame.padding
                 readonly property real topEdgeInChat: chat.height - composerBottomGap - height
-                readonly property real mentionMaxHeight: Math.max(36, topEdgeInChat - 6 - (aiFrame.border.width + aiFrame.padding))
+                readonly property real mentionMaxHeight: Math.max(36, topEdgeInChat - folderBottomOffset - 6 - (aiFrame.border.width + aiFrame.padding))
                 readonly property real folderBottomOffset: dockNotice.visible ? (dockNotice.height + dockLayout.spacing) : 0
                 readonly property real folderMaxHeight: Math.max(73, topEdgeInChat - folderBottomOffset - 6 - (aiFrame.border.width + aiFrame.padding))
                 readonly property real modelBottomOffset: (dockNotice.visible && chat.showingModelFailed) ? (dockNotice.height + dockLayout.spacing) : 0
@@ -2394,6 +2409,7 @@ Item {
                     compact: chat.compact
                     maxWidth: aiComposer.width
                     maxHeight: aiComposer.mentionMaxHeight
+                    bottomOffset: aiComposer.folderBottomOffset
                     composing: composer.inputMethodComposing
                     matches: chat.mentionMatches
                     decoratedFolders: chat.decoratedFolders

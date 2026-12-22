@@ -610,6 +610,29 @@ Item {
             compare(composer.text, "@phu luc 9")
         }
 
+        function test_refused_first_folder_says_why() {
+            const chat = loadChat(350, false)
+            chat.transportEnabled = true
+            chat.phase = "ready"
+            const composer = findComposer(chat, [])
+            const mention = findByName(chat, "aiMention", [], true)
+            composer.forceActiveFocus()
+            scene.holdReplies = true
+            setDraft(composer, "@", 1)
+            chat.mentionAwaitsFolder = true
+            scene.queuedReplies = [{ isError: true, value: "", error: { name: "org.example.FolderRejected" } }]
+            chat.enqueue("folder-add:file:///")
+            scene.flushOneReply()
+            tryCompare(mention, "opened", true, 1000)
+            waitForPolish(popupLayout)
+            wait(20)
+            const notice = findByName(chat, "aiDockNotice", [], false)
+            compare(notice.visible, true)
+            const top = mention.contentItem.mapToItem(chat, 0, 0).y - mention.topPadding
+            verify(top >= 0, "the popup must stay inside the panel")
+            verify(top + mention.height <= notice.mapToItem(chat, 0, 0).y, "the popup must not cover the reason")
+        }
+
         function test_only_matches_of_the_shown_query_are_picked() {
             const chat = loadChat(350, false)
             chat.transportEnabled = true
@@ -659,6 +682,14 @@ Item {
             waitForPolish(popupLayout)
             const shown = allTexts(mention).filter(t => t.indexOf("Dự án") === 0)
             compare(shown.sort(), ["Dự án", "Dự án", "Dự án/api/v2", "Dự án/web"])
+
+            // A shortened location ends where the others end.
+            const deep = "một thư mục có tên rất dài/bên trong nó"
+            chat.mentionMatches = [{ Folder: "f1", Rel: deep + "/a.md", Name: "a.md" }, { Folder: "f1", Rel: "a.md", Name: "a.md" }]
+            waitForPolish(popupLayout)
+            const cut = findAll(mention, n => n instanceof Text && n.text === "Dự án/" + deep, [], [], false)[0]
+            verify(cut && cut.truncated)
+            compare(cut.horizontalAlignment, Text.AlignRight)
         }
 
         function test_mention_states_and_geometry_data() {

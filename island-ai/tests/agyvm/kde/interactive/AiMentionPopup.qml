@@ -10,6 +10,7 @@ C.Popup {
     property bool compact: true
     property real maxWidth: 346
     property real maxHeight: 237
+    property real bottomOffset: 0
     property bool composing: false
     property var matches: []
     property var decoratedFolders: []
@@ -53,7 +54,7 @@ C.Popup {
     // Empty, not null: org.kde.desktop reads popup.exit.running.
     exit: Transition {}
     x: 0
-    y: -height - 6
+    y: -height - 6 - bottomOffset
     width: compact ? maxWidth : Math.min(382, maxWidth)
     implicitHeight: bodyHeight + padTotal
     height: implicitHeight
@@ -277,6 +278,7 @@ C.Popup {
                             text: rowRect.locText
                             textFormat: Text.PlainText
                             elide: Text.ElideMiddle
+                            horizontalAlignment: Text.AlignRight
                             maximumLineCount: 1
                             font.pixelSize: 13
                             lineHeightMode: Text.FixedHeight
