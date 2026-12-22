@@ -8,7 +8,7 @@ import logging
 import shutil
 from typing import Awaitable, Callable
 
-from dbus_next import BusType, Message, MessageType, Variant
+from dbus_next import BusType, DBusError, Message, MessageType, Variant, introspection as intr
 from dbus_next.aio import MessageBus
 from dbus_next.service import PropertyAccess, ServiceInterface, dbus_property, method
 
@@ -32,6 +32,61 @@ from .ancs_protocol import (
 LOG = logging.getLogger("continuity.ancs")
 
 ADV_OBJ_PATH = "/org/macosglass/continuity/advertisement0"
+
+# No D-Bus call may wait forever. StartNotify can start a pairing, which waits for the person.
+START_NOTIFY_TIMEOUT = 45.0
+CALL_TIMEOUT = 10.0
+KEEPALIVE_INTERVAL = 10.0
+RECONNECT_INTERVAL = 5.0
+# How long stop() gives BlueZ to take the advertisement back.
+STOP_TIMEOUT = 1.0
+
+
+class _BoundedBus(MessageBus):
+    """A bus on which every call ends: answered, refused, timed out or closed."""
+
+    closed = False
+
+    async def call(self, msg: Message) -> Message | None:
+        if self.closed:
+            raise ConnectionError("the bus connection is closed")
+        timeout = START_NOTIFY_TIMEOUT if msg.member == "StartNotify" else CALL_TIMEOUT
+        try:
+            reply = await asyncio.wait_for(super().call(msg), timeout)
+        except asyncio.TimeoutError:
+            raise TimeoutError(f"no reply to {msg.member} within {timeout:g} s") from None
+        finally:
+            # dbus-next remembers a call until its reply comes; forget the ones given up.
+            getattr(self, "_method_return_handlers", {}).pop(msg.serial, None)
+        if reply is not None and reply.message_type == MessageType.ERROR:
+            # dbus-next's own conversion fails on an error reply that carries no text.
+            raise DBusError(reply.error_name, str(reply.body[0]) if reply.body else reply.error_name, reply)
+        return reply
+
+    async def introspect(self, bus_name: str, path: str) -> intr.Node:
+        # The inherited one does not go through call().
+        reply = await self.call(
+            Message(
+                destination=bus_name,
+                path=path,
+                interface="org.freedesktop.DBus.Introspectable",
+                member="Introspect",
+            )
+        )
+        return intr.Node.parse(reply.body[0])
+
+    def close(self) -> None:
+        """disconnect() only shuts the socket down: take the loop off it and close it."""
+        if self.closed:
+            return  # the descriptor may belong to someone else by now
+        self.closed = True
+        self._user_disconnect = True
+        self._finalize(ConnectionError("the bus connection is closed"))
+        try:
+            self._stream.close()
+        except OSError:
+            pass  # it still had something to send
+        self._sock.close()
 
 
 class AncsAdvertisement(ServiceInterface):
@@ -122,6 +177,9 @@ class AncsClient:
         self._want_advertising = bool(enable_ble)
         self._adv_lock = asyncio.Lock()
         self._last_error = ""
+        self._powered: bool | None = None  # unknown until BlueZ has been asked
+        self._renew_adv = False
+        self._adv_failed = False  # the keepalive tries again, not every signal
 
         self._device_path: str | None = None
         self._device_name = ""
@@ -146,6 +204,12 @@ class AncsClient:
         self._watch_task: asyncio.Task | None = None
         self._keepalive_task: asyncio.Task | None = None
         self._retry_task: asyncio.Task | None = None
+        self._signal_task: asyncio.Task | None = None
+        self._subscribe_task: asyncio.Task | None = None
+        self._tasks: set[asyncio.Task] = set()  # short side tasks
+        self._rescan_wanted = False
+        self._reread = False  # BlueZ's objects must be read again
+        self._held: list[Message] | None = None  # signals waiting for that read
         self._rescan_lock = asyncio.Lock()
         self._stopped = False
         self._notify_send = shutil.which("notify-send")
@@ -163,24 +227,38 @@ class AncsClient:
     async def stop(self) -> None:
         self._stopped = True
         self._want_advertising = False
-        await self.set_advertising(False, user_requested=False)
-        for task in (self._retry_task, self._keepalive_task, self._watch_task, self._worker_task):
-            if task and not task.done():
-                task.cancel()
-                try:
-                    await task
-                except asyncio.CancelledError:
-                    pass
-        if self._bus:
-            self._bus.disconnect()
-            self._bus = None
+        # Cancel first: a call still waiting may hold a lock that the goodbye needs.
+        tasks = [
+            task
+            for task in (
+                self._retry_task,
+                self._signal_task,
+                self._keepalive_task,
+                self._watch_task,
+                self._worker_task,
+                *self._tasks,
+            )
+            if task
+        ]
+        for task in tasks:
+            task.cancel()
+        try:
+            for result in await asyncio.gather(*tasks, return_exceptions=True):
+                if isinstance(result, Exception):
+                    LOG.warning("ANCS task ended with an error: %s", result)
+            try:
+                await asyncio.wait_for(self.set_advertising(False, user_requested=False), STOP_TIMEOUT)
+            except asyncio.TimeoutError:
+                LOG.debug("BlueZ did not confirm the end of advertising")
+        finally:
+            self._close_bus()
 
     def _on_adv_released(self) -> None:
         self._advertising = False
         if not self._stopped and self._want_advertising and not self._ancs_ready:
-            self._schedule_rescan(1.5, ensure_adv=True)
+            self._schedule_rescan(1.5)
 
-    def _schedule_rescan(self, delay: float = 1.5, *, ensure_adv: bool = False) -> None:
+    def _schedule_rescan(self, delay: float) -> None:
         if self._stopped:
             return
         if self._retry_task and not self._retry_task.done():
@@ -191,8 +269,6 @@ class AncsClient:
                 await asyncio.sleep(delay)
                 if self._stopped:
                     return
-                if ensure_adv and self._want_advertising and not self._ancs_ready:
-                    await self.set_advertising(True, user_requested=False)
                 await self._rescan_ancs_device()
             except asyncio.CancelledError:
                 pass
@@ -200,6 +276,110 @@ class AncsClient:
                 LOG.debug("Scheduled ANCS rescan error: %s", exc)
 
         self._retry_task = asyncio.create_task(_runner(), name="ancs-delayed-rescan")
+
+    def _request_rescan(self) -> None:
+        """Look again after a change; many changes during one long step need one look."""
+        self._rescan_wanted = True
+        if self._stopped or (self._signal_task and not self._signal_task.done()):
+            return
+        self._signal_task = asyncio.create_task(self._run_wanted_rescans(), name="ancs-signal-rescan")
+
+    async def _run_wanted_rescans(self) -> None:
+        while self._rescan_wanted and not self._stopped:
+            self._rescan_wanted = False
+            try:
+                await self._rescan_ancs_device(read_first=self._reread)
+            except Exception as exc:
+                LOG.debug("ANCS rescan error: %s", exc)
+
+    def _spawn(self, coro: Awaitable[None]) -> None:
+        """A short side task that stop() can find."""
+        task = asyncio.create_task(coro)
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    def _set_powered(self, powered: bool) -> None:
+        """React once to each change of Bluetooth itself."""
+        if powered == self._powered:
+            return
+        was, self._powered = self._powered, powered
+        if not powered:
+            self._advertising = False
+            LOG.info("Bluetooth is off; BLE advertising waits for it")
+        elif was is False:
+            # BlueZ can still count an advertisement that the controller has dropped.
+            self._renew_adv = True
+            self._adv_failed = False
+            self._last_error = ""
+            LOG.info("Bluetooth is on again; renewing the BLE advertisement")
+            self._request_rescan()
+        else:
+            return
+        self._spawn(self._emit_status())
+
+    def _on_gone(self, path: str) -> None:
+        """A disconnected or removed object takes its subscription with it."""
+        if path in (
+            self._device_path,
+            self._data_char_path,
+            self._notif_char_path,
+            self._ctrl_char_path,
+            self._bat_char_path,
+        ):
+            self._ancs_ready = False
+            if self._subscribe_task:
+                self._subscribe_task.cancel()
+            self._request_rescan()
+
+    def _forget_device(self) -> None:
+        self._device_path = None
+        self._device_name = ""
+        self._device_addr = ""
+        self._battery_pct = -1
+        self._notif_char_path = None
+        self._ctrl_char_path = None
+        self._data_char_path = None
+        self._bat_char_path = None
+        self._ancs_ready = False
+
+    def _forget_bluez(self) -> None:
+        """Drop all that was learnt from BlueZ: it is gone, or the connection to it is."""
+        if self._subscribe_task:
+            self._subscribe_task.cancel()
+        self._devices.clear()
+        self._services.clear()
+        self._chars.clear()
+        self._adapter_path = None
+        self._powered = None
+        self._advertising = False
+        self._renew_adv = False
+        self._adv_failed = False
+        self._reread = False
+        self._forget_device()
+
+    def _on_bluez_owner(self, old: str, new: str) -> None:
+        """bluetoothd stopped or started while the system bus stayed up: nothing is reported as removed."""
+        if old:
+            self._forget_bluez()
+            self._last_error = "Bluetooth service stopped"
+            LOG.info("BlueZ is gone; waiting for it to return")
+        if new:
+            self._last_error = ""
+            self._renew_adv = self._reread = True  # it knows nothing about us yet
+            self._request_rescan()
+        self._spawn(self._emit_status())
+
+    def _close_bus(self) -> None:
+        bus, self._bus = self._bus, None
+        if bus:
+            bus.close()
+        self._adv = None  # it was exported on that connection
+        self._forget_bluez()
+
+    async def _ensure_advertising(self) -> None:
+        """Advertise if allowed and possible; set_advertising() sees whether it is needed."""
+        if self._want_advertising and self._adapter_path and self._powered is not False and not self._adv_failed:
+            await self.set_advertising(True, user_requested=False)
 
     async def _get_active_adv_instances(self) -> int:
         if not self._bus or not self._adapter_path:
@@ -225,19 +405,14 @@ class AncsClient:
     async def _keepalive_loop(self) -> None:
         """Ensure BLE ANCS advertising auto-restores after BlueZ releases it or iPhone disconnects."""
         while not self._stopped:
-            await asyncio.sleep(10.0)
-            if self._stopped or not self._bus or not self._adapter_path:
+            await asyncio.sleep(KEEPALIVE_INTERVAL)
+            # No adapter path: nothing has been read yet, or there is nothing to read.
+            if self._stopped or not self._bus or not (self._adapter_path or self._reread):
                 continue
             try:
-                if self._want_advertising and not self._ancs_ready:
-                    active = await self._get_active_adv_instances()
-                    if active == 0:
-                        self._advertising = False
-                        await self.set_advertising(True, user_requested=False)
-                if not self._ancs_ready:
-                    async with self._rescan_lock:
-                        await self._init_bluez_objects()
-                        await self._rescan_ancs_device_locked()
+                self._adv_failed = False
+                if not self._ancs_ready or (self._renew_adv and self._want_advertising):
+                    await self._rescan_ancs_device(read_first=True)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
@@ -246,16 +421,21 @@ class AncsClient:
     async def set_advertising(self, enabled: bool, *, user_requested: bool = True) -> bool:
         if user_requested:
             self._want_advertising = bool(enabled)
-        if not self.enable_ble or not self._bus or not self._adapter_path:
+        off = enabled and self._powered is False
+        if not self.enable_ble or not self._bus or not self._adapter_path or off:
             self._advertising = False
             await self._emit_status()
             return False
 
         async with self._adv_lock:
             if enabled:
-                active = await self._get_active_adv_instances()
-                if self._advertising and active > 0:
+                # The user may have switched it off while this call waited.
+                if not user_requested and not self._want_advertising:
+                    return False
+                if not self._renew_adv and self._advertising and await self._get_active_adv_instances() != 0:
                     return True
+                # Taken now, so that a switch-on during this registration asks again.
+                renew, self._renew_adv = self._renew_adv, False
                 try:
                     if self._adv is None:
                         adv_name = self.device_name or self._adapter_alias or "KDE"
@@ -265,19 +445,37 @@ class AncsClient:
                     intro = await self._bus.introspect("org.bluez", self._adapter_path)
                     proxy = self._bus.get_proxy_object("org.bluez", self._adapter_path, intro)
                     adv_mgr = proxy.get_interface("org.bluez.LEAdvertisingManager1")
+                    if self._powered is False:
+                        return False  # learnt while waiting for BlueZ
+                    if renew:
+                        # Only unregistering first puts it on the air again.
+                        try:
+                            await adv_mgr.call_unregister_advertisement(ADV_OBJ_PATH)
+                        except DBusError as exc:
+                            if exc.type != "org.bluez.Error.DoesNotExist":
+                                raise
                     try:
                         await adv_mgr.call_register_advertisement(ADV_OBJ_PATH, {})
                     except Exception as reg_exc:
-                        if "already exists" not in str(reg_exc).lower():
+                        # While renewing, "already exists" means the silent one is still there.
+                        if renew or "already exists" not in str(reg_exc).lower():
                             raise
                     self._advertising = True
+                    self._adv_failed = False
+                    renew = False
                     if not self._ancs_ready and "advertise" in self._last_error.lower():
                         self._last_error = ""
                     LOG.info("Registered BLE ANCS advertisement on %s", self._adapter_path)
                 except Exception as exc:
                     self._advertising = False
-                    self._last_error = f"BLE advertise unavailable: {exc}"
-                    LOG.warning("Could not register BLE ANCS advertisement: %s", exc)
+                    self._adv_failed = True
+                    error = f"BLE advertise unavailable: {exc}"
+                    if error != self._last_error:
+                        LOG.warning("Could not register BLE ANCS advertisement: %s", exc)
+                    self._last_error = error
+                finally:
+                    if renew:
+                        self._renew_adv = True
                 await self._emit_status()
                 return self._advertising
 
@@ -309,8 +507,8 @@ class AncsClient:
                     "address": self._device_addr,
                     "battery": self._battery_pct,
                     "ancsReady": self._ancs_ready,
-                    "bleAdvertising": self._advertising,
-                    "lastError": self._last_error,
+                    "bleAdvertising": self._advertising and self._powered is not False,
+                    "lastError": "Bluetooth is off" if self._powered is False else self._last_error,
                 }
             )
 
@@ -318,9 +516,9 @@ class AncsClient:
         while not self._stopped:
             try:
                 self._ancs_ready = False
-                self._bus = await MessageBus(bus_type=BusType.SYSTEM).connect()
-                await self._init_bluez_objects()
-                self._bus.add_message_handler(self._on_dbus_message)
+                # Known before connecting, so that a failed attempt is closed too.
+                self._bus = _BoundedBus(bus_type=BusType.SYSTEM)
+                await asyncio.wait_for(self._bus.connect(), CALL_TIMEOUT)
                 # Subscribe to ObjectManager + PropertiesChanged signals from org.bluez
                 dbus_intro = await self._bus.introspect("org.freedesktop.DBus", "/org/freedesktop/DBus")
                 dbus_proxy = self._bus.get_proxy_object("org.freedesktop.DBus", "/org/freedesktop/DBus", dbus_intro)
@@ -331,34 +529,53 @@ class AncsClient:
                 await dbus_iface.call_add_match(
                     "type='signal',sender='org.bluez',interface='org.freedesktop.DBus.Properties',member='PropertiesChanged'"
                 )
+                await dbus_iface.call_add_match(
+                    "type='signal',sender='org.freedesktop.DBus',member='NameOwnerChanged',arg0='org.bluez'"
+                )
 
+                # Listen before the first read, so that no change falls between the two.
+                self._bus.add_message_handler(self._on_dbus_message)
+                async with self._rescan_lock:
+                    await self._init_bluez_objects()
                 await self.set_advertising(self._want_advertising, user_requested=False)
                 await self._rescan_ancs_device()
                 await self._bus.wait_for_disconnect()
+                self._close_bus()
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
+                self._close_bus()
                 self._last_error = str(exc)
                 LOG.warning("BlueZ watch error: %s", exc)
                 await self._emit_status()
-            await asyncio.sleep(5.0)
+            await asyncio.sleep(RECONNECT_INTERVAL)
 
     async def _init_bluez_objects(self) -> None:
         assert self._bus is not None
         intro = await self._bus.introspect("org.bluez", "/")
         proxy = self._bus.get_proxy_object("org.bluez", "/", intro)
         obj_mgr = proxy.get_interface("org.freedesktop.DBus.ObjectManager")
-        managed = await obj_mgr.call_get_managed_objects()
+        # Signals that arrive while BlueZ answers are applied after the answer, not lost under it.
+        self._held = []
+        try:
+            managed = await obj_mgr.call_get_managed_objects()
 
-        self._adapter_path = None
-        self._adapter_alias = ""
-        self._adapter_can_set_tx_power = False
-        self._devices.clear()
-        self._services.clear()
-        self._chars.clear()
+            self._adapter_path = None
+            self._adapter_alias = ""
+            self._adapter_can_set_tx_power = False
+            self._devices.clear()
+            self._services.clear()
+            self._chars.clear()
 
-        for path, ifaces in managed.items():
-            self._ingest_interfaces(path, ifaces)
+            for path, ifaces in managed.items():
+                self._ingest_interfaces(path, ifaces)
+            self._reread = False
+            adapter = managed.get(self._adapter_path, {}).get("org.bluez.Adapter1", {})
+            self._set_powered(bool(self._unwrap_props(adapter).get("Powered")))
+        finally:
+            held, self._held = self._held, None
+            for msg in held:
+                self._on_dbus_message(msg)
 
     def _ingest_interfaces(self, path: str, ifaces: dict) -> None:
         if "org.bluez.Adapter1" in ifaces:
@@ -387,16 +604,28 @@ class AncsClient:
         return out
 
     def _on_dbus_message(self, msg) -> None:
+        if msg.message_type != MessageType.SIGNAL or self._stopped:
+            return
+        if self._held is not None:
+            self._held.append(msg)
+            return
         try:
             iface = msg.interface
             member = msg.member
             path = msg.path or ""
             args = msg.body or []
-            if iface == "org.freedesktop.DBus.ObjectManager":
+            if iface == "org.freedesktop.DBus":
+                if member == "NameOwnerChanged" and args[0] == "org.bluez":
+                    self._on_bluez_owner(args[1], args[2])
+            elif iface == "org.freedesktop.DBus.ObjectManager":
                 if member == "InterfacesAdded" and len(args) >= 2:
                     obj_path, ifaces = args[0], args[1]
+                    if "org.bluez.Adapter1" in ifaces and self._powered is False:
+                        self._adapter_path = None  # an adapter that returns may have a new name
                     self._ingest_interfaces(obj_path, ifaces)
-                    asyncio.create_task(self._rescan_ancs_device())
+                    if "org.bluez.Adapter1" in ifaces and obj_path == self._adapter_path:
+                        self._set_powered(bool(self._unwrap_props(ifaces["org.bluez.Adapter1"]).get("Powered")))
+                    self._request_rescan()
                 elif member == "InterfacesRemoved" and len(args) >= 2:
                     obj_path, removed_ifaces = args[0], args[1]
                     for rem in removed_ifaces:
@@ -406,26 +635,30 @@ class AncsClient:
                             self._services.pop(obj_path, None)
                         elif rem == "org.bluez.GattCharacteristic1":
                             self._chars.pop(obj_path, None)
-                    if obj_path == self._device_path or obj_path in (
-                        self._notif_char_path,
-                        self._ctrl_char_path,
-                        self._data_char_path,
-                    ):
-                        asyncio.create_task(self._rescan_ancs_device())
+                        elif rem == "org.bluez.Adapter1" and obj_path == self._adapter_path:
+                            # The path stays until the next look, which may find another adapter.
+                            self._set_powered(False)
+                    if "org.bluez.Device1" in removed_ifaces or "org.bluez.GattCharacteristic1" in removed_ifaces:
+                        self._on_gone(obj_path)
             elif iface == "org.freedesktop.DBus.Properties" and member == "PropertiesChanged" and len(args) >= 2:
                 changed_iface = args[0]
                 changed = self._unwrap_props(args[1])
                 if changed_iface == "org.bluez.Device1" and path in self._devices:
                     self._devices[path].update(changed)
-                    if "Connected" in changed or "ServicesResolved" in changed or "Alias" in changed:
-                        asyncio.create_task(self._rescan_ancs_device())
+                    if changed.get("Connected") is False:
+                        self._on_gone(path)
+                    if not changed.keys().isdisjoint(("Connected", "ServicesResolved", "Alias", "Address")):
+                        self._request_rescan()
+                elif changed_iface == "org.bluez.Adapter1" and "Powered" in changed:
+                    if path == self._adapter_path:
+                        self._set_powered(bool(changed["Powered"]))
                 elif changed_iface == "org.bluez.GattCharacteristic1":
                     if path in self._chars:
                         self._chars[path].update(changed)
                     if "Notifying" in changed and changed.get("Notifying") is False:
                         if path in (self._notif_char_path, self._data_char_path):
                             self._ancs_ready = False
-                            self._schedule_rescan(1.0, ensure_adv=True)
+                            self._schedule_rescan(1.0)
                     val = changed.get("Value")
                     if val is not None:
                         raw = bytes(val)
@@ -435,15 +668,22 @@ class AncsClient:
                             self._handle_data_source(raw)
                         elif path == self._bat_char_path and raw:
                             self._battery_pct = max(0, min(100, raw[0]))
-                            asyncio.create_task(self._emit_status())
+                            self._spawn(self._emit_status())
         except Exception as exc:
             LOG.debug("DBus signal handler error: %s", exc)
 
-    async def _rescan_ancs_device(self) -> None:
+    async def _rescan_ancs_device(self, *, read_first: bool = False) -> None:
         async with self._rescan_lock:
+            if read_first:
+                await self._init_bluez_objects()
             await self._rescan_ancs_device_locked()
 
     async def _rescan_ancs_device_locked(self) -> None:
+        # After a switch-on or a restart the phone must be able to find us. First, because it takes a
+        # while: a phone chosen before could be gone.
+        if self._renew_adv:
+            await self._ensure_advertising()
+
         best_dev: str | None = None
         best_notif: str | None = None
         best_ctrl: str | None = None
@@ -491,21 +731,9 @@ class AncsClient:
         if best_dev is None:
             had_device = self._device_path is not None or self._ancs_ready
             if had_device:
-                self._device_path = None
-                self._device_name = ""
-                self._device_addr = ""
-                self._battery_pct = -1
-                self._notif_char_path = None
-                self._ctrl_char_path = None
-                self._data_char_path = None
-                self._bat_char_path = None
-                self._ancs_ready = False
+                self._forget_device()
                 await self._emit_status()
-            if self._want_advertising:
-                active = await self._get_active_adv_instances()
-                if active == 0:
-                    self._advertising = False
-                    await self.set_advertising(True, user_requested=False)
+            await self._ensure_advertising()
             return
 
         changed = not self._ancs_ready or (best_dev, best_data, best_notif) != (
@@ -521,19 +749,38 @@ class AncsClient:
         self._bat_char_path = best_bat
 
         if changed:
-            # Events may arrive immediately after subscribing to Notification Source.
             self._ancs_ready = False
-            if await self._start_notify(best_data):
-                self._ancs_ready = await self._start_notify(best_notif)
-            if self._ancs_ready:
-                self._last_error = ""
-            if best_bat:
-                await self._read_battery(best_bat)
-                await self._start_notify(best_bat)
+            if not await self._subscribe_while_present(best_data, best_notif, best_bat):
+                return  # what ended it has asked for another look
             LOG.info("ANCS attached to %s (%s): ready=%s", self._device_name, self._device_addr, self._ancs_ready)
             if not self._ancs_ready:
-                self._schedule_rescan(2.0, ensure_adv=False)
+                self._schedule_rescan(2.0)
         await self._emit_status()
+
+    async def _subscribe_while_present(self, data: str, notif: str, bat: str | None) -> bool:
+        """Subscribe in a task of its own, which _on_gone() can end at once."""
+        self._subscribe_task = asyncio.create_task(self._subscribe(data, notif, bat), name="ancs-subscribe")
+        try:
+            await asyncio.wait([self._subscribe_task])
+        finally:
+            task, self._subscribe_task = self._subscribe_task, None
+            if not task.done():  # this rescan is being cancelled
+                task.cancel()
+                await asyncio.wait([task])
+        if task.cancelled():
+            return False
+        task.result()
+        return True
+
+    async def _subscribe(self, data: str, notif: str, bat: str | None) -> None:
+        # Events may arrive immediately after subscribing to Notification Source.
+        if await self._start_notify(data):
+            self._ancs_ready = await self._start_notify(notif)
+        if self._ancs_ready:
+            self._last_error = ""
+            if bat:
+                await self._read_battery(bat)
+                await self._start_notify(bat)
 
     @staticmethod
     def _is_in_progress_error(exc: Exception) -> bool:

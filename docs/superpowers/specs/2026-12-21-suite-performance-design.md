@@ -201,7 +201,7 @@ N1 was a serious defect and independent of the Rust work.
 R5 also has to cover two things found while checking the owner's iPhone:
 
 - An iPhone paired only over classic Bluetooth cannot deliver notifications: ANCS needs a Bluetooth LE bond. Today the Island only says "Waiting for iPhone (BLE)". Say what is wrong and how to pair again from the iPhone.
-- While Bluetooth is off, the daemon retries every 10 s and logs a warning each time (8,160 of them). Wait for the adapter instead.
+- Fixed in Python on 2026-12-23, to be kept in Rust: recovery after a failed pairing, Bluetooth off and on, and a restart of `bluetoothd`; no retries while Bluetooth is off. `continuity/tests/test_ancs_recovery.py` describes the behaviour. Plan: `2026-12-23-continuity-ble-recovery.md`.
 
 Status of the old phases:
 
