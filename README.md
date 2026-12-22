@@ -66,11 +66,6 @@ Press `Meta` or click Launchpad to open the **App Grid**.
 
 ### 4. Dynamic Island & Phone Continuity (`com.macosglass.island` + `continuity/`)
 
-**Island AI is a sandbox prototype.** The [Go + QML plan and release criteria](docs/specs/2026-12-16-island-ai.html) are available in Vietnamese as standalone HTML. The suite installer does not install an AI service. The planned AI tab will stay visible and support local drafts. The optional backend will start only for setup, sending a prompt, or another action that needs it.
-
-- **Desktop** · [Frame scheduling and text latency](island-ai/README.md#p05g), [Chat and Vietnamese input](island-ai/README.md#p05f), [Wayland window ownership](island-ai/README.md#p05e), [Qt Quick measurements](island-ai/README.md#p02d), [opening benchmarks](island-ai/README.md#p02c) and [low-memory checks](island-ai/README.md#p02b).
-- **Agent** · [Agent panel memory](island-ai/README.md#p05n4), [Agent panel sandbox](island-ai/README.md#p05n2), [Mockup and plan](docs/specs/2026-12-16-island-ai.html#agent-panel), [Interactive VM trial](island-ai/README.md#p05m), [Desktop stability](island-ai/README.md#p05l), [Fault recovery](island-ai/README.md#p05k), [Ask Review / Auto plan](docs/specs/2026-12-16-island-ai.html#modes), [MCP discovery and CLI settings](island-ai/README.md#p05j), [CLI memory, CPU and low-RAM checks](island-ai/README.md#p05i), [Authentication and KDE Live sandbox](island-ai/README.md#p05h1), [Offline CPU and memory measurements](island-ai/README.md#p05d), [READ and SHARE checks](island-ai/README.md#p05c), [network isolation](island-ai/README.md#p05b) and [offline ACP handshake](island-ai/README.md#p05a).
-
 Click the capsule at the top of the screen to expand the **macOS 27 Dynamic Island** in place on Wayland (`LayerShell` Monolithic Morph). The five clips below were recorded in a Plasma sandbox with simulated media, phone, transfer, Bluetooth and privacy events.
 
 #### Play · Now Playing
@@ -104,6 +99,72 @@ Check which apps are using the camera and microphone, then start a Pomodoro. Whe
 Drag files from Dolphin onto the capsule. Remove one, click the file count to reopen the list, then click **Clear**. The original files stay in their folder.
 
 ![Three files dragged into the Shelf, one removed and the remaining two cleared](docs/media/demo-island-shelf.webp)
+
+#### Island AI · Preview, not in the installer
+
+Island AI adds a sixth tab to Dynamic Island for chatting with Gemini through the Antigravity CLI. **It currently runs only in a disposable virtual machine.** The suite installer adds neither the tab nor an AI service, so your Dynamic Island keeps its five tabs.
+
+| Natural size | Dragged to 600 × 800 |
+| --- | --- |
+| ![The AI tab at its natural size, with a reply above the composer](docs/media/island-ai-resize-min.png) | ![The same tab resized, with more of the reply visible and the bottom edge above the panel](docs/media/island-ai-resize-max.png) |
+
+Both images come from the test VM and show synthetic text.
+
+**What works in the preview**
+
+- **Chat.** Replies stream in as they arrive. Your messages and Gemini's are shown separately, with headings, lists, tables, code and diffs. Code and diffs have a copy button.
+- **Reading.** Scroll up during a reply and the view stays where you are. **Tin mới** (new messages) takes you back to the end.
+- **Writing.** `Enter` sends and `Shift+Enter` starts a new line. Vietnamese input methods can finish composing before the message is sent.
+- **Control.** The send button becomes a stop button during a reply. If a conversation breaks, **＋ Cuộc mới** starts a new one and the old text stays on screen.
+- **Errors.** An invalid answer from the service shows a message instead of leaving the tab stuck.
+- **Appearance.** Colours follow the light or dark Plasma theme. Interface text is in Vietnamese for now.
+
+**Resizing**
+
+Drag the left, right or bottom edge, or a bottom corner. The text reflows and the composer stays at the bottom. The other five tabs keep their size.
+
+| | Dynamic Island in the panel | Standard Plasma popup |
+| --- | --- | --- |
+| Smallest size | The tab's natural size, 388 × 436 in the VM | The tab's natural size, 380 × 402 in the VM |
+| Largest size | 600 × 800 logical pixels, or the free screen area if smaller | Same |
+| Direction | Grows on both sides of the capsule | As Plasma resizes its popups |
+| Size is kept | Until Plasma restarts | Saved by Plasma |
+
+**Not available yet**
+
+- Image attachments, conversation history and model selection. **Ask Review / Auto** can be opened, but does not change anything.
+- Tools, MCP servers and access to files or system information. Permission requests from the agent are rejected.
+- Use on a real desktop. The [release criteria](docs/specs/2026-12-16-island-ai.html) (Vietnamese) are not met yet.
+
+**Memory**
+
+In 40-cycle VM tests, `plasmashell` ended 8 to 12 MiB higher with the panel version and about 17 MiB higher with the popup. A run with 1,500 resizes levelled off, so resizing does not leak. Two of the 13 runs still exceeded the growth limit for reasons not yet known. See [every run and its limits](island-ai/README.md#p05n5).
+
+<details>
+<summary><b>Try it in the VM</b> (for contributors)</summary>
+
+You need KVM, a clean Fedora 43 disk made by `island-ai/tests/baseline/render/prepare43.sh` and the matching live ISO. Changes to the VM are discarded when it closes.
+
+```bash
+cd island-ai
+# Automatic check without signing in (the VM needs internet access)
+tests/agyvm/kde/interactive/run.sh "$iso" "$disk" check
+# Real chat: sign in inside the VM with a dedicated test account
+tests/agyvm/kde/interactive/run.sh "$iso" "$disk" manual 0
+```
+
+A manual session allows five messages. Turn off paid credits in the test account first, and use synthetic text only. Read the [full instructions](island-ai/README.md#p05m) before starting.
+
+</details>
+
+<details>
+<summary><b>Design and measurements</b></summary>
+
+- **Plan** · [Go + QML design and release criteria](docs/specs/2026-12-16-island-ai.html), in Vietnamese.
+- **Desktop** · [Frame scheduling and text latency](island-ai/README.md#p05g), [Chat and Vietnamese input](island-ai/README.md#p05f), [Wayland window ownership](island-ai/README.md#p05e), [Qt Quick measurements](island-ai/README.md#p02d), [opening benchmarks](island-ai/README.md#p02c) and [low-memory checks](island-ai/README.md#p02b).
+- **Agent** · [Resizable tab and leak checks](island-ai/README.md#p05n5), [Agent panel memory](island-ai/README.md#p05n4), [Agent panel sandbox](island-ai/README.md#p05n2), [Mockup and plan](docs/specs/2026-12-16-island-ai.html#agent-panel), [Interactive VM trial](island-ai/README.md#p05m), [Desktop stability](island-ai/README.md#p05l), [Fault recovery](island-ai/README.md#p05k), [Ask Review / Auto plan](docs/specs/2026-12-16-island-ai.html#modes), [MCP discovery and CLI settings](island-ai/README.md#p05j), [CLI memory, CPU and low-RAM checks](island-ai/README.md#p05i), [Authentication and KDE Live sandbox](island-ai/README.md#p05h1), [Offline CPU and memory measurements](island-ai/README.md#p05d), [READ and SHARE checks](island-ai/README.md#p05c), [network isolation](island-ai/README.md#p05b) and [offline ACP handshake](island-ai/README.md#p05a).
+
+</details>
 
 ### 5. Notification & Widgets Center (`com.macosglass.notifications`)
 
@@ -364,6 +425,7 @@ macos-plasma-suite/
 ├── .github/                        # GitHub Issue Forms (YAML) & Pull Request template
 ├── shared/                         # Shared Design Tokens & Liquid Glass QML components
 ├── continuity/                     # User-space Phone Continuity daemon (iPhone BLE ANCS + Android KDE Connect + LAN /setup)
+├── island-ai/                      # Island AI preview (Go broker + QML tab), VM only, not installed by the suite
 ├── public/
 │   └── plasma6macos-plasma-theme.zip  # Bundled MacSequoia Color Schemes, Aurorae & Plasma styles
 ├── plasmoids/

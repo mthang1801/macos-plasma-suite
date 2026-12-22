@@ -100,6 +100,65 @@ Kéo tệp từ Dolphin lên Island. Bỏ một tệp khỏi Shelf, bấm vào s
 
 ![Kéo ba tệp vào Shelf, bỏ một tệp rồi dọn hai tệp còn lại khỏi danh sách](docs/media/demo-island-shelf.webp)
 
+#### Island AI · Bản xem trước, chưa có trong bộ cài
+
+Island AI thêm tab thứ sáu vào Dynamic Island để trò chuyện với Gemini qua Antigravity CLI. **Tính năng này hiện chỉ chạy trong máy ảo dùng một lần.** Bộ cài không thêm tab AI hay dịch vụ AI nào, nên Dynamic Island trên máy bạn vẫn có năm tab.
+
+| Kích thước tự nhiên | Kéo tới 600 × 800 |
+| --- | --- |
+| ![Tab AI ở kích thước tự nhiên, câu trả lời nằm trên ô soạn](docs/media/island-ai-resize-min.png) | ![Tab AI sau khi kéo rộng, hiện nhiều nội dung hơn và dừng phía trên panel dưới](docs/media/island-ai-resize-max.png) |
+
+Hai ảnh chụp trong máy ảo thử nghiệm, nội dung là dữ liệu giả.
+
+**Đã dùng được trong bản xem trước**
+
+- **Trò chuyện.** Câu trả lời hiện dần khi nhận được. Tin của bạn và của Gemini được tách riêng, có tiêu đề, danh sách, bảng, mã và diff. Mã và diff có nút sao chép.
+- **Đọc.** Khi bạn cuộn lên giữa lúc đang trả lời, màn hình giữ nguyên chỗ đang đọc. Nút **Tin mới** đưa bạn về cuối.
+- **Soạn.** `Enter` để gửi, `Shift+Enter` để xuống dòng. Bộ gõ tiếng Việt ghép xong chữ rồi tin mới được gửi.
+- **Điều khiển.** Nút gửi thành nút dừng khi đang trả lời. Nếu cuộc trò chuyện bị ngắt, **＋ Cuộc mới** mở cuộc khác và giữ nội dung cũ trên màn hình.
+- **Lỗi.** Khi dịch vụ trả về dữ liệu không hợp lệ, tab hiện thông báo thay vì bị treo.
+- **Giao diện.** Màu theo chủ đề sáng hoặc tối của Plasma. Chữ trên giao diện hiện chỉ có tiếng Việt.
+
+**Kéo giãn cửa sổ**
+
+Kéo cạnh trái, cạnh phải, cạnh dưới hoặc hai góc dưới. Nội dung tự dàn lại, ô soạn luôn nằm ở đáy. Năm tab còn lại giữ nguyên kích thước.
+
+| | Dynamic Island trên panel | Popup thường của Plasma |
+| --- | --- | --- |
+| Nhỏ nhất | Kích thước tự nhiên của tab, 388 × 436 trong máy ảo | Kích thước tự nhiên của tab, 380 × 402 trong máy ảo |
+| Lớn nhất | 600 × 800 px logic, hoặc vùng trống của màn hình nếu nhỏ hơn | Như bên trái |
+| Hướng giãn | Đều sang hai bên thanh Island | Theo cách Plasma kéo giãn popup |
+| Nhớ kích thước | Tới khi Plasma khởi động lại | Do Plasma lưu |
+
+**Chưa có**
+
+- Đính kèm ảnh, lịch sử trò chuyện và chọn mô hình. Mở được ô **Ask Review / Auto** nhưng chưa có tác dụng.
+- Công cụ, máy chủ MCP, quyền đọc tệp hay thông tin máy. Mọi yêu cầu cấp quyền từ agent đều bị từ chối.
+- Chạy trên máy thật. [Tiêu chí phát hành](docs/specs/2026-12-16-island-ai.html) chưa đạt đủ.
+
+**Bộ nhớ**
+
+Sau các lượt thử 40 chu kỳ trong máy ảo, `plasmashell` tăng thêm 8–12 MiB với bản trên panel và khoảng 17 MiB với bản popup. Lượt thử 1.500 lần kéo giãn cho thấy bộ nhớ đứng yên, nên kéo giãn không gây rò rỉ. 2 trong 13 lượt vẫn vượt giới hạn tăng, chưa rõ nguyên nhân. Xem [toàn bộ số đo và giới hạn](island-ai/README.md#p05n5) (tiếng Anh).
+
+<details>
+<summary><b>Chạy thử trong máy ảo</b> (dành cho người đóng góp)</summary>
+
+Bạn cần KVM, một ổ đĩa Fedora 43 sạch do `island-ai/tests/baseline/render/prepare43.sh` tạo và tệp ISO live tương ứng. Mọi thay đổi trong máy ảo bị xóa khi đóng máy.
+
+```bash
+cd island-ai
+# Kiểm tra tự động, không cần đăng nhập (máy ảo cần có mạng)
+tests/agyvm/kde/interactive/run.sh "$iso" "$disk" check
+# Trò chuyện thật: đăng nhập trong máy ảo bằng tài khoản thử nghiệm riêng
+tests/agyvm/kde/interactive/run.sh "$iso" "$disk" manual 0
+```
+
+Mỗi phiên thủ công cho gửi năm tin. Hãy tắt tín dụng trả phí của tài khoản thử nghiệm trước và chỉ dùng nội dung giả. Đọc [hướng dẫn đầy đủ](island-ai/README.md#p05m) (tiếng Anh) trước khi chạy.
+
+</details>
+
+Xem thêm [thiết kế và kế hoạch](docs/specs/2026-12-16-island-ai.html) và [nhật ký thử nghiệm](island-ai/README.md) (tiếng Anh).
+
 ### 5. Notification & Widgets Center (`com.macosglass.notifications`)
 
 Pill ngày/giờ góc phải Top Bar kèm trạng thái Focus và badge thông báo chưa đọc; click vào (hoặc dùng phím tắt) để trượt mở **Notification & Widgets Center** Liquid Glass từ cạnh phải với thông báo gom nhóm, nút **Focus (DND)**, **Lịch tháng tương tác**, **Thời tiết**, **Pin & Thiết bị Bluetooth/KDE Connect**, và **World Clock**.
@@ -359,6 +418,7 @@ macos-plasma-suite/
 ├── .github/                        # GitHub Issue Forms (YAML) & Pull Request template
 ├── shared/                         # Design tokens & Liquid Glass QML components dùng chung
 ├── continuity/                     # Daemon user-space Phone Continuity (iPhone BLE ANCS + Android KDE Connect + trang /setup)
+├── island-ai/                      # Bản xem trước Island AI (Go + QML), chỉ chạy trong máy ảo, không nằm trong bộ cài
 ├── public/
 │   └── plasma6macos-plasma-theme.zip  # Bộ MacSequoia Color Schemes, Aurorae & Plasma styles đóng gói sẵn
 ├── plasmoids/
