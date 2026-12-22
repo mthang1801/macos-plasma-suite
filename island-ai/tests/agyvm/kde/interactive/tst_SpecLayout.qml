@@ -495,10 +495,10 @@ Item {
 
             compare(attach.text, "＋", "Attach button must use U+FF0B '＋'")
             compare(attach.font.pixelSize, 18, "Attach glyph must be 18 px")
-            compare(attach.enabled, false, "Attach must stay disabled in trial")
-            compare(attach.Accessible.name, "Chỉ văn bản", "Attach Accessible.name mismatch")
+            compare(attach.enabled, false, "Attach must stay disabled when offline")
+            compare(attach.Accessible.name, "Chưa thể thêm", "Attach Accessible.name mismatch")
             compare(attach.opacity, 1, "Disabled attach must keep full opacity")
-            compare(colorHex(labelColor(attach)), data.fg, "Attach color must equal fg")
+            compare(colorHex(labelColor(attach)), data.sub, "Disabled attach color must equal sub")
 
             compare(modelChip.text, "✦ Hydrogen · Medium ▾", "Model chip text must match mockup")
             compare(modelChip.font.pixelSize, 13, "Model chip font must be 13 px")
@@ -524,6 +524,11 @@ Item {
             compare(send.height, 26, "aiSend height must be 26")
             compare(send.Accessible.name, "Gửi", "aiSend Accessible.name when ready")
             verify(send.background && send.background.radius === 13, "aiSend background must be a 26 px circle (radius 13)")
+            // The 2026-12-22 drawing: an outline while there is nothing to send.
+            compare(send.enabled, false)
+            compare(colorHex(send.background.color), colorHex(compBox.color), "An empty composer has no accent fill")
+            composer.text = "a"
+            compare(send.enabled, true)
             compare(colorHex(send.background.color), data.accent, "aiSend background must equal accent")
             compare(send.opacity, 1, "aiSend must keep full opacity")
             const sendGlyph = findAll(send.contentItem, n => n instanceof Text && n.text === "↑", [], [], false)
@@ -726,7 +731,7 @@ Item {
             compare(panel.blockCount, 0)
             let notices = liveNotices()
             compare(notices.length, 1, "Expected exactly one live notice row in transcript")
-            verify(findAll(notices[0], n => n instanceof Text && n.text === "Sandbox · Chỉ văn bản · Không MCP", [], [], false).length === 1,
+            verify(findAll(notices[0], n => n instanceof Text && n.text === "Sandbox · Không MCP", [], [], false).length === 1,
                 "Initial notice must show sandbox hint")
 
             // Auto hint replaces sandbox hint.
@@ -1028,7 +1033,7 @@ Item {
             chat.pollNow()
             tryCompare(chat, "pending", false, 2000)
             compare(chat.note, "", "Valid D-Bus poll reply must clear protocol error note")
-            compare(liveText.text, "Sandbox · Chỉ văn bản · Không MCP", "Cleared protocol error must leave liveNoticeText")
+            compare(liveText.text, "Sandbox · Không MCP", "Cleared protocol error must leave liveNoticeText")
 
             composer.text = "Nội dung lỗi"
             scene.queuedReplies = [{ isError: true, value: "", error: { name: "org.example.InvalidTurn" } }]
@@ -1037,7 +1042,7 @@ Item {
             compare(liveText.text, "Kiểm tra nội dung và giới hạn 4 KiB.", "InvalidTurn error must render in liveNoticeText")
             composer.text = "Sửa lại"
             compare(chat.note, "")
-            compare(liveText.text, "Sandbox · Chỉ văn bản · Không MCP", "Editing composer must clear InvalidTurn notice")
+            compare(liveText.text, "Sandbox · Không MCP", "Editing composer must clear InvalidTurn notice")
             chat.transportEnabled = false
 
             // 1000 notice updates lifecycle/leak check (fresh panel, 0 blocks).
@@ -2188,9 +2193,12 @@ Item {
                     const rr = rectIn(review.contentItem, compBox)
                     const mClusters = inkClustersIn(pxAt, rm.x, rm.y, rm.w, rm.h, chat.theme.card, 0.25)
                     const rClusters = inkClustersIn(pxAt, rr.x, rr.y, rr.w, rr.h, chat.theme.card, 0.25)
-                    verify(mClusters.length >= 2 && rClusters.length >= 1, "Expected ink clusters for modelChip and Ask Review")
-                    // Cluster 1 of modelChip is 'H' (after '✦'); cluster 0 of Ask Review is 'A'.
-                    const hBot = mClusters[1].bot
+                    const hasSpark = widths[i] >= 400
+                    verify(mClusters.length >= (hasSpark ? 2 : 1) && rClusters.length >= 1, "Expected ink clusters for modelChip and Ask Review")
+                    // At 1x/1.5x without '✦ ', 'H' and 'y' merge into one cluster with 'y' descender; use first tall non-descender cluster.
+                    const hCluster = mClusters.slice(hasSpark ? 1 : 0).find(c => c.w <= 10 && c.h >= 9)
+                    verify(hCluster !== undefined, "w=" + widths[i] + ": expected non-descender tall ink cluster in modelChip")
+                    const hBot = hCluster.bot
                     const aBot = rClusters[0].bot
                     verify(Math.abs(aBot - hBot) <= 0.5,
                         "w=" + widths[i] + ": rendered ink baseline of 'A' (" + aBot + ") must match 'H' (" + hBot + ")")

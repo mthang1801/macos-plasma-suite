@@ -349,13 +349,19 @@ func TestImageDropsMetadata(t *testing.T) {
 		t.Fatalf("PNG alpha lost: got %d, want ~128", got)
 	}
 
-	// Thumb for 120x60 is PNG 96x48; thumb for 40x20 is never upscaled.
+	// Thumb for 120x60 is centred square crop 60x60 with rounded corners; 40x20 is 20x20 (never upscaled).
 	thumb, err := png.Decode(bytes.NewReader(item.Thumb))
 	if err != nil {
 		t.Fatalf("thumb PNG invalid: %v", err)
 	}
-	if b := thumb.Bounds(); b.Dx() != 96 || b.Dy() != 48 {
-		t.Fatalf("thumb size=%dx%d, want 96x48", b.Dx(), b.Dy())
+	if b := thumb.Bounds(); b.Dx() != 60 || b.Dy() != 60 {
+		t.Fatalf("thumb size=%dx%d, want 60x60", b.Dx(), b.Dy())
+	}
+	if _, _, _, ta := thumb.At(0, 0).RGBA(); ta != 0 {
+		t.Fatalf("thumb corner (0,0) alpha=%d, want 0", ta)
+	}
+	if _, _, _, ca := thumb.At(30, 30).RGBA(); ca>>8 < 120 || ca>>8 > 136 {
+		t.Fatalf("thumb center alpha=%d, want ~128", ca>>8)
 	}
 
 	smallItem, err := FromImage(encodePNG(t, makeCornerImage()), "small.png")
@@ -366,8 +372,103 @@ func TestImageDropsMetadata(t *testing.T) {
 	if err != nil {
 		t.Fatalf("small thumb PNG invalid: %v", err)
 	}
-	if b := smallThumb.Bounds(); b.Dx() != 40 || b.Dy() != 20 {
-		t.Fatalf("small thumb upscaled to %dx%d, want 40x20", b.Dx(), b.Dy())
+	if b := smallThumb.Bounds(); b.Dx() != 20 || b.Dy() != 20 {
+		t.Fatalf("small thumb size=%dx%d, want 20x20", b.Dx(), b.Dy())
+	}
+	if _, _, _, ta := smallThumb.At(0, 0).RGBA(); ta != 0 {
+		t.Fatalf("small thumb corner (0,0) alpha=%d, want 0", ta)
+	}
+}
+
+func TestThumbSquareCropAndCorners(t *testing.T) {
+	makeBands := func(w, h int) *image.RGBA {
+		img := image.NewRGBA(image.Rect(0, 0, w, h))
+		red := color.RGBA{255, 0, 0, 255}
+		green := color.RGBA{0, 255, 0, 255}
+		blue := color.RGBA{0, 0, 255, 255}
+		for y := 0; y < h; y++ {
+			for x := 0; x < w; x++ {
+				if w >= h {
+					switch {
+					case x < w/3:
+						img.SetRGBA(x, y, red)
+					case x < (2*w)/3:
+						img.SetRGBA(x, y, green)
+					default:
+						img.SetRGBA(x, y, blue)
+					}
+				} else {
+					switch {
+					case y < h/3:
+						img.SetRGBA(x, y, red)
+					case y < (2*h)/3:
+						img.SetRGBA(x, y, green)
+					default:
+						img.SetRGBA(x, y, blue)
+					}
+				}
+			}
+		}
+		return img
+	}
+
+	cases := []struct {
+		name string
+		w, h int
+		want int
+	}{
+		{"square_large", 200, 200, 96},
+		{"very_wide", 1200, 120, 96},
+		{"very_tall", 120, 1200, 96},
+		{"small_wide", 80, 40, 40},
+		{"small_square", 32, 32, 32},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			item, err := FromImage(encodePNG(t, makeBands(tc.w, tc.h)), tc.name+".png")
+			if err != nil {
+				t.Fatalf("FromImage: %v", err)
+			}
+			th, err := png.Decode(bytes.NewReader(item.Thumb))
+			if err != nil {
+				t.Fatalf("png.Decode thumb: %v", err)
+			}
+			b := th.Bounds()
+			if b.Dx() != tc.want || b.Dy() != tc.want {
+				t.Fatalf("thumb size=%dx%d, want %dx%d", b.Dx(), b.Dy(), tc.want, tc.want)
+			}
+			// All 4 corners must be transparent.
+			corners := [][2]int{{0, 0}, {tc.want - 1, 0}, {0, tc.want - 1}, {tc.want - 1, tc.want - 1}}
+			for _, pt := range corners {
+				if _, _, _, a := th.At(pt[0], pt[1]).RGBA(); a != 0 {
+					t.Errorf("corner (%d,%d) alpha=%d, want 0", pt[0], pt[1], a)
+				}
+			}
+			// Center must be opaque and green (from the centred crop).
+			cx, cy := tc.want/2, tc.want/2
+			cr, cg, cb, ca := th.At(cx, cy).RGBA()
+			if ca != 0xFFFF {
+				t.Fatalf("center alpha=%d, want 65535", ca)
+			}
+			if cr>>8 > 40 || cg>>8 < 215 || cb>>8 > 40 {
+				t.Fatalf("center RGB=(%d,%d,%d), want green from centred crop", cr>>8, cg>>8, cb>>8)
+			}
+			// Edge midpoints must stay opaque (rounded corners cut only near 6/32 radius).
+			mids := [][2]int{{tc.want / 2, 0}, {tc.want / 2, tc.want - 1}, {0, tc.want / 2}, {tc.want - 1, tc.want / 2}}
+			for _, pt := range mids {
+				if _, _, _, a := th.At(pt[0], pt[1]).RGBA(); a != 0xFFFF {
+					t.Errorf("midpoint (%d,%d) alpha=%d, want 65535", pt[0], pt[1], a)
+				}
+			}
+			// Pixel just inside the rounded arc on diagonal (proportion 6/32) must be opaque.
+			r := float64(tc.want) * 6.0 / 32.0
+			inOff := int(math.Ceil(r*(1.0-math.Sqrt2/2.0) + 1.5))
+			if inOff < tc.want/2 {
+				if _, _, _, a := th.At(inOff, inOff).RGBA(); a != 0xFFFF {
+					t.Errorf("inside corner arc (%d,%d) alpha=%d, want 65535", inOff, inOff, a)
+				}
+			}
+		})
 	}
 }
 

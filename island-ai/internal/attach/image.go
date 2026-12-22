@@ -139,16 +139,78 @@ func encodeImage(img image.Image, cls fileClass) ([]byte, error) {
 func makeThumb(img image.Image) ([]byte, error) {
 	b := img.Bounds()
 	w, h := b.Dx(), b.Dy()
-	tw, th := fitThumb(w, h, maxThumbSide)
-	timg := img
-	if tw != w || th != h {
-		timg = scaleBox(img, tw, th)
+	side := min(w, h)
+	x0 := b.Min.X + (w-side)/2
+	y0 := b.Min.Y + (h-side)/2
+	cropRect := image.Rect(x0, y0, x0+side, y0+side)
+
+	var cropped image.Image
+	if si, ok := img.(interface {
+		SubImage(image.Rectangle) image.Image
+	}); ok {
+		cropped = si.SubImage(cropRect)
+	} else {
+		dst := image.NewNRGBA(image.Rect(0, 0, side, side))
+		for dy := 0; dy < side; dy++ {
+			for dx := 0; dx < side; dx++ {
+				dst.Set(dx, dy, img.At(x0+dx, y0+dy))
+			}
+		}
+		cropped = dst
 	}
+
+	tside := min(side, maxThumbSide)
+	timg := scaleBox(cropped, tside, tside)
+	applyRoundedCorners(timg, float64(tside)*6.0/32.0)
+
 	var buf bytes.Buffer
 	if err := png.Encode(&buf, timg); err != nil {
 		return nil, err
 	}
 	return buf.Bytes(), nil
+}
+
+func applyRoundedCorners(dst *image.NRGBA, radius float64) {
+	b := dst.Bounds()
+	w, h := b.Dx(), b.Dy()
+	if w <= 0 || h <= 0 || radius <= 0 {
+		return
+	}
+	halfW := float64(w) / 2.0
+	halfH := float64(h) / 2.0
+	innerW := halfW - radius
+	innerH := halfH - radius
+	for y := 0; y < h; y++ {
+		py := math.Abs(float64(y)+0.5-halfH) - innerH
+		if py <= -radius {
+			continue
+		}
+		for x := 0; x < w; x++ {
+			px := math.Abs(float64(x)+0.5-halfW) - innerW
+			if px <= -radius {
+				continue
+			}
+			var d float64
+			if px > 0 && py > 0 {
+				d = math.Hypot(px, py) - radius
+			} else {
+				d = math.Max(px, py) - radius
+			}
+			cov := 0.5 - d
+			if cov >= 1 {
+				continue
+			}
+			off := dst.PixOffset(b.Min.X+x, b.Min.Y+y)
+			if cov <= 0 {
+				dst.Pix[off] = 0
+				dst.Pix[off+1] = 0
+				dst.Pix[off+2] = 0
+				dst.Pix[off+3] = 0
+			} else {
+				dst.Pix[off+3] = clampByte(float64(dst.Pix[off+3]) * cov)
+			}
+		}
+	}
 }
 
 func fitPixels(w, h, maxPixels int) (int, int) {
@@ -168,16 +230,6 @@ func fitPixels(w, h, maxPixels int) (int, int) {
 		}
 	}
 	return dstW, dstH
-}
-
-func fitThumb(w, h, maxSide int) (int, int) {
-	if w <= maxSide && h <= maxSide {
-		return w, h
-	}
-	if w >= h {
-		return maxSide, max(1, int(math.Round(float64(h)*float64(maxSide)/float64(w))))
-	}
-	return max(1, int(math.Round(float64(w)*float64(maxSide)/float64(h)))), maxSide
 }
 
 func parseJPEGEXIFOrientation(data []byte) int {

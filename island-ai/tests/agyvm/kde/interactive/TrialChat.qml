@@ -1,7 +1,10 @@
 import QtQuick
 import QtQuick.Controls as C
+import QtQuick.Dialogs as Dialogs
 import QtQuick.Layouts
+import QtQuick.Shapes
 
+import org.kde.kirigami as Kirigami
 import org.kde.plasma.workspace.dbus as DBus
 import "AiDraft.js" as AiDraft
 
@@ -37,6 +40,24 @@ Item {
     property string inFlightRequest: ""
     property bool draftReady: false
     property bool stopQueued: false
+    property bool turnQueued: false
+    property var inFlightTurn: null
+    property var pendingShareTurn: null
+    property string shareNoticeMode: ""
+    readonly property bool shareNoticeOpen: shareNoticeMode.length > 0
+    property var dockNoticeLines: []
+    property bool dockNoticeTight: false
+    property bool dragActive: false
+    property bool attachSuppressFocus: false
+    property int pendingFocusIndex: -1
+    readonly property int stagedCount: itemsModel.count
+    readonly property bool canAttach: phase === "ready" || phase === "streaming" || phase === "interrupted"
+    readonly property bool fileDialogOpen: fileDialogLoader.item !== null && fileDialogLoader.item.visible === true
+    readonly property bool hideModelSpark: width < 400
+    readonly property bool turnInFlight: isTurnRequest(inFlightRequest) || turnQueued
+    readonly property bool sendBlockedByPending: (pending && inFlightRequest.indexOf("poll:") !== 0) || turnInFlight
+
+    signal foldersRequested()
 
     readonly property var statusLabels: ({
         offline: "Mở Konsole",
@@ -93,6 +114,8 @@ Item {
             chat.used = Number(p.Used)
         if (p.Model !== undefined)
             chat.modelName = String(p.Model).replace("gemini-4-hydrogen", "Hydrogen").replace("-medium", "") || "Gemini"
+        if (p.Items !== undefined && p.Items !== null)
+            chat.syncItems(p.Items)
         // Action acknowledgements contain status only. Advance the
         // cursor and change the transcript exclusively on poll replies.
         if (p.Next === undefined)
@@ -100,6 +123,243 @@ Item {
         chat.morePending = Boolean(p.More)
         panel.acceptPage(p, Boolean(isReplay))
         chat.cursor = panel.committedCount + ":" + panel.previewOffset
+    }
+
+    function isTurnRequest(req) {
+        return typeof req === "string" && (req.indexOf("send:") === 0 || req.indexOf("turn:") === 0)
+    }
+
+    function syncItems(newItems) {
+        if (!Array.isArray(newItems))
+            return
+        const newIds = {}
+        for (let i = 0; i < newItems.length; ++i)
+            newIds[String(newItems[i].ID)] = true
+
+        let removedAny = false
+        for (let i = itemsModel.count - 1; i >= 0; --i) {
+            if (!newIds[itemsModel.get(i).itemId]) {
+                itemsModel.remove(i)
+                removedAny = true
+            }
+        }
+        for (let i = 0; i < newItems.length; ++i) {
+            const raw = newItems[i]
+            const id = String(raw.ID)
+            const kind = String(raw.Kind)
+            const name = String(raw.Name)
+            const bytes = Number(raw.Bytes) || 0
+            const warn = raw.Warn !== undefined && raw.Warn !== null ? String(raw.Warn) : ""
+            const thumb = raw.Thumb !== undefined && raw.Thumb !== null ? String(raw.Thumb) : ""
+            let found = -1
+            for (let j = i; j < itemsModel.count; ++j) {
+                if (itemsModel.get(j).itemId === id) {
+                    found = j
+                    break
+                }
+            }
+            if (found === -1) {
+                itemsModel.insert(i, {
+                    itemId: id,
+                    kind: kind,
+                    name: name,
+                    bytes: bytes,
+                    warn: warn,
+                    thumb: thumb
+                })
+            } else {
+                if (found !== i)
+                    itemsModel.move(found, i, 1)
+                const cur = itemsModel.get(i)
+                if (cur.kind !== kind)
+                    itemsModel.setProperty(i, "kind", kind)
+                if (cur.name !== name)
+                    itemsModel.setProperty(i, "name", name)
+                if (cur.bytes !== bytes)
+                    itemsModel.setProperty(i, "bytes", bytes)
+                if (cur.warn !== warn)
+                    itemsModel.setProperty(i, "warn", warn)
+                if (cur.thumb !== thumb)
+                    itemsModel.setProperty(i, "thumb", thumb)
+            }
+        }
+        if (removedAny && chat.shareNoticeOpen)
+            chat.closeShareNotice(false)
+    }
+
+    function stagedIds() {
+        const ids = []
+        for (let i = 0; i < itemsModel.count; ++i)
+            ids.push(itemsModel.get(i).itemId)
+        return ids
+    }
+
+    // A file name can have 255 bytes. The cards elide it; sentences need this.
+    function shortName(name) {
+        const chars = Array.from(String(name))
+        return chars.length <= 24 ? chars.join("") : chars.slice(0, 14).join("") + "…" + chars.slice(-9).join("")
+    }
+
+    function secretItemNames() {
+        const names = []
+        for (let i = 0; i < itemsModel.count; ++i) {
+            const it = itemsModel.get(i)
+            if (it.warn === "secret")
+                names.push(shortName(it.name))
+        }
+        if (names.length > 2)
+            return names.slice(0, 2).join(", ") + " và " + (names.length - 2) + " tệp khác"
+        return names.join(", ")
+    }
+
+    function clearDockNotice() {
+        if (dockNoticeLines.length > 0)
+            dockNoticeLines = []
+        if (dockNoticeTight)
+            dockNoticeTight = false
+    }
+
+    function showDockNotice(lines, tight) {
+        if (chat.note !== chat.protocolErrorNote)
+            chat.note = ""
+        dockNoticeTight = Boolean(tight)
+        dockNoticeLines = lines
+    }
+
+    function rejectionSentence(name, reason) {
+        if (name === "clipboard" && reason === "unreadable")
+            return "Không có ảnh trong bộ nhớ tạm."
+        name = shortName(name)
+        switch (reason) {
+        case "type":
+            return "Không hỗ trợ " + name + "."
+        case "text-size":
+            return name + " vượt quá giới hạn 256 KB."
+        case "image-size":
+            return name + " quá lớn để xử lý."
+        case "pdf-size":
+            return name + " vượt quá giới hạn 10 MB."
+        case "total":
+            return "Nếu thêm " + name + ", tổng dung lượng của lượt này sẽ vượt quá 20 MB."
+        case "count":
+            return "Không thể thêm " + name + " vì mỗi lượt chỉ được đính kèm tối đa 5 mục."
+        default:
+            return "Không đọc được " + name + "."
+        }
+    }
+
+    function formatRejectedLines(rejected) {
+        if (!Array.isArray(rejected) || rejected.length === 0)
+            return []
+        const all = rejected.slice(0, 3).map(r => rejectionSentence(String(r.Name), String(r.Reason)))
+        // Keep one text line of the composer. Word wrap wastes part of a line.
+        const room = mainLayout.height > 0
+            ? mainLayout.height - headerRow.implicitHeight - 2 * mainLayout.spacing - dockLayout.spacing
+                - (attachStrip.visible ? attachStrip.implicitHeight + dockLayout.spacing : 0)
+                - composerScroll.composerChromeHeight - composerScroll.minLineHeight - 18
+            : 1000
+        const height = lines => lines.reduce((sum, t) =>
+            sum + 6 + 18 * Math.min(3, Math.ceil(noticeMetrics.advanceWidth(t) / (0.85 * Math.max(60, dockLayout.width - 52)))), -6)
+        for (let shown = all.length; ; --shown) {
+            const left = rejected.length - shown
+            const lines = all.slice(0, shown)
+            if (left > 0)
+                lines.push("và " + left + " tệp khác")
+            if (shown <= 1 || height(lines) <= room)
+                return lines
+        }
+    }
+
+    function openShareNotice(mode, turnObj) {
+        if (attachMenu.visible || attachMenu.opened) {
+            attachSuppressFocus = true
+            attachMenu.close()
+        }
+        if (settingsMenu.visible || settingsMenu.opened)
+            settingsMenu.close()
+        clearDockNotice()
+        pendingShareTurn = turnObj ? {
+            Text: String(turnObj.Text),
+            Items: Array.isArray(turnObj.Items) ? turnObj.Items.slice() : [],
+            Confirm: false
+        } : null
+        shareNoticeMode = mode
+    }
+
+    function closeShareNotice(restoreFocus) {
+        const wasOpen = shareNoticeMode.length > 0
+        shareNoticeMode = ""
+        pendingShareTurn = null
+        if (wasOpen && restoreFocus && !disposed && isShown)
+            composer.forceActiveFocus()
+    }
+
+    function acceptShareNotice() {
+        const mode = shareNoticeMode
+        const turn = pendingShareTurn
+        closeShareNotice(false)
+        if (!turn || !transportActive)
+            return
+        if (mode === "consent") {
+            enqueue("share-accept")
+            enqueue("turn:" + JSON.stringify({
+                Text: turn.Text,
+                Items: turn.Items,
+                Confirm: false
+            }))
+        } else if (mode === "secret") {
+            enqueue("turn:" + JSON.stringify({
+                Text: turn.Text,
+                Items: turn.Items,
+                Confirm: true
+            }))
+        }
+    }
+
+    function extractFileUrls(ev) {
+        if (!ev || !ev.hasUrls || !ev.urls)
+            return []
+        const out = []
+        const n = Math.min(ev.urls.length, 200)
+        for (let i = 0; i < n && out.length < 20; ++i) {
+            const u = String(ev.urls[i])
+            if (u.indexOf("file://") === 0)
+                out.push(u)
+        }
+        return out
+    }
+
+    function attachUrls(urls) {
+        if (!transportActive || !canAttach || !Array.isArray(urls) || urls.length === 0)
+            return
+        const clean = []
+        for (let i = 0; i < urls.length && clean.length < 20; ++i) {
+            const u = String(urls[i])
+            if (u.indexOf("file://") === 0)
+                clean.push(u)
+        }
+        if (clean.length === 0)
+            return
+        clearDockNotice()
+        enqueue("attach:" + JSON.stringify(clean))
+    }
+
+    function detachItem(itemId, index) {
+        if (!transportActive || disposed)
+            return
+        if (shareNoticeOpen)
+            closeShareNotice(false)
+        clearDockNotice()
+        pendingFocusIndex = index
+        enqueue("detach:" + String(itemId))
+    }
+
+    function closeFileDialog() {
+        if (fileDialogLoader.active)
+            Qt.callLater(function() {
+                if (chat && !chat.disposed)
+                    fileDialogLoader.active = false
+            })
     }
 
     function clearDraft() {
@@ -110,6 +370,11 @@ Item {
     function clearQueue() {
         requestQueue = []
         stopQueued = false
+        turnQueued = false
+    }
+
+    function refreshTurnQueued() {
+        turnQueued = requestQueue.some(isTurnRequest)
     }
 
     function drainQueue() {
@@ -120,6 +385,7 @@ Item {
             return false
         }
         const next = requestQueue.shift()
+        refreshTurnQueued()
         dispatch(next)
         return true
     }
@@ -130,7 +396,22 @@ Item {
         const req = request === null || request === undefined ? "" : String(request)
         if (req.length === 0 || req.indexOf("poll:") === 0)
             return false
+        if (req === "logout") {
+            if (inFlightRequest === "logout" || requestQueue.indexOf("logout") !== -1)
+                return false
+            if (!pending) {
+                clearQueue()
+                dispatch("logout")
+                return true
+            }
+            requestQueue = ["logout"]
+            stopQueued = false
+            turnQueued = false
+            return true
+        }
         if (req === stopCommand && (stopQueued || inFlightRequest === stopCommand || requestQueue.indexOf(stopCommand) !== -1))
+            return false
+        if (isTurnRequest(req) && (isTurnRequest(inFlightRequest) || turnQueued))
             return false
         if (!pending && requestQueue.length === 0) {
             if (req === stopCommand)
@@ -151,6 +432,8 @@ Item {
         requestQueue.push(req)
         if (req === stopCommand)
             stopQueued = true
+        if (isTurnRequest(req))
+            turnQueued = true
         return true
     }
 
@@ -183,6 +466,15 @@ Item {
         phase = "offline"
         morePending = false
         hasHydrated = false
+        dragActive = false
+        clearDockNotice()
+        closeShareNotice(false)
+        if (attachMenu.visible || attachMenu.opened) {
+            attachSuppressFocus = true
+            attachMenu.close()
+        }
+        fileDialogLoader.active = false
+        inFlightTurn = null
         clearQueue()
         if (note === protocolErrorNote)
             note = ""
@@ -191,6 +483,8 @@ Item {
     function protocolError() {
         pollTimer.stop()
         morePending = false
+        dragActive = false
+        closeShareNotice(false)
         clearQueue()
         if (phase !== "closed")
             phase = "failed"
@@ -231,6 +525,36 @@ Item {
             if (s.Delta !== undefined && typeof s.Delta !== "string")
                 return null
         }
+        if (s.ShareAccepted !== undefined && typeof s.ShareAccepted !== "boolean")
+            return null
+        if (s.Items !== undefined && s.Items !== null) {
+            if (!Array.isArray(s.Items))
+                return null
+            for (let i = 0; i < s.Items.length; ++i) {
+                const it = s.Items[i]
+                if (!it || typeof it !== "object" || Array.isArray(it))
+                    return null
+                if (typeof it.ID !== "string" || typeof it.Kind !== "string" || typeof it.Name !== "string")
+                    return null
+                if (typeof it.Bytes !== "number" || !isFinite(it.Bytes) || it.Bytes < 0)
+                    return null
+                if (it.Warn !== undefined && typeof it.Warn !== "string")
+                    return null
+                if (it.Thumb !== undefined && typeof it.Thumb !== "string")
+                    return null
+            }
+        }
+        if (s.Rejected !== undefined && s.Rejected !== null) {
+            if (!Array.isArray(s.Rejected))
+                return null
+            for (let i = 0; i < s.Rejected.length; ++i) {
+                const r = s.Rejected[i]
+                if (!r || typeof r !== "object" || Array.isArray(r))
+                    return null
+                if (typeof r.Name !== "string" || typeof r.Reason !== "string")
+                    return null
+            }
+        }
         return s
     }
 
@@ -258,14 +582,27 @@ Item {
             return
         const req = String(request)
         const isPoll = req.indexOf("poll:") === 0
-        if (req === "logout")
+        if (req === "logout") {
             requestQueue = []
+            turnQueued = false
+        }
+        if (req.indexOf("turn:") === 0) {
+            try {
+                inFlightTurn = JSON.parse(req.slice(5))
+            } catch (e) {
+                inFlightTurn = null
+            }
+        } else {
+            inFlightTurn = null
+        }
         pending = true
         inFlightRequest = req
         function received(call) {
             try {
                 if (!chat || chat.disposed)
                     return
+                const sentTurn = chat.inFlightTurn
+                chat.inFlightTurn = null
                 chat.pending = false
                 chat.inFlightRequest = ""
                 if (!chat.transportActive) {
@@ -276,7 +613,40 @@ Item {
                     const errName = call.error && call.error.name !== undefined ? String(call.error.name) : ""
                     if (chat.smoke)
                         console.warn("TRIAL_ERROR", errName)
+                    if (errName === "org.example.ConsentRequired" || errName === "org.example.SecretWarning") {
+                        chat.openShareNotice(errName === "org.example.ConsentRequired" ? "consent" : "secret", sentTurn)
+                        if (chat.drainQueue())
+                            return
+                        chat.schedulePoll()
+                        return
+                    }
+                    if (errName === "org.example.ItemsChanged") {
+                        chat.showDockNotice(["Danh sách tệp vừa thay đổi. Kiểm tra lại rồi gửi."], true)
+                        if (chat.drainQueue())
+                            return
+                        chat.schedulePoll()
+                        return
+                    }
+                    if (errName === "org.example.FolderRejected") {
+                        chat.showDockNotice(["Không thể thêm thư mục này. Hãy chọn một thư mục nhỏ hơn bên trong."], false)
+                        if (chat.drainQueue())
+                            return
+                        chat.schedulePoll()
+                        return
+                    }
+                    if (errName === "org.example.InvalidAction") {
+                        if (req === "share-accept" && chat.requestQueue.length > 0 && chat.requestQueue[0].indexOf("turn:") === 0) {
+                            chat.requestQueue.shift()
+                            chat.refreshTurnQueued()
+                        }
+                        chat.showDockNotice(["Thao tác không hợp lệ."], false)
+                        if (chat.drainQueue())
+                            return
+                        chat.schedulePoll()
+                        return
+                    }
                     if (errName === "org.example.InvalidTurn") {
+                        chat.clearDockNotice()
                         chat.note = "Kiểm tra nội dung và giới hạn 4 KiB."
                         if (chat.drainQueue())
                             return
@@ -295,9 +665,28 @@ Item {
                     chat.note = ""
                 if (req.indexOf("send:") === 0 && s.Used > chat.used && composer.text === req.slice(5))
                     chat.clearDraft()
+                else if (req.indexOf("turn:") === 0 && sentTurn && s.Used > chat.used && composer.text === sentTurn.Text)
+                    chat.clearDraft()
+                if (s.Rejected !== undefined && s.Rejected !== null) {
+                    if (s.Rejected.length > 0)
+                        chat.showDockNotice(chat.formatRejectedLines(s.Rejected), false)
+                    else if (req.indexOf("attach:") === 0 || req.indexOf("mention:") === 0 || req === "paste")
+                        chat.clearDockNotice()
+                }
                 if (isPoll)
                     chat.hasHydrated = true
                 chat.acceptPage(s, replay)
+
+                if (req.indexOf("detach:") === 0 && chat.pendingFocusIndex >= 0) {
+                    const targetIdx = chat.pendingFocusIndex
+                    chat.pendingFocusIndex = -1
+                    if (!chat.disposed && chat.isShown) {
+                        if (itemsModel.count > 0)
+                            attachStrip.focusRemoveAt(targetIdx)
+                        else
+                            composer.forceActiveFocus()
+                    }
+                }
 
                 if (req === chat.stopCommand && chat.phase !== "streaming")
                     chat.stopQueued = false
@@ -305,11 +694,16 @@ Item {
                 if (req === "logout" || chat.phase === "closed") {
                     chat.clearQueue()
                     chat.clearDraft()
+                    chat.clearDockNotice()
+                    chat.closeShareNotice(false)
+                    chat.dragActive = false
                     if (!isPoll && chat.phase === "closed")
                         panel.clearAll()
                     return
                 }
                 if (chat.phase === "offline" || chat.phase === "failed") {
+                    chat.closeShareNotice(false)
+                    chat.dragActive = false
                     chat.clearQueue()
                     return
                 }
@@ -353,12 +747,22 @@ Item {
     }
 
     function submit() {
-        if (!transportActive)
+        if (!transportActive || phase !== "ready" || morePending || sendBlockedByPending)
             return
-        if (phase !== "ready" || composer.text.trim().length === 0)
+        if (itemsModel.count > 0) {
+            const payload = {
+                Text: composer.text,
+                Items: stagedIds(),
+                Confirm: false
+            }
+            clearDockNotice()
+            enqueue("turn:" + JSON.stringify(payload))
             return
-        if (!pending && !morePending)
-            dispatch("send:" + composer.text)
+        }
+        if (composer.text.trim().length === 0)
+            return
+        clearDockNotice()
+        enqueue("send:" + composer.text)
     }
 
     Component.onCompleted: {
@@ -379,10 +783,19 @@ Item {
         disposed = true
         readyFlag = false
         inFlightRequest = ""
+        inFlightTurn = null
+        dragActive = false
         clearQueue()
+        clearDockNotice()
+        closeShareNotice(false)
+        fileDialogLoader.active = false
         pollTimer.stop()
         if (settingsMenu.visible || settingsMenu.opened)
             settingsMenu.close()
+        if (attachMenu.visible || attachMenu.opened) {
+            attachSuppressFocus = true
+            attachMenu.close()
+        }
         if (reviewModeBox.popup.visible || reviewModeBox.popup.opened)
             reviewModeBox.popup.close()
     }
@@ -390,6 +803,15 @@ Item {
     onPhaseChanged: {
         if (phase !== "streaming")
             stopQueued = false
+        if (!canAttach) {
+            dragActive = false
+            if (attachMenu.visible || attachMenu.opened) {
+                attachSuppressFocus = true
+                attachMenu.close()
+            }
+        }
+        if (phase === "offline" || phase === "closed" || phase === "failed" || phase === "limit")
+            closeShareNotice(false)
     }
 
     onTransportActiveChanged: {
@@ -404,13 +826,25 @@ Item {
             settingsMenu.close()
         if (narrow && (reviewModeBox.popup.visible || reviewModeBox.popup.opened))
             reviewModeBox.popup.close()
+        if (narrow && (attachMenu.visible || attachMenu.opened)) {
+            attachSuppressFocus = true
+            attachMenu.close()
+        }
     }
 
     onIsShownChanged: {
         if (!isShown && (settingsMenu.visible || settingsMenu.opened))
             settingsMenu.close()
+        if (!isShown && (attachMenu.visible || attachMenu.opened)) {
+            attachSuppressFocus = true
+            attachMenu.close()
+        }
         if (!isShown && (reviewModeBox.popup.visible || reviewModeBox.popup.opened))
             reviewModeBox.popup.close()
+        if (!isShown) {
+            dragActive = false
+            closeShareNotice(false)
+        }
         if (!transportActive) {
             wasShown = isShown
             return
@@ -421,6 +855,166 @@ Item {
             pollTimer.stop()
         }
         wasShown = isShown
+    }
+
+    ListModel {
+        id: itemsModel
+    }
+
+    FontMetrics {
+        id: noticeMetrics
+        font.pixelSize: 13
+    }
+
+    Loader {
+        id: fileDialogLoader
+        objectName: "aiFileDialogLoader"
+        active: false
+        sourceComponent: Component {
+            Dialogs.FileDialog {
+                fileMode: Dialogs.FileDialog.OpenFiles
+                onAccepted: {
+                    chat.attachUrls(selectedFiles)
+                    chat.closeFileDialog()
+                    if (!chat.disposed && chat.isShown)
+                        attachBtn.forceActiveFocus()
+                }
+                onRejected: {
+                    chat.closeFileDialog()
+                    if (!chat.disposed && chat.isShown)
+                        attachBtn.forceActiveFocus()
+                }
+                Component.onCompleted: open()
+                Component.onDestruction: close()
+            }
+        }
+    }
+
+    DropArea {
+        id: aiDropArea
+        objectName: "aiDropArea"
+        anchors.fill: parent
+        z: 10
+        function handleDragEnter(drag) {
+            if (!chat.canAttach || !drag || !drag.hasUrls) {
+                if (drag)
+                    drag.accepted = false
+                chat.dragActive = false
+                return
+            }
+            if (drag.urls && drag.urls.length > 0 && chat.extractFileUrls(drag).length === 0) {
+                drag.accepted = false
+                chat.dragActive = false
+                return
+            }
+            drag.accept(Qt.CopyAction)
+            chat.dragActive = true
+        }
+        function handleDrop(drop) {
+            chat.dragActive = false
+            if (!chat.canAttach) {
+                if (drop)
+                    drop.accepted = false
+                return
+            }
+            const urls = chat.extractFileUrls(drop)
+            if (urls.length === 0) {
+                if (drop)
+                    drop.accepted = false
+                return
+            }
+            drop.accept(Qt.CopyAction)
+            chat.attachUrls(urls)
+        }
+        onEntered: drag => handleDragEnter(drag)
+        onExited: chat.dragActive = false
+        onDropped: drop => handleDrop(drop)
+    }
+
+    Loader {
+        id: dropOverlayLoader
+        objectName: "aiDropOverlayLoader"
+        active: chat.dragActive
+        x: mainLayout.x + panel.x
+        y: mainLayout.y + panel.y
+        width: panel.width
+        height: panel.height
+        z: 20
+        sourceComponent: Component {
+            Rectangle {
+                id: dropOverlay
+                radius: 14
+                color: theme.card
+
+                Shape {
+                    id: dropShape
+                    anchors.fill: parent
+                    ShapePath {
+                        id: dropPath
+                        readonly property real inset: 1
+                        readonly property real r: Math.max(0, Math.min(13, (Math.min(dropShape.width, dropShape.height) - 2 * inset) / 2))
+                        readonly property real leftX: inset
+                        readonly property real topY: inset
+                        readonly property real rightX: Math.max(inset + 2 * r, dropShape.width - inset)
+                        readonly property real botY: Math.max(inset + 2 * r, dropShape.height - inset)
+                        fillColor: "transparent"
+                        strokeColor: theme.accent
+                        strokeWidth: 2
+                        strokeStyle: ShapePath.DashLine
+                        dashPattern: [4, 3]
+                        startX: leftX + r
+                        startY: topY
+                        PathLine { x: dropPath.rightX - dropPath.r; y: dropPath.topY }
+                        PathArc { x: dropPath.rightX; y: dropPath.topY + dropPath.r; radiusX: dropPath.r; radiusY: dropPath.r }
+                        PathLine { x: dropPath.rightX; y: dropPath.botY - dropPath.r }
+                        PathArc { x: dropPath.rightX - dropPath.r; y: dropPath.botY; radiusX: dropPath.r; radiusY: dropPath.r }
+                        PathLine { x: dropPath.leftX + dropPath.r; y: dropPath.botY }
+                        PathArc { x: dropPath.leftX; y: dropPath.botY - dropPath.r; radiusX: dropPath.r; radiusY: dropPath.r }
+                        PathLine { x: dropPath.leftX; y: dropPath.topY + dropPath.r }
+                        PathArc { x: dropPath.leftX + dropPath.r; y: dropPath.topY; radiusX: dropPath.r; radiusY: dropPath.r }
+                    }
+                }
+
+                Column {
+                    anchors.centerIn: parent
+                    width: Math.max(0, parent.width - 24)
+                    spacing: 6
+
+                    AiGlyph {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        width: 32
+                        height: 32
+                        name: "clip"
+                        color: theme.accent
+                    }
+
+                    Text {
+                        width: parent.width
+                        horizontalAlignment: Text.AlignHCenter
+                        text: "Thả tệp để đính kèm"
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                        font.pixelSize: 14
+                        font.bold: true
+                        lineHeightMode: Text.FixedHeight
+                        lineHeight: 21
+                        color: theme.fg
+                    }
+
+                    Text {
+                        width: parent.width
+                        horizontalAlignment: Text.AlignHCenter
+                        text: "Tệp sẽ được thêm vào bản nháp."
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                        font.pixelSize: 13
+                        lineHeightMode: Text.FixedHeight
+                        lineHeight: 18
+                        color: theme.sub
+                    }
+                }
+            }
+        }
     }
 
     DBus.DBusServiceWatcher {
@@ -669,6 +1263,11 @@ Item {
                         border.width: 1
                         border.color: theme.line
                     }
+                    onOpened: {
+                        attachMenu.currentIndex = 0
+                        if (attachMenu.contentItem)
+                            attachMenu.contentItem.forceActiveFocus()
+                    }
                     onClosed: {
                         if (!chat.disposed && chat.isShown)
                             composer.forceActiveFocus()
@@ -739,7 +1338,7 @@ Item {
                             if (chat.phase === "offline")
                                 chat.reconnect()
                             else if (chat.phase !== "closed")
-                                chat.dispatch("logout")
+                                chat.enqueue("logout")
                         }
                     }
                 }
@@ -753,7 +1352,7 @@ Item {
             Layout.minimumHeight: 0
             Layout.preferredHeight: 0
             colors: theme
-            notice: chat.note || (chat.autoDemo ? "Auto chỉ minh họa · Công cụ bị khóa" : "Sandbox · Chỉ văn bản · Không MCP")
+            notice: chat.note || (chat.autoDemo ? "Auto chỉ minh họa · Công cụ bị khóa" : "Sandbox · Không MCP")
             placeholderText: chat.phase === "ready"
                 ? "Nhập câu hỏi đầu tiên bên dưới."
                 : (chat.phase === "offline"
@@ -761,252 +1360,471 @@ Item {
                     : "Xác nhận trong Konsole và đăng nhập Google trong Firefox của máy ảo.")
         }
 
-        Rectangle {
-            id: aiComposer
-            objectName: "aiComposer"
+        ColumnLayout {
+            id: dockLayout
             Layout.fillWidth: true
             Layout.minimumWidth: 0
             Layout.minimumHeight: 0
-            Layout.preferredHeight: composerInner.implicitHeight + 2 * border.width + 2 * padY
-            readonly property real padX: chat.narrow ? 8 : 12
-            readonly property real padY: chat.narrow ? 8 : 10
-            radius: 14
-            color: theme.card
-            border.width: 1
-            border.color: composer.activeFocus ? theme.accent : theme.line
-            clip: true
+            spacing: 6
 
-            ColumnLayout {
-                id: composerInner
-                anchors.fill: parent
-                anchors.leftMargin: aiComposer.border.width + aiComposer.padX
-                anchors.rightMargin: aiComposer.border.width + aiComposer.padX
-                anchors.topMargin: aiComposer.border.width + aiComposer.padY
-                anchors.bottomMargin: aiComposer.border.width + aiComposer.padY
-                spacing: 16
+            AiAttachmentStrip {
+                id: attachStrip
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                theme: chat.theme
+                itemsModel: itemsModel
+                compact: chat.compact
+                roomTaken: shareNoticeLoader.item !== null && mainLayout.height > 0
+                    && headerRow.implicitHeight + 2 * mainLayout.spacing + implicitHeight + dockLayout.spacing
+                        + shareNoticeLoader.item.implicitHeight > mainLayout.height
+                onDetachRequested: (itemId, index) => chat.detachItem(itemId, index)
+            }
 
-                C.ScrollView {
-                    id: composerScroll
-                    Layout.fillWidth: true
-                    Layout.minimumWidth: 0
-                    Layout.minimumHeight: 0
-                    readonly property real minLineHeight: Math.ceil(composer.font.pixelSize * 1.5)
-                    readonly property real composerChromeHeight: 2 * aiComposer.border.width + 2 * aiComposer.padY + composerInner.spacing + toolsRow.implicitHeight
-                    readonly property real maxTextHeight: mainLayout.height > 0
-                        ? Math.min(64, Math.max(0, mainLayout.height - headerRow.implicitHeight - 2 * mainLayout.spacing - composerChromeHeight))
-                        : 64
-                    Layout.preferredHeight: Math.min(maxTextHeight, Math.max(minLineHeight, Math.ceil(composer.contentHeight)))
-                    clip: true
-                    padding: 0
-                    topPadding: 0
-                    bottomPadding: 0
-                    leftPadding: 0
-                    rightPadding: 0
-                    contentWidth: availableWidth
-                    C.ScrollBar.horizontal.policy: C.ScrollBar.AlwaysOff
-                    background: null
+            Rectangle {
+                id: dockNotice
+                objectName: "aiDockNotice"
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                visible: chat.dockNoticeLines.length > 0 && !chat.shareNoticeOpen
+                readonly property real padY: (chat.dockNoticeTight && dockLayout.width < 346) ? 5 : 8
+                readonly property real padX: 12
+                implicitHeight: visible ? (dockNoticeCol.implicitHeight + 2 * (border.width + padY)) : 0
+                radius: 12
+                color: theme.card
+                border.width: 1
+                border.color: theme.accent
 
-                    C.TextArea {
-                        id: composer
-                        function handleEnter(event, composing) {
-                            if ((event.modifiers & Qt.ShiftModifier) || composing) {
-                                event.accepted = false
-                                return
+                ColumnLayout {
+                    id: dockNoticeCol
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.leftMargin: dockNotice.border.width + dockNotice.padX
+                    anchors.rightMargin: dockNotice.border.width + dockNotice.padX
+                    anchors.topMargin: dockNotice.border.width + dockNotice.padY
+                    spacing: 6
+
+                    Repeater {
+                        model: chat.dockNoticeLines
+                        RowLayout {
+                            required property string modelData
+                            Layout.fillWidth: true
+                            spacing: 8
+
+                            AiGlyph {
+                                Layout.preferredWidth: 18
+                                Layout.preferredHeight: 18
+                                Layout.alignment: Qt.AlignVCenter
+                                name: "warn"
+                                color: theme.accent
                             }
-                            chat.submit()
+
+                            Text {
+                                Layout.fillWidth: true
+                                Layout.alignment: Qt.AlignVCenter
+                                text: modelData
+                                textFormat: Text.PlainText
+                                wrapMode: Text.Wrap
+                                maximumLineCount: 3
+                                elide: Text.ElideRight
+                                font.pixelSize: 13
+                                lineHeightMode: Text.FixedHeight
+                                lineHeight: 18
+                                color: theme.fg
+                            }
                         }
-                        onTextChanged: {
-                            if (!chat.draftReady || chat.disposed)
-                                return
-                            chat.note = ""
-                            AiDraft.text = text
-                            AiDraft.cursor = cursorPosition
-                        }
-                        onCursorPositionChanged: {
-                            if (!chat.draftReady || chat.disposed)
-                                return
-                            AiDraft.cursor = cursorPosition
-                        }
-                        textFormat: TextEdit.PlainText
-                        wrapMode: TextEdit.Wrap
+                    }
+                }
+            }
+
+            Loader {
+                id: shareNoticeLoader
+                objectName: "aiShareNoticeLoader"
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                active: chat.shareNoticeOpen
+                visible: active
+                sourceComponent: Component {
+                    AiShareNotice {
+                        theme: chat.theme
+                        mode: chat.shareNoticeMode
+                        secretNames: chat.secretItemNames()
+                        compact: chat.compact
+                        onAccepted: chat.acceptShareNotice()
+                        onCancelled: chat.closeShareNotice(true)
+                    }
+                }
+            }
+
+            Rectangle {
+                id: aiComposer
+                objectName: "aiComposer"
+                visible: !chat.shareNoticeOpen
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                Layout.minimumHeight: 0
+                Layout.preferredHeight: composerInner.implicitHeight + 2 * border.width + 2 * padY
+                readonly property real padX: chat.narrow ? 8 : 12
+                readonly property real padY: chat.narrow ? 8 : 10
+                radius: 14
+                color: theme.card
+                border.width: 1
+                border.color: composer.activeFocus ? theme.accent : theme.line
+                clip: true
+
+                C.Menu {
+                    id: attachMenu
+                    objectName: "aiAttachMenu"
+                    parent: aiComposer
+                    focus: true
+                    enter: null
+                    // Empty, not null: org.kde.desktop reads popup.exit.running.
+                    exit: Transition {}
+                    x: 0
+                    y: -height - 6
+                    width: 208
+                    implicitHeight: 82
+                    // 1 px border and 6 px padding. org.kde.desktop sets each side itself.
+                    padding: 7
+                    topPadding: 7
+                    bottomPadding: 7
+                    leftPadding: 7
+                    rightPadding: 7
+                    topInset: 0
+                    bottomInset: 0
+                    leftInset: 0
+                    rightInset: 0
+                    closePolicy: C.Popup.CloseOnEscape | C.Popup.CloseOnPressOutsideParent
+                    palette.window: theme.card
+                    palette.windowText: theme.fg
+                    palette.base: theme.bg
+                    palette.text: theme.fg
+                    palette.button: theme.card
+                    palette.buttonText: theme.fg
+                    palette.highlight: theme.bg
+                    palette.highlightedText: theme.fg
+                    palette.mid: theme.line
+                    palette.dark: theme.line
+                    background: Rectangle {
+                        implicitWidth: 208
+                        implicitHeight: 82
+                        radius: 14
+                        color: theme.card
+                        border.width: 1
+                        border.color: theme.line
+                    }
+                    onOpened: {
+                        attachMenu.currentIndex = 0
+                        if (attachMenu.contentItem)
+                            attachMenu.contentItem.forceActiveFocus()
+                    }
+                    onClosed: {
+                        const suppress = chat.attachSuppressFocus
+                        chat.attachSuppressFocus = false
+                        if (!suppress && !chat.disposed && chat.isShown)
+                            attachBtn.forceActiveFocus()
+                    }
+
+                    C.MenuItem {
+                        id: attachFilesItem
+                        objectName: "aiAttachFilesItem"
+                        text: "Thêm tệp…"
+                        height: 34
+                        implicitHeight: 34
+                        topInset: 0
+                        bottomInset: 0
+                        leftInset: 0
+                        rightInset: 0
                         padding: 0
+                        leftPadding: 10
+                        rightPadding: 10
                         topPadding: 0
                         bottomPadding: 0
-                        leftPadding: 0
-                        rightPadding: 0
-                        font.pixelSize: 14
-                        background: null
-                        color: theme.fg
-                        placeholderTextColor: theme.sub
-                        selectionColor: theme.accent
-                        selectedTextColor: theme.accentText
-                        placeholderText: "Nhập câu hỏi tiếp theo…"
-                        Keys.onReturnPressed: event => handleEnter(event, inputMethodComposing)
-                        Keys.onEnterPressed: event => handleEnter(event, inputMethodComposing)
+                        background: Rectangle {
+                            implicitWidth: 194
+                            implicitHeight: 34
+                            radius: 10
+                            color: (attachFilesItem.highlighted || attachFilesItem.down) ? theme.bg : "transparent"
+                            border.width: attachFilesItem.highlighted ? 2 : 0
+                            border.color: theme.accent
+                        }
+                        contentItem: RowLayout {
+                            spacing: 8
+
+                            AiGlyph {
+                                Layout.preferredWidth: 16
+                                Layout.preferredHeight: 16
+                                Layout.alignment: Qt.AlignVCenter
+                                name: "clip"
+                                color: theme.fg
+                            }
+
+                            C.Label {
+                                Layout.fillWidth: true
+                                Layout.alignment: Qt.AlignVCenter
+                                text: attachFilesItem.text
+                                textFormat: Text.PlainText
+                                font.pixelSize: 13
+                                lineHeightMode: Text.FixedHeight
+                                lineHeight: 18
+                                color: theme.fg
+                            }
+                        }
+                        onTriggered: {
+                            chat.attachSuppressFocus = true
+                            attachMenu.close()
+                            if (chat.canAttach)
+                                fileDialogLoader.active = true
+                        }
+                    }
+
+                    C.MenuItem {
+                        id: attachFoldersItem
+                        objectName: "aiAttachFoldersItem"
+                        text: "Thư mục cho @…"
+                        height: 34
+                        implicitHeight: 34
+                        topInset: 0
+                        bottomInset: 0
+                        leftInset: 0
+                        rightInset: 0
+                        padding: 0
+                        leftPadding: 10
+                        rightPadding: 10
+                        topPadding: 0
+                        bottomPadding: 0
+                        background: Rectangle {
+                            implicitWidth: 194
+                            implicitHeight: 34
+                            radius: 10
+                            color: (attachFoldersItem.highlighted || attachFoldersItem.down) ? theme.bg : "transparent"
+                            border.width: attachFoldersItem.highlighted ? 2 : 0
+                            border.color: theme.accent
+                        }
+                        contentItem: RowLayout {
+                            spacing: 8
+
+                            AiGlyph {
+                                Layout.preferredWidth: 16
+                                Layout.preferredHeight: 16
+                                Layout.alignment: Qt.AlignVCenter
+                                name: "folder"
+                                color: theme.fg
+                            }
+
+                            C.Label {
+                                Layout.fillWidth: true
+                                Layout.alignment: Qt.AlignVCenter
+                                text: attachFoldersItem.text
+                                textFormat: Text.PlainText
+                                font.pixelSize: 13
+                                lineHeightMode: Text.FixedHeight
+                                lineHeight: 18
+                                color: theme.fg
+                            }
+                        }
+                        onTriggered: {
+                            chat.attachSuppressFocus = true
+                            attachMenu.close()
+                            chat.foldersRequested()
+                        }
                     }
                 }
 
-                Item {
-                    id: toolsRow
-                    Layout.fillWidth: true
-                    Layout.minimumWidth: 0
-                    Layout.minimumHeight: implicitHeight
-                    Layout.preferredHeight: implicitHeight
-                    readonly property real toolGap: chat.narrow ? 4 : (chat.compact ? 5 : 8)
-                    readonly property real maxModelW: Math.max(0, width - attachBtn.width - reviewModeBox.width - sendBtn.width - 3 * toolGap)
-                    implicitHeight: Math.max(26, attachBtn.implicitHeight, modelChip.implicitHeight, reviewModeBox.implicitHeight)
+                ColumnLayout {
+                    id: composerInner
+                    anchors.fill: parent
+                    anchors.leftMargin: aiComposer.border.width + aiComposer.padX
+                    anchors.rightMargin: aiComposer.border.width + aiComposer.padX
+                    anchors.topMargin: aiComposer.border.width + aiComposer.padY
+                    anchors.bottomMargin: aiComposer.border.width + aiComposer.padY
+                    spacing: 16
 
-                    C.ToolButton {
-                        id: attachBtn
-                        objectName: "aiAttach"
-                        x: 0
-                        anchors.verticalCenter: parent.verticalCenter
-                        enabled: false
-                        opacity: 1
-                        text: "＋"
-                        Accessible.name: "Chỉ văn bản"
-                        font.family: "Noto Sans CJK JP"
-                        font.pixelSize: 18
+                    C.ScrollView {
+                        id: composerScroll
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        Layout.minimumHeight: 0
+                        readonly property real minLineHeight: Math.ceil(composer.font.pixelSize * 1.5)
+                        readonly property real extraDockHeight: (attachStrip.visible ? attachStrip.implicitHeight + dockLayout.spacing : 0)
+                            + (dockNotice.visible ? dockNotice.implicitHeight + dockLayout.spacing : 0)
+                        readonly property real composerChromeHeight: 2 * aiComposer.border.width + 2 * aiComposer.padY + composerInner.spacing + toolsRow.implicitHeight
+                        readonly property real maxTextHeight: mainLayout.height > 0
+                            ? Math.min(64, Math.max(0, mainLayout.height - headerRow.implicitHeight - 2 * mainLayout.spacing - extraDockHeight - composerChromeHeight))
+                            : 64
+                        Layout.preferredHeight: Math.min(maxTextHeight, Math.max(minLineHeight, Math.ceil(composer.contentHeight)))
+                        clip: true
                         padding: 0
-                        horizontalPadding: 0
-                        verticalPadding: 0
                         topPadding: 0
                         bottomPadding: 0
                         leftPadding: 0
                         rightPadding: 0
-                        width: implicitWidth
-                        height: implicitHeight
-                        implicitWidth: contentItem ? Math.ceil(contentItem.implicitWidth) : 0
-                        implicitHeight: contentItem ? Math.ceil(contentItem.implicitHeight) : 0
+                        contentWidth: availableWidth
+                        C.ScrollBar.horizontal.policy: C.ScrollBar.AlwaysOff
                         background: null
-                        contentItem: C.Label {
-                            text: attachBtn.text
-                            textFormat: Text.PlainText
-                            font: attachBtn.font
-                            color: theme.fg
-                            opacity: 1
-                            verticalAlignment: Text.AlignVCenter
-                        }
-                    }
 
-                    C.Label {
-                        id: modelChip
-                        objectName: "aiModelChip"
-                        x: attachBtn.x + attachBtn.width + toolsRow.toolGap
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: Math.min(Math.ceil(implicitWidth), toolsRow.maxModelW)
-                        height: Math.ceil(font.pixelSize * 1.5)
-                        text: "✦ " + chat.modelName + " · Medium ▾"
-                        textFormat: Text.PlainText
-                        elide: Text.ElideRight
-                        maximumLineCount: 1
-                        verticalAlignment: Text.AlignTop
-                        font.family: "Noto Sans Symbols 2"
-                        font.pixelSize: 13
-                        lineHeightMode: Text.FixedHeight
-                        lineHeight: font.pixelSize * 1.5
-                        color: theme.fg
-                    }
-
-                    C.ComboBox {
-                        id: reviewModeBox
-                        objectName: "aiReviewMode"
-                        Accessible.name: "Chế độ duyệt"
-                        x: modelChip.x + modelChip.width + toolsRow.toolGap
-                        anchors.verticalCenter: parent.verticalCenter
-                        model: ["Ask Review", "Auto"]
-                        font.pixelSize: 13
-                        padding: 0
-                        topPadding: 0
-                        bottomPadding: 0
-                        leftPadding: 0
-                        rightPadding: 0
-                        spacing: 4
-                        width: implicitWidth
-                        height: implicitHeight
-                        implicitWidth: Math.ceil((contentItem ? contentItem.implicitWidth : 0) + spacing + (indicator ? indicator.implicitWidth : 0))
-                        implicitHeight: Math.ceil(font.pixelSize * 1.5)
-                        palette.window: theme.bg
-                        palette.windowText: theme.fg
-                        palette.base: theme.bg
-                        palette.text: theme.fg
-                        palette.button: theme.card
-                        palette.buttonText: theme.fg
-                        palette.highlight: theme.accent
-                        palette.highlightedText: theme.accentText
-                        palette.mid: theme.line
-                        palette.dark: theme.line
-                        background: Rectangle {
-                            radius: 4
-                            color: "transparent"
-                            border.width: reviewModeBox.visualFocus ? 1 : 0
-                            border.color: theme.accent
-                        }
-                        contentItem: C.Label {
-                            // org.kde.desktop reads these TextInput members from the contentItem.
-                            readonly property int selectionStart: 0
-                            readonly property string selectedText: ""
-                            function positionToRectangle(position) { return Qt.rect(0, 0, 0, 0) }
-                            text: reviewModeBox.displayText
-                            textFormat: Text.PlainText
-                            font: reviewModeBox.font
-                            lineHeightMode: Text.FixedHeight
-                            lineHeight: font.pixelSize * 1.5
-                            color: theme.fg
-                            verticalAlignment: Text.AlignTop
-                        }
-                        indicator: C.Label {
-                            x: reviewModeBox.width - width
-                            y: 0
-                            height: reviewModeBox.height
-                            text: "▾"
-                            textFormat: Text.PlainText
-                            font.family: "Noto Sans Symbols 2"
-                            font.pixelSize: reviewModeBox.font.pixelSize
-                            lineHeightMode: Text.FixedHeight
-                            lineHeight: font.pixelSize * 1.5
-                            color: theme.fg
-                            verticalAlignment: Text.AlignTop
-                            Accessible.ignored: true
-                        }
-                        delegate: C.ItemDelegate {
-                            id: modeItem
-                            required property string modelData
-                            required property int index
-                            width: ListView.view ? ListView.view.width : reviewModeBox.popup.availableWidth
-                            highlighted: reviewModeBox.highlightedIndex === index
-                            // org.kde.desktop insets the background, so the highlight misses the row edges.
-                            topInset: 0
-                            bottomInset: 0
-                            leftInset: 0
-                            rightInset: 0
+                        C.TextArea {
+                            id: composer
+                            function handleEnter(event, composing) {
+                                if ((event.modifiers & Qt.ShiftModifier) || composing) {
+                                    event.accepted = false
+                                    return
+                                }
+                                chat.submit()
+                            }
+                            function handlePasteKey(event, canPasteText) {
+                                if (canPasteText) {
+                                    event.accepted = false
+                                    return
+                                }
+                                if (chat.canAttach) {
+                                    chat.clearDockNotice()
+                                    chat.enqueue("paste")
+                                    event.accepted = true
+                                }
+                            }
+                            onTextChanged: {
+                                if (!chat.draftReady || chat.disposed)
+                                    return
+                                chat.note = ""
+                                chat.clearDockNotice()
+                                AiDraft.text = text
+                                AiDraft.cursor = cursorPosition
+                            }
+                            onCursorPositionChanged: {
+                                if (!chat.draftReady || chat.disposed)
+                                    return
+                                AiDraft.cursor = cursorPosition
+                            }
+                            textFormat: TextEdit.PlainText
+                            wrapMode: TextEdit.Wrap
                             padding: 0
-                            leftPadding: 10
-                            rightPadding: 10
-                            topPadding: 6
-                            bottomPadding: 6
+                            topPadding: 0
+                            bottomPadding: 0
+                            leftPadding: 0
+                            rightPadding: 0
+                            font.pixelSize: 14
+                            background: null
+                            color: theme.fg
+                            placeholderTextColor: theme.sub
+                            // org.kde.desktop draws the placeholder with this colour instead.
+                            Kirigami.Theme.inherit: false
+                            Kirigami.Theme.disabledTextColor: theme.sub
+                            selectionColor: theme.accent
+                            selectedTextColor: theme.accentText
+                            placeholderText: "Nhập câu hỏi tiếp theo…"
+                            Keys.onPressed: event => {
+                                if (event.matches(StandardKey.Paste)
+                                    || ((event.modifiers & Qt.ControlModifier)
+                                        && !(event.modifiers & Qt.ShiftModifier)
+                                        && !(event.modifiers & Qt.AltModifier)
+                                        && event.key === Qt.Key_V)) {
+                                    handlePasteKey(event, composer.canPaste)
+                                    return
+                                }
+                                if (event.key === Qt.Key_Escape && chat.dragActive) {
+                                    chat.dragActive = false
+                                    event.accepted = true
+                                }
+                            }
+                            Keys.onReturnPressed: event => handleEnter(event, inputMethodComposing)
+                            Keys.onEnterPressed: event => handleEnter(event, inputMethodComposing)
+                        }
+                    }
+
+                    Item {
+                        id: toolsRow
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        Layout.minimumHeight: implicitHeight
+                        Layout.preferredHeight: implicitHeight
+                        readonly property real toolGap: chat.narrow ? 4 : (chat.compact ? 5 : 8)
+                        readonly property real maxModelW: Math.max(0, width - attachBtn.width - reviewModeBox.width - sendBtn.width - 3 * toolGap)
+                        implicitHeight: Math.max(26, attachBtn.implicitHeight, modelChip.implicitHeight, reviewModeBox.implicitHeight)
+
+                        C.ToolButton {
+                            id: attachBtn
+                            objectName: "aiAttach"
+                            x: 0
+                            anchors.verticalCenter: parent.verticalCenter
+                            focusPolicy: Qt.StrongFocus
+                            activeFocusOnTab: enabled
+                            enabled: chat.canAttach
+                            opacity: 1
+                            text: "＋"
+                            Accessible.name: enabled ? "Thêm" : "Chưa thể thêm"
+                            Accessible.role: Accessible.ButtonMenu
+                            font.family: "Noto Sans CJK JP"
+                            font.pixelSize: 18
+                            padding: 0
+                            horizontalPadding: 0
+                            verticalPadding: 0
+                            topPadding: 0
+                            bottomPadding: 0
+                            leftPadding: 0
+                            rightPadding: 0
+                            width: implicitWidth
+                            height: implicitHeight
+                            implicitWidth: Math.max(24, contentItem ? Math.ceil(contentItem.implicitWidth) : 0)
+                            implicitHeight: Math.max(26, contentItem ? Math.ceil(contentItem.implicitHeight) : 0)
+                            background: Rectangle {
+                                radius: attachBtn.enabled ? 10 : Math.min(width, height) / 2
+                                color: "transparent"
+                                border.width: attachBtn.enabled ? (attachBtn.visualFocus ? 2 : 0) : 1
+                                border.color: attachBtn.enabled ? theme.accent : theme.line
+                            }
                             contentItem: C.Label {
-                                text: modeItem.modelData
+                                text: attachBtn.text
                                 textFormat: Text.PlainText
-                                font: reviewModeBox.font
-                                color: (modeItem.highlighted || modeItem.down) ? theme.accentText : theme.fg
+                                font: attachBtn.font
+                                color: !attachBtn.enabled ? theme.sub : (attachMenu.opened ? theme.accent : theme.fg)
+                                opacity: 1
+                                horizontalAlignment: Text.AlignHCenter
                                 verticalAlignment: Text.AlignVCenter
                             }
-                            background: Rectangle {
-                                radius: 4
-                                color: (modeItem.highlighted || modeItem.down) ? theme.accent : "transparent"
-                            }
+                            Keys.onReturnPressed: if (enabled) clicked()
+                            Keys.onEnterPressed: if (enabled) clicked()
+                            Keys.onDownPressed: if (enabled && !attachMenu.opened) attachMenu.open()
+                            onClicked: attachMenu.opened ? attachMenu.close() : attachMenu.open()
                         }
-                        popup: C.Popup {
-                            enter: null
-                            // Empty, not null: org.kde.desktop reads popup.exit.running.
-                            exit: Transition {}
-                            x: Math.max(-reviewModeBox.x, Math.min(0, toolsRow.width - reviewModeBox.x - width))
-                            y: -height - 2
-                            width: Math.max(120, reviewModeBox.implicitWidth + 24)
-                            implicitHeight: contentItem.implicitHeight + 8
-                            padding: 4
-                            closePolicy: C.Popup.CloseOnEscape | C.Popup.CloseOnPressOutsideParent
+
+                        C.Label {
+                            id: modelChip
+                            objectName: "aiModelChip"
+                            x: attachBtn.x + attachBtn.width + toolsRow.toolGap
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: Math.min(Math.ceil(implicitWidth), toolsRow.maxModelW)
+                            height: Math.ceil(font.pixelSize * 1.5)
+                            text: (chat.hideModelSpark ? "" : "✦ ") + chat.modelName + " · Medium ▾"
+                            textFormat: Text.PlainText
+                            elide: Text.ElideRight
+                            maximumLineCount: 1
+                            verticalAlignment: Text.AlignTop
+                            font.family: "Noto Sans Symbols 2"
+                            font.pixelSize: 13
+                            lineHeightMode: Text.FixedHeight
+                            lineHeight: font.pixelSize * 1.5
+                            color: theme.fg
+                        }
+
+                        C.ComboBox {
+                            id: reviewModeBox
+                            objectName: "aiReviewMode"
+                            Accessible.name: "Chế độ duyệt"
+                            x: modelChip.x + modelChip.width + toolsRow.toolGap
+                            anchors.verticalCenter: parent.verticalCenter
+                            model: ["Ask Review", "Auto"]
+                            font.pixelSize: 13
+                            padding: 0
+                            topPadding: 0
+                            bottomPadding: 0
+                            leftPadding: 0
+                            rightPadding: 0
+                            spacing: 4
+                            width: implicitWidth
+                            height: implicitHeight
+                            implicitWidth: Math.ceil((contentItem ? contentItem.implicitWidth : 0) + spacing + (indicator ? indicator.implicitWidth : 0))
+                            implicitHeight: Math.ceil(font.pixelSize * 1.5)
                             palette.window: theme.bg
                             palette.windowText: theme.fg
                             palette.base: theme.bg
@@ -1017,74 +1835,157 @@ Item {
                             palette.highlightedText: theme.accentText
                             palette.mid: theme.line
                             palette.dark: theme.line
-                            contentItem: ListView {
-                                clip: true
-                                implicitHeight: contentHeight
-                                model: reviewModeBox.popup.visible ? reviewModeBox.delegateModel : null
-                                currentIndex: reviewModeBox.highlightedIndex
-                                C.ScrollIndicator.vertical: C.ScrollIndicator {}
-                            }
                             background: Rectangle {
-                                radius: 8
-                                color: theme.bg
-                                border.width: 1
-                                border.color: theme.line
+                                radius: 4
+                                color: "transparent"
+                                border.width: reviewModeBox.visualFocus ? 1 : 0
+                                border.color: theme.accent
                             }
-                        }
-                        onActivated: index => chat.autoDemo = index === 1
-                    }
-
-                    C.Button {
-                        id: sendBtn
-                        objectName: "aiSend"
-                        x: toolsRow.width - width
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: 26
-                        height: 26
-                        implicitWidth: 26
-                        implicitHeight: 26
-                        padding: 0
-                        topPadding: 0
-                        bottomPadding: 0
-                        leftPadding: 0
-                        rightPadding: 0
-                        font.pixelSize: 13
-                        opacity: 1
-                        text: chat.phase === "streaming" ? "" : "↑"
-                        Accessible.name: chat.phase === "streaming" ? "Dừng" : "Gửi"
-                        enabled: (chat.phase === "streaming" && !chat.stopQueued)
-                            || (!chat.pending && !chat.morePending && chat.phase === "ready" && composer.text.trim().length > 0)
-                        background: Rectangle {
-                            radius: 13
-                            color: theme.accent
-                            border.width: sendBtn.visualFocus ? 2 : 0
-                            border.color: theme.fg
-                        }
-                        contentItem: Item {
-                            C.Label {
-                                anchors.centerIn: parent
-                                visible: chat.phase !== "streaming"
-                                text: "↑"
+                            contentItem: C.Label {
+                                // org.kde.desktop reads these TextInput members from the contentItem.
+                                readonly property int selectionStart: 0
+                                readonly property string selectedText: ""
+                                function positionToRectangle(position) { return Qt.rect(0, 0, 0, 0) }
+                                text: reviewModeBox.displayText
                                 textFormat: Text.PlainText
-                                font.pixelSize: 13
-                                font.bold: true
-                                color: theme.accentText
-                                horizontalAlignment: Text.AlignHCenter
-                                verticalAlignment: Text.AlignVCenter
+                                font: reviewModeBox.font
+                                lineHeightMode: Text.FixedHeight
+                                lineHeight: font.pixelSize * 1.5
+                                color: theme.fg
+                                verticalAlignment: Text.AlignTop
                             }
-                            Rectangle {
-                                objectName: "aiStopGlyph"
-                                anchors.centerIn: parent
-                                visible: chat.phase === "streaming"
-                                width: 9
-                                height: 9
-                                radius: 1
-                                color: theme.accentText
+                            indicator: C.Label {
+                                x: reviewModeBox.width - width
+                                y: 0
+                                height: reviewModeBox.height
+                                text: "▾"
+                                textFormat: Text.PlainText
+                                font.family: "Noto Sans Symbols 2"
+                                font.pixelSize: reviewModeBox.font.pixelSize
+                                lineHeightMode: Text.FixedHeight
+                                lineHeight: font.pixelSize * 1.5
+                                color: theme.fg
+                                verticalAlignment: Text.AlignTop
+                                Accessible.ignored: true
                             }
+                            delegate: C.ItemDelegate {
+                                id: modeItem
+                                required property string modelData
+                                required property int index
+                                width: ListView.view ? ListView.view.width : reviewModeBox.popup.availableWidth
+                                highlighted: reviewModeBox.highlightedIndex === index
+                                // org.kde.desktop insets the background, so the highlight misses the row edges.
+                                topInset: 0
+                                bottomInset: 0
+                                leftInset: 0
+                                rightInset: 0
+                                padding: 0
+                                leftPadding: 10
+                                rightPadding: 10
+                                topPadding: 6
+                                bottomPadding: 6
+                                contentItem: C.Label {
+                                    text: modeItem.modelData
+                                    textFormat: Text.PlainText
+                                    font: reviewModeBox.font
+                                    color: (modeItem.highlighted || modeItem.down) ? theme.accentText : theme.fg
+                                    verticalAlignment: Text.AlignVCenter
+                                }
+                                background: Rectangle {
+                                    radius: 4
+                                    color: (modeItem.highlighted || modeItem.down) ? theme.accent : "transparent"
+                                }
+                            }
+                            popup: C.Popup {
+                                enter: null
+                                // Empty, not null: org.kde.desktop reads popup.exit.running.
+                                exit: Transition {}
+                                x: Math.max(-reviewModeBox.x, Math.min(0, toolsRow.width - reviewModeBox.x - width))
+                                y: -height - 2
+                                width: Math.max(120, reviewModeBox.implicitWidth + 24)
+                                implicitHeight: contentItem.implicitHeight + 8
+                                padding: 4
+                                closePolicy: C.Popup.CloseOnEscape | C.Popup.CloseOnPressOutsideParent
+                                palette.window: theme.bg
+                                palette.windowText: theme.fg
+                                palette.base: theme.bg
+                                palette.text: theme.fg
+                                palette.button: theme.card
+                                palette.buttonText: theme.fg
+                                palette.highlight: theme.accent
+                                palette.highlightedText: theme.accentText
+                                palette.mid: theme.line
+                                palette.dark: theme.line
+                                contentItem: ListView {
+                                    clip: true
+                                    implicitHeight: contentHeight
+                                    model: reviewModeBox.popup.visible ? reviewModeBox.delegateModel : null
+                                    currentIndex: reviewModeBox.highlightedIndex
+                                    C.ScrollIndicator.vertical: C.ScrollIndicator {}
+                                }
+                                background: Rectangle {
+                                    radius: 8
+                                    color: theme.bg
+                                    border.width: 1
+                                    border.color: theme.line
+                                }
+                            }
+                            onActivated: index => chat.autoDemo = index === 1
                         }
-                        Keys.onReturnPressed: if (enabled) clicked()
-                        Keys.onEnterPressed: if (enabled) clicked()
-                        onClicked: chat.phase === "streaming" ? chat.requestStop() : chat.submit()
+
+                        C.Button {
+                            id: sendBtn
+                            objectName: "aiSend"
+                            x: toolsRow.width - width
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 26
+                            height: 26
+                            implicitWidth: 26
+                            implicitHeight: 26
+                            padding: 0
+                            topPadding: 0
+                            bottomPadding: 0
+                            leftPadding: 0
+                            rightPadding: 0
+                            font.pixelSize: 13
+                            opacity: 1
+                            text: chat.phase === "streaming" ? "" : "↑"
+                            Accessible.name: chat.phase === "streaming" ? "Dừng" : "Gửi"
+                            enabled: (chat.phase === "streaming" && !chat.stopQueued)
+                                || (!chat.sendBlockedByPending && !chat.morePending && chat.phase === "ready"
+                                    && (composer.text.trim().length > 0 || chat.stagedCount > 0))
+                            background: Rectangle {
+                                radius: 13
+                                color: sendBtn.enabled ? theme.accent : theme.card
+                                border.width: !sendBtn.enabled ? 1 : (sendBtn.visualFocus ? 2 : 0)
+                                border.color: sendBtn.enabled ? theme.fg : theme.line
+                            }
+                            contentItem: Item {
+                                C.Label {
+                                    anchors.centerIn: parent
+                                    visible: chat.phase !== "streaming"
+                                    text: "↑"
+                                    textFormat: Text.PlainText
+                                    font.pixelSize: 13
+                                    font.bold: true
+                                    color: sendBtn.enabled ? theme.accentText : theme.sub
+                                    horizontalAlignment: Text.AlignHCenter
+                                    verticalAlignment: Text.AlignVCenter
+                                }
+                                Rectangle {
+                                    objectName: "aiStopGlyph"
+                                    anchors.centerIn: parent
+                                    visible: chat.phase === "streaming"
+                                    width: 9
+                                    height: 9
+                                    radius: 1
+                                    color: sendBtn.enabled ? theme.accentText : theme.sub
+                                }
+                            }
+                            Keys.onReturnPressed: if (enabled) clicked()
+                            Keys.onEnterPressed: if (enabled) clicked()
+                            onClicked: chat.phase === "streaming" ? chat.requestStop() : chat.submit()
+                        }
                     }
                 }
             }

@@ -1,0 +1,34 @@
+import QtQuick
+import QtQuick.Shapes
+
+// The icons of the approved drawing. Theme icons change shape with the size
+// and the icon theme, and some keep their own colours.
+Shape {
+    id: glyph
+    objectName: "aiGlyph"
+    required property string name
+    property color color
+    readonly property var paths: ({
+        clip: "M9 14L17 6A2 2 0 0 1 20 9L10 19A4 4 0 0 1 4 13L14 3M8 15L16 7",
+        close: "M6 6L18 18M6 18L18 6",
+        doc: "M5 2H14L19 7V22H5ZM14 2V8H19M9 12H15M9 16H14",
+        folder: "M2 5H10L12 7H22V20H2ZM2 10H22",
+        pdf: "M5 2H14L19 7V10M14 2V8H19M3 20V13H5A2 2 0 0 1 5 17H3M10 13V20H11A3 3 0 0 0 14 17V16A3 3 0 0 0 11 13ZM17 20V13H21M17 16.5H20",
+        play: "M8 5V19L19 12Z",
+        warn: "M11 4Q12 2 13 4L22 20H2ZM12 10V14M12 17V17.2"
+    })
+    width: 18
+    height: width
+    preferredRendererType: Shape.CurveRenderer
+    Accessible.ignored: true
+
+    ShapePath {
+        scale: Qt.size(glyph.width / 24, glyph.width / 24)
+        strokeColor: glyph.color
+        strokeWidth: (glyph.name === "warn" ? 2 : 1.7) * glyph.width / 24
+        fillColor: glyph.name === "play" ? glyph.color : "transparent"
+        capStyle: ShapePath.RoundCap
+        joinStyle: ShapePath.RoundJoin
+        PathSvg { path: glyph.paths[glyph.name] }
+    }
+}
