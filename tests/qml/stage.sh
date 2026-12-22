@@ -39,3 +39,11 @@ cp -a "$SCRIPT_DIR"/*.qml "$DEST/"
 # The tests toggle mute: the staged bridge must never reach the real audio server.
 cp --remove-destination "$SCRIPT_DIR/stub_audio_bridge.py" \
     "$DEST/plasmoids/controlcenter/contents/code/audio_bridge.py"
+
+# tst_SystemServicesController counts, holds and answers the probe through a stub in a second copy
+# of the widget (the other tests keep the real probe), and runs a fake agent on its private bus.
+mkdir -p "$DEST/probe_stub"
+cp -a "$DEST/plasmoids/controlcenter/contents" "$DEST/probe_stub/contents"
+cp --remove-destination "$SCRIPT_DIR/stub_system_services_probe.py" \
+    "$DEST/probe_stub/contents/code/system_services_probe.py"
+cp "$SCRIPT_DIR/fake_agent.py" "$DEST/"

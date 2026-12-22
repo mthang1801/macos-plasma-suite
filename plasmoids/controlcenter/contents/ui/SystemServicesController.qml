@@ -25,6 +25,39 @@ Item {
     property int nightLightTemperature: 6500
     property bool loading: false
 
+    // While macosglass-agent serves, its document replaces the Python probe.
+    property Component agentSourceComponent: Qt.createComponent(
+        Qt.resolvedUrl("AgentServicesSource.qml"), servicesCtrl)
+    readonly property bool usingAgent: !!internal.agentDocument
+    property var clock: function() { return new Date(); }
+
+    QtObject {
+        id: internal
+
+        property string agentText: "" // the agent's document in use, as it arrived
+        property var agentDocument: null // the same, parsed; null while the probe serves
+        property bool agentRejected: false // broken or silent, until it registers again
+        // True while the agent keeps the "active now" entries of recentHistory up to date: only
+        // then is it known when one of them ended.
+        property bool historyCurrent: false
+        property bool hasValues: false // a document has been applied since the applet started
+        readonly property bool wantsUpdates: servicesCtrl.popupOpen
+            || (servicesCtrl.pollEnabled && servicesCtrl.pollSeconds > 0)
+
+        onWantsUpdatesChanged: {
+            if (wantsUpdates) {
+                servicesCtrl.applyAgentDocument();
+                return;
+            }
+            // The agent sends nothing while nothing changes, so its active entries are known to
+            // be active until now. The probe has stamped them with each of its answers.
+            if (historyCurrent) {
+                servicesCtrl.stampActive();
+            }
+            historyCurrent = false;
+        }
+    }
+
     property int reqSeq: 0
     property int latestSeq: 0
     property var pendingCommands: new Map()
@@ -32,6 +65,34 @@ Item {
     readonly property string probePath: decodeURIComponent(
         Qt.resolvedUrl("../code/system_services_probe.py").toString().replace(/^file:\/\//, "")
     )
+
+    // A Loader, so a Plasma without the D-Bus QML module keeps the probe.
+    Loader {
+        id: agentLoader
+        sourceComponent: servicesCtrl.agentSourceComponent.status === Component.Ready
+            ? servicesCtrl.agentSourceComponent : null
+        onLoaded: servicesCtrl.followAgent()
+    }
+
+    Connections {
+        target: agentLoader.item
+
+        function onRegisteredChanged() {
+            servicesCtrl.followAgent();
+        }
+
+        function onReadyChanged() {
+            servicesCtrl.followAgent();
+        }
+
+        function onStateChanged() {
+            servicesCtrl.followAgent();
+        }
+
+        function onLost() {
+            servicesCtrl.rejectAgent();
+        }
+    }
 
     Plasma5Support.DataSource {
         id: probeEngine
@@ -50,20 +111,13 @@ Item {
             }
             servicesCtrl.loading = false;
 
-            const rawOut = String(data.stdout || "").trim();
-            if (rawOut.length === 0) {
-                return;
-            }
-            let parsed = null;
-            try {
-                parsed = JSON.parse(rawOut);
-            } catch (e) {
-                return;
-            }
-            if (!parsed || !parsed.ok) {
+            const parsed = servicesCtrl.parseState(String(data.stdout || "").trim());
+            if (parsed === null) {
                 return;
             }
             servicesCtrl.applyProbeResult(parsed);
+            internal.hasValues = true;
+            internal.historyCurrent = false;
         }
 
         onSourceRemoved: function(sourceName) {
@@ -75,14 +129,86 @@ Item {
         return "'" + String(val === undefined || val === null ? "" : val).replace(/'/g, "'\\''") + "'";
     }
 
+    // The document of the probe or the agent, null if it cannot be used.
+    function parseState(text) {
+        try {
+            const parsed = JSON.parse(text);
+            return parsed && parsed.ok ? parsed : null;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    // Decides from the agent's source whether its document is used. usingAgent turns true only
+    // with a valid document, so it changes once for each real change.
+    function followAgent() {
+        const source = agentLoader.item;
+        if (!source.registered) {
+            internal.agentRejected = false;
+        }
+        // "ready" may not have followed "registered" yet.
+        if (!source.registered || !source.ready) {
+            dropAgent();
+            return;
+        }
+        const next = source.state;
+        // Equal includes both empty: ready, but the document has not arrived yet.
+        if (internal.agentRejected || next === internal.agentText) {
+            return;
+        }
+        const parsed = parseState(next);
+        if (parsed === null) {
+            rejectAgent();
+            return;
+        }
+        internal.agentText = next;
+        internal.agentDocument = parsed;
+        applyAgentDocument();
+    }
+
+    function dropAgent() {
+        internal.agentText = "";
+        internal.agentDocument = null;
+    }
+
+    function rejectAgent() {
+        internal.agentRejected = true;
+        dropAgent();
+    }
+
+    function applyAgentDocument() {
+        // Without updates wanted, only the first document is applied: it overtook the probe of the
+        // applet start, whose answer is ignored.
+        if (!usingAgent || (!internal.wantsUpdates && internal.hasValues)) {
+            return;
+        }
+        // The agent sends nothing while nothing changes, so an entry that was kept up to date and
+        // is now gone ended just now.
+        applyProbeResult(internal.agentDocument, internal.historyCurrent);
+        internal.hasValues = true;
+        internal.historyCurrent = internal.wantsUpdates;
+    }
+
+    // Sets "last active" of the active entries to now.
+    function stampActive() {
+        if (!recentHistory.some(function(entry) { return entry.activeNow; })) {
+            return;
+        }
+        const stamp = formatNowTime();
+        recentHistory = recentHistory.map(function(entry) {
+            return entry.activeNow ? Object.assign({}, entry, { time: stamp }) : entry;
+        });
+    }
+
     function formatNowTime() {
-        const d = new Date();
+        const d = clock();
         const hh = ("0" + d.getHours()).slice(-2);
         const mm = ("0" + d.getMinutes()).slice(-2);
         return hh + ":" + mm;
     }
 
-    function applyProbeResult(parsed) {
+    // endedNow: an entry that was active and is not in this document ended at this moment.
+    function applyProbeResult(parsed, endedNow) {
         dotCategory = String(parsed.dotCategory || "none");
         dotColor = String(parsed.dotColor || "transparent");
         pillLabel = String(parsed.pillLabel || "System Services");
@@ -99,8 +225,8 @@ Item {
             nightLightTemperature = Number(parsed.nightLight.temperature || 6500);
         }
 
+        const stamp = formatNowTime();
         if (list.length > 0) {
-            const stamp = formatNowTime();
             const activeIds = {};
             const nextHist = [];
             for (let i = 0; i < list.length; ++i) {
@@ -127,7 +253,7 @@ Item {
                         appName: prev.appName,
                         detail: prev.detail,
                         color: prev.color,
-                        time: prev.time,
+                        time: endedNow && prev.activeNow ? stamp : prev.time,
                         activeNow: false
                     });
                 }
@@ -144,7 +270,7 @@ Item {
                     appName: prev.appName,
                     detail: prev.detail,
                     color: prev.color,
-                    time: prev.time,
+                    time: endedNow && prev.activeNow ? stamp : prev.time,
                     activeNow: false
                 });
             }
@@ -153,6 +279,10 @@ Item {
     }
 
     function refreshNow() {
+        if (usingAgent) {
+            agentLoader.item.refresh();
+            return;
+        }
         const seq = ++reqSeq;
         latestSeq = seq;
         if (activeServices.length === 0) {
@@ -167,8 +297,24 @@ Item {
         id: backgroundTimer
         interval: Math.max(2000, Math.min(30000, servicesCtrl.pollSeconds * 1000))
         repeat: true
-        running: servicesCtrl.popupOpen || (servicesCtrl.pollEnabled && servicesCtrl.pollSeconds > 0)
+        running: !servicesCtrl.usingAgent && internal.wantsUpdates
         onTriggered: servicesCtrl.refreshNow()
+    }
+
+    onUsingAgentChanged: {
+        if (usingAgent) {
+            // A probe that is still running is now too late.
+            latestSeq = ++reqSeq;
+            loading = false;
+            return;
+        }
+        if (internal.historyCurrent) {
+            stampActive();
+            internal.historyCurrent = false;
+        }
+        if (internal.wantsUpdates) {
+            refreshNow();
+        }
     }
 
     onPopupOpenChanged: {

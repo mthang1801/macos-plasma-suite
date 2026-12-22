@@ -10,11 +10,12 @@ LAYOUT="stacked"
 PANEL_MODE="full"
 DRIVER_FILE=""
 RUN_SCRIPT=""
+AGENT_FILE=""
 TIMEOUT_SEC=120
 KEEP=0
 
 usage() {
-    echo "Usage: $0 --out DIR [--widget island|notifications|visualintelligence|dock|suite|stock] [--layout stacked|swapped|side|single] [--panel full|short] [--driver FILE.qml] [--run SCRIPT] [--timeout SEC] [--keep]" >&2
+    echo "Usage: $0 --out DIR [--widget island|notifications|visualintelligence|controlcenter|dock|suite|stock] [--layout stacked|swapped|side|single] [--panel full|short] [--driver FILE.qml] [--run SCRIPT] [--agent BINARY] [--timeout SEC] [--keep]" >&2
     exit 2
 }
 
@@ -26,6 +27,7 @@ while [ "$#" -gt 0 ]; do
         --panel) [ "$#" -ge 2 ] || usage; PANEL_MODE="$2"; shift 2 ;;
         --driver) [ "$#" -ge 2 ] || usage; DRIVER_FILE="$2"; shift 2 ;;
         --run) [ "$#" -ge 2 ] || usage; RUN_SCRIPT="$2"; shift 2 ;;
+        --agent) [ "$#" -ge 2 ] || usage; AGENT_FILE="$2"; shift 2 ;;
         --timeout) [ "$#" -ge 2 ] || usage; TIMEOUT_SEC="$2"; shift 2 ;;
         --keep) KEEP=1; shift ;;
         -h|--help) usage ;;
@@ -34,11 +36,13 @@ while [ "$#" -gt 0 ]; do
 done
 
 [ -n "$OUT_DIR" ] || { echo "Error: --out DIR is required" >&2; exit 2; }
-case "$WIDGET" in island|notifications|visualintelligence|dock|suite|stock) ;; *) echo "Error: invalid --widget '$WIDGET'" >&2; exit 2 ;; esac
+case "$WIDGET" in island|notifications|visualintelligence|controlcenter|dock|suite|stock) ;; *) echo "Error: invalid --widget '$WIDGET'" >&2; exit 2 ;; esac
 case "$LAYOUT" in stacked|swapped|side|single) ;; *) echo "Error: invalid --layout '$LAYOUT'" >&2; exit 2 ;; esac
 case "$PANEL_MODE" in full|short) ;; *) echo "Error: invalid --panel '$PANEL_MODE'" >&2; exit 2 ;; esac
 [ -z "$DRIVER_FILE" ] || [ -f "$DRIVER_FILE" ] || { echo "Error: driver file not found: $DRIVER_FILE" >&2; exit 2; }
 [ -z "$RUN_SCRIPT" ] || [ -f "$RUN_SCRIPT" ] || { echo "Error: run script not found: $RUN_SCRIPT" >&2; exit 2; }
+
+[ -z "$AGENT_FILE" ] || [ -x "$AGENT_FILE" ] || { echo "Error: agent not found: $AGENT_FILE" >&2; exit 2; }
 
 PLUGIN_ID="com.macosglass.${WIDGET}"
 PANEL_LOC="top"
@@ -149,6 +153,8 @@ if [ -n "$RUN_SCRIPT" ]; then
     chmod +x "$DIR/run-script.sh" || exit 2
     HAS_RUN=1
 fi
+
+[ -z "$AGENT_FILE" ] || cp "$AGENT_FILE" "$DIR/macosglass-agent" || exit 2
 
 OUTPUT_COUNT=2
 [ "$LAYOUT" = "single" ] && OUTPUT_COUNT=1
@@ -301,7 +307,7 @@ ev() {
 }
 
 cleanup() {
-    for pid in "\${SH:-}" "\${KA:-}"; do
+    for pid in "\${SH:-}" "\${KA:-}" "\${BENCH_AGENT_PID:-}"; do
         if [ -n "\$pid" ] && kill -0 "\$pid" 2>/dev/null; then
             kill "\$pid" 2>/dev/null || true
             wait "\$pid" 2>/dev/null || true
@@ -345,6 +351,12 @@ SH=""
 
 gdbus call --session -d org.kde.KWin -o /Scripting -m org.kde.kwin.Scripting.loadScript "\$BENCH_DIR/kwin.js" bench >/dev/null 2>&1
 gdbus call --session -d org.kde.KWin -o /Scripting -m org.kde.kwin.Scripting.start >/dev/null 2>&1
+
+# The run script may stop it and start another one.
+if [ -x "\$BENCH_DIR/macosglass-agent" ]; then
+    "\$BENCH_DIR/macosglass-agent" >> "\$BENCH_DIR/agent.log" 2>&1 &
+    export BENCH_AGENT_PID=\$!
+fi
 
 QML_XHR_ALLOW_FILE_READ=1 plasmashell --no-respawn > "\$BENCH_DIR/shell.log" 2>&1 &
 SH=\$!
