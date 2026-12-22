@@ -52,7 +52,12 @@ func checkReaped(t *testing.T, file string) {
 	}
 }
 
-const source = `{"type":"PipeWire:Interface:Node","info":{"props":{"media.class":"Audio/Source"}}}`
+const source = `{"type":"PipeWire:Interface:Node","info":{"props":{"media.class":"Audio/Source","node.name":"mic"}}}`
+
+// defaults is the metadata object that names the default source.
+func defaults(name string) string {
+	return `{"type":"PipeWire:Interface:Metadata","props":{"metadata.name":"default"},"metadata":[{"key":"other","value":7},{"key":"default.audio.source","value":{"name":"` + name + `"}}]}`
+}
 
 func fakeTools(t *testing.T, missing, body string) string {
 	t.Helper()
@@ -73,56 +78,72 @@ func fakeTools(t *testing.T, missing, body string) string {
 }
 
 func TestCanRecordNeedsEverything(t *testing.T) {
+	second := strings.Replace(source, `"mic"`, `"usb"`, 1)
 	for _, missing := range []string{"pw-record", "pw-play", "pw-dump"} {
 		fakeTools(t, missing, "printf '["+source+"]'")
-		if Available(t.Context(), DumpCmd) {
+		if Microphone(t.Context(), DumpCmd) != "" {
 			t.Error("available without", missing)
 		}
 	}
 	for _, tc := range []struct {
 		name, body string
-		want       bool
+		want       string
 	}{
-		{"source", "printf '[{}," + source + "]'", true},
-		{"virtual", "printf '[" + strings.Replace(source, "Audio/Source", "Audio/Source/Virtual", 1) + "]'", true},
-		{"none", "printf '[]'", false},
-		{"sink", "printf '[" + strings.Replace(source, "Audio/Source", "Audio/Sink", 1) + "]'", false},
-		{"monitor", "printf '[" + strings.Replace(source, "Audio/Source", "Audio/Sink/Monitor", 1) + "]'", false},
-		{"port", "printf '[" + strings.Replace(source, "Node", "Port", 1) + "]'", false},
-		{"broken", "printf '[broken," + source + "]'", false},
-		{"failed", "printf '[" + source + "]'; /bin/sleep 0.002; exit 7", false},
-		{"too large", "printf '%4194304s' ' '; printf '[" + source + "]'", false},
-		{"hang", "exec /bin/sleep 10", false},
+		{"source", "printf '[{}," + source + "]'", "mic"},
+		{"default", "printf '[" + source + "," + second + "," + defaults("usb") + "]'", "usb"},
+		{"default first", "printf '[" + defaults("usb") + "," + source + "," + second + "]'", "usb"},
+		{"default is a speaker", "printf '[" + strings.Replace(second, "Audio/Source", "Audio/Sink", 1) + "," + source + "," + defaults("usb") + "]'", "mic"},
+		{"only a speaker", "printf '[" + strings.Replace(source, "Audio/Source", "Audio/Sink", 1) + "," + defaults("mic") + "]'", ""},
+		{"number as name", "printf '[" + strings.Replace(source, `"mic"`, "47", 1) + "," + second + "]'", "usb"},
+		{"unfinished", "printf '[" + source + ",'", ""},
+		{"virtual", "printf '[" + strings.Replace(source, "Audio/Source", "Audio/Source/Virtual", 1) + "]'", "mic"},
+		{"none", "printf '[]'", ""},
+		{"sink", "printf '[" + strings.Replace(source, "Audio/Source", "Audio/Sink", 1) + "]'", ""},
+		{"monitor", "printf '[" + strings.Replace(source, "Audio/Source", "Audio/Sink/Monitor", 1) + "]'", ""},
+		{"port", "printf '[" + strings.Replace(source, "Node", "Port", 1) + "]'", ""},
+		{"broken", "printf '[broken," + source + "]'", ""},
+		{"failed", "printf '[" + source + "]'; /bin/sleep 0.002; exit 7", ""},
+		{"too large", "printf '%4194304s' ' '; printf '[" + source + "]'", ""},
+		{"hang", "exec /bin/sleep 10", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := fakeTools(t, "", tc.body)
 			if tc.name == "hang" {
-				before := availableTimeout
-				availableTimeout = 100 * time.Millisecond
-				defer func() { availableTimeout = before }()
+				before := dumpTimeout
+				dumpTimeout = 100 * time.Millisecond
+				defer func() { dumpTimeout = before }()
 			}
 			start := time.Now()
-			if got := Available(t.Context(), DumpCmd); got != tc.want {
-				t.Errorf("available = %v", got)
+			if got := Microphone(t.Context(), DumpCmd); got != tc.want {
+				t.Errorf("microphone = %q", got)
 			}
 			if elapsed := time.Since(start); elapsed > 1400*time.Millisecond || tc.name == "hang" && (elapsed < 90*time.Millisecond || elapsed > 700*time.Millisecond) {
 				t.Error("unexpected probe duration", elapsed)
 			}
 			checkReaped(t, dir+"/pid")
+			if _, err := os.Stat(dir + "/audio"); !os.IsNotExist(err) {
+				t.Fatal("probe executed audio tool")
+			}
 		})
 	}
 }
 
-func TestAvailabilityNeverRecords(t *testing.T) {
-	dir := fakeTools(t, "", "printf '["+source+",'; exec /bin/sleep 10")
-	start := time.Now()
-	if !Available(t.Context(), DumpCmd) || time.Since(start) > 500*time.Millisecond {
-		t.Fatal("did not stop at first match")
+// Without a fixed target the session manager records the speakers when the
+// microphone goes away.
+func TestRecorderNamesItsMicrophone(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "args")
+	r := New([]string{helperScript(t, "rec", `printf '%s\n' "$@" > `+file+hold), "--raw", "-"}, nil)
+	t.Cleanup(r.Cancel)
+	if err := r.Start(t.Context(), ""); err != ErrNoMicrophone {
+		t.Fatal("recorded without a microphone", err)
 	}
-	if _, err := os.Stat(dir + "/audio"); !os.IsNotExist(err) {
-		t.Fatal("probe executed audio tool")
+	if err := r.Start(t.Context(), "usb mic"); err != nil {
+		t.Fatal(err)
 	}
-	checkReaped(t, dir+"/pid")
+	waitFor(t, time.Second, "arguments", func() bool { raw, _ := os.ReadFile(file); return bytes.HasSuffix(raw, []byte("-\n")) })
+	if raw, _ := os.ReadFile(file); string(raw) != "--target\nusb mic\n--raw\n-\n" {
+		t.Fatalf("arguments %q", raw)
+	}
 }
 
 func recording(t *testing.T, body string) *Recorder {
@@ -133,7 +154,7 @@ func recording(t *testing.T, body string) *Recorder {
 }
 func start(t *testing.T, r *Recorder) {
 	t.Helper()
-	if err := r.Start(t.Context()); err != nil {
+	if err := r.Start(t.Context(), "mic"); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -156,7 +177,7 @@ func TestClipIsWav(t *testing.T) {
 	}
 	r := recording(t, "cat '"+p+"'"+hold)
 	start(t, r)
-	if err := r.Start(t.Context()); err != ErrBusy {
+	if err := r.Start(t.Context(), "mic"); err != ErrBusy {
 		t.Fatal("second recording", err)
 	}
 	waitFor(t, time.Second, "half second", func() bool { return r.Status().Seconds == .5 })
@@ -342,7 +363,7 @@ func TestCancelDuringStop(t *testing.T) {
 	rec := helperScript(t, "rec", "trap 'echo int > "+pid+"' INT\nhead -c 16000 /dev/zero\nwhile :; do :; done")
 	r := New([]string{rec}, nil)
 	r.KillTimeout = 120 * time.Millisecond
-	if err := r.Start(t.Context()); err != nil {
+	if err := r.Start(t.Context(), "mic"); err != nil {
 		t.Fatal(err)
 	}
 	defer r.Cancel()
@@ -372,13 +393,14 @@ func TestVoiceProcess(t *testing.T) {
 		time.Sleep(5 * time.Second)
 		return
 	}
-	for _, cmd := range [][]string{RecordCmd, PlayCmd} {
-		if strings.Join(cmd[1:], " ") != "--raw --rate 16000 --channels 1 --format s16 -" {
-			t.Error("wrong PipeWire arguments")
-		}
+	const format = "--raw --rate 16000 --channels 1 --format s16 -"
+	if strings.Join(PlayCmd[1:], " ") != format ||
+		strings.Join(RecordCmd[1:], " ") != "-P { node.dont-reconnect=true node.dont-fallback=true } "+format {
+		t.Error("wrong PipeWire arguments")
 	}
 	t.Setenv("VOICE_TEST_CHILD", "1")
-	r := New([]string{os.Args[0], "-test.run=^TestVoiceProcess$", "--", "$HOME"}, nil)
+	script := helperScript(t, "rec", `shift 2; exec '`+os.Args[0]+`' "$@"`) // drops --target
+	r := New([]string{script, "-test.run=^TestVoiceProcess$", "--", "$HOME"}, nil)
 	t.Cleanup(r.Cancel)
 	start(t, r)
 	waitFor(t, time.Second, "child process contract", func() bool { return r.Status().Seconds == .5 })

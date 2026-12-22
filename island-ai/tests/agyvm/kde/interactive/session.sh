@@ -14,6 +14,12 @@ if [[ -f /run/island/smoke ]]; then
 fi
 [[ $XDG_SESSION_TYPE == wayland && $(rpm -q --qf '%{VERSION}' plasma-workspace) == 6.7.6 ]]
 echo 'Island AI  |  Fedora 43 KDE 6.7.6  |  Temporary session'
+if grep -qw 'island.voice=1' /proc/cmdline; then
+    # Voice clips only: no network, browser, CLI or panel.
+    stage voice
+    /run/island/probe voice >/dev/ttyS0
+    exit 0
+fi
 nm-online -q -t 45
 curl -4fsS --connect-timeout 8 --max-time 15 --retry 2 https://accounts.google.com/robots.txt -o /dev/null
 stage google

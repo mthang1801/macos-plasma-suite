@@ -1188,12 +1188,8 @@ func (t *trial) checkCanRecordLocked() {
 	pending := make(chan struct{})
 	t.voiceChecking = pending
 	gen, enabled := t.gen, t.hasAudioCap && t.lockSubscribed
-	check := t.availableCmd
-	if check == nil {
-		check = voice.Available
-	}
 	t.mu.Unlock()
-	ok := enabled && check(t.voiceCtx, t.dumpCmd)
+	ok := enabled && t.microphone() != ""
 	t.mu.Lock()
 	close(pending)
 	t.voiceChecking = nil
@@ -1209,6 +1205,14 @@ func (t *trial) checkCanRecordLocked() {
 			fmt.Println("ISLAND_TRIAL voice=none")
 		}
 	}
+}
+
+// Never hold mu here: it lists the devices.
+func (t *trial) microphone() string {
+	if t.microphoneCmd != nil {
+		return t.microphoneCmd(t.voiceCtx, t.dumpCmd)
+	}
+	return voice.Microphone(t.voiceCtx, t.dumpCmd)
 }
 
 func (t *trial) beforeReadyLocked(model string) bool {
@@ -1313,7 +1317,7 @@ func (t *trial) startRecording() (string, *dbus.Error) {
 
 	r := t.recorder
 	r.StopPlay()
-	err := r.Start(t.voiceCtx)
+	err := r.Start(t.voiceCtx, t.microphone())
 	t.mu.Lock()
 	if err != nil {
 		if gen == t.gen {

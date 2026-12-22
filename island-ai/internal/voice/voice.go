@@ -29,7 +29,10 @@ const (
 )
 
 var (
-	RecordCmd       = []string{"pw-record", "--raw", "--rate", "16000", "--channels", "1", "--format", "s16", "-"}
+	// Without these the session manager moves a recording whose microphone is
+	// gone to the monitor of the speakers.
+	RecordCmd = []string{"pw-record", "-P", "{ node.dont-reconnect=true node.dont-fallback=true }",
+		"--raw", "--rate", "16000", "--channels", "1", "--format", "s16", "-"}
 	PlayCmd         = []string{"pw-play", "--raw", "--rate", "16000", "--channels", "1", "--format", "s16", "-"}
 	DumpCmd         = []string{"pw-dump"}
 	ErrNoMicrophone = errors.New("voice: no microphone")
@@ -38,7 +41,7 @@ var (
 	ErrNotRecording = errors.New("voice: not recording")
 	ErrInvalidWAV   = errors.New("voice: invalid wav")
 
-	availableTimeout = time.Second
+	dumpTimeout = time.Second
 )
 
 type process struct {
@@ -94,65 +97,90 @@ func (p *process) stop(grace time.Duration) {
 	<-p.done
 }
 
-// Available lists nodes only. Never start either audio command here.
-func Available(ctx context.Context, dump []string) bool {
+// Microphone names the source to record from: the default one, else the first.
+// The default can be the monitor of a speaker, which is not a microphone.
+// It lists nodes only. Never start either audio command here.
+func Microphone(ctx context.Context, dump []string) string {
 	for _, argv := range [][]string{RecordCmd, PlayCmd, dump} {
 		if len(argv) == 0 {
-			return false
+			return ""
 		}
 		if _, err := exec.LookPath(argv[0]); err != nil {
-			return false
+			return ""
 		}
 	}
-	ctx, cancel := context.WithTimeout(ctx, availableTimeout)
+	ctx, cancel := context.WithTimeout(ctx, dumpTimeout)
 	defer cancel()
 	if ctx.Err() != nil {
-		return false
+		return ""
 	}
 	rd, wr, err := os.Pipe()
 	if err != nil {
-		return false
+		return ""
 	}
 	defer rd.Close()
 	p, err := launch(dump, nil, wr)
 	wr.Close()
 	if err != nil {
-		return false
+		return ""
 	}
 	defer p.stop(0)
 	stop := context.AfterFunc(ctx, func() { rd.Close() })
 	defer stop()
 	dec := json.NewDecoder(io.LimitReader(rd, 4<<20))
 	if tok, err := dec.Token(); err != nil || tok != json.Delim('[') {
-		return false
+		return ""
 	}
-	for ctx.Err() == nil && dec.More() {
-		var node struct {
+	var sources []string
+	var preferred string
+	for dec.More() {
+		var object struct {
 			Type string
 			Info struct {
 				Props struct {
-					Class string `json:"media.class"`
+					Class any `json:"media.class"`
+					Name  any `json:"node.name"` // pw-dump prints digits as a number
+				}
+			}
+			Props struct {
+				Name any `json:"metadata.name"`
+			}
+			Metadata []struct {
+				Key   string
+				Value any
+			}
+		}
+		if dec.Decode(&object) != nil {
+			return ""
+		}
+		switch object.Type {
+		case "PipeWire:Interface:Node":
+			class, name := object.Info.Props.Class, object.Info.Props.Name
+			if name, ok := name.(string); ok && name != "" && (class == "Audio/Source" || class == "Audio/Source/Virtual") {
+				sources = append(sources, name)
+			}
+		case "PipeWire:Interface:Metadata":
+			for _, entry := range object.Metadata {
+				if value, ok := entry.Value.(map[string]any); ok && object.Props.Name == "default" && entry.Key == "default.audio.source" {
+					preferred, _ = value["name"].(string)
 				}
 			}
 		}
-		if dec.Decode(&node) != nil {
-			return false
-		}
-		class := node.Info.Props.Class
-		if node.Type == "PipeWire:Interface:Node" && (class == "Audio/Source" || class == "Audio/Source/Virtual") {
-			// Stop decoding immediately. Honor a producer already exiting with
-			// an error, without waiting for the rest of a long or stalled dump.
-			select {
-			case <-p.done:
-				return p.err == nil && ctx.Err() == nil
-			case <-ctx.Done():
-				return false
-			case <-time.After(20 * time.Millisecond):
-				return ctx.Err() == nil
-			}
-		}
 	}
-	return false
+	if _, err := dec.Token(); err != nil {
+		return ""
+	}
+	select {
+	case <-p.done:
+	case <-ctx.Done():
+	}
+	if ctx.Err() != nil || p.err != nil || len(sources) == 0 {
+		return ""
+	}
+	if slices.Contains(sources, preferred) {
+		return preferred
+	}
+	return sources[0]
 }
 
 type Info struct {
@@ -219,7 +247,8 @@ func (s *capture) Write(data []byte) (int, error) {
 	return len(data), nil
 }
 
-func (r *Recorder) Start(ctx context.Context) error {
+// Start records from the source that Microphone named, and from no other.
+func (r *Recorder) Start(ctx context.Context, source string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.cur != nil {
@@ -228,12 +257,16 @@ func (r *Recorder) Start(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if source == "" || len(r.record) == 0 {
+		return ErrNoMicrophone
+	}
+	argv := append([]string{r.record[0], "--target", source}, r.record[1:]...)
 	s := &capture{
 		stop: make(chan struct{}), done: make(chan struct{}), limit: make(chan struct{}),
 		wav: make([]byte, WAVHeaderBytes, MaxClipWAVBytes), silent: true,
 		gap: r.StallTimeout, stall: time.NewTimer(r.StallTimeout), beat: time.NewTimer(r.HeartbeatTimeout),
 	}
-	p, err := launch(r.record, nil, s)
+	p, err := launch(argv, nil, s)
 	if err != nil {
 		s.stall.Stop()
 		s.beat.Stop()

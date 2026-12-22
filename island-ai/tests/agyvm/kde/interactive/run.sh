@@ -4,7 +4,7 @@ set -euo pipefail
 umask 077
 ulimit -c 0
 export GOWORK=off GOPROXY=off GONOPROXY=none CGO_ENABLED=0 GOMAXPROCS=2
-[[ $EUID != 0 && -w /dev/kvm && ($# == 3 || $# == 4) && ($3 == check || $3 == manual || $3 == media) ]]
+[[ $EUID != 0 && -w /dev/kvm && ($# == 3 || $# == 4) && ($3 == check || $3 == voice || $3 == manual || $3 == media) ]]
 used=${4:-0}
 [[ $used =~ ^[0-4]$ && ($3 == manual || $used == 0 || ($3 == media && $used -le 2)) ]]
 awk '/^MemAvailable:/ {ok=$2>=7864320} END {exit !ok}' /proc/meminfo
@@ -73,6 +73,12 @@ if [[ $3 == check ]]; then
     touch overlay/fixture/smoke
     sed -i '/property string activeTab:/a\    Timer { interval: 8500; running: true; onTriggered: root.openTab("ai") }' "$ui/main.qml"
     sed -i 's/readonly property bool smoke: false/readonly property bool smoke: true/' "$ui/TrialChat.qml"
+elif [[ $3 == voice ]]; then
+    # qemu gets no audio device. The guest plays the sample as its microphone.
+    display=none
+    limit=110
+    "$here/../media/make-samples.sh" overlay/fixture/samples
+    extra_cmdline=" island.voice=1"
 elif [[ $3 == media ]]; then
     "$here/../media/make-samples.sh" overlay/fixture/samples
     extra_cmdline=" island.media=1"
@@ -113,6 +119,14 @@ for ((i=0; i<limit; i++)); do
         fi
         if grep -aq '^ISLAND_TRIAL smoke-pass' status && grep -aqE '^ISLAND_TRIAL firefox[[:space:]]*$' status; then
             echo 'KDE trial PASS'
+            exit 0
+        fi
+    fi
+    if [[ $3 == voice && -s status ]]; then
+        if grep -aqE '^ISLAND_VOICE (fail|done)|^ISLAND_TRIAL blocked=' status; then
+            grep -a '^ISLAND_VOICE' status
+            grep -aq '^ISLAND_VOICE done' status || { echo 'KDE voice failed' >&2; exit 1; }
+            echo 'KDE voice PASS'
             exit 0
         fi
     fi

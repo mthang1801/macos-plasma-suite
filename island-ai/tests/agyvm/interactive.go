@@ -66,7 +66,7 @@ type trial struct {
 	pasteCmd       func(ctx context.Context) ([]byte, error)
 	recorder       *voice.Recorder
 	dumpCmd        []string
-	availableCmd   func(ctx context.Context, dump []string) bool
+	microphoneCmd  func(ctx context.Context, dump []string) string
 	lockSubscribed bool
 	voiceCtx       context.Context
 	voiceCancel    context.CancelFunc

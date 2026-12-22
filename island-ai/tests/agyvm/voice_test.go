@@ -62,7 +62,7 @@ func voiceLogin(t *testing.T) *composeHarness {
 	t.Helper()
 	h := newComposeHarness(t, "login", 0)
 	h.tr.lockSubscribed = true
-	h.tr.availableCmd = func(context.Context, []string) bool { return true }
+	h.tr.microphoneCmd = func(context.Context, []string) string { return "mic" }
 	h.tr.recorder = voice.New(nil, nil)
 	if !h.tr.event(trialEvent{"caps", "audio"}) || !h.tr.event(trialEvent{"catalog", sampleCatalogJSON(defaultModelID, "medium")}) {
 		t.Fatal("voice login")
@@ -165,7 +165,7 @@ func TestVoiceMissingCapabilityAndSmoke(t *testing.T) {
 	for _, fixture := range []bool{false, true} {
 		h := newComposeHarness(t, "login", 0)
 		h.tr.lockSubscribed = true
-		h.tr.availableCmd = func(context.Context, []string) bool { t.Error("unexpected device check"); return true }
+		h.tr.microphoneCmd = func(context.Context, []string) string { t.Error("unexpected device check"); return "mic" }
 		model := "fixture"
 		if !fixture {
 			model = defaultModelID
@@ -195,12 +195,12 @@ func TestVoiceFirstReady(t *testing.T) {
 	for _, choose := range []bool{false, true} {
 		h := voiceLogin(t)
 		calls := 0
-		h.tr.availableCmd = func(context.Context, []string) bool {
+		h.tr.microphoneCmd = func(context.Context, []string) string {
 			calls++
 			if calls == 1 && h.tr.snapshotView().State == "ready" {
 				t.Error("already ready")
 			}
-			return true
+			return "mic"
 		}
 		voiceReject(t, h, "rec-check", "InvalidAction")
 		if v := voiceView(t, h, "poll:0:0"); calls != 0 || !v.Audio {
@@ -271,7 +271,7 @@ func TestVoiceHangingDump(t *testing.T) {
 	}
 	marker := dir + "/calls"
 	h.tr.dumpCmd = fakeVoice(t, "echo called >> "+marker+voiceHold)
-	h.tr.availableCmd = nil
+	h.tr.microphoneCmd = nil
 	h.tr.panel.appendMessage("user", "text", "hi", "")
 	start := time.Now()
 	first := voiceAsync(h, "rec-check")
@@ -297,7 +297,7 @@ func TestVoiceHangingDump(t *testing.T) {
 func TestVoiceProbeLogout(t *testing.T) {
 	h := voiceReady(t, voiceHold)
 	entered, release := make(chan struct{}), make(chan struct{})
-	h.tr.availableCmd = func(context.Context, []string) bool { close(entered); <-release; return true }
+	h.tr.microphoneCmd = func(context.Context, []string) string { close(entered); <-release; return "mic" }
 	check := voiceAsync(h, "rec-check")
 	<-entered
 	h.mustCall(t, "logout")
@@ -335,7 +335,7 @@ func TestVoiceVerbs(t *testing.T) {
 	if v := voiceView(t, h, "detach:"+id); len(v.Items) != 0 || v.Recording == nil {
 		t.Fatal("detach while recording")
 	}
-	h.tr.availableCmd = func(context.Context, []string) bool { t.Error("heartbeat looked for devices"); return false }
+	h.tr.microphoneCmd = func(context.Context, []string) string { t.Error("heartbeat looked for devices"); return "" }
 	if v := voiceView(t, h, "poll:0:0"); !v.CanRecord || v.Recording == nil || v.Recording.Seconds != .5 || v.Recording.Level <= 0 || v.Recording.Level > 1 {
 		t.Fatalf("poll %+v", v)
 	}
@@ -688,4 +688,23 @@ func TestVoiceStaleGeneration(t *testing.T) {
 	if v := voiceView(t, h, "rec-stop"); len(v.Items) != 0 || v.VoiceNotice != "" {
 		t.Error("stale clip")
 	}
+}
+
+// The microphone may be gone, or another one the default, since the last check.
+func TestVoiceStartLooksForTheMicrophone(t *testing.T) {
+	h := voiceReady(t, voiceHold)
+	file := filepath.Join(t.TempDir(), "args")
+	h.tr.recorder = voice.New(fakeVoice(t, "echo \"$@\" > "+file+voiceHold), nil)
+	h.tr.microphoneCmd = func(context.Context, []string) string { return "" }
+	if v := voiceView(t, h, "rec-start"); v.Recording != nil || v.VoiceNotice != "microphone" || v.CanRecord {
+		t.Fatalf("recorded without a microphone %+v", v)
+	}
+	if _, err := os.Stat(file); !os.IsNotExist(err) {
+		t.Fatal("started a recorder")
+	}
+	h.tr.microphoneCmd = func(context.Context, []string) string { return "usb" }
+	h.mustCall(t, "rec-check")
+	h.mustCall(t, "rec-start")
+	eventuallyVoice(t, func() bool { raw, _ := os.ReadFile(file); return string(raw) == "--target usb\n" })
+	h.mustCall(t, "rec-cancel")
 }

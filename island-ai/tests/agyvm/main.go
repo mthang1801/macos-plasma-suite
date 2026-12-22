@@ -30,8 +30,11 @@ func inGuest() bool {
 
 func main() {
 	if os.Args[0] == kdeRunner && len(os.Args) == 2 {
-		if os.Args[1] == "interactive" {
+		switch os.Args[1] {
+		case "interactive":
 			os.Exit(interactive())
+		case "voice":
+			os.Exit(voiceCheck())
 		}
 		os.Exit(kde(os.Args[1]))
 	}
