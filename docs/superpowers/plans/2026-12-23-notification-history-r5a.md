@@ -6,7 +6,7 @@
 > - Gemini Neon xhigh reviews this plan before Task 1, and each slice (Tasks 1–2, 3–5, 6–7) before acceptance.
 > - Claude confirms every RED and GREEN with its own run, and commits after the owner's OK.
 
-**Status:** waiting for the owner's review.
+**Status:** approved by the owner on 2026-12-23. In progress.
 
 **Goal:** The Notification Center shows up to 5,000 stored messages page by page, its memory does not depend on how many there are, and links in a message open with one click.
 
