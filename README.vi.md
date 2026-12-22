@@ -301,6 +301,7 @@ Các tuỳ chọn thường dùng của `install-suite.sh`:
 - `--all-screens`: áp dụng Top Panel + Floating Dock trên mọi màn hình đang kết nối.
 - `--dock-backdrop blur|popout`: chọn nền Dock KWin Blur hoặc popout.
 - `--skip-continuity` / `--with-continuity`: bỏ qua hoặc bật cài dịch vụ Phone Continuity `macos-continuity.service` (mặc định tự bật khi có sẵn `dbus_next` & `aiohttp`).
+- `--skip-agent`: không build và không cài dịch vụ System Services (xem mục bên dưới).
 - `--with-packages` / `--with-boot-themes`: tuỳ chọn opt-in (cần `sudo`) cài thêm RPM Fedora còn thiếu hoặc theme SDDM/Plymouth.
 - `--restore --restart` / `--uninstall`: khôi phục bản backup (theme + panel) trước đó hoặc gỡ toàn bộ bộ widget.
 
@@ -309,6 +310,19 @@ Các tuỳ chọn thường dùng của `install-suite.sh`:
 | `Meta` (Windows) / `Alt+F1` | Mở **App Grid Launcher Center** (Dock) |
 | `Shift+Meta+Space` | Mở **Visual Intelligence** (OCR cục bộ / QR / Ask AI) |
 | Click đồng hồ góc trên phải | Trượt mở **Notification & Widgets Center** |
+
+## Dịch vụ System Services (tuỳ chọn)
+
+`macosglass-agent` là một dịch vụ user nhỏ, báo cho Control Center khi camera, micro, ghi màn hình, ứng dụng chặn ngủ, vị trí hoặc Night Light thay đổi, nhờ đó Control Center không phải chạy script Python liên tục. Khi không có dịch vụ, hoặc dịch vụ đã dừng hay không trả lời, Control Center dùng script Python. Không có dữ liệu nào nó đọc được rời khỏi máy.
+
+Cần Rust và `cargo` để build. `install-suite.sh` tự cài khi tìm thấy `cargo`.
+
+```bash
+./scripts/setup-agent.sh --install     # build và cài
+./scripts/setup-agent.sh --status      # xem đã cài gì và trạng thái dịch vụ
+systemctl --user stop macosglass-agent # dừng đến lần đăng nhập hoặc khởi động lại sau
+./scripts/setup-agent.sh --uninstall   # dừng, tắt tự khởi động và liệt kê các file cần xoá
+```
 
 ## Benchmark & dung lượng cài đặt
 

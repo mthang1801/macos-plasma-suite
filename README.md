@@ -308,6 +308,7 @@ Common `install-suite.sh` options:
 - `--all-screens`: configure Top Panels and Floating Docks across every connected monitor.
 - `--dock-backdrop blur|popout`: choose between KWin Blur capsule and popout backdrop on the Dock.
 - `--skip-continuity` / `--with-continuity`: skip or explicitly enable the `macos-continuity.service` Phone Continuity daemon (enabled by default when `dbus_next` & `aiohttp` are available).
+- `--skip-agent`: do not build or install the System Services agent (see below).
 - `--with-packages` / `--with-boot-themes`: opt-in (`sudo`) helpers for missing Fedora RPMs or SDDM/Plymouth boot themes.
 - `--restore --restart` / `--uninstall`: cleanly restore your previous config backup (theme + panels) or uninstall all suite Plasmoids.
 
@@ -316,6 +317,19 @@ Common `install-suite.sh` options:
 | `Meta` (Super) / `Alt+F1`  | Open **App Grid Launcher Center** (Dock)                 |
 | `Shift+Meta+Space`         | Launch **Visual Intelligence** (Local OCR / QR / Ask AI) |
 | Click top-right Clock pill | Slide open **Notification & Widgets Center**             |
+
+## System Services agent (optional)
+
+`macosglass-agent` is a small user service that tells the Control Center when camera, microphone, screen capture, sleep blockers, location or Night Light change, so the Control Center does not have to keep running its Python probe. Without the agent, or when it is stopped or not answering, the Control Center uses the probe. Nothing it reads leaves the machine.
+
+Building it needs Rust with `cargo`. `install-suite.sh` installs it when `cargo` is found.
+
+```bash
+./scripts/setup-agent.sh --install     # build and install
+./scripts/setup-agent.sh --status      # what is installed, and the service state
+systemctl --user stop macosglass-agent # stop it until the next login or restart
+./scripts/setup-agent.sh --uninstall   # stop and disable it, and list the files to delete
+```
 
 ## Benchmarks & Install Size
 

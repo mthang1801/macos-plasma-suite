@@ -32,6 +32,7 @@ SKIP_TOPBAR=0
 SKIP_DOCK=0
 SKIP_GLASS_SYNC=0
 SKIP_CONTINUITY=0
+SKIP_AGENT=0
 FIX_DOLPHIN=0
 DO_RESTART=0
 DO_RESTORE=0
@@ -120,11 +121,12 @@ Options:
   --skip-glass-sync            Skip suite-wide sync-glass.sh synchronization
   --skip-continuity            Skip installing/enabling macos-continuity.service (iPhone ANCS + Android KDE Connect)
   --with-continuity            Explicitly enable Phone Continuity bridge setup (enabled by default when deps are present)
+  --skip-agent                 Skip building/installing macosglass-agent (optional System Services service; needs cargo)
   --fix-dolphin                Ensure Dolphin solid background (runs automatically with theme setup)
   --with-theme                 Explicitly enable theme setup (enabled by default; backwards-compatible flag)
   --restart                    Restart plasma-plasmashell once at the end
   --restore [backup-dir]       Restore Plasma & theme configs from latest (or given) suite-* backup
-  --uninstall                  Uninstall all 6 widgets + dock-pin-bridge
+  --uninstall                  Uninstall all 6 widgets + dock-pin-bridge, Phone Continuity and macosglass-agent
   -h, --help                   Show this help message
 
 Shortcuts configured by default:
@@ -267,6 +269,10 @@ while [[ $# -gt 0 ]]; do
             SKIP_CONTINUITY=0
             shift
             ;;
+        --skip-agent)
+            SKIP_AGENT=1
+            shift
+            ;;
         --fix-dolphin)
             FIX_DOLPHIN=1
             shift
@@ -393,11 +399,15 @@ if [[ "$DO_UNINSTALL" -eq 1 ]]; then
     if [[ "$DRY_RUN" -eq 1 ]]; then
         echo "[DRY-RUN] Would uninstall all macOS Liquid Glass widgets + dock-pin-bridge via scripts/uninstall.sh all"
         echo "[DRY-RUN] Would uninstall Phone Continuity user service via scripts/setup-continuity.sh --uninstall"
+        echo "[DRY-RUN] Would uninstall macosglass-agent via scripts/setup-agent.sh --uninstall"
         exit 0
     fi
     "$SCRIPT_DIR/uninstall.sh" all
     if [[ -x "$SCRIPT_DIR/setup-continuity.sh" ]]; then
         "$SCRIPT_DIR/setup-continuity.sh" --uninstall || true
+    fi
+    if [[ -x "$SCRIPT_DIR/setup-agent.sh" ]]; then
+        "$SCRIPT_DIR/setup-agent.sh" --uninstall || true
     fi
     echo "If you also want to restore your previous Plasma panel layout & shortcuts:"
     echo "  $0 --restore --restart"
@@ -567,6 +577,21 @@ elif [[ "$VERBOSE" -eq 1 ]]; then
     "$SCRIPT_DIR/install.sh" all
 else
     "$SCRIPT_DIR/install.sh" all | grep -E '^(Installed |Done!)' || true
+fi
+echo
+
+echo "==> Resident System Services agent (optional)"
+if [[ "$SKIP_AGENT" -eq 1 ]]; then
+    echo "Skipped (--skip-agent)."
+elif [[ ! -x "$SCRIPT_DIR/setup-agent.sh" ]]; then
+    echo "Warning: setup-agent.sh not found at $SCRIPT_DIR/setup-agent.sh" >&2
+else
+    agent_args=(--install)
+    if [[ "$DRY_RUN" -eq 1 ]]; then
+        agent_args+=(--dry-run)
+    fi
+    "$SCRIPT_DIR/setup-agent.sh" "${agent_args[@]}" \
+        || echo "Warning: macosglass-agent was not installed; System Services keeps using the Python probe." >&2
 fi
 echo
 
@@ -912,6 +937,9 @@ else
     echo "    - Shift+Meta+Space     : Visual Intelligence (OCR / QR / Ask AI)"
     echo "    - Top-Right Clock Pill : Notification & Widgets Center"
     echo "    - Phone Continuity     : ./scripts/setup-continuity.sh --qr (or 'QR Pair' / 'Pair' inside Dynamic Island -> Live)"
+    if [[ "$SKIP_AGENT" -eq 0 ]]; then
+        echo "    - System Services agent: ./scripts/setup-agent.sh --status"
+    fi
     echo
     restart_plasmashell_if_requested
 fi
