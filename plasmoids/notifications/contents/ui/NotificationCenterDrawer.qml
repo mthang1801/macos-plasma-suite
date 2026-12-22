@@ -53,6 +53,11 @@ Window {
         drawerWin.useActiveScreen = activeMode;
         if (!activeMode && targetScreen) {
             drawerWin.screen = targetScreen;
+            // Set full target geometry before first show so the 0x0 window centre does not land on the wrong screen.
+            drawerWin.width = targetScreen.width;
+            drawerWin.height = targetScreen.height;
+            drawerWin.x = targetScreen.virtualX;
+            drawerWin.y = targetScreen.virtualY;
         }
         if (topBarPx && topBarPx > 0) {
             drawerWin.topInset = Math.round(topBarPx);

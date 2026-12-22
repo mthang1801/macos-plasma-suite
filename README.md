@@ -256,6 +256,69 @@ Common `install-suite.sh` options:
 | `Shift+Meta+Space`         | Launch **Visual Intelligence** (Local OCR / QR / Ask AI) |
 | Click top-right Clock pill | Slide open **Notification & Widgets Center**             |
 
+## Benchmarks & Install Size
+
+Measured on 2026-12-22 with Plasma 6.7.6 on Fedora 43 (Ryzen AI 9 365, Radeon 880M, 27 GB RAM). Your numbers will differ with hardware, screens and other widgets.
+
+### Install size
+
+| Component                                          |        Size |      Files |
+| -------------------------------------------------- | ----------: | ---------: |
+| 6 widgets + `dock-pin-bridge`                      |      1.6 MB |        160 |
+| Phone Continuity daemon                            |      0.2 MB |         10 |
+| **Widgets only (`--skip-theme`)**                  | **~1.8 MB** |   **~170** |
+| MacTahoe icons + pointers                          |       74 MB |     20,950 |
+| Fonts                                              |       50 MB |         25 |
+| GTK themes                                         |        9 MB |      3,460 |
+| Tahoe wallpaper                                    |        9 MB |          5 |
+| Kvantum, Plasma, Aurorae, KWin and color schemes   |        8 MB |       ~415 |
+| **Full suite with theme**                          | **~152 MB** | **~25,000** |
+
+- The icon theme is thousands of tiny files, so the full suite takes about **320 MB of real disk space** on Btrfs.
+- A shallow clone (`git clone --depth 1`) downloads about 87 MB and takes 187 MB on disk.
+- Packages added by `--with-packages` or `--with-boot-themes` are not included.
+
+### Idle cost
+
+`plasmashell` on two virtual screens, median of 3 cold starts. "Stock" has Kickoff, System Tray, Digital Clock and a Task Manager dock; "Suite" has all 6 widgets on both screens, with the Dock on one.
+
+| Idle desktop                                 |  Stock |  Suite | Difference |
+| -------------------------------------------- | -----: | -----: | ---------: |
+| Memory (private + swap)                      | 308 MB | 357 MB |     +49 MB |
+| `plasmashell` CPU, share of one core         |  0.2 % |  0.7 % |     +0.5 % |
+| Background status checks, share of one core  |    0 % |  6.2 % |     +6.2 % |
+| Longest UI freeze (10 ms sampling, 30 s)     |   none |   none |          — |
+
+### Opening speed
+
+Time from the open call until KWin shows the window, before its opening animation (21 opens each).
+
+| Window                          | First open | Later opens (median) | Slowest later open |
+| ------------------------------- | ---------: | -------------------: | -----------------: |
+| Dynamic Island popup            |      38 ms |                 4 ms |               9 ms |
+| Notification & Widgets Center   |      24 ms |                 4 ms |               6 ms |
+| App Grid Launcher               |      18 ms |                 6 ms |               8 ms |
+| Visual Intelligence overlay\*  |      55 ms |                16 ms |              17 ms |
+
+\* Without the time KWin needs to take the screenshot.
+
+### Long uptime on a real desktop
+
+One daily-use desktop with two screens and other widgets installed, so these totals are higher than the idle table.
+
+| `plasmashell`       | Before the uptime fix         | With the uptime fix (after v1.2.0)                    |
+| ------------------- | ----------------------------- | ----------------------------------------------------- |
+| UI freezes          | up to 1.4 s after 9.5 h       | none ≥ 20 ms in 30 s samples at 1, 2 and 4 h          |
+| Memory              | grew by about 800 MB in 9.5 h | 306 MB at 1 min, 484 MB at 50 min, 507 MB at 4 h      |
+
+Runs longer than 4 h with the fix have not been measured yet.
+
+Reproduce the idle and opening numbers in an isolated session that never touches your desktop (about 8 minutes, needs `bwrap`):
+
+```bash
+SAMPLE=30 ./tests/bench/measure.sh
+```
+
 ## Safe Sandbox Testing (Without Touching Your Live Desktop)
 
 ### Tier 1 — Single Widget Preview (`plasmawindowed`)
@@ -326,6 +389,9 @@ macos-plasma-suite/
 │   ├── fix-dolphin-background.sh   # Preserve solid Dolphin backdrop under Darkly/Kvantum
 │   ├── preview.sh                  # Tier 1 isolated plasmawindowed preview
 │   └── sandbox-desktop.sh          # Tier 2 nested kwin_wayland + plasmashell sandbox
+├── tests/
+│   ├── bench/                      # Isolated two-screen Plasma sessions: window placement tests & benchmarks
+│   └── qml/                        # QML unit tests
 └── docs/
     ├── media/                      # Light/Dark previews & Animated WebP feature demos
     └── specs/                      # Design specifications
