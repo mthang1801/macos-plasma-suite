@@ -102,7 +102,10 @@ cp "$SCRIPT_DIR/kwin.js" "$DIR/kwin.js" || exit 2
 : > "$DIR/kwin.log"
 
 if [ -n "$DRIVER_FILE" ]; then
-    python3 - "$DIR/src/plasmoids/$WIDGET/contents/ui/main.qml" "$DRIVER_FILE" "$DIR" "$WIDGET" <<'PYEOF' || exit 2
+    # suite: the driver goes into the notifications widget.
+    DRIVER_WIDGET="$WIDGET"
+    [ "$WIDGET" != "suite" ] || DRIVER_WIDGET="notifications"
+    python3 - "$DIR/src/plasmoids/$DRIVER_WIDGET/contents/ui/main.qml" "$DRIVER_FILE" "$DIR" "$DRIVER_WIDGET" <<'PYEOF' || exit 2
 import sys
 main_path, driver_path, bench_dir, widget = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
 SPECS = {
