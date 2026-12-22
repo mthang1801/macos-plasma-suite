@@ -116,6 +116,10 @@ Hai ảnh chụp trong máy ảo thử nghiệm, nội dung là dữ liệu gi�
 - **Đọc.** Khi bạn cuộn lên giữa lúc đang trả lời, màn hình giữ nguyên chỗ đang đọc. Nút **Tin mới** đưa bạn về cuối.
 - **Soạn.** `Enter` để gửi, `Shift+Enter` để xuống dòng. Bộ gõ tiếng Việt ghép xong chữ rồi tin mới được gửi.
 - **Điều khiển.** Nút gửi thành nút dừng khi đang trả lời. Nếu cuộc trò chuyện bị ngắt, **＋ Cuộc mới** mở cuộc khác và giữ nội dung cũ trên màn hình.
+- **Đính kèm.** Thêm ảnh, tệp văn bản và PDF bằng nút **＋**, bằng cách kéo thả hoặc dán ảnh. Mỗi tin tối đa 5 mục và 20 MiB. Siêu dữ liệu của ảnh được xoá. Lần đầu, tab giải thích rằng nội dung sẽ được gửi tới Google. Nếu tệp văn bản có vẻ chứa khoá hoặc mật khẩu, tab luôn hỏi lại.
+- **Tìm tệp bằng `@`.** Gõ `@` và một phần tên để tìm trong các thư mục bạn đã thêm, có dấu hay không dấu đều được. Tệp ẩn và tệp khoá không bao giờ hiện ra.
+- **Ghi âm.** Nút micro chỉ hiện khi máy ghi âm được. Ghi tối đa 2 phút, nghe lại rồi gửi hoặc xoá. Micro cũng đóng khi bạn rời tab hoặc khoá màn hình.
+- **Mô hình.** Chọn mô hình Gemini và mức suy luận. Thay đổi có hiệu lực từ tin kế tiếp.
 - **Lỗi.** Khi dịch vụ trả về dữ liệu không hợp lệ, tab hiện thông báo thay vì bị treo.
 - **Giao diện.** Màu theo chủ đề sáng hoặc tối của Plasma. Chữ trên giao diện hiện chỉ có tiếng Việt.
 
@@ -132,13 +136,14 @@ Kéo cạnh trái, cạnh phải, cạnh dưới hoặc hai góc dưới. Nội 
 
 **Chưa có**
 
-- Đính kèm ảnh, lịch sử trò chuyện và chọn mô hình. Mở được ô **Ask Review / Auto** nhưng chưa có tác dụng.
-- Công cụ, máy chủ MCP, quyền đọc tệp hay thông tin máy. Mọi yêu cầu cấp quyền từ agent đều bị từ chối.
+- Lịch sử trò chuyện. Mở được ô **Ask Review / Auto** nhưng chưa có tác dụng.
+- Thử đủ mọi loại tệp với dịch vụ thật. Gemini đã đọc đúng một ảnh mẫu. Với một đoạn ghi âm giọng máy, Gemini nghe đúng con số nhưng sai từ đầu tiên. PDF, micro thật và việc đổi mô hình chưa được thử với dịch vụ thật.
+- Công cụ, máy chủ MCP, quyền xem thông tin máy hay đọc tệp bạn không đính kèm. Mọi yêu cầu cấp quyền từ agent đều bị từ chối.
 - Chạy trên máy thật. [Tiêu chí phát hành](docs/specs/2026-12-16-island-ai.html) chưa đạt đủ.
 
 **Bộ nhớ**
 
-Sau 30–80 chu kỳ mở và đóng trong máy ảo, `plasmashell` tăng thêm 8–11 MiB với bản trên panel và khoảng 14 MiB với bản popup. Cả 11 lượt đo đều nằm trong giới hạn tăng, và 1.500 lần kéo giãn không làm tăng thêm so với chỉ mở tab. Xem [toàn bộ số đo và giới hạn](island-ai/README.md#p05n5) (tiếng Anh).
+Trong máy ảo, sau 40 chu kỳ mà chu kỳ nào cũng đính kèm tệp, ghi âm và mở năm menu, `plasmashell` tăng thêm khoảng 21 MiB với bản trên panel và 23–26 MiB với bản popup. Phần lớn đến từ lần dùng đầu tiên. Cả 6 lượt đo đều nằm trong [giới hạn tăng](island-ai/README.md#p05n6) (tiếng Anh). Trước khi có các tính năng này, mức tăng là 8–14 MiB, và 1.500 lần kéo giãn không làm tăng thêm so với chỉ mở tab ([các lượt đo trước](island-ai/README.md#p05n5)).
 
 <details>
 <summary><b>Chạy thử trong máy ảo</b> (dành cho người đóng góp)</summary>

@@ -116,6 +116,10 @@ Both images come from the test VM and show synthetic text.
 - **Reading.** Scroll up during a reply and the view stays where you are. **Tin mới** (new messages) takes you back to the end.
 - **Writing.** `Enter` sends and `Shift+Enter` starts a new line. Vietnamese input methods can finish composing before the message is sent.
 - **Control.** The send button becomes a stop button during a reply. If a conversation breaks, **＋ Cuộc mới** starts a new one and the old text stays on screen.
+- **Attachments.** Add images, text files and PDFs with **＋**, by dragging them in or by pasting an image. Up to 5 items and 20 MiB per message. Image metadata is removed. The first time, the tab explains that the content goes to Google. It asks again whenever a text file looks like it holds a key or password.
+- **Files with `@`.** Type `@` and part of a name to search the folders you added, with or without Vietnamese marks. Hidden files and key files are never listed.
+- **Voice clips.** The microphone button appears only when recording can work. Record up to 2 minutes, listen, then send or remove the clip. The microphone also closes when you leave the tab or lock the screen.
+- **Models.** Choose a Gemini model and its reasoning effort. The change applies from the next message.
 - **Errors.** An invalid answer from the service shows a message instead of leaving the tab stuck.
 - **Appearance.** Colours follow the light or dark Plasma theme. Interface text is in Vietnamese for now.
 
@@ -132,13 +136,14 @@ Drag the left, right or bottom edge, or a bottom corner. The text reflows and th
 
 **Not available yet**
 
-- Image attachments, conversation history and model selection. **Ask Review / Auto** can be opened, but does not change anything.
-- Tools, MCP servers and access to files or system information. Permission requests from the agent are rejected.
+- Conversation history. **Ask Review / Auto** can be opened, but does not change anything.
+- Proof of every file type with the real service. Gemini has read a test image correctly. Of a synthetic voice clip it understood the number, but not the first word. PDFs, a real microphone and switching models have not been tried with it yet.
+- Tools, MCP servers, and access to system information or to files you did not attach. Permission requests from the agent are rejected.
 - Use on a real desktop. The [release criteria](docs/specs/2026-12-16-island-ai.html) (Vietnamese) are not met yet.
 
 **Memory**
 
-In VM tests of 30 to 80 open and close cycles, `plasmashell` ended 8 to 11 MiB higher with the panel version and about 14 MiB higher with the popup. All 11 runs stayed within the growth limit, and 1,500 resizes added no more than opening the tab did. See [every run and its limits](island-ai/README.md#p05n5).
+In VM tests with attachments, a voice clip and five menus in each of 40 cycles, `plasmashell` ended about 21 MiB higher with the panel version and 23 to 26 MiB higher with the popup. Most of that comes with the first use. All 6 runs stayed within the [growth limit](island-ai/README.md#p05n6). Before the composer features the increase was 8 to 14 MiB, and 1,500 resizes added no more than opening the tab did ([earlier runs](island-ai/README.md#p05n5)).
 
 <details>
 <summary><b>Try it in the VM</b> (for contributors)</summary>
@@ -162,7 +167,7 @@ A manual session allows five messages. Turn off paid credits in the test account
 
 - **Plan** · [Go + QML design and release criteria](docs/specs/2026-12-16-island-ai.html), in Vietnamese.
 - **Desktop** · [Frame scheduling and text latency](island-ai/README.md#p05g), [Chat and Vietnamese input](island-ai/README.md#p05f), [Wayland window ownership](island-ai/README.md#p05e), [Qt Quick measurements](island-ai/README.md#p02d), [opening benchmarks](island-ai/README.md#p02c) and [low-memory checks](island-ai/README.md#p02b).
-- **Agent** · [Resizable tab and leak checks](island-ai/README.md#p05n5), [Agent panel memory](island-ai/README.md#p05n4), [Agent panel sandbox](island-ai/README.md#p05n2), [Mockup and plan](docs/specs/2026-12-16-island-ai.html#agent-panel), [Interactive VM trial](island-ai/README.md#p05m), [Desktop stability](island-ai/README.md#p05l), [Fault recovery](island-ai/README.md#p05k), [Ask Review / Auto plan](docs/specs/2026-12-16-island-ai.html#modes), [MCP discovery and CLI settings](island-ai/README.md#p05j), [CLI memory, CPU and low-RAM checks](island-ai/README.md#p05i), [Authentication and KDE Live sandbox](island-ai/README.md#p05h1), [Offline CPU and memory measurements](island-ai/README.md#p05d), [READ and SHARE checks](island-ai/README.md#p05c), [network isolation](island-ai/README.md#p05b) and [offline ACP handshake](island-ai/README.md#p05a).
+- **Agent** · [Composer context, models and voice](island-ai/README.md#p05n6), [Resizable tab and leak checks](island-ai/README.md#p05n5), [Agent panel memory](island-ai/README.md#p05n4), [Agent panel sandbox](island-ai/README.md#p05n2), [Mockup and plan](docs/specs/2026-12-16-island-ai.html#agent-panel), [Interactive VM trial](island-ai/README.md#p05m), [Desktop stability](island-ai/README.md#p05l), [Fault recovery](island-ai/README.md#p05k), [Ask Review / Auto plan](docs/specs/2026-12-16-island-ai.html#modes), [MCP discovery and CLI settings](island-ai/README.md#p05j), [CLI memory, CPU and low-RAM checks](island-ai/README.md#p05i), [Authentication and KDE Live sandbox](island-ai/README.md#p05h1), [Offline CPU and memory measurements](island-ai/README.md#p05d), [READ and SHARE checks](island-ai/README.md#p05c), [network isolation](island-ai/README.md#p05b) and [offline ACP handshake](island-ai/README.md#p05a).
 
 </details>
 

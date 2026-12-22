@@ -2330,3 +2330,108 @@ visible for a moment on a narrow tab, and the highlight did not fill the row.
   507 MB in four hours with the fix. The source is unknown.
 
 G0 remains blocked.
+
+## P0.5N.6
+
+**Context, models and voice in the composer · 23 December 2026.** The composer
+takes images, text files, PDFs, files found with `@` and voice clips, and lets
+the user choose a Gemini model and its effort. It follows the
+[composer drawing](../docs/specs/assets/2026-12-22-composer-mockup.html) and the
+[decisions](../docs/specs/2026-12-16-island-ai.html#composer-context) of
+22 December. It exists only in the VM trial.
+
+**Not accepted yet.** The five acceptance turns with a real account are still
+open, see [Limits](#p05n6-limits).
+
+### How content travels
+
+* The broker reads files, the clipboard and the microphone outside the sandbox,
+  only after an action of the user, and passes the content on through ACP. The
+  CLI gets no real path and no file tool. Every deny rule stays in place.
+* A message holds up to 5 items and 20 MiB. Images are decoded and encoded
+  again, which removes their metadata. Text that looks like it holds a key or a
+  password needs a second confirmation.
+* `@` searches the added folders only. Hidden and key files are never listed.
+  The kernel refuses links in the call that opens a file (`openat2`), so
+  swapping a file or folder for a link leads nowhere.
+* 🎙 appears only when the CLI accepts audio, the PipeWire tools exist and a
+  microphone is present. The check opens no microphone. A recording ends after
+  two minutes, when the tab is left, when the screen is locked, when the panel
+  stops asking, or when the microphone is unplugged. None starts while the
+  screen is locked.
+* ■ ends only the current answer. A model change that breaks the connection
+  keeps the transcript, the items and the sign-in.
+
+### Reviews
+
+A fresh Claude and Gemini Neon each read the whole branch before the final
+runs. Both found defects that the tests had missed. The worst: **＋ → Thêm tệp…
+attached nothing**, because the tests passed a JavaScript array where the real
+dialog returns a `list<url>`. The confirmed defects got tests that failed before
+the fix, except two small ones: the keyboard focus of the settings menu, and a
+screen that is locked before the broker starts.
+
+One text of the approved drawing changed. The `@` list said that only the first
+50,000 files were searched, but it also says so when time or folder depth was
+the limit. It now reads "Mới tìm trong một phần thư mục".
+
+### Checks
+
+* 327 of 327 Qt Quick results pass in each of nine configurations: Basic, Fusion
+  and the KDE desktop style at 100%, 150% and 200%.
+* The offline suite passes, with the race detector. Statement coverage of
+  `internal/` is 87.7%.
+* The headless VM run passes. The voice run in the VM passes 13 of 13 steps with
+  a virtual microphone, among them unplugging, locking and unlocking.
+* An early run with a real account read a test image correctly. Of a synthetic
+  clip saying "lemon thirty six" it understood the number. See the
+  [probe results](tests/agyvm/kde/media/README.md).
+
+### Memory
+
+Each cycle streams the fixture answers, attaches two images, a PDF and a text
+file, records a short clip, opens and closes the ＋ menu, the folder list, the
+model menu, the `@` list and the settings, and removes all 5 items. It does not
+play the clip or open the share notice. The limit is that of
+[P0.5N.5](#p05n5): 128 KiB per cycle over cycles 20–40 and over the last ten,
+released and closed.
+
+| Run, 40 cycles | Level | Growth, cycles 20–40 | Growth, last ten | Result |
+| --- | ---: | ---: | ---: | --- |
+| IslandMorphWindow 1 | +21.3 MiB | 43 KiB/cycle | 50 KiB/cycle | pass, level warning |
+| IslandMorphWindow 2 | +21.5 MiB | 41 KiB/cycle | 59 KiB/cycle | pass, level warning |
+| IslandMorphWindow 3 | +20.9 MiB | 29 KiB/cycle | 40 KiB/cycle | pass, level warning |
+| IslandPopup 1 | +23.7 MiB | 41 KiB/cycle | 42 KiB/cycle | pass, level warning |
+| IslandPopup 2 | +26.4 MiB | 46 KiB/cycle | 77 KiB/cycle | pass, level warning |
+| IslandPopup 3 | +22.9 MiB | 35 KiB/cycle | 0 KiB/cycle | pass, level warning |
+
+* The table shows the released values. The closed ones stay below 64 KiB per
+  cycle. No timer ran in a closed tab and no staged file was left.
+* **The level is higher than before the composer**, when it was 8 to 14 MiB.
+  17 to 20 MiB of it come with the first cycle, which loads every new part once.
+  All runs are above the 20 MiB at which the harness warns. A warning does not
+  fail a run.
+* Growth is about the same as in P0.5N.5, 30 to 50 KiB per cycle in the second
+  half. Why it does not reach zero was not traced here either.
+* The microphone and the model list are fixtures in these runs, so they say
+  nothing about PipeWire.
+* The runs used the final code. A run before the review fixes also passed and is
+  not listed.
+
+<a id="p05n6-limits"></a>
+### Limits
+
+* With the real service, PDFs, `@` files, model changes and stopping an answer
+  were never tried. All 8 approved turns are spent, some of them on an account
+  that Google refused.
+* No real microphone was used, and no Bluetooth headset, whose delay before the
+  first sound is unknown.
+* These were tested only offscreen or by the harness: dragging files in, the KDE
+  file dialogs, typing Vietnamese with an input method, pasting an image, and
+  screen readers.
+* Playback of a clip goes on when the tab is left.
+* While files are read or searched, a running answer pauses on screen for up to
+  a few seconds. ■ and sign-out do not wait.
+* The VM renders in software.
+
+G0 remains blocked.
