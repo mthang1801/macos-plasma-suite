@@ -109,20 +109,21 @@ func personal(ctx context.Context, addr string, args []string, mode string) int 
 	}
 	turnCtx, stop := context.WithTimeout(ctx, limit)
 	defer stop()
+	state := initialModelPref()
 	run := func(ctx context.Context, send func(prompter) error) error {
 		return liveExchange(ctx, args, func(in io.ReadCloser, out io.WriteCloser) error {
 			if mode == "media" {
 				return mediaProbe(ctx, acp.New(in, out), term)
 			}
 			if mode == "manual" {
-				return manualSession(ctx, acp.New(in, out), term, send)
+				return manualSessionWithState(ctx, acp.New(in, out), term, &state, send)
 			}
 			return verifySession(ctx, in, out, ask)
 		})
 	}
 	var turnErr error
 	if mode == "manual" {
-		turnErr = dialog(turnCtx, os.Stdout, os.Stdout, initialUsed(), run)
+		turnErr = dialogWithState(turnCtx, os.Stdout, os.Stdout, initialUsed(), &state, run)
 	} else {
 		turnErr = run(turnCtx, nil)
 	}

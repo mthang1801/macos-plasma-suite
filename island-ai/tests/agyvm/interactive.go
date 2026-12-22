@@ -29,29 +29,49 @@ type trialView struct {
 	Used          int
 	Items         []stagedItem
 	ShareAccepted bool
+	Models        []acp.Choice `json:",omitempty"`
+	Efforts       []acp.Choice `json:",omitempty"`
+	ModelNotice   string       `json:",omitempty"`
 }
 type trial struct {
-	mu          sync.Mutex
-	pipeMu      sync.Mutex
-	folderMu    sync.Mutex
-	prefMu      sync.Mutex
-	view        trialView
-	bus         *dbus.Conn
-	pipe        *os.File
-	cancel      context.CancelFunc
-	panel       trialPanel
-	staged      []internalStaged
-	folders     folders.Set
-	folderPaths map[string]string
-	pref        pref.Pref
-	prefDir     string
-	stageRoot   string
-	stageDir    string
-	ownerCheck  func(sender dbus.Sender) bool
-	pasteCmd    func(ctx context.Context) ([]byte, error)
-	turnWriting bool
-	turnCancel  bool
-	gen         uint64
+	mu           sync.Mutex
+	pipeMu       sync.Mutex
+	folderMu     sync.Mutex
+	prefMu       sync.Mutex
+	view         trialView
+	bus          *dbus.Conn
+	pipe         *os.File
+	cancel       context.CancelFunc
+	panel        trialPanel
+	staged       []internalStaged
+	folders      folders.Set
+	folderPaths  map[string]string
+	pref         pref.Pref
+	prefDir      string
+	stageRoot    string
+	stageDir     string
+	ownerCheck   func(sender dbus.Sender) bool
+	pasteCmd     func(ctx context.Context) ([]byte, error)
+	turnWriting  bool
+	turnCancel   bool
+	hasCatalog   bool
+	catalogDirty bool
+	pendingModel bool
+	pendingReset bool
+	gen          uint64
+}
+
+func (t *trial) savedModelPref() (string, string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if !strings.HasPrefix(t.pref.Model, "gemini-") || !isSafeModelValue(t.pref.Model) {
+		return "", ""
+	}
+	effort := t.pref.Effort
+	if !isSafeModelValue(effort) {
+		effort = ""
+	}
+	return t.pref.Model, effort
 }
 
 func (t *trial) Dispatch(sender dbus.Sender, request string) (string, *dbus.Error) {
@@ -76,6 +96,44 @@ func (t *trial) Dispatch(sender dbus.Sender, request string) (string, *dbus.Erro
 			return "", dbus.NewError("org.example.InvalidAction", nil)
 		}
 		return string(data), nil
+	case strings.HasPrefix(request, "model:"), strings.HasPrefix(request, "effort:"):
+		kind, val, _ := strings.Cut(request, ":")
+		if (v.State != "ready" && v.State != "choose") || !t.hasCatalog {
+			t.mu.Unlock()
+			return "", dbus.NewError("org.example.InvalidAction", nil)
+		}
+		if kind == "model" {
+			if val == "default" {
+				if !hasChoice(v.Models, defaultModelID) ||
+					(currentChoice(v.Models) == defaultModelID && len(v.Efforts) > 0 && !hasChoice(v.Efforts, defaultEffortValue)) {
+					t.mu.Unlock()
+					return "", dbus.NewError("org.example.InvalidAction", nil)
+				}
+			} else if !strings.HasPrefix(val, "gemini-") || !isSafeModelValue(val) || !hasChoice(v.Models, val) {
+				t.mu.Unlock()
+				return "", dbus.NewError("org.example.InvalidAction", nil)
+			}
+		} else if !isSafeModelValue(val) || !hasChoice(v.Efforts, val) {
+			t.mu.Unlock()
+			return "", dbus.NewError("org.example.InvalidAction", nil)
+		}
+		v.State = "connecting"
+		v.ModelNotice = ""
+		t.pendingModel = true
+		data, _ := marshalViewWire(t.copyViewWireLocked(true))
+		t.mu.Unlock()
+		if err := t.sendWorkerMsg(workerMsg{Kind: kind, Value: val}); err != nil {
+			t.mu.Lock()
+			notice := "[Không gửi được yêu cầu đổi mô hình.]"
+			if kind == "effort" {
+				notice = "[Không gửi được yêu cầu đổi mức suy luận.]"
+			}
+			failedJSON, dir, paths := t.failSendLocked(notice)
+			t.mu.Unlock()
+			removeStageFiles(dir, paths)
+			return failedJSON, nil
+		}
+		return string(data), nil
 	case request == "verified" && v.Model == "fixture" && v.Used == 3 && v.State == "ready":
 		fmt.Println("ISLAND_TRIAL smoke-pass")
 		data, _ := json.Marshal(t.copyView())
@@ -83,6 +141,8 @@ func (t *trial) Dispatch(sender dbus.Sender, request string) (string, *dbus.Erro
 		return string(data), nil
 	case request == "reset" && v.State == "interrupted" && v.Used < trialLimit:
 		v.State = "connecting"
+		t.pendingReset = true
+		t.pendingModel = false
 		data, _ := json.Marshal(t.copyView())
 		t.mu.Unlock()
 		if err := t.sendWorkerMsg(workerMsg{Kind: "reset"}); err != nil {
@@ -95,6 +155,7 @@ func (t *trial) Dispatch(sender dbus.Sender, request string) (string, *dbus.Erro
 		return string(data), nil
 	case request == "logout" || request == "stop":
 		*v = trialView{State: "closed", Used: v.Used, ShareAccepted: v.ShareAccepted}
+		t.hasCatalog, t.catalogDirty, t.pendingModel, t.pendingReset = false, false, false, false
 		dir, paths := t.takeStageCleanupLocked()
 		t.panel.clear()
 		data, _ := json.Marshal(t.copyView())
@@ -107,13 +168,13 @@ func (t *trial) Dispatch(sender dbus.Sender, request string) (string, *dbus.Erro
 		return string(data), nil
 	case strings.HasPrefix(request, "send:"):
 		text := strings.TrimPrefix(request, "send:")
-		if len(t.staged) > 0 {
-			t.mu.Unlock()
-			return "", dbus.NewError("org.example.ItemsChanged", nil)
-		}
 		if v.State != "ready" || v.Used >= trialLimit || !validText(text) {
 			t.mu.Unlock()
 			return "", dbus.NewError("org.example.InvalidTurn", nil)
+		}
+		if len(t.staged) > 0 {
+			t.mu.Unlock()
+			return "", dbus.NewError("org.example.ItemsChanged", nil)
 		}
 		v.Used++
 		v.State = "streaming"
@@ -133,20 +194,76 @@ func (t *trial) Dispatch(sender dbus.Sender, request string) (string, *dbus.Erro
 func (t *trial) event(e trialEvent) bool {
 	var cleanDir string
 	var cleanPaths []string
+	var saveModelPref bool
 	t.mu.Lock()
 	v := &t.view
 	switch {
-	case e.Kind == "ready" && (v.State == "login" || v.State == "connecting"):
+	case e.Kind == "catalog" && v.Model != "fixture" && (v.State == "login" || v.State == "connecting" || v.State == "ready" || v.State == "choose"):
+		ms, es, ok := validateCatalog(e.Value)
+		if !ok {
+			t.mu.Unlock()
+			return false
+		}
+		v.Models = ms
+		v.Efforts = es
+		t.hasCatalog = true
+		t.catalogDirty = true
+	case e.Kind == "ready" && (v.State == "login" || (v.State == "connecting" && !t.pendingModel)):
 		if len(e.Value) > 128 || !utf8.ValidString(e.Value) || strings.IndexFunc(e.Value, unicode.IsControl) >= 0 {
+			t.mu.Unlock()
+			return false
+		}
+		if t.hasCatalog {
+			if !strings.HasPrefix(e.Value, "gemini-") || !isSafeModelValue(e.Value) || currentChoice(v.Models) != e.Value {
+				t.mu.Unlock()
+				return false
+			}
+		} else if e.Value != "fixture" {
 			t.mu.Unlock()
 			return false
 		}
 		if v.State == "connecting" {
 			t.panel.newConversation()
 		}
+		t.pendingReset = false
 		v.State = "ready"
 		v.Model = e.Value
+		v.ModelNotice = ""
 		fmt.Println("ISLAND_TRIAL ready")
+		if t.hasCatalog {
+			fmt.Println("ISLAND_TRIAL model=" + e.Value)
+		}
+	case e.Kind == "chosen" && v.State == "connecting" && t.pendingModel && t.hasCatalog:
+		if !strings.HasPrefix(e.Value, "gemini-") || !isSafeModelValue(e.Value) || currentChoice(v.Models) != e.Value {
+			t.mu.Unlock()
+			return false
+		}
+		t.pendingModel = false
+		v.State = "ready"
+		v.Model = e.Value
+		v.ModelNotice = ""
+		t.pref.Model = e.Value
+		t.pref.Effort = currentChoice(v.Efforts)
+		saveModelPref = true
+		fmt.Println("ISLAND_TRIAL model=" + e.Value)
+	case e.Kind == "choose" && (v.State == "login" || v.State == "connecting") && t.hasCatalog:
+		if e.Value != "missing" && e.Value != "failed" {
+			t.mu.Unlock()
+			return false
+		}
+		if t.pendingReset {
+			t.panel.newConversation()
+		}
+		t.pendingReset = false
+		t.pendingModel = false
+		v.State = "choose"
+		v.ModelNotice = e.Value
+		if e.Value == "missing" {
+			v.Model = ""
+		} else {
+			v.Model = currentChoice(v.Models)
+		}
+		fmt.Println("ISLAND_TRIAL choose=" + e.Value)
 	case e.Kind == "delta" && v.State == "streaming":
 		if !t.panel.appendPreview(e.Value) {
 			t.mu.Unlock()
@@ -192,6 +309,9 @@ func (t *trial) event(e trialEvent) bool {
 		return false
 	}
 	t.mu.Unlock()
+	if saveModelPref {
+		t.savePref()
+	}
 	if cleanDir != "" || len(cleanPaths) > 0 {
 		removeStageFiles(cleanDir, cleanPaths)
 	}
@@ -287,6 +407,14 @@ func interactive() int {
 		return 77
 	}
 	cmd := sandbox(ctx, false, mode)
+	if mode == "manual" {
+		if m, e := broker.savedModelPref(); m != "" {
+			cmd.Env = append(cmd.Env, "ISLAND_MODEL="+m)
+			if e != "" {
+				cmd.Env = append(cmd.Env, "ISLAND_EFFORT="+e)
+			}
+		}
+	}
 	cmd.Stdin, cmd.Stdout = os.Stdin, child
 	if cmd.Start() != nil {
 		return 78

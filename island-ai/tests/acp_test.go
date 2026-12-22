@@ -450,7 +450,6 @@ func TestAttachmentsRequireShareAndCapability(t *testing.T) {
 }
 
 func TestAttachmentLimits(t *testing.T) {
-	c := openAllCaps(t, prompt+end)
 	six := make([]acp.Attachment, 6)
 	for i := range six {
 		six[i] = acp.Attachment{Kind: "text", Name: fmt.Sprintf("f%d.txt", i), MIME: "text/plain", Data: []byte("ok")}
@@ -459,6 +458,8 @@ func TestAttachmentLimits(t *testing.T) {
 	oversizedImage := make([]byte, (5<<20)+1)
 	bigPNG := testPNG(t, 4001, 2000)
 	bigJPG := testJPEG(t, 4001, 2000)
+	// Open last: the fixture is killed 5 seconds after it starts.
+	c := openAllCaps(t, prompt+end)
 
 	for _, tc := range []struct {
 		name string
@@ -926,6 +927,412 @@ func TestCancelKeepsSession(t *testing.T) {
 		// Session must be invalidated.
 		if err := c.Prompt(t.Context(), acp.Turn{Text: "after"}); err == nil {
 			t.Fatal("expected error on invalidated session")
+		}
+	})
+}
+
+func openCustomPipeAgent(t *testing.T, configOptions []map[string]any) (*acp.Client, *bufio.Scanner, *json.Encoder) {
+	t.Helper()
+	cliR, agyW := io.Pipe()
+	agyR, cliW := io.Pipe()
+	t.Cleanup(func() {
+		_ = cliR.Close()
+		_ = agyW.Close()
+		_ = agyR.Close()
+		_ = cliW.Close()
+	})
+	c := acp.New(cliR, cliW)
+	scan := bufio.NewScanner(agyR)
+	scan.Buffer(make([]byte, 4096), 1<<20)
+	enc := json.NewEncoder(agyW)
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if !scan.Scan() {
+			return
+		}
+		_ = enc.Encode(map[string]any{
+			"jsonrpc": "2.0", "id": 1,
+			"result": map[string]any{
+				"protocolVersion": 1,
+				"agentCapabilities": map[string]any{
+					"loadSession":        true,
+					"promptCapabilities": map[string]any{"image": true, "audio": true, "embeddedContext": true},
+				},
+				"authMethods": []map[string]any{{"id": "oauth-personal", "name": "Google"}},
+			},
+		})
+		if !scan.Scan() {
+			return
+		}
+		_ = enc.Encode(map[string]any{
+			"jsonrpc": "2.0", "id": 2,
+			"result": map[string]any{
+				"sessionId":     "chat",
+				"configOptions": configOptions,
+			},
+		})
+	}()
+	if err := c.Open(t.Context(), ""); err != nil {
+		t.Fatal(err)
+	}
+	<-done
+	return c, scan, enc
+}
+
+func TestCatalogListsOnlyGemini(t *testing.T) {
+	const mixed = `{"id":"model-picker","type":"select","category":"model","currentValue":"claude-4-opus","options":[` +
+		`{"value":"claude-4-opus","name":"Claude 4 Opus"},` +
+		`{"value":"gpt-5-high","name":"GPT 5"},` +
+		`{"value":"gemini","name":"Missing Dash"},` +
+		`{"value":"gemini-4-hydrogen-medium","name":"Gemini 4 Hydrogen (Medium)"},` +
+		`{"value":"gemini-4-neon-high","name":"Gemini 4 Neon"},` +
+		`{"value":"gemini-low","name":"Gemini Low Plain"}` +
+		`]}`
+	c := worker(t, strings.Replace(ready, models, mixed, 1))
+	if err := c.Open(t.Context(), ""); err != nil {
+		t.Fatal(err)
+	}
+	wantModels := []acp.Choice{
+		{Value: "gemini-4-hydrogen", Name: "Gemini 4 Hydrogen", Current: false},
+		{Value: "gemini-4-neon", Name: "Gemini 4 Neon", Current: false},
+		{Value: "gemini-low", Name: "Gemini Low Plain", Current: false},
+	}
+	if got := c.Models(); !reflect.DeepEqual(got, wantModels) {
+		t.Fatalf("Models() = %#v, want %#v", got, wantModels)
+	}
+	if got := c.Efforts(); len(got) != 0 {
+		t.Fatalf("Efforts() with non-gemini current model = %#v, want empty", got)
+	}
+	for _, bad := range []string{"claude-4-opus", "gpt-5-high", "gemini", "missing"} {
+		if err := c.SetModel(t.Context(), bad); err != acp.ErrChooseModel {
+			t.Errorf("SetModel(%q) = %v, want ErrChooseModel", bad, err)
+		}
+	}
+}
+
+func TestCatalogBothShapes(t *testing.T) {
+	combined := `{"id":"model-picker","type":"select","category":"model","currentValue":"gemini-4-hydrogen-medium","options":[` +
+		`{"value":"gemini-4-hydrogen-low","name":"Gemini 4 Hydrogen (Low)"},` +
+		`{"value":"gemini-4-hydrogen-medium"},` +
+		`{"value":"gemini-4-hydrogen-high","name":"Gemini 4 Hydrogen - High"},` +
+		`{"value":"gemini-4-neon-high"},` +
+		`{"value":"gemini-4-plain"}` +
+		`]}`
+	separate := `{"id":"model-picker","type":"select","category":"model","currentValue":"gemini-4-hydrogen","options":[` +
+		`{"value":"gemini-4-hydrogen","name":"Gemini 4 Hydrogen"},` +
+		`{"value":"gemini-4-neon"},` +
+		`{"value":"gemini-4-plain"}` +
+		`]},{"id":"thought_level","type":"select","currentValue":"medium","options":[` +
+		`{"value":"low"},{"value":"medium"},{"value":"high"}` +
+		`]}`
+
+	ca := worker(t, strings.Replace(ready, models, combined, 1))
+	if err := ca.Open(t.Context(), ""); err != nil {
+		t.Fatal(err)
+	}
+	cb := worker(t, strings.Replace(ready, models, separate, 1))
+	if err := cb.Open(t.Context(), ""); err != nil {
+		t.Fatal(err)
+	}
+
+	wantModels := []acp.Choice{
+		{Value: "gemini-4-hydrogen", Name: "Gemini 4 Hydrogen", Current: true},
+		{Value: "gemini-4-neon", Name: "Gemini 4 Neon", Current: false},
+		{Value: "gemini-4-plain", Name: "Gemini 4 Plain", Current: false},
+	}
+	wantEfforts := []acp.Choice{
+		{Value: "low", Name: "Low", Current: false},
+		{Value: "medium", Name: "Medium", Current: true},
+		{Value: "high", Name: "High", Current: false},
+	}
+	if !reflect.DeepEqual(ca.Models(), wantModels) || !reflect.DeepEqual(cb.Models(), wantModels) {
+		t.Fatalf("models mismatch:\ncombined=%#v\nseparate=%#v\nwant=%#v", ca.Models(), cb.Models(), wantModels)
+	}
+	if !reflect.DeepEqual(ca.Efforts(), wantEfforts) || !reflect.DeepEqual(cb.Efforts(), wantEfforts) {
+		t.Fatalf("efforts mismatch:\ncombined=%#v\nseparate=%#v\nwant=%#v", ca.Efforts(), cb.Efforts(), wantEfforts)
+	}
+
+	t.Run("combined keeps current else medium else first", func(t *testing.T) {
+		opts := []map[string]any{{
+			"id": "m", "type": "select", "category": "model",
+			"currentValue": "gemini-4-alpha-high",
+			"options": []map[string]any{
+				{"value": "gemini-4-alpha-high"},
+				{"value": "gemini-4-beta-low"},
+				{"value": "gemini-4-beta-medium"},
+				{"value": "gemini-4-beta-high"},
+				{"value": "gemini-4-gamma-low"},
+				{"value": "gemini-4-gamma-xhigh"},
+				{"value": "gemini-4-plain"},
+			},
+		}}
+		c, scan, enc := openCustomPipeAgent(t, opts)
+		replySet := func(wantID, wantVal string) {
+			t.Helper()
+			if !scan.Scan() {
+				t.Fatalf("missing set_config_option for %s", wantVal)
+			}
+			var req struct {
+				ID     int
+				Method string
+				Params struct{ ConfigID, Value string }
+			}
+			if err := json.Unmarshal(scan.Bytes(), &req); err != nil || req.Method != "session/set_config_option" || req.Params.ConfigID != wantID || req.Params.Value != wantVal {
+				t.Fatalf("got %s, want %s=%s", scan.Text(), wantID, wantVal)
+			}
+			next := []map[string]any{{
+				"id": "m", "type": "select", "category": "model",
+				"currentValue": wantVal, "options": opts[0]["options"],
+			}}
+			_ = enc.Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{"configOptions": next}})
+		}
+		// alpha-high -> beta keeps high.
+		done := make(chan error, 1)
+		go func() { done <- c.SetModel(t.Context(), "gemini-4-beta") }()
+		replySet("m", "gemini-4-beta-high")
+		if err := <-done; err != nil {
+			t.Fatalf("alpha->beta: %v", err)
+		}
+		// SetEffort to low on beta.
+		go func() { done <- c.SetEffort(t.Context(), "low") }()
+		replySet("m", "gemini-4-beta-low")
+		if err := <-done; err != nil {
+			t.Fatalf("effort low: %v", err)
+		}
+		// beta-low -> gamma keeps low.
+		go func() { done <- c.SetModel(t.Context(), "gemini-4-gamma") }()
+		replySet("m", "gemini-4-gamma-low")
+		if err := <-done; err != nil {
+			t.Fatalf("beta->gamma: %v", err)
+		}
+		// gamma-low -> plain (no efforts).
+		go func() { done <- c.SetModel(t.Context(), "gemini-4-plain") }()
+		replySet("m", "gemini-4-plain")
+		if err := <-done; err != nil {
+			t.Fatalf("gamma->plain: %v", err)
+		}
+		if len(c.Efforts()) != 0 {
+			t.Fatalf("plain Efforts() = %#v, want empty", c.Efforts())
+		}
+		// plain (no effort) -> beta picks medium.
+		go func() { done <- c.SetModel(t.Context(), "gemini-4-beta") }()
+		replySet("m", "gemini-4-beta-medium")
+		if err := <-done; err != nil {
+			t.Fatalf("plain->beta: %v", err)
+		}
+		// beta-medium -> gamma (no medium) picks first offered (low).
+		go func() { done <- c.SetModel(t.Context(), "gemini-4-gamma") }()
+		replySet("m", "gemini-4-gamma-low")
+		if err := <-done; err != nil {
+			t.Fatalf("beta->gamma(first): %v", err)
+		}
+	})
+
+	t.Run("separate thought_level keeps current else medium else first", func(t *testing.T) {
+		opts := []map[string]any{
+			{"id": "m", "type": "select", "category": "model", "currentValue": "gemini-4-alpha", "options": []map[string]any{
+				{"value": "gemini-4-alpha"}, {"value": "gemini-4-beta"}, {"value": "gemini-4-gamma"},
+			}},
+			{"id": "thought_level", "type": "select", "currentValue": "high", "options": []map[string]any{
+				{"value": "low"}, {"value": "medium"}, {"value": "high"},
+			}},
+		}
+		c, scan, enc := openCustomPipeAgent(t, opts)
+		done := make(chan error, 1)
+		go func() { done <- c.SetModel(t.Context(), "gemini-4-beta") }()
+		// 1. model -> beta, agent only offers low and medium now.
+		if !scan.Scan() {
+			t.Fatal("missing model set")
+		}
+		var req1 struct {
+			ID     int
+			Params struct{ ConfigID, Value string }
+		}
+		_ = json.Unmarshal(scan.Bytes(), &req1)
+		if req1.Params.ConfigID != "m" || req1.Params.Value != "gemini-4-beta" {
+			t.Fatalf("unexpected model req: %s", scan.Text())
+		}
+		_ = enc.Encode(map[string]any{"jsonrpc": "2.0", "id": req1.ID, "result": map[string]any{"configOptions": []map[string]any{
+			{"id": "m", "type": "select", "category": "model", "currentValue": "gemini-4-beta", "options": opts[0]["options"]},
+			{"id": "thought_level", "type": "select", "currentValue": "low", "options": []map[string]any{{"value": "low"}, {"value": "medium"}}},
+		}}})
+		// 2. high not offered -> picks medium.
+		if !scan.Scan() {
+			t.Fatal("missing effort set")
+		}
+		var req2 struct {
+			ID     int
+			Params struct{ ConfigID, Value string }
+		}
+		_ = json.Unmarshal(scan.Bytes(), &req2)
+		if req2.Params.ConfigID != "thought_level" || req2.Params.Value != "medium" {
+			t.Fatalf("unexpected effort req: %s", scan.Text())
+		}
+		_ = enc.Encode(map[string]any{"jsonrpc": "2.0", "id": req2.ID, "result": map[string]any{"configOptions": []map[string]any{
+			{"id": "m", "type": "select", "category": "model", "currentValue": "gemini-4-beta", "options": opts[0]["options"]},
+			{"id": "thought_level", "type": "select", "currentValue": "medium", "options": []map[string]any{{"value": "low"}, {"value": "medium"}}},
+		}}})
+		if err := <-done; err != nil {
+			t.Fatalf("separate SetModel: %v", err)
+		}
+	})
+}
+
+func TestCatalogIsBounded(t *testing.T) {
+	modelOpts := make([]map[string]any, 0, 40)
+	// Invalid entries that must be dropped (never truncated).
+	modelOpts = append(modelOpts,
+		map[string]any{"value": "gemini-" + strings.Repeat("a", 122), "name": "Too Long Value"}, // 129 bytes
+		map[string]any{"value": "gemini-4-ctrl\nname", "name": "Ctrl Value"},
+		map[string]any{"value": "gemini-4-\u202ebidi", "name": "Bidi Value"},
+		map[string]any{"value": "gemini-4-" + strings.Repeat("z", 70)}, // derived name > 64 runes
+		map[string]any{"value": "gemini-4-badname", "name": "Bad\x07Name"},
+		map[string]any{"value": "gemini-4-bidiname", "name": "Gemini\u202eEvil"},
+		map[string]any{"value": "gemini-4-longname", "name": strings.Repeat("N", 65)},
+	)
+	for i := range 35 {
+		modelOpts = append(modelOpts, map[string]any{"value": fmt.Sprintf("gemini-m-%02d", i)})
+	}
+	effortOpts := []map[string]any{
+		{"value": strings.Repeat("e", 129)},
+		{"value": "bad\x00effort"},
+		{"value": "minimal"},
+		{"value": "low"},
+		{"value": "medium"},
+		{"value": "high"},
+		{"value": "xhigh"},
+		{"value": "max"},
+		{"value": "extra1"},
+		{"value": "extra2"},
+		{"value": "extra3"},
+	}
+	c, _, _ := openCustomPipeAgent(t, []map[string]any{
+		{"id": "m", "type": "select", "category": "model", "currentValue": "gemini-m-00", "options": modelOpts},
+		{"id": "thought_level", "type": "select", "currentValue": "medium", "options": effortOpts},
+	})
+	ms := c.Models()
+	if len(ms) != 32 {
+		t.Fatalf("len(Models()) = %d, want 32", len(ms))
+	}
+	es := c.Efforts()
+	if len(es) != 8 {
+		t.Fatalf("len(Efforts()) = %d, want 8", len(es))
+	}
+	for _, m := range ms {
+		if !strings.HasPrefix(m.Value, "gemini-") || len(m.Value) > 128 || utf8.RuneCountInString(m.Name) > 64 || strings.ContainsAny(m.Name, "\x07\n\u202e") {
+			t.Fatalf("unsafe model entry: %#v", m)
+		}
+		if strings.HasPrefix(m.Value, "gemini-aaa") || strings.Contains(m.Value, "ctrl") || strings.ContainsRune(m.Value, '\u202e') || strings.HasPrefix(m.Value, "gemini-4-zzz") {
+			t.Fatalf("dropped entry appeared: %#v", m)
+		}
+	}
+	// Fallback derived names for unusable names.
+	byVal := map[string]string{}
+	for _, m := range ms {
+		byVal[m.Value] = m.Name
+	}
+	for val, want := range map[string]string{
+		"gemini-4-badname":  "Gemini 4 Badname",
+		"gemini-4-bidiname": "Gemini 4 Bidiname",
+		"gemini-4-longname": "Gemini 4 Longname",
+	} {
+		if byVal[val] != want {
+			t.Errorf("fallback name for %s = %q, want %q", val, byVal[val], want)
+		}
+	}
+	for _, e := range es {
+		if len(e.Value) > 128 || utf8.RuneCountInString(e.Name) > 64 || strings.Contains(e.Value, "bad") || strings.HasPrefix(e.Value, "eee") {
+			t.Fatalf("unsafe effort entry: %#v", e)
+		}
+	}
+}
+
+func TestFailedSwitchBlocksSending(t *testing.T) {
+	opts := []map[string]any{{
+		"id": "m", "type": "select", "category": "model",
+		"currentValue": "gemini-4-hydrogen-medium",
+		"options": []map[string]any{
+			{"value": "gemini-4-hydrogen-medium"},
+			{"value": "gemini-4-neon-medium"},
+		},
+	}}
+	t.Run("unconfirmed switch blocks prompt until later switch succeeds", func(t *testing.T) {
+		c, scan, enc := openCustomPipeAgent(t, opts)
+		done := make(chan error, 1)
+		// Initial confirmed selection.
+		go func() { done <- c.SetModel(t.Context(), "gemini-4-hydrogen") }()
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		// Switch to neon, agent responds with still hydrogen (unconfirmed).
+		go func() { done <- c.SetModel(t.Context(), "gemini-4-neon") }()
+		if !scan.Scan() {
+			t.Fatal("missing set_config_option")
+		}
+		var req struct{ ID int }
+		_ = json.Unmarshal(scan.Bytes(), &req)
+		_ = enc.Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{"configOptions": opts}})
+		if err := <-done; err != acp.ErrChooseModel {
+			t.Fatalf("unconfirmed switch: got %v, want ErrChooseModel", err)
+		}
+		// Next Prompt must fail until a later change succeeds.
+		if err := c.Prompt(t.Context(), acp.Turn{Text: "blocked"}); err != acp.ErrChooseModel {
+			t.Fatalf("prompt after unconfirmed switch: got %v, want ErrChooseModel", err)
+		}
+		// Later confirmed switch succeeds and re-enables Prompt.
+		go func() { done <- c.SetModel(t.Context(), "gemini-4-neon") }()
+		if !scan.Scan() {
+			t.Fatal("missing second set_config_option")
+		}
+		var req2 struct{ ID int }
+		_ = json.Unmarshal(scan.Bytes(), &req2)
+		nextOpts := []map[string]any{{
+			"id": "m", "type": "select", "category": "model",
+			"currentValue": "gemini-4-neon-medium", "options": opts[0]["options"],
+		}}
+		_ = enc.Encode(map[string]any{"jsonrpc": "2.0", "id": req2.ID, "result": map[string]any{"configOptions": nextOpts}})
+		if err := <-done; err != nil {
+			t.Fatalf("second switch failed: %v", err)
+		}
+		go func() { done <- c.Prompt(t.Context(), acp.Turn{Text: "allowed"}) }()
+		if !scan.Scan() {
+			t.Fatal("missing prompt")
+		}
+		var preq struct{ ID int }
+		_ = json.Unmarshal(scan.Bytes(), &preq)
+		_ = enc.Encode(map[string]any{"jsonrpc": "2.0", "id": preq.ID, "result": map[string]any{"stopReason": "end_turn"}})
+		if err := <-done; err != nil {
+			t.Fatalf("prompt after recovery: %v", err)
+		}
+	})
+
+	t.Run("quota error on switch keeps model unchanged and session alive", func(t *testing.T) {
+		c, scan, enc := openCustomPipeAgent(t, opts)
+		done := make(chan error, 1)
+		go func() { done <- c.SetModel(t.Context(), "gemini-4-neon") }()
+		if !scan.Scan() {
+			t.Fatal("missing set_config_option")
+		}
+		var req struct{ ID int }
+		_ = json.Unmarshal(scan.Bytes(), &req)
+		_ = enc.Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "error": map[string]any{"code": 429, "message": "quota"}})
+		if err := <-done; err != acp.ErrQuota {
+			t.Fatalf("quota switch: got %v, want ErrQuota", err)
+		}
+		// Model remains hydrogen (never switched or cleared).
+		ms := c.Models()
+		if len(ms) != 2 || !ms[0].Current || ms[0].Value != "gemini-4-hydrogen" {
+			t.Fatalf("model changed or lost on quota error: %#v", ms)
+		}
+		// Prompt stays blocked until a later switch succeeds.
+		if err := c.Prompt(t.Context(), acp.Turn{Text: "blocked"}); err != acp.ErrChooseModel {
+			t.Fatalf("prompt after quota switch: got %v, want ErrChooseModel", err)
+		}
+		// Re-confirming hydrogen succeeds without losing session.
+		if err := c.SetModel(t.Context(), "gemini-4-hydrogen"); err != nil {
+			t.Fatalf("re-confirm after quota switch: %v", err)
 		}
 	})
 }

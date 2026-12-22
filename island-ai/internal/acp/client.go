@@ -93,8 +93,13 @@ type frame struct {
 func (c *Client) call(ctx context.Context, method string, params any, result any) (failure error) {
 	c.failureStage = ""
 	// A failed exchange cannot authorize a later turn from stale state.
+	// A refusal to change model or effort leaves the session intact.
 	defer func() {
 		if failure != nil {
+			if method == "session/set_config_option" && (failure == ErrQuota || failure == ErrDenied) {
+				c.confirmed = false
+				return
+			}
 			c.session, c.defaultID, c.confirmed = "", "", false
 			c.config = settings{}
 			c.auth = c.auth && failure == ErrSignIn

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -10,17 +11,25 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/acp"
 )
 
 const (
-	trialLimit      = 5
-	trialInput      = 4096
-	trialOutput     = 32 << 10
-	maxTurnItems    = 5
-	workerLineLimit = 32 << 20
+	trialLimit         = 5
+	trialInput         = 4096
+	trialOutput        = 32 << 10
+	maxTurnItems       = 5
+	workerLineLimit    = 32 << 20
+	maxCatalogModels   = 32
+	maxCatalogEfforts  = 8
+	maxModelValueBytes = 128
+	maxModelNameRunes  = 64
+	maxCatalogJSON     = 24 << 10
+	defaultModelID     = "gemini-4-hydrogen"
+	defaultEffortValue = "medium"
 )
 
 type trialEvent struct{ Kind, Value string }
@@ -28,8 +37,149 @@ type workerMsg struct {
 	Kind, Text, Value string
 	Items             []acp.Attachment
 }
+type catalogPayload struct {
+	Models, Efforts []acp.Choice
+}
+type modelState struct {
+	Model, Effort string
+	NeedModel     bool
+}
 type prompter interface {
 	Prompt(context.Context, acp.Turn) error
+}
+type modelSwitcher interface {
+	Models() []acp.Choice
+	Efforts() []acp.Choice
+	SetModel(context.Context, string) error
+	SetEffort(context.Context, string) error
+}
+
+func isBidiRune(r rune) bool {
+	return r == 0x061C || (r >= 0x200E && r <= 0x200F) ||
+		(r >= 0x202A && r <= 0x202E) || (r >= 0x2066 && r <= 0x2069)
+}
+
+func isSafeModelValue(s string) bool {
+	if len(s) == 0 || len(s) > maxModelValueBytes || !utf8.ValidString(s) {
+		return false
+	}
+	for _, r := range s {
+		ok := (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') ||
+			(r >= '0' && r <= '9') || r == '.' || r == '_' || r == '-'
+		if !ok {
+			return false
+		}
+	}
+	return true
+}
+
+func isValidDisplayName(s string) bool {
+	if !utf8.ValidString(s) || strings.TrimSpace(s) == "" || utf8.RuneCountInString(s) > maxModelNameRunes {
+		return false
+	}
+	for _, r := range s {
+		if unicode.IsControl(r) || isBidiRune(r) {
+			return false
+		}
+	}
+	return true
+}
+
+func hasChoice(list []acp.Choice, value string) bool {
+	for _, c := range list {
+		if c.Value == value {
+			return true
+		}
+	}
+	return false
+}
+
+func currentChoice(list []acp.Choice) string {
+	for _, c := range list {
+		if c.Current {
+			return c.Value
+		}
+	}
+	return ""
+}
+
+func encodeCatalog(models, efforts []acp.Choice) (string, error) {
+	if models == nil {
+		models = []acp.Choice{}
+	}
+	if efforts == nil {
+		efforts = []acp.Choice{}
+	}
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(catalogPayload{Models: models, Efforts: efforts}); err != nil {
+		return "", err
+	}
+	return string(bytes.TrimSuffix(buf.Bytes(), []byte("\n"))), nil
+}
+
+func validateCatalog(raw string) ([]acp.Choice, []acp.Choice, bool) {
+	if len(raw) == 0 || len(raw) > maxCatalogJSON || !utf8.ValidString(raw) {
+		return nil, nil, false
+	}
+	dec := json.NewDecoder(strings.NewReader(raw))
+	dec.DisallowUnknownFields()
+	var p catalogPayload
+	if err := dec.Decode(&p); err != nil {
+		return nil, nil, false
+	}
+	if err := dec.Decode(&struct{}{}); err != io.EOF {
+		return nil, nil, false
+	}
+	if p.Models == nil || p.Efforts == nil || len(p.Models) > maxCatalogModels || len(p.Efforts) > maxCatalogEfforts {
+		return nil, nil, false
+	}
+	seenModel := make(map[string]bool, len(p.Models))
+	curModels := 0
+	for _, m := range p.Models {
+		if !strings.HasPrefix(m.Value, "gemini-") || !isSafeModelValue(m.Value) || !isValidDisplayName(m.Name) || seenModel[m.Value] {
+			return nil, nil, false
+		}
+		seenModel[m.Value] = true
+		if m.Current {
+			curModels++
+		}
+	}
+	if curModels > 1 {
+		return nil, nil, false
+	}
+	seenEff := make(map[string]bool, len(p.Efforts))
+	curEffs := 0
+	for _, e := range p.Efforts {
+		if !isSafeModelValue(e.Value) || !isValidDisplayName(e.Name) || seenEff[e.Value] {
+			return nil, nil, false
+		}
+		seenEff[e.Value] = true
+		if e.Current {
+			curEffs++
+		}
+	}
+	if curEffs > 1 || (len(p.Efforts) > 0 && curModels == 0) {
+		return nil, nil, false
+	}
+	return p.Models, p.Efforts, true
+}
+
+func initialModelPref() modelState {
+	m := os.Getenv("ISLAND_MODEL")
+	if !strings.HasPrefix(m, "gemini-") || !isSafeModelValue(m) {
+		return modelState{}
+	}
+	e := os.Getenv("ISLAND_EFFORT")
+	if !isSafeModelValue(e) {
+		e = ""
+	}
+	return modelState{Model: m, Effort: e}
+}
+
+func isModelRefusal(err error) bool {
+	return err == acp.ErrChooseModel || err == acp.ErrQuota || err == acp.ErrDenied
 }
 
 func validText(s string) bool {
@@ -95,7 +245,7 @@ func (w *workerInput) readLoop(lines *bufio.Scanner) {
 				w.queuedCancel = nil
 			}
 			w.mu.Unlock()
-		case "send", "reset", "model", "effort":
+		case "send", "reset":
 			if len(w.queue) >= cap(w.queue) {
 				w.fail(acp.ErrDenied)
 				return
@@ -108,6 +258,19 @@ func (w *workerInput) readLoop(lines *bufio.Scanner) {
 				w.mu.Unlock()
 			}
 			w.queue <- q
+		case "model", "effort":
+			if msg.Text != "" || len(msg.Items) > 0 || msg.Value == "" {
+				w.fail(acp.ErrDenied)
+				return
+			}
+			w.mu.Lock()
+			busy := w.runningCancel != nil
+			w.mu.Unlock()
+			if busy || len(w.queue) >= cap(w.queue) {
+				w.fail(acp.ErrDenied)
+				return
+			}
+			w.queue <- queuedMsg{msg: msg}
 		default:
 			w.fail(acp.ErrDenied)
 			return
@@ -193,13 +356,17 @@ func initialUsed() int {
 // Keep the budget and the private input reader outside disposable ACP
 // processes. Only the explicit reset control (workerMsg{Kind:"reset"}) can replace one.
 func dialog(ctx context.Context, r io.Reader, w io.Writer, used int, run func(context.Context, func(prompter) error) error) error {
+	return dialogWithState(ctx, r, w, used, &modelState{}, run)
+}
+
+func dialogWithState(ctx context.Context, r io.Reader, w io.Writer, used int, state *modelState, run func(context.Context, func(prompter) error) error) error {
 	in := newWorkerInput(r)
 	out := json.NewEncoder(w)
 	for used < trialLimit {
 		start := used
 		reason := "protocol"
 		err := run(ctx, func(client prompter) error {
-			err := readTurns(ctx, in, out, client, &used)
+			err := readTurnsWithState(ctx, in, out, client, &used, state)
 			if c, ok := client.(*acp.Client); ok && c.FailureStage() != "" {
 				reason = c.FailureStage()
 			}
@@ -235,6 +402,10 @@ func dialog(ctx context.Context, r io.Reader, w io.Writer, used int, run func(co
 }
 
 func readTurns(ctx context.Context, in *workerInput, out *json.Encoder, client prompter, used *int) error {
+	return readTurnsWithState(ctx, in, out, client, used, &modelState{})
+}
+
+func readTurnsWithState(ctx context.Context, in *workerInput, out *json.Encoder, client prompter, used *int, state *modelState) error {
 	for *used < trialLimit {
 		q, ok, err := in.next()
 		if err != nil {
@@ -244,8 +415,20 @@ func readTurns(ctx context.Context, in *workerInput, out *json.Encoder, client p
 			return nil
 		}
 		msg := q.msg
-		if ctx.Err() != nil || msg.Kind != "send" || msg.Value != "" || !validTurnInput(msg.Text, msg.Items) {
+		if ctx.Err() != nil {
 			return acp.ErrDenied
+		}
+		if msg.Kind == "model" || msg.Kind == "effort" {
+			if err := handleModelSwitch(ctx, out, client, msg, state); err != nil {
+				return err
+			}
+			continue
+		}
+		if msg.Kind != "send" || msg.Value != "" || !validTurnInput(msg.Text, msg.Items) {
+			return acp.ErrDenied
+		}
+		if state.NeedModel {
+			return acp.ErrChooseModel
 		}
 		*used++
 		remaining := trialOutput
@@ -301,23 +484,130 @@ func readTurns(ctx context.Context, in *workerInput, out *json.Encoder, client p
 	return nil
 }
 
+func emitCatalog(out *json.Encoder, ms modelSwitcher) error {
+	raw, err := encodeCatalog(ms.Models(), ms.Efforts())
+	if err != nil {
+		return err
+	}
+	return out.Encode(trialEvent{"catalog", raw})
+}
+
+func handleModelSwitch(ctx context.Context, out *json.Encoder, client prompter, msg workerMsg, state *modelState) error {
+	ms, ok := client.(modelSwitcher)
+	if !ok || msg.Text != "" || len(msg.Items) > 0 || msg.Value == "" {
+		return acp.ErrDenied
+	}
+	switchCtx, stop := context.WithTimeout(ctx, 35*time.Second)
+	var err error
+	if msg.Kind == "model" {
+		if msg.Value == "default" {
+			err = ms.SetModel(switchCtx, defaultModelID)
+			if err == nil && len(ms.Efforts()) > 0 {
+				if !hasChoice(ms.Efforts(), defaultEffortValue) {
+					err = acp.ErrChooseModel
+				} else {
+					err = ms.SetEffort(switchCtx, defaultEffortValue)
+				}
+			}
+		} else {
+			err = ms.SetModel(switchCtx, msg.Value)
+		}
+	} else {
+		err = ms.SetEffort(switchCtx, msg.Value)
+	}
+	stop()
+	if err != nil {
+		if isModelRefusal(err) {
+			state.NeedModel = true
+			if cerr := emitCatalog(out, ms); cerr != nil {
+				return cerr
+			}
+			return out.Encode(trialEvent{"choose", "failed"})
+		}
+		return err
+	}
+	cm := currentChoice(ms.Models())
+	if cm == "" || !strings.HasPrefix(cm, "gemini-") {
+		state.NeedModel = true
+		if cerr := emitCatalog(out, ms); cerr != nil {
+			return cerr
+		}
+		return out.Encode(trialEvent{"choose", "failed"})
+	}
+	state.NeedModel = false
+	state.Model = cm
+	state.Effort = currentChoice(ms.Efforts())
+	if cerr := emitCatalog(out, ms); cerr != nil {
+		return cerr
+	}
+	return out.Encode(trialEvent{"chosen", cm})
+}
+
 // FD 0 belongs to the CLI login terminal. FD 1 is a duplex socketpair
 // reserved for the guest UI. Neither descriptor is passed to ACP.
 func manualSession(ctx context.Context, c *acp.Client, term io.Writer, send func(prompter) error) error {
+	state := initialModelPref()
+	return manualSessionWithState(ctx, c, term, &state, send)
+}
+
+func manualSessionWithState(ctx context.Context, c *acp.Client, term io.Writer, state *modelState, send func(prompter) error) error {
+	return manualSessionIO(ctx, c, os.Stdout, term, state, send)
+}
+
+func manualSessionIO(ctx context.Context, c *acp.Client, w, term io.Writer, state *modelState, send func(prompter) error) error {
 	setup, stop := context.WithTimeout(ctx, 35*time.Second)
 	defer stop()
 	if err := c.Open(setup, ""); err != nil {
 		return err
 	}
-	model, err := c.Select(setup, "")
-	if err != nil {
+	out := json.NewEncoder(w)
+	var chooseReason string
+	if state.Model != "" {
+		if !hasChoice(c.Models(), state.Model) {
+			chooseReason = "missing"
+		} else {
+			err := c.SetModel(setup, state.Model)
+			if err == nil && state.Effort != "" && hasChoice(c.Efforts(), state.Effort) {
+				err = c.SetEffort(setup, state.Effort)
+			}
+			if err != nil {
+				if isModelRefusal(err) {
+					chooseReason = "failed"
+				} else {
+					return err
+				}
+			}
+		}
+	} else {
+		_, err := c.Select(setup, "")
+		if err != nil {
+			switch err {
+			case acp.ErrChooseModel:
+				chooseReason = "missing"
+			case acp.ErrQuota, acp.ErrDenied:
+				chooseReason = "failed"
+			default:
+				return err
+			}
+		}
+	}
+	cm := currentChoice(c.Models())
+	if chooseReason == "" && (cm == "" || !strings.HasPrefix(cm, "gemini-")) {
+		chooseReason = "missing"
+	}
+	if err := emitCatalog(out, c); err != nil {
 		return err
 	}
-	if !strings.HasPrefix(model, "gemini-") {
-		return acp.ErrChooseModel
-	}
-	if err := json.NewEncoder(os.Stdout).Encode(trialEvent{"ready", model}); err != nil {
-		return err
+	if chooseReason != "" {
+		state.NeedModel = true
+		if err := out.Encode(trialEvent{"choose", chooseReason}); err != nil {
+			return err
+		}
+	} else {
+		state.NeedModel = false
+		if err := out.Encode(trialEvent{"ready", cm}); err != nil {
+			return err
+		}
 	}
 	io.WriteString(term, "\nReady. Minimize Konsole, click Dynamic Island at the top, then AI. Leave this terminal open.\n")
 	return send(c)

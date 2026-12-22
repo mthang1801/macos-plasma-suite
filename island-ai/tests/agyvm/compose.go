@@ -141,12 +141,14 @@ func (t *trial) checkOwner(sender dbus.Sender) bool {
 	return t.bus.BusObject().Call("org.freedesktop.DBus.GetNameOwner", 0, "org.kde.plasmashell").Store(&owner) == nil && owner == string(sender)
 }
 
-// copyView returns a shallow copy with an independent Items slice. Caller must hold t.mu.
+// copyView returns a shallow copy with an independent Items slice and omits catalog slices. Caller must hold t.mu.
 func (t *trial) copyView() trialView {
 	v := t.view
 	items := make([]stagedItem, len(v.Items))
 	copy(items, v.Items)
 	v.Items = items
+	v.Models = nil
+	v.Efforts = nil
 	return v
 }
 
@@ -213,6 +215,10 @@ func (t *trial) cleanupStaging() {
 func (t *trial) failSession(reason string) {
 	t.mu.Lock()
 	t.view.State = "failed"
+	t.view.Models = nil
+	t.view.Efforts = nil
+	t.view.ModelNotice = ""
+	t.hasCatalog, t.catalogDirty, t.pendingModel, t.pendingReset = false, false, false, false
 	dir, paths := t.takeStageCleanupLocked()
 	t.finishReply()
 	t.appendNotice("[Phiên đã dừng · " + reason + " · Không tự gửi lại.]")
@@ -542,6 +548,10 @@ func (t *trial) failSendLocked(notice string) (string, string, []string) {
 		return string(data), "", nil
 	}
 	t.view.State = "failed"
+	t.view.Models = nil
+	t.view.Efforts = nil
+	t.view.ModelNotice = ""
+	t.hasCatalog, t.catalogDirty, t.pendingModel, t.pendingReset = false, false, false, false
 	t.turnWriting = false
 	t.turnCancel = false
 	dir, paths := t.takeStageCleanupLocked()
@@ -837,7 +847,7 @@ func (t *trial) handleDetach(id string) (string, *dbus.Error) {
 		return "", dbus.NewError("org.example.InvalidAction", nil)
 	}
 	t.mu.Lock()
-	if !composeAllowedState(t.view.State) {
+	if !composeAllowedState(t.view.State) && t.view.State != "choose" {
 		t.mu.Unlock()
 		return "", dbus.NewError("org.example.InvalidAction", nil)
 	}

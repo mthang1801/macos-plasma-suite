@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/acp"
 )
 
 const (
@@ -19,8 +21,18 @@ type trialBlock struct {
 	Role, Kind, Text, Language string
 }
 
+type trialViewWire struct {
+	State, Model  string
+	Used          int
+	Items         []stagedItem
+	ShareAccepted bool
+	Models        *[]acp.Choice `json:",omitempty"`
+	Efforts       *[]acp.Choice `json:",omitempty"`
+	ModelNotice   string        `json:",omitempty"`
+}
+
 type trialPage struct {
-	trialView
+	trialViewWire
 	Next   string
 	More   bool
 	Blocks []trialBlock
@@ -69,6 +81,39 @@ func (p *trialPanel) appendMessage(role, kind, text, lang string) {
 // appendNotice appends a visible error notice row. Caller must hold t.mu.
 func (t *trial) appendNotice(text string) { t.panel.appendMessage("notice", "error", text, "") }
 
+func (t *trial) copyViewWireLocked(includeCatalog bool) trialViewWire {
+	v := t.view
+	items := make([]stagedItem, len(v.Items))
+	copy(items, v.Items)
+	wire := trialViewWire{
+		State:         v.State,
+		Model:         v.Model,
+		Used:          v.Used,
+		Items:         items,
+		ShareAccepted: v.ShareAccepted,
+		ModelNotice:   v.ModelNotice,
+	}
+	if includeCatalog && t.hasCatalog {
+		ms := make([]acp.Choice, len(v.Models))
+		copy(ms, v.Models)
+		es := make([]acp.Choice, len(v.Efforts))
+		copy(es, v.Efforts)
+		wire.Models = &ms
+		wire.Efforts = &es
+	}
+	return wire
+}
+
+func marshalViewWire(res trialViewWire) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(res); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
+}
+
 func marshalPage(res trialPage) ([]byte, error) {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
@@ -96,7 +141,8 @@ func (t *trial) page(n, k int) ([]byte, bool) {
 		}
 		textBytes += len(p.blocks[nextN].Text)
 	}
-	res := trialPage{trialView: t.copyView()}
+	includeCatalog := t.hasCatalog && ((n == 0 && k == 0) || t.catalogDirty)
+	res := trialPage{trialViewWire: t.copyViewWireLocked(includeCatalog)}
 	if nextN > n {
 		res.Blocks = p.blocks[n:nextN]
 	}
@@ -116,6 +162,11 @@ func (t *trial) page(n, k int) ([]byte, bool) {
 		res.Blocks, res.Next, res.More = res.Blocks[:keep], formatCursor(n+keep, 0), true
 		data, err = marshalPage(res)
 	}
+	if err == nil && len(data) > trialOutput && includeCatalog && (len(res.Blocks) == 1 || (len(res.Blocks) == 0 && len(res.Delta) > 0)) {
+		res.Models, res.Efforts = nil, nil
+		includeCatalog = false
+		data, err = marshalPage(res)
+	}
 	for err == nil && len(data) > trialOutput && len(res.Blocks) == 0 && len(res.Delta) > 0 {
 		keep := cutUTF8(res.Delta, len(res.Delta)/2)
 		if keep <= 0 {
@@ -125,6 +176,9 @@ func (t *trial) page(n, k int) ([]byte, bool) {
 		nextK = k + len(res.Delta)
 		res.Next, res.More = formatCursor(nextN, nextK), true
 		data, err = marshalPage(res)
+	}
+	if err == nil && len(data) <= trialOutput && includeCatalog {
+		t.catalogDirty = false
 	}
 	return data, err == nil && len(data) <= trialOutput
 }
