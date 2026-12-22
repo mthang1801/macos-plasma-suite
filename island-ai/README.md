@@ -1340,6 +1340,13 @@ referenced by the [official installer](https://antigravity.google/cli/install.sh
 Its executable matched the installed file byte for byte. This manifest
 tracks the current version. Future changes require a new review.
 
+On 2026-12-22 the installed binary was **1.6.2** (SHA-256
+`d44ab3fb5911bb0d5cf11ec64b53c6bb5f53d2958b01431c99ab3c3750052fab`),
+the current version in that manifest. The offline handshake, login refusal and
+tool discovery checks passed in KVM. The file was not compared with the
+official archive. Only these checks and the interactive trial accept 1.6.2.
+The memory measurements still require 1.6.1.
+
 **Review before network use.** The [Google Antigravity terms, §§3–6](https://antigravity.google/terms/)
 allow wrapping the official runtime over ACP and restrict external use of
 credentials. Interactions may be stored and reviewed. The

@@ -24,8 +24,8 @@ The broker forwards only whitelisted `ISLAND_MEDIA` lines:
 - `ISLAND_MEDIA option=<id> values=<gemini- ids only, comma separated, max 32>` (and `thought_level` values)
 - `ISLAND_MEDIA setup …`: how many config options and models the CLI offered, as counts and fixed labels
 - `ISLAND_MEDIA usage=<ok|license|empty|other|failure stage>`: the answer to `/usage`, asked before any turn. `agy changelog`
-  (1.5.31) says that `agy acp` answers it without a model call. `license` stops the run. Whether a refused account
-  is always visible here is not known.
+  (1.5.31) says that `agy acp` answers it without a model call. `license` stops the run. Run 6 showed a refused
+  account here.
 - `ISLAND_MEDIA turn=<kind> text=<bytes> tools=<n> tool=<ACP tool kind> asked=<n> saved=<n> same=<n> said=<empty|license|unseen|number|text>`:
   how a turn went. `asked` counts permission requests, which this probe always rejects. `saved` counts files
   in the disposable profile that look like the sample, by extension or size only, and `same` those of
@@ -40,7 +40,7 @@ first `miss`.
 
 ## Results
 
-CLI 1.6.1, 2026-12-22. The user signed in. 6 of the 8 approved real turns are spent.
+CLI 1.6.1, 2026-12-22. The user signed in each time. 6 of the 8 approved real turns are spent.
 
 | Run | Turns sent | Result |
 | --- | --- | --- |
@@ -49,6 +49,7 @@ CLI 1.6.1, 2026-12-22. The user signed in. 6 of the 8 approved real turns are sp
 | 3 | 1 | `turn=image text=266 tools=0 tool=none asked=0 said=unseen`, `image=miss`. The run stopped there. |
 | 4 | 1 | Without the `read_file(*)` deny rule: `turn=image text=27 tools=0 tool=none asked=0 saved=1 said=text`, `image=miss`. |
 | 5 | 1 | Same setting as run 4. `turn=image text=266 tools=0 tool=none asked=0 saved=1 same=1 said=unseen`. The answer was an account refusal, see below. |
+| 6 | 0 | `usage=license`, `session=access`. The user had activated the account in the meantime. `/usage` showed the refusal before any turn. |
 
 Catalogue in run 2: `model` with `gemini-helium` and `gemini-4-hydrogen`, a
 separate `thought_level` with `low`, `medium`, `high` and `xhigh`, and a `mode`

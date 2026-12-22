@@ -79,10 +79,14 @@ elif [[ $3 == media ]]; then
 fi
 # The CLI updates itself. ISLAND_AGY names a kept copy of the pinned version.
 cp -L "${ISLAND_AGY:-$(type -P agy)}" overlay/fixture/agy
-[[ $(sha256sum <overlay/fixture/agy) == 93a2c733b736b700109b4efe9455e553fd97727d69f3dd3974cda0229b899a57* ]] || {
-    echo 'agy is not the pinned 1.6.1. Set ISLAND_AGY to a copy of that version.' >&2
-    exit 1
-}
+case $(sha256sum <overlay/fixture/agy) in
+    93a2c733b736b700109b4efe9455e553fd97727d69f3dd3974cda0229b899a57*) echo 'agy 1.6.1' ;;
+    d44ab3fb5911bb0d5cf11ec64b53c6bb5f53d2958b01431c99ab3c3750052fab*) echo 'agy 1.6.2' ;;
+    *)
+        echo 'agy is not a reviewed version (1.6.1 or 1.6.2). Set ISLAND_AGY to a copy of one.' >&2
+        exit 1
+        ;;
+esac
 cp -L /etc/pki/tls/certs/ca-bundle.crt overlay/fixture/ca.pem
 go -C "$here/../.." build -trimpath -buildvcs=false -o "$work/overlay/fixture/probe" .
 chmod -R a+rX overlay

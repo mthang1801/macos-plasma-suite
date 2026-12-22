@@ -106,11 +106,13 @@ if [[ $# == 0 || $1 == --auth || $1 == --tools || $link == prompt || $link == lo
     case $digest in
         46f8a7a8ecf450c1beab8af0efc0de1093f910f87eb057f650952a74ded674df) version=1.6.0 ;;
         93a2c733b736b700109b4efe9455e553fd97727d69f3dd3974cda0229b899a57) version=1.6.1 ;;
+        d44ab3fb5911bb0d5cf11ec64b53c6bb5f53d2958b01431c99ab3c3750052fab) version=1.6.2 ;;
         *) echo 'Unreviewed CLI binary' >&2; exit 1 ;;
     esac
     # P0.5D cold-start traces compare only the original binary.
     if [[ ${1-} == --cold* ]]; then [[ $version == 1.6.0 ]]; fi
-    if [[ ${1-} == --tools || ${1-} == --hold* || ${1-} == --pressure-* ]]; then [[ $version == 1.6.1 ]]; fi
+    if [[ ${1-} == --tools ]]; then [[ $version == 1.6.1 || $version == 1.6.2 ]]; fi
+    if [[ ${1-} == --hold* || ${1-} == --pressure-* ]]; then [[ $version == 1.6.1 ]]; fi
     printf '%s' "$version" > "$work/root/cli-version"
 else
     if [[ $1 == --recovery* ]]; then
