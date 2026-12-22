@@ -194,8 +194,9 @@ Added on 2026-12-22 at the user's request: GPT-6.3 Astra high draws, then the dr
 | `mention:{"Folder":"…","Rel":"…"}` | Same, for one search result |
 | `paste` | `wl-paste` image, once, 2 s and 25 MB limit |
 | `detach:<id>` | Remove an item |
-| `find:<query>` | Field `Matches`, `Partial` |
-| `folder-add:file:///…`, `folder-remove:<id>` | Field `Folders: [{ID, Name, Parent}]`. `Parent` is only the name of the parent directory, set when two folders share a name. A refused folder gives `org.example.FolderRejected` |
+| `find:<query>` | Fields `Matches`, `Partial`, `Folders` |
+| `folders` | Field `Folders` |
+| `folder-add:file:///…`, `folder-remove:<id>` | Field `Folders: [{ID, Name, Parent}]`. `Parent` is only the name of the parent directory, set when two folders share a name. A refused folder gives `org.example.FolderRejected`. Adding a folder that is already in the list is not an error |
 | `share-accept` | Store the first-time consent |
 | `turn:{"Text":"…","Items":["id",…],"Confirm":false}` | Send. `Items` must equal the staged list exactly |
 | `cancel` | Stop the current answer only |

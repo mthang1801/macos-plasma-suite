@@ -16,6 +16,8 @@ import (
 
 	"github.com/godbus/dbus/v5"
 	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/acp"
+	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/folders"
+	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/pref"
 	"github.com/mthang1801/macos-plasma-suite/island-ai/tests/internal/tunnel"
 	"golang.org/x/sys/unix"
 )
@@ -23,78 +25,120 @@ import (
 const trialName = "org.example.IslandTrial"
 
 type trialView struct {
-	State, Model string
-	Used         int
+	State, Model  string
+	Used          int
+	Items         []stagedItem
+	ShareAccepted bool
 }
 type trial struct {
-	mu     sync.Mutex
-	view   trialView
-	bus    *dbus.Conn
-	pipe   *os.File
-	cancel context.CancelFunc
-	panel  trialPanel
+	mu          sync.Mutex
+	pipeMu      sync.Mutex
+	folderMu    sync.Mutex
+	prefMu      sync.Mutex
+	view        trialView
+	bus         *dbus.Conn
+	pipe        *os.File
+	cancel      context.CancelFunc
+	panel       trialPanel
+	staged      []internalStaged
+	folders     folders.Set
+	folderPaths map[string]string
+	pref        pref.Pref
+	prefDir     string
+	stageRoot   string
+	stageDir    string
+	ownerCheck  func(sender dbus.Sender) bool
+	pasteCmd    func(ctx context.Context) ([]byte, error)
+	turnWriting bool
+	turnCancel  bool
+	gen         uint64
 }
 
 func (t *trial) Dispatch(sender dbus.Sender, request string) (string, *dbus.Error) {
-	var owner string
-	if t.bus.BusObject().Call("org.freedesktop.DBus.GetNameOwner", 0, "org.kde.plasmashell").Store(&owner) != nil || owner != string(sender) {
+	if !t.checkOwner(sender) {
 		return "", dbus.NewError("org.freedesktop.DBus.Error.AccessDenied", nil)
 	}
+	if handled, reply, derr := t.dispatchCompose(request); handled {
+		return reply, derr
+	}
 	t.mu.Lock()
-	defer t.mu.Unlock()
 	v := &t.view
 	switch {
 	case strings.HasPrefix(request, "poll:"):
 		n, k, ok := parseCursor(strings.TrimPrefix(request, "poll:"))
 		if !ok {
+			t.mu.Unlock()
 			return "", dbus.NewError("org.example.InvalidAction", nil)
 		}
 		data, ok := t.page(n, k)
+		t.mu.Unlock()
 		if !ok {
 			return "", dbus.NewError("org.example.InvalidAction", nil)
 		}
 		return string(data), nil
 	case request == "verified" && v.Model == "fixture" && v.Used == 3 && v.State == "ready":
 		fmt.Println("ISLAND_TRIAL smoke-pass")
+		data, _ := json.Marshal(t.copyView())
+		t.mu.Unlock()
+		return string(data), nil
 	case request == "reset" && v.State == "interrupted" && v.Used < trialLimit:
 		v.State = "connecting"
-		if json.NewEncoder(t.pipe).Encode(nil) != nil {
-			v.State = "failed"
-			t.appendNotice("[Không gửi được yêu cầu đặt lại.]")
-			t.cancel()
+		data, _ := json.Marshal(t.copyView())
+		t.mu.Unlock()
+		if err := t.sendWorkerMsg(workerMsg{Kind: "reset"}); err != nil {
+			t.mu.Lock()
+			failedJSON, dir, paths := t.failSendLocked("[Không gửi được yêu cầu đặt lại.]")
+			t.mu.Unlock()
+			removeStageFiles(dir, paths)
+			return failedJSON, nil
 		}
+		return string(data), nil
 	case request == "logout" || request == "stop":
-		*v = trialView{State: "closed", Used: v.Used}
+		*v = trialView{State: "closed", Used: v.Used, ShareAccepted: v.ShareAccepted}
+		dir, paths := t.takeStageCleanupLocked()
 		t.panel.clear()
-		t.cancel()
+		data, _ := json.Marshal(t.copyView())
+		cancel := t.cancel
+		t.mu.Unlock()
+		removeStageFiles(dir, paths)
+		if cancel != nil {
+			cancel()
+		}
+		return string(data), nil
 	case strings.HasPrefix(request, "send:"):
 		text := strings.TrimPrefix(request, "send:")
+		if len(t.staged) > 0 {
+			t.mu.Unlock()
+			return "", dbus.NewError("org.example.ItemsChanged", nil)
+		}
 		if v.State != "ready" || v.Used >= trialLimit || !validText(text) {
+			t.mu.Unlock()
 			return "", dbus.NewError("org.example.InvalidTurn", nil)
 		}
 		v.Used++
 		v.State = "streaming"
 		t.panel.appendMessage("user", "text", text, "")
 		fmt.Printf("ISLAND_TRIAL reserved=%d\n", v.Used)
-		if json.NewEncoder(t.pipe).Encode(text) != nil {
-			v.State = "failed"
-			t.appendNotice("[Không gửi được yêu cầu.]")
-			t.cancel()
-		}
+		t.turnWriting = true
+		t.turnCancel = false
+		data, _ := json.Marshal(t.copyView())
+		t.mu.Unlock()
+		return t.writeTurnOutsideLock(workerMsg{Kind: "send", Text: text}, string(data))
 	default:
+		t.mu.Unlock()
 		return "", dbus.NewError("org.example.InvalidAction", nil)
 	}
-	data, _ := json.Marshal(v)
-	return string(data), nil
 }
 
 func (t *trial) event(e trialEvent) bool {
+	var cleanDir string
+	var cleanPaths []string
 	t.mu.Lock()
-	defer t.mu.Unlock()
 	v := &t.view
 	switch {
 	case e.Kind == "ready" && (v.State == "login" || v.State == "connecting"):
 		if len(e.Value) > 128 || !utf8.ValidString(e.Value) || strings.IndexFunc(e.Value, unicode.IsControl) >= 0 {
+			t.mu.Unlock()
 			return false
 		}
 		if v.State == "connecting" {
@@ -105,12 +149,14 @@ func (t *trial) event(e trialEvent) bool {
 		fmt.Println("ISLAND_TRIAL ready")
 	case e.Kind == "delta" && v.State == "streaming":
 		if !t.panel.appendPreview(e.Value) {
+			t.mu.Unlock()
 			return false
 		}
 	case e.Kind == "interrupted" && v.State == "streaming":
 		switch e.Value {
 		case "timeout", "session", "protocol", "event", "result", "frame", "response-id", "eof", "rpc", "rpc-internal", "max_tokens", "max_turn_requests", "refusal", "cancelled", "stop-reason":
 		default:
+			t.mu.Unlock()
 			return false
 		}
 		t.finishReply()
@@ -119,6 +165,16 @@ func (t *trial) event(e trialEvent) bool {
 		fmt.Println("ISLAND_TRIAL interrupted=" + e.Value)
 		if v.Used >= trialLimit {
 			v.State = "limit"
+			cleanDir, cleanPaths = t.takeStageCleanupLocked()
+		}
+	case e.Kind == "cancelled" && v.State == "streaming":
+		t.finishReply()
+		t.panel.appendMessage("notice", "text", "[Đã dừng.]", "")
+		v.State = "ready"
+		fmt.Println("ISLAND_TRIAL cancelled")
+		if v.Used >= trialLimit {
+			v.State = "limit"
+			cleanDir, cleanPaths = t.takeStageCleanupLocked()
 		}
 	case (e.Kind == "done" || e.Kind == "empty") && v.State == "streaming":
 		t.finishReply()
@@ -129,9 +185,15 @@ func (t *trial) event(e trialEvent) bool {
 		fmt.Printf("ISLAND_TRIAL done=%d\n", v.Used)
 		if v.Used == trialLimit {
 			v.State = "limit"
+			cleanDir, cleanPaths = t.takeStageCleanupLocked()
 		}
 	default:
+		t.mu.Unlock()
 		return false
+	}
+	t.mu.Unlock()
+	if cleanDir != "" || len(cleanPaths) > 0 {
+		removeStageFiles(cleanDir, cleanPaths)
 	}
 	return true
 }
@@ -216,7 +278,8 @@ func interactive() int {
 		return 80
 	}
 	fmt.Printf("ISLAND_TRIAL used=%d\n", used)
-	broker := &trial{view: trialView{State: "login", Used: used}, bus: bus, pipe: pipe, cancel: cancel}
+	broker := newTrial(trialView{State: "login", Used: used}, bus, pipe, cancel, defaultStateDir(), defaultStageRoot())
+	defer broker.cleanupStaging()
 	if bus.Export(broker, "/Chat", trialName) != nil {
 		return 76
 	}
@@ -257,11 +320,7 @@ func interactive() int {
 	broker.mu.Unlock()
 	if ctx.Err() == nil && (err != nil || !complete) {
 		fmt.Printf("ISLAND_TRIAL failed=worker exit=%d\n", cmd.ProcessState.ExitCode())
-		broker.mu.Lock()
-		broker.view.State = "failed"
-		broker.finishReply()
-		broker.appendNotice("[Phiên đã dừng · " + failure + " · Không tự gửi lại.]")
-		broker.mu.Unlock()
+		broker.failSession(failure)
 		<-ctx.Done()
 		return 79
 	}

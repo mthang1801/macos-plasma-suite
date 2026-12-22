@@ -40,7 +40,7 @@ func sanitizeImage(data []byte, cls fileClass, name string) (Item, error) {
 		maxPixels /= 2 // Decoding takes 8 bytes a pixel instead of 4.
 	}
 	if cfg.Width > maxPixels/cfg.Height {
-		return Item{}, ErrTooLarge
+		return Item{}, ErrImageSize
 	}
 
 	var img image.Image
@@ -87,7 +87,7 @@ func sanitizeImage(data []byte, cls fileClass, name string) (Item, error) {
 		newW := max(1, int(math.Floor(float64(curW)*ratio)))
 		newH := max(1, int(math.Floor(float64(curH)*ratio)))
 		if newW == curW && newH == curH {
-			return Item{}, ErrTooLarge
+			return Item{}, ErrImageSize
 		}
 		img = scaleBox(img, newW, newH)
 		out, err = encodeImage(img, cls)
@@ -96,7 +96,7 @@ func sanitizeImage(data []byte, cls fileClass, name string) (Item, error) {
 		}
 	}
 	if len(out) > maxImageOutBytes {
-		return Item{}, ErrTooLarge
+		return Item{}, ErrImageSize
 	}
 
 	thumb, err := makeThumb(img)

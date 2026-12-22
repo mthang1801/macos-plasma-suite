@@ -8,6 +8,7 @@ import (
 	"image/png"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 )
@@ -30,14 +31,16 @@ type Turn struct {
 	Text        string
 	Attachments []Attachment
 	Share       bool
+	Cancel      <-chan struct{}
 	Delta       func(string) error
 	Review      func(ctx context.Context, toolID, title string) bool
 }
 
 type prompt struct {
-	SessionID string           `json:"sessionId"`
-	Content   []map[string]any `json:"prompt"`
-	Turn      `json:"-"`
+	SessionID  string           `json:"sessionId"`
+	Content    []map[string]any `json:"prompt"`
+	cancelFlag *atomic.Bool
+	Turn       `json:"-"`
 }
 
 // Prompt performs exactly one turn. Synchronous delivery applies backpressure
@@ -71,12 +74,23 @@ func (c *Client) Prompt(ctx context.Context, t Turn) error {
 		}
 		content = append(content, block)
 	}
-	p := prompt{SessionID: c.session, Content: content, Turn: t}
+	if t.Cancel != nil {
+		select {
+		case <-t.Cancel:
+			return ErrCancelled
+		default:
+		}
+	}
+	var cancelled atomic.Bool
+	p := prompt{SessionID: c.session, Content: content, cancelFlag: &cancelled, Turn: t}
 	var reply struct{ StopReason string }
 	if err := c.call(ctx, "session/prompt", p, &reply); err != nil {
 		return err
 	}
 	if reply.StopReason != "end_turn" {
+		if reply.StopReason == "cancelled" && cancelled.Load() {
+			return ErrCancelled
+		}
 		switch reply.StopReason {
 		case "max_tokens", "max_turn_requests", "refusal", "cancelled":
 			c.failureStage = reply.StopReason
@@ -146,7 +160,7 @@ func (c *Client) attachmentBlock(att Attachment) (map[string]any, bool) {
 
 // Fixture reviews are single-use. A title is untrusted display text and
 // cannot authorize a real desktop action.
-func (c *Client) review(ctx context.Context, t prompt, f frame) error {
+func (c *Client) review(ctx, cancelCtx context.Context, t prompt, f frame, cancelled *atomic.Bool) error {
 	decision := map[string]string{"outcome": "cancelled"}
 	p := f.Params
 	var allow, deny string
@@ -163,18 +177,18 @@ func (c *Client) review(ctx context.Context, t prompt, f frame) error {
 			deny = opt.OptionID
 		}
 	}
-	if t.SessionID != "" && p.SessionID == t.SessionID && p.ToolCall.ToolCallID != "" {
+	if (cancelled == nil || !cancelled.Load()) && t.SessionID != "" && p.SessionID == t.SessionID && p.ToolCall.ToolCallID != "" {
 		chosen := deny
 		if t.Review != nil && allow != "" {
-			reviewCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
+			reviewCtx, cancel := context.WithTimeout(cancelCtx, 90*time.Second)
 			defer cancel()
 			if t.Review(reviewCtx, p.ToolCall.ToolCallID, p.ToolCall.Title) && reviewCtx.Err() == nil {
 				chosen = allow
 			}
 		}
-		if chosen != "" && ctx.Err() == nil {
+		if chosen != "" && ctx.Err() == nil && (cancelled == nil || !cancelled.Load()) {
 			decision = map[string]string{"outcome": "selected", "optionId": chosen}
 		}
 	}
-	return c.out.Encode(map[string]any{"jsonrpc": "2.0", "id": f.ID, "result": map[string]any{"outcome": decision}})
+	return c.writeFrame(map[string]any{"jsonrpc": "2.0", "id": f.ID, "result": map[string]any{"outcome": decision}})
 }

@@ -21,6 +21,8 @@ var (
 	ErrLimit = errors.New("folders: folder limit reached")
 	// ErrRejected is returned when a folder path is not allowed.
 	ErrRejected = errors.New("folders: folder rejected")
+	// ErrExists is returned when a folder is already in the set.
+	ErrExists = errors.New("folders: folder already added")
 	// ErrNotFound is returned when a folder ID or relative path cannot be opened.
 	ErrNotFound = errors.New("folders: file not found")
 )
@@ -162,7 +164,7 @@ func (s *Set) Add(path string) error {
 		if os.SameFile(f.info, fi) {
 			s.mu.Unlock()
 			_ = root.Close()
-			return ErrRejected
+			return ErrExists
 		}
 	}
 	s.folders = append(s.folders, &folderEntry{

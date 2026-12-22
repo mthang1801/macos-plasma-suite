@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path"
@@ -18,6 +19,11 @@ var (
 	ErrType       = errors.New("attach: unsupported file type")
 	ErrTooLarge   = errors.New("attach: file too large")
 	ErrUnreadable = errors.New("attach: file unreadable")
+
+	// Each of these is also an ErrTooLarge.
+	ErrTextSize  = fmt.Errorf("%w: text", ErrTooLarge)
+	ErrImageSize = fmt.Errorf("%w: image", ErrTooLarge)
+	ErrPDFSize   = fmt.Errorf("%w: pdf", ErrTooLarge)
 )
 
 const (
@@ -81,18 +87,22 @@ func Load(f *os.File, name string) (Item, error) {
 	}
 
 	var limit int64
+	var tooLarge error
 	switch cls {
 	case classPNG, classJPEG:
-		limit = maxImageSrcBytes
+		limit, tooLarge = maxImageSrcBytes, ErrImageSize
 	case classPDF:
-		limit = maxPDFBytes
+		limit, tooLarge = maxPDFBytes, ErrPDFSize
 	default:
-		limit = maxTextBytes
+		limit, tooLarge = maxTextBytes, ErrTextSize
 	}
 
 	data := head
 	if !eof {
 		data, err = readRest(f, head, limit)
+		if err == ErrTooLarge {
+			err = tooLarge
+		}
 		if err != nil {
 			return Item{}, err
 		}
@@ -136,7 +146,7 @@ func FromImage(data []byte, name string) (Item, error) {
 		return Item{}, ErrUnreadable
 	}
 	if len(data) > maxImageSrcBytes {
-		return Item{}, ErrTooLarge
+		return Item{}, ErrImageSize
 	}
 	switch {
 	case bytes.HasPrefix(data, pngMagic):

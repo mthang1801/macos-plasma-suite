@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -656,4 +657,275 @@ func TestPromptFailureLabelsArePrivate(t *testing.T) {
 			t.Errorf("expected fixed stage %s, got %s, %v", tc.stage, c.FailureStage(), err)
 		}
 	}
+}
+
+type trackReadCloser struct {
+	io.ReadCloser
+	closed atomic.Bool
+}
+
+func (tc *trackReadCloser) Close() error {
+	tc.closed.Store(true)
+	return tc.ReadCloser.Close()
+}
+
+type trackWriteCloser struct {
+	io.WriteCloser
+	closed atomic.Bool
+}
+
+func (tc *trackWriteCloser) Close() error {
+	tc.closed.Store(true)
+	return tc.WriteCloser.Close()
+}
+
+func openPipeAgent(t *testing.T) (*acp.Client, *trackReadCloser, *trackWriteCloser, *bufio.Scanner, *json.Encoder) {
+	t.Helper()
+	cliR, agyW := io.Pipe()
+	agyR, cliW := io.Pipe()
+	in := &trackReadCloser{ReadCloser: cliR}
+	out := &trackWriteCloser{WriteCloser: cliW}
+	t.Cleanup(func() {
+		_ = cliR.Close()
+		_ = agyW.Close()
+		_ = agyR.Close()
+		_ = cliW.Close()
+	})
+	c := acp.New(in, out)
+	scan := bufio.NewScanner(agyR)
+	scan.Buffer(make([]byte, 4096), 1<<20)
+	enc := json.NewEncoder(agyW)
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		// 1. initialize
+		if !scan.Scan() {
+			return
+		}
+		_ = enc.Encode(map[string]any{
+			"jsonrpc": "2.0", "id": 1,
+			"result": map[string]any{
+				"protocolVersion": 1,
+				"agentCapabilities": map[string]any{
+					"loadSession":        true,
+					"promptCapabilities": map[string]any{"image": true, "audio": true, "embeddedContext": true},
+				},
+				"authMethods": []map[string]any{{"id": "oauth-personal", "name": "Google"}},
+			},
+		})
+		// 2. session/new
+		if !scan.Scan() {
+			return
+		}
+		_ = enc.Encode(map[string]any{
+			"jsonrpc": "2.0", "id": 2,
+			"result": map[string]any{
+				"sessionId": "chat",
+				"configOptions": []map[string]any{{
+					"id": "model-picker", "type": "select", "category": "model",
+					"currentValue": "gemini-4-hydrogen-medium",
+					"options":      []map[string]any{{"value": "gemini-4-hydrogen-medium"}},
+				}},
+			},
+		})
+	}()
+	if err := c.Open(t.Context(), ""); err != nil {
+		t.Fatal(err)
+	}
+	<-done
+	if _, err := c.Select(t.Context(), ""); err != nil {
+		t.Fatal(err)
+	}
+	return c, in, out, scan, enc
+}
+
+func TestCancelKeepsSession(t *testing.T) {
+	t.Run("cancelled keeps session and answers permission cancelled", func(t *testing.T) {
+		c, _, _, scan, enc := openPipeAgent(t)
+		cancelCh := make(chan struct{})
+		gotDelta := make(chan string, 4)
+		errCh := make(chan error, 1)
+		reviewCalled := atomic.Bool{}
+
+		go func() {
+			errCh <- c.Prompt(t.Context(), acp.Turn{
+				Text:   "first",
+				Cancel: cancelCh,
+				Delta:  func(s string) error { gotDelta <- s; return nil },
+				Review: func(context.Context, string, string) bool {
+					reviewCalled.Store(true)
+					return true
+				},
+			})
+		}()
+
+		// Agent reads prompt id 3.
+		if !scan.Scan() {
+			t.Fatal("missing prompt")
+		}
+		_ = enc.Encode(map[string]any{
+			"jsonrpc": "2.0", "method": "session/update",
+			"params": map[string]any{
+				"sessionId": "chat",
+				"update":    map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "partial"}},
+			},
+		})
+		if d := <-gotDelta; d != "partial" {
+			t.Fatalf("delta = %q", d)
+		}
+		close(cancelCh)
+
+		// Expect session/cancel once.
+		if !scan.Scan() {
+			t.Fatal("missing session/cancel")
+		}
+		var cancelFrame struct {
+			Method string
+			Params struct{ SessionID string }
+		}
+		if err := json.Unmarshal(scan.Bytes(), &cancelFrame); err != nil || cancelFrame.Method != "session/cancel" || cancelFrame.Params.SessionID != "chat" {
+			t.Fatalf("bad cancel frame: %s (%v)", scan.Text(), err)
+		}
+
+		// Permission request arriving after cancel must be answered cancelled without calling Review.
+		_ = enc.Encode(map[string]any{
+			"jsonrpc": "2.0", "id": 99, "method": "session/request_permission",
+			"params": map[string]any{
+				"sessionId": "chat",
+				"toolCall":  map[string]any{"toolCallId": "t1", "title": "run"},
+				"options":   []map[string]any{{"optionId": "allow", "kind": "allow_once"}, {"optionId": "deny", "kind": "reject_once"}},
+			},
+		})
+		if !scan.Scan() {
+			t.Fatal("missing permission reply")
+		}
+		var permReply struct {
+			ID     int
+			Result struct{ Outcome struct{ Outcome string } }
+		}
+		if err := json.Unmarshal(scan.Bytes(), &permReply); err != nil || permReply.ID != 99 || permReply.Result.Outcome.Outcome != "cancelled" {
+			t.Fatalf("bad permission reply: %s (%v)", scan.Text(), err)
+		}
+		if reviewCalled.Load() {
+			t.Fatal("Review must not be called after cancel")
+		}
+
+		// Agent replies stopReason cancelled.
+		_ = enc.Encode(map[string]any{"jsonrpc": "2.0", "id": 3, "result": map[string]any{"stopReason": "cancelled"}})
+		if err := <-errCh; err != acp.ErrCancelled {
+			t.Fatalf("got %v, want ErrCancelled", err)
+		}
+
+		// Next prompt must work in the same session.
+		errCh2 := make(chan error, 1)
+		var second strings.Builder
+		go func() {
+			errCh2 <- c.Prompt(t.Context(), acp.Turn{
+				Text:  "second",
+				Delta: func(s string) error { second.WriteString(s); return nil },
+			})
+		}()
+		if !scan.Scan() {
+			t.Fatal("missing second prompt")
+		}
+		var p2 struct {
+			ID     int
+			Method string
+			Params struct{ SessionID string }
+		}
+		if err := json.Unmarshal(scan.Bytes(), &p2); err != nil || p2.ID != 4 || p2.Method != "session/prompt" || p2.Params.SessionID != "chat" {
+			t.Fatalf("bad second prompt: %s (%v)", scan.Text(), err)
+		}
+		_ = enc.Encode(map[string]any{
+			"jsonrpc": "2.0", "method": "session/update",
+			"params": map[string]any{
+				"sessionId": "chat",
+				"update":    map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "ok"}},
+			},
+		})
+		_ = enc.Encode(map[string]any{"jsonrpc": "2.0", "id": 4, "result": map[string]any{"stopReason": "end_turn"}})
+		if err := <-errCh2; err != nil || second.String() != "ok" {
+			t.Fatalf("second prompt: err=%v text=%q", err, second.String())
+		}
+	})
+
+	t.Run("normal end after cancel", func(t *testing.T) {
+		c, _, _, scan, enc := openPipeAgent(t)
+		cancelCh := make(chan struct{})
+		errCh := make(chan error, 1)
+		go func() {
+			errCh <- c.Prompt(t.Context(), acp.Turn{Text: "check", Cancel: cancelCh})
+		}()
+		if !scan.Scan() {
+			t.Fatal("missing prompt")
+		}
+		close(cancelCh)
+		if !scan.Scan() {
+			t.Fatal("missing session/cancel")
+		}
+		_ = enc.Encode(map[string]any{"jsonrpc": "2.0", "id": 3, "result": map[string]any{"stopReason": "end_turn"}})
+		if err := <-errCh; err != nil {
+			t.Fatalf("normal end after cancel: got %v, want nil", err)
+		}
+	})
+
+	t.Run("preclosed cancel keeps session", func(t *testing.T) {
+		c, _, _, scan, enc := openPipeAgent(t)
+		closed := make(chan struct{})
+		close(closed)
+		if err := c.Prompt(t.Context(), acp.Turn{Text: "skip", Cancel: closed}); err != acp.ErrCancelled {
+			t.Fatalf("preclosed cancel: got %v, want ErrCancelled", err)
+		}
+		errCh := make(chan error, 1)
+		go func() {
+			errCh <- c.Prompt(t.Context(), acp.Turn{Text: "after"})
+		}()
+		if !scan.Scan() {
+			t.Fatal("missing follow-up prompt")
+		}
+		_ = enc.Encode(map[string]any{"jsonrpc": "2.0", "id": 3, "result": map[string]any{"stopReason": "end_turn"}})
+		if err := <-errCh; err != nil {
+			t.Fatalf("follow-up prompt: %v", err)
+		}
+	})
+
+	t.Run("unsolicited cancelled stays protocol error", func(t *testing.T) {
+		c := openChat(t, prompt+"<"+`{"id":4,"jsonrpc":"2.0","result":{"stopReason":"cancelled"}}`+"\n")
+		if err := c.Prompt(t.Context(), acp.Turn{Text: "check"}); err != acp.ErrProtocol || c.FailureStage() != "cancelled" {
+			t.Fatalf("got err=%v stage=%q, want ErrProtocol/cancelled", err, c.FailureStage())
+		}
+	})
+
+	t.Run("no answer within 5s closes transport", func(t *testing.T) {
+		c, in, out, scan, _ := openPipeAgent(t)
+		cancelCh := make(chan struct{})
+		errCh := make(chan error, 1)
+		start := time.Now()
+		go func() {
+			errCh <- c.Prompt(t.Context(), acp.Turn{Text: "hang", Cancel: cancelCh})
+		}()
+		if !scan.Scan() {
+			t.Fatal("missing prompt")
+		}
+		close(cancelCh)
+		if !scan.Scan() {
+			t.Fatal("missing session/cancel")
+		}
+		err := <-errCh
+		elapsed := time.Since(start)
+		if err != acp.ErrProtocol {
+			t.Fatalf("got %v, want ErrProtocol", err)
+		}
+		if !in.closed.Load() || !out.closed.Load() {
+			t.Fatalf("transport not closed: in=%t out=%t", in.closed.Load(), out.closed.Load())
+		}
+		if elapsed < 4800*time.Millisecond || elapsed > 8*time.Second {
+			t.Fatalf("unexpected timeout elapsed: %v", elapsed)
+		}
+		// Session must be invalidated.
+		if err := c.Prompt(t.Context(), acp.Turn{Text: "after"}); err == nil {
+			t.Fatal("expected error on invalidated session")
+		}
+	})
 }

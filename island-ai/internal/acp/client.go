@@ -10,6 +10,8 @@ import (
 	"io"
 	"reflect"
 	"strconv"
+	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 )
@@ -22,11 +24,15 @@ var (
 	ErrEntitlement = errors.New("account ineligible")
 	ErrSessionGone = errors.New("session unavailable")
 	ErrProtocol    = errors.New("invalid ACP exchange")
+	ErrCancelled   = errors.New("turn cancelled")
 )
+
+const cancelGrace = 5 * time.Second
 
 type Client struct {
 	in           io.ReadCloser
 	lines        *bufio.Scanner
+	outMu        sync.Mutex
 	out          *json.Encoder
 	writer       io.WriteCloser
 	id           int
@@ -37,6 +43,12 @@ type Client struct {
 	confirmed    bool
 	defaultID    string
 	failureStage string
+}
+
+func (c *Client) writeFrame(v any) error {
+	c.outMu.Lock()
+	defer c.outMu.Unlock()
+	return c.out.Encode(v)
 }
 
 func New(in io.ReadCloser, out io.WriteCloser) *Client {
@@ -104,11 +116,54 @@ func (c *Client) call(ctx context.Context, method string, params any, result any
 	})
 	defer func() { stop(); close(done) }()
 	c.id++
-	if err := c.out.Encode(map[string]any{"jsonrpc": "2.0", "id": c.id, "method": method, "params": params}); err != nil {
+	if err := c.writeFrame(map[string]any{"jsonrpc": "2.0", "id": c.id, "method": method, "params": params}); err != nil {
 		return err
 	}
 
-	turn, _ := params.(prompt)
+	turn, isPrompt := params.(prompt)
+	var cancelSent atomic.Bool
+	cancelled := turn.cancelFlag
+	cancelCtx := ctx
+	var cancelReview context.CancelFunc
+	if isPrompt && turn.Cancel != nil && cancelled != nil {
+		cancelCtx, cancelReview = context.WithCancel(ctx)
+		defer cancelReview()
+		cancelDone := make(chan struct{})
+		cancelExited := make(chan struct{})
+		sessionID := turn.SessionID
+		go func() {
+			defer close(cancelExited)
+			select {
+			case <-turn.Cancel:
+				select {
+				case <-cancelDone:
+					return
+				default:
+				}
+				cancelled.Store(true)
+				cancelReview()
+				timer := time.AfterFunc(cancelGrace, func() {
+					_ = c.in.Close()
+					_ = c.writer.Close()
+				})
+				if cancelSent.CompareAndSwap(false, true) {
+					_ = c.writeFrame(map[string]any{
+						"jsonrpc": "2.0",
+						"method":  "session/cancel",
+						"params":  map[string]string{"sessionId": sessionID},
+					})
+				}
+				<-cancelDone
+				timer.Stop()
+			case <-cancelDone:
+			}
+		}()
+		defer func() {
+			close(cancelDone)
+			<-cancelExited
+		}()
+	}
+
 	var f frame
 	for ctx.Err() == nil && c.lines.Scan() {
 		if ctx.Err() != nil {
@@ -148,7 +203,7 @@ func (c *Client) call(ctx context.Context, method string, params any, result any
 			}
 			return ctx.Err()
 		}
-		if err := c.event(ctx, turn, &f); err != nil {
+		if err := c.event(ctx, cancelCtx, turn, &f, cancelled); err != nil {
 			c.failureStage = "event"
 			return err
 		}
@@ -157,28 +212,28 @@ func (c *Client) call(ctx context.Context, method string, params any, result any
 		c.failureStage = "eof"
 		return ErrProtocol
 	}
-	if method == "session/prompt" {
+	if method == "session/prompt" && cancelSent.CompareAndSwap(false, true) {
 		// Best effort. The caller discards the transport after cancellation.
-		_ = c.out.Encode(map[string]any{"jsonrpc": "2.0", "method": "session/cancel", "params": map[string]string{"sessionId": c.session}})
+		_ = c.writeFrame(map[string]any{"jsonrpc": "2.0", "method": "session/cancel", "params": map[string]string{"sessionId": turn.SessionID}})
 	}
 	return ctx.Err()
 }
 
-func (c *Client) event(ctx context.Context, turn prompt, f *frame) error {
+func (c *Client) event(ctx, cancelCtx context.Context, turn prompt, f *frame, cancelled *atomic.Bool) error {
 	if f.Error != nil || f.Result != nil {
 		return ErrProtocol
 	}
 	if f.Method == "session/request_permission" && f.ID != nil {
-		return c.review(ctx, turn, *f)
+		return c.review(ctx, cancelCtx, turn, *f, cancelled)
 	}
 	if f.Method != "session/update" || f.ID != nil {
 		return ErrProtocol
 	}
-	if turn.SessionID != "" && f.Params.SessionID == c.session {
+	if turn.SessionID != "" && f.Params.SessionID == turn.SessionID {
 		update := f.Params.Update
-		if update.SessionUpdate == "agent_message_chunk" && update.Content.Type == "text" && turn.Delta != nil {
+		if update.SessionUpdate == "agent_message_chunk" && update.Content.Type == "text" && turn.Delta != nil && (cancelled == nil || !cancelled.Load()) {
 			text := update.Content.Text
-			for len(text) > 0 && ctx.Err() == nil {
+			for len(text) > 0 && ctx.Err() == nil && (cancelled == nil || !cancelled.Load()) {
 				// Leave room for the IPC envelope and never split a UTF-8 rune.
 				n := min(len(text), 31<<10)
 				for n < len(text) && !utf8.RuneStart(text[n]) {

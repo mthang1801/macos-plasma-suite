@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"strconv"
 	"strings"
@@ -68,6 +69,16 @@ func (p *trialPanel) appendMessage(role, kind, text, lang string) {
 // appendNotice appends a visible error notice row. Caller must hold t.mu.
 func (t *trial) appendNotice(text string) { t.panel.appendMessage("notice", "error", text, "") }
 
+func marshalPage(res trialPage) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(res); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
+}
+
 func (t *trial) page(n, k int) ([]byte, bool) {
 	p := &t.panel
 	total, preview := len(p.blocks), p.preview.String()
@@ -85,7 +96,7 @@ func (t *trial) page(n, k int) ([]byte, bool) {
 		}
 		textBytes += len(p.blocks[nextN].Text)
 	}
-	res := trialPage{trialView: t.view}
+	res := trialPage{trialView: t.copyView()}
 	if nextN > n {
 		res.Blocks = p.blocks[n:nextN]
 	}
@@ -95,15 +106,25 @@ func (t *trial) page(n, k int) ([]byte, bool) {
 		nextK = k + len(res.Delta)
 	}
 	res.Next, res.More = formatCursor(nextN, nextK), nextN < total || nextK < len(preview)
-	data, err := json.Marshal(res)
+	data, err := marshalPage(res)
 	if err == nil && len(data) > trialOutput && len(res.Blocks) > 0 && res.Delta != "" {
 		res.Delta, res.Next, res.More = "", formatCursor(nextN, 0), true
-		data, err = json.Marshal(res)
+		data, err = marshalPage(res)
 	}
 	for err == nil && len(data) > trialOutput && len(res.Blocks) > 1 {
 		keep := len(res.Blocks) / 2
 		res.Blocks, res.Next, res.More = res.Blocks[:keep], formatCursor(n+keep, 0), true
-		data, err = json.Marshal(res)
+		data, err = marshalPage(res)
+	}
+	for err == nil && len(data) > trialOutput && len(res.Blocks) == 0 && len(res.Delta) > 0 {
+		keep := cutUTF8(res.Delta, len(res.Delta)/2)
+		if keep <= 0 {
+			break
+		}
+		res.Delta = res.Delta[:keep]
+		nextK = k + len(res.Delta)
+		res.Next, res.More = formatCursor(nextN, nextK), true
+		data, err = marshalPage(res)
 	}
 	return data, err == nil && len(data) <= trialOutput
 }

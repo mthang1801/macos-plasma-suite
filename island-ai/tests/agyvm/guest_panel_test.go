@@ -39,15 +39,15 @@ func TestGuestPanel(t *testing.T) {
 	b.event(trialEvent{"ready", "fixture"})
 	d := json.NewDecoder(r)
 	for i := 0; i < 3; i++ {
-		var prompt string
-		if err = d.Decode(&prompt); err != nil || prompt != "Kiểm tra 43" {
+		var msg workerMsg
+		if err = d.Decode(&msg); err != nil || msg.Kind != "send" || msg.Text != "Kiểm tra 43" {
 			t.Fatal("bad smoke request")
 		}
 		if i == 0 {
 			b.event(trialEvent{"delta", "Một phần"})
 			b.event(trialEvent{"interrupted", "protocol"})
-			var action any
-			if err = d.Decode(&action); err != nil || action != nil {
+			var action workerMsg
+			if err = d.Decode(&action); err != nil || action.Kind != "reset" {
 				t.Fatal("bad recovery")
 			}
 			b.event(trialEvent{"ready", "fixture"})

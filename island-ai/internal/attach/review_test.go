@@ -51,7 +51,7 @@ func TestDeepColorIsBounded(t *testing.T) {
 	huge := makePNGWithDims(8000, 5000)
 	huge[24] = 16 // Bit depth, then the checksum of the IHDR chunk.
 	binary.BigEndian.PutUint32(huge[29:33], crc32.ChecksumIEEE(huge[12:29]))
-	if _, err := FromImage(huge, "b.png"); err != ErrTooLarge {
+	if _, err := FromImage(huge, "b.png"); err != ErrImageSize {
 		t.Fatalf("deep colour: %v", err)
 	}
 }
