@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -385,6 +386,20 @@ func TestSymlinkCannotEscape(t *testing.T) {
 	if f, err := s.Open(id, "safe.txt"); err == nil {
 		_ = f.Close()
 		t.Fatal("Open succeeded after safe.txt was swapped to an escaping symlink")
+	}
+
+	// os.Root follows a relative link that stays inside, so Open must refuse it itself.
+	for _, target := range []string{".env", "envlink.txt"} {
+		if err := os.Remove(safePath); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, safePath); err != nil {
+			t.Fatal(err)
+		}
+		if f, err := s.Open(id, "safe.txt"); err == nil {
+			_ = f.Close()
+			t.Errorf("Open followed safe.txt -> %s", target)
+		}
 	}
 
 	// Swap safe.txt for a FIFO after Search cached it; Open must fail quickly (O_NONBLOCK).
@@ -801,4 +816,49 @@ func TestConcurrentAccess(t *testing.T) {
 		}
 	}()
 	wg.Wait()
+}
+
+// deadlineAfter expires once the walk has looked at the context n times.
+type deadlineAfter struct {
+	context.Context
+	n   *atomic.Int64
+	err error
+}
+
+func (d deadlineAfter) Err() error {
+	if d.n.Add(-1) < 0 {
+		return d.err
+	}
+	return nil
+}
+
+func TestSearchTimeoutKeepsWhatWasFound(t *testing.T) {
+	dir := t.TempDir()
+	for d := range 40 {
+		sub := filepath.Join(dir, fmt.Sprintf("d%02d", d))
+		mustMkdir(t, sub)
+		mustWrite(t, filepath.Join(sub, "note.txt"), []byte("x"))
+	}
+	for _, c := range []struct {
+		err  error
+		keep bool
+	}{{context.DeadlineExceeded, true}, {context.Canceled, false}} {
+		var s Set
+		mustAdd(t, &s, dir)
+		n := new(atomic.Int64)
+		n.Store(30)
+		got, partial := s.Search(deadlineAfter{t.Context(), n, c.err}, "note")
+		if partial != c.keep || (len(got) > 0) != c.keep {
+			t.Errorf("%v: %d matches, partial=%v", c.err, len(got), partial)
+		}
+		if !c.keep {
+			continue
+		}
+		// The next key must not walk again.
+		n.Store(1 << 30)
+		again, partial := s.Search(deadlineAfter{t.Context(), n, c.err}, "note")
+		if !partial || len(again) != len(got) {
+			t.Errorf("second search: %d matches, partial=%v, want %d", len(again), partial, len(got))
+		}
+	}
 }

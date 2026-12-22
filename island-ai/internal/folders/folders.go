@@ -256,6 +256,9 @@ func (s *Set) Search(ctx context.Context, query string) (matches []Match, partia
 		if !ok {
 			return nil, false
 		}
+		if ctx.Err() == context.DeadlineExceeded {
+			ctx = context.WithoutCancel(ctx) // Ranking is short.
+		}
 		s.mu.Lock()
 		if s.gen == gen {
 			s.idx = built
@@ -301,12 +304,17 @@ func (s *Set) Open(id, rel string) (*os.File, error) {
 		}
 	}
 
+	// os.Root follows a link that stays inside, which could lead to a hidden file.
+	want, err := target.root.Lstat(rel)
+	if err != nil || !want.Mode().IsRegular() {
+		return nil, ErrNotFound
+	}
 	f, err := target.root.OpenFile(rel, fileOpenFlags, 0)
 	if err != nil {
 		return nil, ErrNotFound
 	}
 	fi, err := f.Stat()
-	if err != nil || !fi.Mode().IsRegular() {
+	if err != nil || !fi.Mode().IsRegular() || !os.SameFile(want, fi) {
 		_ = f.Close()
 		return nil, ErrNotFound
 	}
@@ -335,16 +343,24 @@ type walkDir struct {
 
 func buildIndex(ctx context.Context, folders []*folderEntry, builtAt time.Time) (*index, bool) {
 	idx := &index{builtAt: builtAt}
+	// Out of time, keep what was found, so that the next search need not start again.
+	stopped := func() (*index, bool) {
+		if ctx.Err() != context.DeadlineExceeded {
+			return nil, false
+		}
+		idx.partial = true
+		return idx, true
+	}
 	visited := 0
 
 	for _, f := range folders {
 		if ctx.Err() != nil {
-			return nil, false
+			return stopped()
 		}
 		stack := []walkDir{{rel: ".", depth: 0}}
 		for len(stack) > 0 {
 			if ctx.Err() != nil {
-				return nil, false
+				return stopped()
 			}
 			cur := stack[len(stack)-1]
 			stack = stack[:len(stack)-1]
@@ -358,17 +374,17 @@ func buildIndex(ctx context.Context, folders []*folderEntry, builtAt time.Time) 
 			for !done {
 				if ctx.Err() != nil {
 					_ = df.Close()
-					return nil, false
+					return stopped()
 				}
 				entries, readErr := df.ReadDir(readDirBatch)
 				if ctx.Err() != nil {
 					_ = df.Close()
-					return nil, false
+					return stopped()
 				}
 				for i, de := range entries {
 					if i%ctxCheckEvery == 0 && ctx.Err() != nil {
 						_ = df.Close()
-						return nil, false
+						return stopped()
 					}
 					if visited >= maxEntries {
 						_ = df.Close()
