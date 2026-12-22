@@ -7,6 +7,9 @@ import re
 import sys
 
 OPEN_RE = re.compile(r"t=(\d+)\s+OPEN\s+(\S+)\s+screen=(\S+)\s+pill=([0-9.+-]+)")
+OVERLAY_OPEN_RE = re.compile(
+    r"t=(\d+)\s+OPEN\s+(\S+)\s+screen=(\S+)\s+mode=(\S+)(?:\s+chosen=(\S+))?"
+)
 STOP_RE = re.compile(r"t=(\d+)\s+(?:CLOSE|OUTCHANGE)\b")
 
 
@@ -92,6 +95,182 @@ def parse_window_events(win_log):
     return events
 
 
+def parse_overlay_opens_and_stops(case_dir):
+    opens = []
+    stops = []
+    for name in ("shell.log", "events.log"):
+        path = os.path.join(case_dir, name)
+        if not os.path.exists(path):
+            continue
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            for line in f:
+                if name == "shell.log":
+                    mo = OVERLAY_OPEN_RE.search(line)
+                    if mo:
+                        opens.append({
+                            "t": int(mo.group(1)),
+                            "id": mo.group(2),
+                            "screen": mo.group(3),
+                            "mode": mo.group(4),
+                            "chosen": mo.group(5) or "unknown",
+                        })
+                ms = STOP_RE.search(line)
+                if ms:
+                    stops.append(int(ms.group(1)))
+    return opens, stops
+
+
+def _find_settled(events, first, t_settle_end):
+    wid = first["wid"]
+    settled = first
+    for ev in events:
+        if ev["idx"] <= first["idx"] or ev["wid"] != wid:
+            continue
+        if t_settle_end is not None and ev["t"] >= t_settle_end:
+            break
+        if ev["event"] in ("removed", "added"):
+            break
+        if ev["event"] in ("output", "geometry"):
+            settled = ev
+    return settled
+
+
+def _load_outputs_for_open(case_dir, open_id):
+    out_snap = os.path.join(case_dir, f"outputs-{open_id}.txt")
+    if not os.path.exists(out_snap):
+        out_snap = os.path.join(case_dir, "outputs.txt")
+    return out_snap, parse_outputs(out_snap)
+
+
+def _geom_matches(ev, out_info, tol=1.0):
+    return (
+        abs(ev["x"] - out_info["x"]) <= tol
+        and abs(ev["y"] - out_info["y"]) <= tol
+        and abs(ev["w"] - out_info["w"]) <= tol
+        and abs(ev["h"] - out_info["h"]) <= tol
+    )
+
+
+def _fmt_ev(ev):
+    return f"{ev['output']}@{ev['x']:.1f},{ev['y']:.1f} {ev['w']:.1f}x{ev['h']:.1f}"
+
+
+def _fmt_out(name, info):
+    return f"{name}@{info['x']},{info['y']} {info['w']}x{info['h']}"
+
+
+def _covered_output(ev, outputs, tol=1.0):
+    for name, info in outputs.items():
+        if not info["enabled"] or None in (info["x"], info["y"], info["w"], info["h"]):
+            continue
+        if ev["output"] == name and _geom_matches(ev, info, tol):
+            return name
+    return None
+
+
+def _collect_layer9_added(events, t_start, t_next):
+    return [
+        ev for ev in events
+        if ev["event"] == "added" and ev["layer"] == 9
+        and ev["t"] >= t_start and (t_next is None or ev["t"] < t_next)
+    ]
+
+
+def judge_overlay(case_dir, expected_count):
+    opens, stops = parse_overlay_opens_and_stops(case_dir)
+    events = parse_window_events(os.path.join(case_dir, "windows.log"))
+
+    if len(opens) != expected_count:
+        return 1, f"expected {expected_count} OPEN events, saw {len(opens)}"
+
+    results = []
+    any_fail = False
+    clicked = None  # a shortcut must open where the last click made the screen active
+
+    for i, op in enumerate(opens):
+        out_snap, outputs = _load_outputs_for_open(case_dir, op["id"])
+        t_start = op["t"]
+        t_next = opens[i + 1]["t"] if i + 1 < len(opens) else None
+
+        bounds = [t for t in stops if t >= t_start]
+        if t_next is not None:
+            bounds.append(t_next)
+        t_settle_end = min(bounds) if bounds else None
+        if op["mode"] != "shortcut":
+            clicked = op["screen"]
+
+        added = _collect_layer9_added(events, t_start, t_settle_end)
+        if not added:
+            any_fail = True
+            results.append(f"open{op['id']}=FAIL(no layer-9 added event after t={t_start})")
+            continue
+        if len(added) > 1:
+            ids = ", ".join(ev["wid"] for ev in added)
+            any_fail = True
+            results.append(f"open{op['id']}=FAIL(multiple layer-9 windows: {ids})")
+            continue
+
+        first = added[0]
+        wid = first["wid"]
+        settled = _find_settled(events, first, t_settle_end)
+        reasons = []
+        if any(ev["event"] == "removed" and ev["wid"] == wid and ev["idx"] > first["idx"]
+               and t_settle_end is not None and ev["t"] < t_settle_end for ev in events):
+            reasons.append("overlay vanished before it was closed")
+
+        if op["mode"] == "shortcut":
+            first_out = _covered_output(first, outputs)
+            settled_out = _covered_output(settled, outputs)
+            shortcut_out = settled_out or first_out or "none"
+            if first_out is None:
+                reasons.append(f"first does not cover any enabled output: {_fmt_ev(first)}")
+            if settled_out is None:
+                reasons.append(f"settled does not cover any enabled output: {_fmt_ev(settled)}")
+            if first_out is not None and settled_out is not None and first_out != settled_out:
+                reasons.append(f"first covered {first_out} but settled covered {settled_out}")
+            if clicked is not None and shortcut_out != clicked:
+                reasons.append(f"shortcut opened on {shortcut_out}, active screen is {clicked}")
+            detail = (
+                f"id={wid} mode=shortcut shortcut_output={shortcut_out} "
+                f"first={_fmt_ev(first)} settled={_fmt_ev(settled)}"
+            )
+        else:
+            out_info = outputs.get(op["screen"])
+            if not out_info or not out_info["enabled"]:
+                any_fail = True
+                results.append(
+                    f"open{op['id']}=FAIL(output {op['screen']} missing/disabled in {os.path.basename(out_snap)})"
+                )
+                continue
+            if None in (out_info["x"], out_info["y"], out_info["w"], out_info["h"]):
+                any_fail = True
+                results.append(
+                    f"open{op['id']}=FAIL(output {op['screen']} missing geometry in {os.path.basename(out_snap)})"
+                )
+                continue
+            want = _fmt_out(op["screen"], out_info)
+            if op["chosen"] != op["screen"]:
+                reasons.append(f"widget chose {op['chosen']} for {op['screen']}")
+            if first["output"] != op["screen"] or not _geom_matches(first, out_info):
+                reasons.append(f"first={_fmt_ev(first)} expected={want}")
+            if settled["output"] != op["screen"] or not _geom_matches(settled, out_info):
+                reasons.append(f"settled={_fmt_ev(settled)} expected={want}")
+            detail = (
+                f"id={wid} mode={op['mode']} chosen={op['chosen']} "
+                f"first={_fmt_ev(first)} settled={_fmt_ev(settled)} expected={want}"
+            )
+
+        if reasons:
+            any_fail = True
+            results.append(f"open{op['id']}=FAIL({'; '.join(reasons)}; {detail})")
+        else:
+            results.append(f"open{op['id']}=PASS({detail})")
+
+    if len(opens) == 1 and any_fail:
+        return 1, results[0]
+    return (1 if any_fail else 0), " ".join(results)
+
+
 def judge(case_dir, expected_count):
     opens, stops = parse_opens_and_stops(case_dir)
     events = parse_window_events(os.path.join(case_dir, "windows.log"))
@@ -103,10 +282,7 @@ def judge(case_dir, expected_count):
     any_fail = False
 
     for i, op in enumerate(opens):
-        out_snap = os.path.join(case_dir, f"outputs-{op['id']}.txt")
-        if not os.path.exists(out_snap):
-            out_snap = os.path.join(case_dir, "outputs.txt")
-        outputs = parse_outputs(out_snap)
+        out_snap, outputs = _load_outputs_for_open(case_dir, op["id"])
         out_info = outputs.get(op["screen"])
         if not out_info or not out_info["enabled"]:
             any_fail = True
@@ -121,11 +297,7 @@ def judge(case_dir, expected_count):
         t_start = op["t"]
         t_next = opens[i + 1]["t"] if i + 1 < len(opens) else None
 
-        added = [
-            ev for ev in events
-            if ev["event"] == "added" and ev["layer"] == 9
-            and ev["t"] >= t_start and (t_next is None or ev["t"] < t_next)
-        ]
+        added = _collect_layer9_added(events, t_start, t_next)
         if not added:
             any_fail = True
             results.append(f"open{op['id']}=FAIL(no layer-9 added event after t={t_start})")
@@ -153,16 +325,7 @@ def judge(case_dir, expected_count):
             bounds.append(t_next)
         t_settle_end = min(bounds) if bounds else None
 
-        settled = first
-        for ev in events:
-            if ev["idx"] <= first["idx"] or ev["wid"] != wid:
-                continue
-            if t_settle_end is not None and ev["t"] >= t_settle_end:
-                break
-            if ev["event"] in ("removed", "added"):
-                break
-            if ev["event"] in ("output", "geometry"):
-                settled = ev
+        settled = _find_settled(events, first, t_settle_end)
 
         active = {}
         for ev in events:
@@ -223,11 +386,16 @@ def judge(case_dir, expected_count):
 
 
 def main(argv=None):
-    args = argv if argv is not None else sys.argv[1:]
+    args = list(argv if argv is not None else sys.argv[1:])
+    overlay = False
+    if args and args[0] == "--overlay":
+        overlay = True
+        args = args[1:]
     if len(args) != 2:
-        print("Usage: judge_opens.py CASE_DIR EXPECTED_COUNT", file=sys.stderr)
+        print("Usage: judge_opens.py [--overlay] CASE_DIR EXPECTED_COUNT", file=sys.stderr)
         return 2
-    rc, msg = judge(args[0], int(args[1]))
+    fn = judge_overlay if overlay else judge
+    rc, msg = fn(args[0], int(args[1]))
     print(msg)
     return rc
 

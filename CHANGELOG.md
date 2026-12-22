@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Desktop freezes that grow with uptime:** Topbar, Control Center, Dynamic Island and Visual Intelligence gave every background command a unique name, and Plasma keeps each name forever, so `plasmashell` slowed down until it stalled for over a second at every poll. Command names are now reused through `shared/CommandSlots.js`.
 - **Lost clicks with two screens:** identical commands sent at the same moment from two instances of a widget (for example mute in both Control Centers) were merged into one; each now runs.
 - **Dynamic Island popup opened on the wrong screen the first time:** on its first show Qt moved the LayerShell window to the screen at `0,0` because it had no position yet; `openFromAnchor` now sets `x` and `y` to the target screen's `virtualX` and `virtualY`.
+- **Full-screen overlays opened on the wrong screen:** Notification Center, Visual Intelligence and the Dock app grid had no size or position before their first show, so Qt centred them on the screen at `0,0`, and the Dock's `resolveDockScreen()` returned `undefined` for `PanelView`; all three now set `width`, `height`, `x` and `y` from the target screen before showing, and the Dock falls back to `root.screenGeometry` centre lookup.
 
 ## [1.2.0] - 2026-12-15
 

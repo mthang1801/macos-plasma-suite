@@ -52,6 +52,11 @@ Window {
         overlayWin.useActiveScreen = activeMode;
         if (!activeMode && targetScreen) {
             overlayWin.screen = targetScreen;
+            // Set full target geometry before first show so the 0x0 window centre does not land on the wrong screen.
+            overlayWin.width = targetScreen.width;
+            overlayWin.height = targetScreen.height;
+            overlayWin.x = targetScreen.virtualX;
+            overlayWin.y = targetScreen.virtualY;
         }
         dragging = false;
         hasSelection = false;

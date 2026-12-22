@@ -5,6 +5,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 
 OUT_DIR=""
+WIDGET="island"
 LAYOUT="stacked"
 PANEL_MODE="full"
 DRIVER_FILE=""
@@ -13,13 +14,14 @@ TIMEOUT_SEC=120
 KEEP=0
 
 usage() {
-    echo "Usage: $0 --out DIR [--layout stacked|swapped|side|single] [--panel full|short] [--driver FILE.qml] [--run SCRIPT] [--timeout SEC] [--keep]" >&2
+    echo "Usage: $0 --out DIR [--widget island|notifications|visualintelligence|dock] [--layout stacked|swapped|side|single] [--panel full|short] [--driver FILE.qml] [--run SCRIPT] [--timeout SEC] [--keep]" >&2
     exit 2
 }
 
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --out) [ "$#" -ge 2 ] || usage; OUT_DIR="$2"; shift 2 ;;
+        --widget) [ "$#" -ge 2 ] || usage; WIDGET="$2"; shift 2 ;;
         --layout) [ "$#" -ge 2 ] || usage; LAYOUT="$2"; shift 2 ;;
         --panel) [ "$#" -ge 2 ] || usage; PANEL_MODE="$2"; shift 2 ;;
         --driver) [ "$#" -ge 2 ] || usage; DRIVER_FILE="$2"; shift 2 ;;
@@ -32,10 +34,19 @@ while [ "$#" -gt 0 ]; do
 done
 
 [ -n "$OUT_DIR" ] || { echo "Error: --out DIR is required" >&2; exit 2; }
+case "$WIDGET" in island|notifications|visualintelligence|dock) ;; *) echo "Error: invalid --widget '$WIDGET'" >&2; exit 2 ;; esac
 case "$LAYOUT" in stacked|swapped|side|single) ;; *) echo "Error: invalid --layout '$LAYOUT'" >&2; exit 2 ;; esac
 case "$PANEL_MODE" in full|short) ;; *) echo "Error: invalid --panel '$PANEL_MODE'" >&2; exit 2 ;; esac
 [ -z "$DRIVER_FILE" ] || [ -f "$DRIVER_FILE" ] || { echo "Error: driver file not found: $DRIVER_FILE" >&2; exit 2; }
 [ -z "$RUN_SCRIPT" ] || [ -f "$RUN_SCRIPT" ] || { echo "Error: run script not found: $RUN_SCRIPT" >&2; exit 2; }
+
+PLUGIN_ID="com.macosglass.${WIDGET}"
+PANEL_LOC="top"
+PANEL_HEIGHT=32
+if [ "$WIDGET" = "dock" ]; then
+    PANEL_LOC="bottom"
+    PANEL_HEIGHT=68
+fi
 
 if [ -e "$OUT_DIR" ]; then
     [ -d "$OUT_DIR" ] || { echo "Error: --out path exists and is not a directory: $OUT_DIR" >&2; exit 2; }
@@ -83,18 +94,49 @@ cp "$SCRIPT_DIR/kwin.js" "$DIR/kwin.js" || exit 2
 : > "$DIR/kwin.log"
 
 if [ -n "$DRIVER_FILE" ]; then
-    python3 - "$DIR/src/plasmoids/island/contents/ui/main.qml" "$DRIVER_FILE" "$DIR" <<'PYEOF' || exit 2
+    python3 - "$DIR/src/plasmoids/$WIDGET/contents/ui/main.qml" "$DRIVER_FILE" "$DIR" "$WIDGET" <<'PYEOF' || exit 2
 import sys
-main_path, driver_path, bench_dir = sys.argv[1], sys.argv[2], sys.argv[3]
+main_path, driver_path, bench_dir, widget = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+SPECS = {
+    "notifications": {
+        "@PANEL_ITEM@": "root.compactInstance",
+        "@RESOLVE_CALL@": "root.resolvePanelScreen()",
+        "@OPEN_CALL@": "root.toggleDrawer(false)",
+        "@SHORTCUT_CALL@": "root.toggleDrawer(true)",
+        "@CLOSE_CALL@": "drawerWindow.closeDrawer()",
+    },
+    "dock": {
+        "@PANEL_ITEM@": "root.fullRepresentationItem",
+        "@RESOLVE_CALL@": "root.resolveDockScreen()",
+        "@OPEN_CALL@": "root.toggleAppGridLauncher(false)",
+        "@SHORTCUT_CALL@": "root.toggleAppGridLauncher(true)",
+        "@CLOSE_CALL@": "appGridOverlay.closeOverlay()",
+    },
+    "visualintelligence": {
+        "@PANEL_ITEM@": "root.compactInstance",
+        "@RESOLVE_CALL@": "root.resolvePanelScreen()",
+        "@OPEN_CALL@": "root.launchCapture(false)",
+        "@SHORTCUT_CALL@": "root.launchCapture(true)",
+        "@CLOSE_CALL@": "captureOverlay.closeOverlay()",
+    },
+}
 with open(main_path, "r", encoding="utf-8") as f:
     main_src = f.read()
 with open(driver_path, "r", encoding="utf-8") as f:
     driver_src = f.read()
-driver_src = driver_src.replace("@BENCH_DIR@", bench_dir)
+driver_src = driver_src.replace("@BENCH_DIR@", bench_dir).replace("@WIDGET@", widget)
+for k, v in SPECS.get(widget, {}).items():
+    driver_src = driver_src.replace(k, v)
 idx = main_src.rindex("}")
 with open(main_path, "w", encoding="utf-8") as f:
     f.write(main_src[:idx] + "\n" + driver_src + "\n}\n")
 PYEOF
+fi
+
+if [ "$WIDGET" = "visualintelligence" ]; then
+    # A virtual output cannot be captured: answer every request as a finished monitor capture.
+    printf '%s\n' 'print("{\"action\":\"capture\",\"ok\":true,\"mode\":\"monitor\",\"imagePath\":\"\",\"width\":0,\"height\":0}") if "capture" in __import__("sys").argv else print("{}")' \
+        > "$DIR/src/plasmoids/visualintelligence/contents/code/vi_engine.py"
 fi
 
 HAS_RUN=0
@@ -116,8 +158,12 @@ cat > "$DIR/inner.sh" <<IEOF
 set -u
 export KSCREEN_BACKEND_INPROCESS=1
 BENCH_DIR="$DIR"
+WIDGET="$WIDGET"
+PLUGIN_ID="$PLUGIN_ID"
 LAYOUT="$LAYOUT"
 PANEL_MODE="$PANEL_MODE"
+PANEL_LOC="$PANEL_LOC"
+PANEL_HEIGHT="$PANEL_HEIGHT"
 EXPECTED_WIDGETS="$OUTPUT_COUNT"
 HAS_RUN="$HAS_RUN"
 
@@ -127,7 +173,7 @@ record_exit() {
     exit "\$1"
 }
 
-bash "\$BENCH_DIR/src/scripts/install.sh" island > "\$BENCH_DIR/install.log" 2>&1 || {
+bash "\$BENCH_DIR/src/scripts/install.sh" "\$WIDGET" > "\$BENCH_DIR/install.log" 2>&1 || {
     echo "INNER install.sh failed" >&2
     record_exit 2
 }
@@ -260,9 +306,9 @@ cleanup() {
 trap cleanup EXIT
 
 if [ "\$PANEL_MODE" = "short" ]; then
-    PANEL_JS='var a=panels(); for (var i=0;i<a.length;i++) a[i].remove(); for (var s=0;s<screenCount;s++){ var p=new Panel("org.kde.panel"); p.screen=s; p.location="top"; p.height=32; p.floating=false; p.lengthMode="custom"; p.alignment="right"; p.minimumLength=600; p.maximumLength=600; p.addWidget("com.macosglass.island"); } print("made on "+screenCount);'
+    PANEL_JS='var a=panels(); for (var i=0;i<a.length;i++) a[i].remove(); for (var s=0;s<screenCount;s++){ var p=new Panel("org.kde.panel"); p.screen=s; p.location="'"\$PANEL_LOC"'"; p.height='"\$PANEL_HEIGHT"'; p.floating=false; p.lengthMode="custom"; p.alignment="right"; p.minimumLength=600; p.maximumLength=600; p.addWidget("'"\$PLUGIN_ID"'"); } print("made on "+screenCount);'
 else
-    PANEL_JS='var a=panels(); for (var i=0;i<a.length;i++) a[i].remove(); for (var s=0;s<screenCount;s++){ var p=new Panel("org.kde.panel"); p.screen=s; p.location="top"; p.height=32; p.floating=false; p.addWidget("org.kde.plasma.panelspacer"); p.addWidget("com.macosglass.island"); p.addWidget("org.kde.plasma.panelspacer"); } print("made on "+screenCount);'
+    PANEL_JS='var a=panels(); for (var i=0;i<a.length;i++) a[i].remove(); for (var s=0;s<screenCount;s++){ var p=new Panel("org.kde.panel"); p.screen=s; p.location="'"\$PANEL_LOC"'"; p.height='"\$PANEL_HEIGHT"'; p.floating=false; p.addWidget("org.kde.plasma.panelspacer"); p.addWidget("'"\$PLUGIN_ID"'"); p.addWidget("org.kde.plasma.panelspacer"); } print("made on "+screenCount);'
 fi
 
 plasmashell --no-respawn > "\$BENCH_DIR/shell-setup.log" 2>&1 &
@@ -290,7 +336,7 @@ gdbus call --session -d org.kde.KWin -o /Scripting -m org.kde.kwin.Scripting.sta
 QML_XHR_ALLOW_FILE_READ=1 plasmashell --no-respawn > "\$BENCH_DIR/shell.log" 2>&1 &
 SH=\$!
 
-COUNT_JS='var c=0; panels().forEach(function(p){ p.widgets().forEach(function(w){ if (w.type==="com.macosglass.island") c++; }); }); print("COUNT="+c);'
+COUNT_JS='var c=0; panels().forEach(function(p){ p.widgets().forEach(function(w){ if (w.type==="'"\$PLUGIN_ID"'") c++; }); }); print("COUNT="+c);'
 WCOUNT=0
 READY=0
 for i in \$(seq 1 60); do
@@ -307,7 +353,7 @@ for i in \$(seq 1 60); do
 done
 
 echo "INNER widgets=\$WCOUNT expected=\$EXPECTED_WIDGETS"
-[ "\$READY" -eq 1 ] || { echo "INNER missing com.macosglass.island widget (found \${WCOUNT:-0}, expected \$EXPECTED_WIDGETS)" >&2; record_exit 2; }
+[ "\$READY" -eq 1 ] || { echo "INNER missing \$PLUGIN_ID widget (found \${WCOUNT:-0}, expected \$EXPECTED_WIDGETS)" >&2; record_exit 2; }
 
 RUN_RC=0
 if [ "\$HAS_RUN" -eq 1 ]; then

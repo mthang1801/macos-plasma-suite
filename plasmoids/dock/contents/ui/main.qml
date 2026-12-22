@@ -145,8 +145,21 @@ PlasmoidItem {
     }
 
     function resolveDockScreen() {
-        if (fullRepresentationItem && fullRepresentationItem.Window && fullRepresentationItem.Window.window) {
+        if (fullRepresentationItem && fullRepresentationItem.Window && fullRepresentationItem.Window.window && fullRepresentationItem.Window.window.screen) {
             return fullRepresentationItem.Window.window.screen;
+        }
+        const screens = Qt.application.screens;
+        const sg = root.screenGeometry;
+        if (screens && screens.length > 0 && sg && sg.width > 0 && sg.height > 0) {
+            const cx = sg.x + (sg.width / 2);
+            const cy = sg.y + (sg.height / 2);
+            for (let i = 0; i < screens.length; ++i) {
+                const sc = screens[i];
+                if (cx >= sc.virtualX && cx < (sc.virtualX + sc.width)
+                        && cy >= sc.virtualY && cy < (sc.virtualY + sc.height)) {
+                    return sc;
+                }
+            }
         }
         return null;
     }
