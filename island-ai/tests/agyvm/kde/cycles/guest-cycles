@@ -176,7 +176,7 @@ seen_base=0
 while IFS= read -r -t 30 line <&"${JLOG[0]}"; do
     line=${line%$'\r'}
     case "$line" in
-        *QA_PANEL*|*QA_RESIZE*|*QA_SHOT*|*TRIAL_ERROR*|*TrialChat.qml*|*AgentPanel.qml*|*com.macosglass.island*Error*|*com.macosglass.island*error*)
+        *QA_PANEL*|*QA_RESIZE*|*QA_SHOT*|*TRIAL_ERROR*|*TypeError*|*ReferenceError*|*"Binding loop"*|*TrialChat.qml*|*AgentPanel.qml*|*com.macosglass.island*Error*|*com.macosglass.island*error*)
             echo "$line"
             ;;
     esac

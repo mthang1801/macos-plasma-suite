@@ -843,6 +843,10 @@ Item {
                             border.color: theme.accent
                         }
                         contentItem: C.Label {
+                            // org.kde.desktop reads these TextInput members from the contentItem.
+                            readonly property int selectionStart: 0
+                            readonly property string selectedText: ""
+                            function positionToRectangle(position) { return Qt.rect(0, 0, 0, 0) }
                             text: reviewModeBox.displayText
                             textFormat: Text.PlainText
                             font: reviewModeBox.font
