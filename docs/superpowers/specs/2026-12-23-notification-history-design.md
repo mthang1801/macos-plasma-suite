@@ -5,7 +5,7 @@
 
 ## 1. Goal
 
-The Notification Center reads its messages page by page from disk. Memory stays flat, however many messages arrive or are stored.
+The Notification Center reads its messages page by page from disk. Memory stays flat, however many messages arrive or are stored. Links in a message open with one click (§11).
 
 Today `plasmashell` keeps up to 1,000 notifications in RAM and loses them at logout. The Center reads the whole list at every update. Messages that wait on the iPhone when it connects never reach the Center.
 
@@ -34,10 +34,14 @@ Plasma offers `org.kde.NotificationManager.RegisterWatcher` on `org.freedesktop.
 | Replaced notification | `Notify` again with `replaces_id` set |
 | The app closes its notification | `CloseNotification`, and the signal `NotificationClosed` with reason 3 |
 | Popup expired | only the signal, reason 1 |
+| The user dismisses it | only the signal, reason 2; `CloseNotification` is **not** called |
+| The user runs one of its actions | both, reason 3 |
+| Plasma holds 1,000 | it drops the oldest 500 without telling anyone |
+| App name | already resolved by Plasma (`Dolphin` for a message that has only `desktop-entry`); the app's icon is not passed on |
 | Sent before registering | not delivered later |
 | `InvokeAction` after the popup expired | works |
 
-So the agent registers as soon as the name has an owner, and again whenever the owner changes. It needs no QML and no bus monitoring. What arrives while the agent is stopped is missing from the history.
+So the agent registers as soon as the name has an owner, and again whenever the owner changes. It does this on a bus connection of its own, where calls and signals arrive in one order, and believes only the owner of the name. It needs no QML and no bus monitoring. What arrives while the agent is stopped is missing from the history.
 
 **Rules for storing:**
 
@@ -45,14 +49,14 @@ So the agent registers as soon as the name has an owner, and again whenever the 
 - Closed by the app or dismissed by the user: the row is removed, as today. Expired: it stays. Closing a merged popup (R5b) removes nothing.
 - `transient` notifications and apps with "Show in history" switched off in Plasma's own notification settings are not stored. The suite adds no second list of excluded apps.
 - Images are not stored; the Center shows only icons today.
-- Title and app name are cut at 512 characters, the text at 4,096.
+- Title and app name are cut at 512 characters, the text at 4,096; a cut text ends in `…`. The text keeps its markup in the store, and the Center removes it, as today.
 - The agent marks its own popups with a hint, so a phone message is not stored twice.
 
 ## 4. Storage
 
 - `~/.local/share/macos-plasma-suite/history/history.db`, directory 0700, files 0600. `rusqlite` with bundled SQLite, one thread of its own, WAL, 2 MB cache.
 - Writes are collected for at most 100 ms and saved in one transaction.
-- Old rows go when a row is added and by one timer set to the next expiry, at least an hour apart. `secure_delete` overwrites them and the WAL is truncated. Copies made by the file system (Btrfs, snapshots, SSD) are outside our control; the README says so.
+- Old rows go when a row is added and by one timer set to the next expiry, at least an hour apart. `secure_delete` overwrites them. A few seconds after a deletion the WAL is truncated and the file shrinks. Copies made by the file system (Btrfs, snapshots, SSD) are outside our control; the README says so.
 - A damaged file is moved to `history.db.broken` (one copy, deleted after 7 days) and a new one is started. If writing fails, for example on a full disk, the module reports `Ready = false` and the Center falls back (§6).
 - Measured with text rows: 5,000 take 1 MB, 100,000 take 20 MB; a page of 100 takes less than 0.2 ms in both.
 
@@ -62,34 +66,38 @@ Object `/org/macosglass/Agent/History`, interface `org.macosglass.Agent.History1
 
 | Member | Meaning |
 |---|---|
-| `Ready b`, `LastError s` | as in every module |
-| `UnreadCount u` | newer than the last time the Center was opened |
-| `RetentionDays u` (rw) | 1 to 30, default 7; stored in the agent's config |
-| `ListGroups(t before_ms, s after_app, u limit) → aa{sv}` | app key, name, icon, count, newest message |
-| `ListMessages(s app, t from_ms, t from_id, b newer, u limit) → aa{sv}` | rows after or before a position; `limit` at most 100 |
-| `Delete(t id)`, `DeleteGroup(s app) → t undo`, `DeleteAll() → t undo`, `Undo(t undo) → b` | see §7 |
-| `Invoke(t id, s action) → b` | false if the agent knows that Plasma no longer has the notification; `InvokeAction` itself reports nothing |
-| `MarkRead()` | |
-| `Changed(a{sv})` | revision, unread count and the number of new messages per changed app; at most 4 a second |
+| `Ready b`, `LastError s` | `Ready`: the store can be written and Plasma has accepted the agent as a listener. It turns false when writing fails, and true again when it works |
+| `RetentionDays u`, `SetRetentionDays(u)` | 0 to 30, default 7; 0 switches the history off and empties it, and the Center shows Plasma's list again. Stored in the database |
+| `Messages u` | number of stored messages, for the header and the tooltip |
+| `ListGroups(u limit) → s` | the groups with the newest messages: app key, name, count, newest message; also the number of all groups and messages; `limit` at most 500 |
+| `ListMessages(s app, t time_ms, t id, b newer, b inclusive, u limit) → s` | messages after or before a position, newest first; `limit` at most 150 |
+| `CountNewer(t time_ms, t id) → u` | messages of all apps, for the button "↑ N new" |
+| `Delete(t id)`, `DeleteGroup(s app) → t`, `DeleteAll() → t`, `Undo(t token) → b` | see §7 |
+| `Changed(u messages)` | something was added, changed or removed; at most 4 a second |
+
+Replies are JSON text, like `State` of the Services module.
+
+The agent only listens to Plasma. The unread badge, the buttons of a message and closing it stay with Plasma's own model in the Center, exactly as today: only that way does the app get the token that lets it come to the front on Wayland. A row carries Plasma's number of the message for this; the agent clears these numbers when `plasmashell` restarts, because Plasma then starts again at 1.
 
 Positions are (time, id), not row numbers. A new message cannot make a page repeat or skip rows.
 
 ## 6. The Center
 
-- One `ListView`, one model: the group rows, and under the open group its messages. Group rows are paged like messages, at most 150 held.
+- One `ListView`, one model: the group rows, and under the open group its messages. Groups are loaded 50 at a time, up to 500.
 - The next page is requested 20 rows before the edge. One request runs at a time; an answer for a group that has been closed since is dropped.
 - When rows are removed or inserted above the visible area, the message being read stays in place to the pixel.
+- The scroll bar shows the place among the loaded rows, not among all 5,000.
 - The header of the open group stays pinned. When the user changes groups, the clicked header keeps its position.
-- At the top, new messages appear at once and groups are reordered. Scrolled down, only the button changes. Clicking it loads the newest 100.
+- At the top, new messages appear at once and groups are reordered. Scrolled down, only the button changes. It counts the new messages of all apps since the list was last at the top. Clicking it leads to the very top and loads the newest 100 of the open group.
 - Closing the panel frees all loaded rows. The next opening starts with every group collapsed.
-- Buttons of a message appear only while Plasma can still run them: it is one of the newest 1,000 since `plasmashell` started and has not been closed. Otherwise a click focuses the app, as today.
-- The number of days is set on the Center's own settings page.
-- **Without the agent** the Center works as it does today, from Plasma's list. It changes the source only while the panel is closed.
+- Buttons of a message appear only while Plasma can still run them: its number is still in Plasma's model, for the same app. This is checked again at the click. Otherwise a click focuses the app, as today.
+- The number of days is set on the Center's own settings page and takes effect with "Apply".
+- **Without the agent** the Center works as it does today, from Plasma's list. It changes the source only while the panel is closed; if the very first page of an opening does not come, it shows Plasma's list at once.
 
 ## 7. Deleting
 
 - One message: removed at once.
-- A group or everything: the rows are hidden and "Undo" is offered for 5 s. After that they are deleted and closed in Plasma. If the agent stops within the 5 s, they are deleted at the next start. Messages that arrive in the meantime are not affected.
+- A group or everything: the rows are hidden and "Undo" is offered for 5 s. After that they are deleted, and the Center closes those that Plasma still has. If the agent stops within the 5 s, they are deleted at the next start. Messages that arrive or are replaced in the meantime are not affected. Plasma's copies are closed in small steps, so that the desktop does not stall.
 - The Dynamic Island keeps today's behaviour: dismissing one message there also dismisses it on the iPhone.
 - What is removed on the iPhone stays in the KDE history.
 - The iPhone reports deleted messages again at every connection. A keyed hash of app, time and text, without the text itself, is kept for 7 days so that they do not come back. The same hash recognises duplicates, because the iPhone numbers its notifications anew for every connection.
@@ -107,6 +115,7 @@ TDD throughout. Every row is measured before and after, and **both READMEs get t
 | Opening a group of 5,000 until its first page shows | not measured | ≤ 100 ms |
 | 2,000 new messages in 60 s, panel closed / open: longest freeze | 133 / 226 ms | ≤ 100 ms |
 | the same: messages in the history | 1,000 | 2,000 |
+| "Clear All" with 1,000 messages in Plasma, panel closed / open before: longest freeze | 173 / 205 ms | ≤ 100 ms |
 | Agent memory after 50,000 messages | — | ≤ 30 MB, no growth in the second half |
 | Database after 50,000 messages of normal length | — | ≤ 10 MB |
 | R5b: a call behind 2,000 waiting iPhone messages | 120 s (calculated from 60 ms each) | ≤ 0.5 s |
@@ -122,6 +131,23 @@ Further tests: the agent killed while scrolling; `plasmashell` restarted; clock 
 
 ## 10. Risks
 
-- Keeping the read message in place while rows above it are removed is the hardest part of the QML work, because cards have different heights. It is built and measured first. If `ListView` cannot do it, dropping rows waits until scrolling stops, and the limit of 150 may be exceeded by one page for that time.
+- Keeping the read message in place while rows above it are removed was the hardest part. Tried on 2026-12-23 with the real cards and 5,000 messages of different heights: 195 page changes, 0 px of movement, 3 ms each (7 ms at most), a running flick goes on.
 - The watcher interface belongs to Plasma and is not a public standard. If it is missing, the module is not `Ready` and the Center works as today.
-- Plasma still keeps its own 1,000 notifications in RAM. The suite cannot switch that off.
+- Plasma still keeps 500 to 1,000 notifications of its own in RAM. The suite cannot switch that off.
+
+## 11. Opening what a message is about (owner's wish, 2026-12-23)
+
+The iPhone sends only the app, title, subtitle, text, date and the labels of its two actions. There is no address of the conversation or article, so KDE cannot open exactly that place.
+
+- **"Open link · example.com":** when the text of a message contains `http` or `https` addresses, its card gets one button for each different address, at most three. This holds for every app, not only for the iPhone.
+- **"Open Messenger":** iPhone messages of known apps get a button for the app's web version. It appears when the card is unfolded ("Details"), so that a long list does not grow. The user has to be signed in there and picks the conversation.
+- Nothing is opened without a click. The button names the real host, in ASCII (`xn--…`) for international names; of a long host the end stays visible, because that is the part that counts. No button for an address with a user name (`https://bank.com@evil.example`), without a host, of another scheme, or cut off at the end of the text.
+- Banks and unknown apps get no web button.
+- The iPhone's text is cut at 512 bytes today. R5b asks for 2,048.
+
+| App | Web version |
+|---|---|
+| Messenger, Facebook | `https://www.facebook.com/messages/`, `https://www.facebook.com/` (Messenger.com was shut down in April 2026) |
+| Zalo, WhatsApp, Telegram | `https://chat.zalo.me/`, `https://web.whatsapp.com/`, `https://web.telegram.org/` |
+| Gmail, Instagram, X | `https://mail.google.com/`, `https://www.instagram.com/direct/inbox/`, `https://x.com/notifications` |
+| Discord, Slack | `https://discord.com/channels/@me`, `https://app.slack.com/client` |

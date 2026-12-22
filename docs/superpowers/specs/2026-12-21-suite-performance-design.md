@@ -190,7 +190,7 @@ Rust first. The order inside the Rust work follows two rules: the largest measur
 | **R2** | The other pollers outside the Island: Dock trash check, Control Center audio; Dock app list and launch | no | 0 periodic spawns by Dock and Control Center; parity |
 | **R3** | Top bar `appmenu` (replaces two resident Python processes), Notification widgets (weather, devices, time zones), theme switch and glass sync | no | no resident Python outside continuity and the Island; parity |
 | **R4** | Visual Intelligence: `vi_engine.py`, `qr_decoder.py` | no | parity on the sample images; the secret-transport tests pass unchanged |
-| **R5a** | Notification history: SQLite in the agent, paged Notification Center. Design: `2026-12-23-notification-history-design.md` | no | the benchmark of its §8 |
+| **R5a** | Notification history: SQLite in the agent, paged Notification Center, links in messages. Design: `2026-12-23-notification-history-design.md` | no | the benchmark of its §8 |
 | **R5b** | Continuity in Rust: deltas and lazy load, the two phone switches, calls, ANCS, LAN HTTP. The daemon side can be written and replay-tested before Island AI is finished; switching the Island over cannot | the switch-over | burst budget; parity with the real iPhone and Android |
 | **R6** | Island helpers: privacy probe, MPRIS URL lookup, Drop Shelf `--stat`/`--copy`. The Rust `privacy` data comes with R1 | yes | 0 periodic spawns by the whole suite |
 | **P1b** | Banners, calls and continuous animations on one screen only (Tasks 9–11 of the P0 + P1 plan) | yes | the gates of those tasks |
