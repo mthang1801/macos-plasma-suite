@@ -366,8 +366,12 @@ func TestVoiceNamingAndNotices(t *testing.T) {
 	h.mustCall(t, "rec-start")
 	eventuallyVoice(t, func() bool { return h.tr.snapshotView().Recording == nil })
 	v = voiceView(t, h, "poll:0:0")
-	if len(v.Items) != 1 || v.Items[0].Warn != "" || v.Items[0].Name != "Ghi âm 2.wav" || v.VoiceNotice != "microphone" || v.Used != 0 {
+	if len(v.Items) != 1 || v.Items[0].Warn != "" || v.Items[0].Name != "Ghi âm 2.wav" || v.VoiceNotice != "microphone" || v.Used != 0 || v.CanRecord {
 		t.Fatalf("lost mic %+v", v)
+	}
+	voiceReject(t, h, "rec-start", "InvalidAction")
+	if !voiceView(t, h, "rec-check").CanRecord {
+		t.Fatal("check did not bring the microphone back")
 	}
 	if voiceView(t, h, "detach:"+v.Items[0].ID).VoiceNotice != "" {
 		t.Error("detach notice")
@@ -383,6 +387,12 @@ func TestVoiceNamingAndNotices(t *testing.T) {
 	if v := voiceView(t, h, "poll:0:0"); len(v.Items) != 0 || v.VoiceNotice != "microphone" {
 		t.Fatalf("microphone lost in a short clip %+v", v)
 	}
+	h.mustCall(t, "rec-check")
+	h.tr.recorder = voice.New([]string{"/nonexistent"}, nil)
+	if v := voiceView(t, h, "rec-start"); v.Recording != nil || v.VoiceNotice != "microphone" || v.CanRecord {
+		t.Fatalf("start failed %+v", v)
+	}
+	h.mustCall(t, "rec-check")
 	h.tr.recorder = voice.New(fakeVoice(t, "exit 1"), nil)
 	h.mustCall(t, "rec-start")
 	eventuallyVoice(t, func() bool { return h.tr.snapshotView().VoiceNotice == "microphone" })

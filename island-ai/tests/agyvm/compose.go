@@ -1318,7 +1318,7 @@ func (t *trial) startRecording() (string, *dbus.Error) {
 	if err != nil {
 		if gen == t.gen {
 			t.view.Recording = nil
-			t.view.VoiceNotice = "microphone"
+			t.loseMicrophoneLocked()
 		}
 	} else {
 		t.recDone = make(chan struct{})
@@ -1329,6 +1329,12 @@ func (t *trial) startRecording() (string, *dbus.Error) {
 	t.mu.Unlock()
 	data, _ := json.Marshal(v)
 	return string(data), nil
+}
+
+// Offer no recording again until rec-check finds a microphone.
+func (t *trial) loseMicrophoneLocked() {
+	t.view.VoiceNotice = "microphone"
+	t.view.CanRecord = false
 }
 
 // The sole collector publishes the item and releases the reservation in
@@ -1348,7 +1354,7 @@ func (t *trial) collectRecording(gen uint64, r *voice.Recorder, done <-chan stru
 		return
 	}
 	if info.Reason == "microphone" {
-		t.view.VoiceNotice = "microphone"
+		t.loseMicrophoneLocked()
 	} else if err == voice.ErrTooShort {
 		t.view.VoiceNotice = "short"
 	}
