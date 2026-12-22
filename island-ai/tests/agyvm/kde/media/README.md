@@ -16,12 +16,16 @@ Generate the three synthetic samples into a destination directory:
 
 ## Running the Probe
 
-Use `island-ai/tests/agyvm/kde/interactive/run.sh <iso> <disk> media`.
+Use `island-ai/tests/agyvm/kde/interactive/run.sh <iso> <disk> media [used]`. `used` (0 to 2) lowers the limit of three turns.
+The order is image, audio, PDF.
 The Plasma panel is skipped. Only the worker receives `/run/island/samples` read-only at `/samples`.
 The broker forwards only whitelisted `ISLAND_MEDIA` lines:
 
 - `ISLAND_MEDIA option=<id> values=<gemini- ids only, comma separated, max 32>` (and `thought_level` values)
 - `ISLAND_MEDIA setup …`: how many config options and models the CLI offered, as counts and fixed labels
+- `ISLAND_MEDIA usage=<ok|license|empty|other|failure stage>`: the answer to `/usage`, asked before any turn. `agy changelog`
+  (1.5.31) says that `agy acp` answers it without a model call. `license` stops the run. Whether a refused account
+  is always visible here is not known.
 - `ISLAND_MEDIA turn=<kind> text=<bytes> tools=<n> tool=<ACP tool kind> asked=<n> saved=<n> same=<n> said=<empty|license|unseen|number|text>`:
   how a turn went. `asked` counts permission requests, which this probe always rejects. `saved` counts files
   in the disposable profile that look like the sample, by extension or size only, and `same` those of
@@ -67,5 +71,10 @@ stores attachments. Nothing supports that idea any more, so the rule is back in 
 mode. The probe now reports this text as `access`, stops, and sends nothing else.
 
 The chat itself has no such check. It would show the text as an answer.
+
+The [plans page](https://antigravity.google/docs/plans) lists the CLI for every plan and Gemini Helium and Hydrogen for
+the free one, with a weekly quota. The two models in the catalogue match the free plan.
+The [FAQ](https://antigravity.google/docs/faq) requires an age of 18 and a supported country, and Vietnam is listed.
+It does not mention this refusal or a waiting time for new accounts.
 
 Task 9 (voice) stays closed until a real `audio=pass`.

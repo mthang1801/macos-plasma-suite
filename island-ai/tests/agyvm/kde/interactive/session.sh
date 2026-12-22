@@ -75,7 +75,8 @@ echo "Internet OK via virtual Ethernet. Ctrl+click the CLI link to open Firefox.
 echo "Copy from Konsole: Ctrl+Shift+C. Paste here: Ctrl+Shift+V."
 if (( media_mode )) && [[ ! -e /run/island/smoke ]]; then
     echo "Chỉ dùng tài khoản cá nhân để thử nghiệm. Đảm bảo đã TẮT trả phí vượt hạn mức (paid credit overages)."
-    echo "Sau khi bạn đồng ý, tối đa 3 lượt thử bằng mẫu tự tạo (ảnh PNG, PDF, âm thanh WAV) sẽ được gửi. Không cần bảng điều khiển Plasma ở chế độ này."
+    used=$(grep -oE 'island[.]used=[0-2]\b' /proc/cmdline)
+    echo "Trước tiên hỏi hạn mức bằng /usage, không gọi mô hình. Sau khi bạn đồng ý, tối đa $((3-${used#*=})) lượt thử bằng mẫu tự tạo (ảnh PNG, âm thanh WAV, PDF) sẽ được gửi. Không cần bảng điều khiển Plasma ở chế độ này."
     echo "Nhập 1 + Enter để xác nhận đã tắt trả phí vượt hạn mức, hoặc 0 để thoát."
     stage consent
     while read -r choice; do

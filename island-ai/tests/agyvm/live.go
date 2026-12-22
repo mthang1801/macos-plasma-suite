@@ -122,9 +122,10 @@ func personal(ctx context.Context, addr string, args []string, mode string) int 
 	if mode == "manual" {
 		turnErr = dialogWithState(turnCtx, os.Stdout, os.Stdout, initialUsed(), &state, run)
 	} else if mode == "media" {
+		checked := false
 		turnErr = retryMediaSetup(turnCtx, mediaSetupWait, func(sent *bool) error {
 			return liveExchange(turnCtx, args, func(in io.ReadCloser, out io.WriteCloser) error {
-				return mediaProbe(turnCtx, acp.New(in, out), term, sent)
+				return mediaProbe(turnCtx, acp.New(in, out), term, sent, &checked)
 			})
 		})
 	} else {

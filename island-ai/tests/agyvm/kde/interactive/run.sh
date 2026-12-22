@@ -6,7 +6,7 @@ ulimit -c 0
 export GOWORK=off GOPROXY=off GONOPROXY=none CGO_ENABLED=0 GOMAXPROCS=2
 [[ $EUID != 0 && -w /dev/kvm && ($# == 3 || $# == 4) && ($3 == check || $3 == manual || $3 == media) ]]
 used=${4:-0}
-[[ $used =~ ^[0-4]$ && ($3 == manual || $used == 0) ]]
+[[ $used =~ ^[0-4]$ && ($3 == manual || $used == 0 || ($3 == media && $used -le 2)) ]]
 awk '/^MemAvailable:/ {ok=$2>=7864320} END {exit !ok}' /proc/meminfo
 iso=$(realpath -e "$1")
 disk=$(realpath -e "$2")

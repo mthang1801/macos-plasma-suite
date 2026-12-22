@@ -57,9 +57,9 @@ func TestMediaProbe(t *testing.T) {
 		dir := writeFakeSamples(t)
 		var out bytes.Buffer
 		fake := &fakeMediaPrompter{
-			replies: []string{"secret-reply CAM 47", "secret-reply LAM 82", "secret-reply lemon thirty six"},
+			replies: []string{"secret-reply CAM 47", "secret-reply lemon thirty six", "secret-reply LAM 82"},
 		}
-		err := runMediaPrompts(t.Context(), fake, &out, dir, func() bool { return true })
+		err := runMediaPrompts(t.Context(), fake, &out, dir, mediaLimit, func() bool { return true })
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -68,8 +68,8 @@ func TestMediaProbe(t *testing.T) {
 		}
 		wantKinds := []struct{ kind, mime string }{
 			{"image", "image/png"},
-			{"pdf", "application/pdf"},
 			{"audio", "audio/wav"},
+			{"pdf", "application/pdf"},
 		}
 		for i, want := range wantKinds {
 			turn := fake.turns[i]
@@ -78,7 +78,7 @@ func TestMediaProbe(t *testing.T) {
 			}
 		}
 		got := out.String()
-		want := "ISLAND_MEDIA image=pass\nISLAND_MEDIA pdf=pass\nISLAND_MEDIA audio=pass\n"
+		want := "ISLAND_MEDIA image=pass\nISLAND_MEDIA audio=pass\nISLAND_MEDIA pdf=pass\n"
 		if got != want || strings.Contains(got, "secret-reply") || strings.Contains(got, dir) {
 			t.Fatalf("got output %q, want %q", got, want)
 		}
@@ -88,12 +88,12 @@ func TestMediaProbe(t *testing.T) {
 		dir := writeFakeSamples(t)
 		var out bytes.Buffer
 		fake := &fakeMediaPrompter{
-			replies: []string{"CAM 47", "82", "it said 36"},
+			replies: []string{"CAM 47", "it said 36", "82"},
 		}
-		if err := runMediaPrompts(t.Context(), fake, &out, dir, func() bool { return true }); err != nil {
+		if err := runMediaPrompts(t.Context(), fake, &out, dir, mediaLimit, func() bool { return true }); err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		if !strings.HasSuffix(out.String(), "ISLAND_MEDIA audio=pass\n") {
+		if !strings.Contains(out.String(), "ISLAND_MEDIA audio=pass\nISLAND_MEDIA pdf=pass\n") {
 			t.Fatalf("got %q", out.String())
 		}
 	})
@@ -103,7 +103,7 @@ func TestMediaProbe(t *testing.T) {
 		dir := writeFakeSamples(t)
 		var out bytes.Buffer
 		fake := &fakeMediaPrompter{replies: []string{"147", "82", "36"}}
-		if err := runMediaPrompts(t.Context(), fake, &out, dir, func() bool { return true }); err != nil {
+		if err := runMediaPrompts(t.Context(), fake, &out, dir, mediaLimit, func() bool { return true }); err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
 		if out.String() != "ISLAND_MEDIA image=miss\n" || len(fake.turns) != 1 {
@@ -116,7 +116,7 @@ func TestMediaProbe(t *testing.T) {
 		for _, ask := range []func() bool{nil, func() bool { return false }} {
 			var out bytes.Buffer
 			fake := &fakeMediaPrompter{}
-			if err := runMediaPrompts(t.Context(), fake, &out, dir, ask); err != nil {
+			if err := runMediaPrompts(t.Context(), fake, &out, dir, mediaLimit, ask); err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
 			if len(fake.turns) != 0 || out.Len() != 0 {
@@ -132,7 +132,7 @@ func TestMediaProbe(t *testing.T) {
 			replies: []string{"secret-quota"},
 			errs:    []error{acp.ErrQuota},
 		}
-		if err := runMediaPrompts(t.Context(), fake, &out, dir, func() bool { return true }); err != acp.ErrQuota {
+		if err := runMediaPrompts(t.Context(), fake, &out, dir, mediaLimit, func() bool { return true }); err != acp.ErrQuota {
 			t.Fatalf("got err %v, want ErrQuota", err)
 		}
 		if len(fake.turns) != 1 || out.String() != "ISLAND_MEDIA image=quota\n" {
@@ -147,10 +147,10 @@ func TestMediaProbe(t *testing.T) {
 			replies: []string{"CAM 47", "bad"},
 			errs:    []error{nil, acp.ErrProtocol},
 		}
-		if err := runMediaPrompts(t.Context(), fake, &out, dir, func() bool { return true }); err != acp.ErrProtocol {
+		if err := runMediaPrompts(t.Context(), fake, &out, dir, mediaLimit, func() bool { return true }); err != acp.ErrProtocol {
 			t.Fatalf("got err %v, want ErrProtocol", err)
 		}
-		want := "ISLAND_MEDIA image=pass\nISLAND_MEDIA pdf=protocol\n"
+		want := "ISLAND_MEDIA image=pass\nISLAND_MEDIA audio=protocol\n"
 		if len(fake.turns) != 2 || out.String() != want {
 			t.Fatalf("turns=%d output=%q, want %q", len(fake.turns), out.String(), want)
 		}
@@ -163,7 +163,7 @@ func TestMediaProbe(t *testing.T) {
 		}
 		var out bytes.Buffer
 		fake := &fakeMediaPrompter{}
-		if err := runMediaPrompts(t.Context(), fake, &out, dir, func() bool { return true }); err == nil {
+		if err := runMediaPrompts(t.Context(), fake, &out, dir, mediaLimit, func() bool { return true }); err == nil {
 			t.Fatal("expected error for missing sample")
 		}
 		if len(fake.turns) != 0 || out.String() != "ISLAND_MEDIA pdf=sample\n" {
@@ -404,9 +404,9 @@ func TestMediaTurnReport(t *testing.T) {
 			if _, err := c.Select(t.Context(), ""); err != nil {
 				t.Fatal(err)
 			}
-			_ = runMediaPrompts(t.Context(), c, &out, dir, func() bool { return true })
-			first, _, _ := strings.Cut(out.String(), "ISLAND_MEDIA turn=pdf")
-			first, _, _ = strings.Cut(first, "ISLAND_MEDIA pdf=")
+			_ = runMediaPrompts(t.Context(), c, &out, dir, mediaLimit, func() bool { return true })
+			first, _, _ := strings.Cut(out.String(), "ISLAND_MEDIA turn=audio")
+			first, _, _ = strings.Cut(first, "ISLAND_MEDIA audio=")
 			if first != tc.want {
 				t.Fatalf("got %q, want %q", first, tc.want)
 			}
@@ -440,7 +440,7 @@ func TestMediaLicenseRefusal(t *testing.T) {
 	dir := writeFakeSamples(t)
 	var out bytes.Buffer
 	fake := &fakeMediaPrompter{replies: []string{refusal, "82", "36"}}
-	err := runMediaPrompts(t.Context(), fake, &out, dir, func() bool { return true })
+	err := runMediaPrompts(t.Context(), fake, &out, dir, mediaLimit, func() bool { return true })
 	if err != acp.ErrEntitlement || len(fake.turns) != 1 || out.String() != "ISLAND_MEDIA image=access\n" {
 		t.Fatalf("err=%v turns=%d output=%q", err, len(fake.turns), out.String())
 	}
@@ -491,5 +491,55 @@ func TestMediaReplyIsFiltered(t *testing.T) {
 		if isMediaLine(line) {
 			t.Errorf("accepted %q", line)
 		}
+	}
+}
+
+// Turns spent in earlier runs lower the limit of this one.
+func TestMediaBudget(t *testing.T) {
+	for _, tc := range []struct{ limit, turns int }{{0, 0}, {1, 1}, {2, 2}, {3, 3}, {9, 3}, {-1, 0}} {
+		var out bytes.Buffer
+		fake := &fakeMediaPrompter{replies: []string{"47", "36", "82"}}
+		if err := runMediaPrompts(t.Context(), fake, &out, writeFakeSamples(t), tc.limit, func() bool { return true }); err != nil {
+			t.Fatal(err)
+		}
+		if len(fake.turns) != tc.turns {
+			t.Errorf("limit %d sent %d turns, want %d", tc.limit, len(fake.turns), tc.turns)
+		}
+	}
+}
+
+// /usage reads the account quota without a model turn. It runs first, so an
+// account without a plan is found before a real turn is spent.
+func TestMediaUsage(t *testing.T) {
+	for _, tc := range []struct {
+		reply string
+		err   error
+		want  string
+		fails error
+	}{
+		{"Gemini 5h limit 100% remaining for me@example.com", nil, "ok", nil},
+		{"3 remaining", nil, "ok", nil},
+		{"You do not have a valid license of this product.", nil, "license", acp.ErrEntitlement},
+		{"Please verify your account at https://example.com", nil, "other", nil},
+		{" ", nil, "empty", nil},
+		{"", acp.ErrQuota, "quota", acp.ErrQuota},
+		{"", acp.ErrEntitlement, "access", acp.ErrEntitlement},
+		// Any other failure ends this CLI process. A new one skips the check.
+		{"", acp.ErrProtocol, "protocol", acp.ErrChooseModel},
+	} {
+		var out bytes.Buffer
+		fake := &fakeMediaPrompter{replies: []string{tc.reply}, errs: []error{tc.err}}
+		if err := checkMediaUsage(t.Context(), fake, &out); err != tc.fails {
+			t.Errorf("%q %v: got error %v, want %v", tc.reply, tc.err, err, tc.fails)
+		}
+		if out.String() != "ISLAND_MEDIA usage="+tc.want+"\n" {
+			t.Errorf("%q %v: got %q", tc.reply, tc.err, out.String())
+		}
+		if len(fake.turns) != 1 || fake.turns[0].Text != "/usage" || len(fake.turns[0].Attachments) != 0 {
+			t.Errorf("sent %+v", fake.turns)
+		}
+	}
+	if isMediaLine("ISLAND_MEDIA usage=100") || isMediaLine("ISLAND_MEDIA image=license") {
+		t.Error("accepted a value outside the fixed words")
 	}
 }

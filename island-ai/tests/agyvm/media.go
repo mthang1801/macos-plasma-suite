@@ -42,20 +42,20 @@ var mediaSamples = []mediaSample{
 		match:    regexp.MustCompile(`\b47\b`),
 	},
 	{
-		kind:     "pdf",
-		filename: "sample.pdf",
-		mime:     "application/pdf",
-		prompt:   "Read the text in the attached PDF and reply with it only.",
-		maxBytes: 10 << 20,
-		match:    regexp.MustCompile(`\b82\b`),
-	},
-	{
 		kind:     "audio",
 		filename: "sample.wav",
 		mime:     "audio/wav",
 		prompt:   "Listen to the attached audio and reply with the words spoken only.",
 		maxBytes: 10 << 20,
 		match:    regexp.MustCompile(`(?i)\b(?:36|thirty)\b`),
+	},
+	{
+		kind:     "pdf",
+		filename: "sample.pdf",
+		mime:     "application/pdf",
+		prompt:   "Read the text in the attached PDF and reply with it only.",
+		maxBytes: 10 << 20,
+		match:    regexp.MustCompile(`\b82\b`),
 	},
 }
 
@@ -136,6 +136,13 @@ func isMediaLine(line string) bool {
 		return true
 	}
 	kind, status, ok := strings.Cut(rest, "=")
+	if kind == "usage" {
+		switch status {
+		case "ok", "empty", "license", "other", "quota", "access", "sign-in", "model", "timeout", "protocol", "transport", "denied":
+			return true
+		}
+		return false
+	}
 	if !ok {
 		return false
 	}
@@ -299,11 +306,14 @@ func forwardMediaLines(r io.Reader, w io.Writer) {
 	}
 }
 
-func confirmMediaTurn(term *os.File) bool {
+func confirmMediaTurn(term *os.File, limit int) bool {
+	if limit <= 0 {
+		return false
+	}
 	if !setupTerminal() || unix.IoctlSetInt(0, unix.TCFLSH, unix.TCIFLUSH) != nil {
 		return false
 	}
-	const msg = "\nĐã mở phiên ACP. Nhập liệu được ẩn. Trong 60 giây:\n1 + Enter = gửi tối đa 3 lượt thử, dừng ở lượt đầu tiên không khớp, 0 = thoát\n"
+	msg := fmt.Sprintf("\nĐã mở phiên ACP. Nhập liệu được ẩn. Trong 60 giây:\n1 + Enter = gửi tối đa %d lượt thử, dừng ở lượt đầu tiên không khớp, 0 = thoát\n", limit)
 	if _, err := io.WriteString(term, msg); err != nil {
 		return false
 	}
@@ -367,7 +377,7 @@ func mediaFailureStage(err error, ctxErr error, client any) string {
 	}
 }
 
-func runMediaPrompts(ctx context.Context, client prompter, out io.Writer, samplesDir string, ask func() bool) error {
+func runMediaPrompts(ctx context.Context, client prompter, out io.Writer, samplesDir string, limit int, ask func() bool) error {
 	atts := make([]acp.Attachment, len(mediaSamples))
 	for i, s := range mediaSamples {
 		att, err := loadMediaSample(samplesDir, s)
@@ -388,7 +398,7 @@ func runMediaPrompts(ctx context.Context, client prompter, out io.Writer, sample
 	}
 	used := 0
 	for i, s := range mediaSamples {
-		if used >= mediaLimit {
+		if used >= limit {
 			break
 		}
 		if hasCaps {
@@ -449,8 +459,65 @@ func runMediaPrompts(ctx context.Context, client prompter, out io.Writer, sample
 
 // FD 0 belongs to the CLI login terminal. FD 1 is the broker socketpair that
 // forwards only whitelisted ISLAND_MEDIA lines.
+var mediaQuota = regexp.MustCompile(`(?i)\d\s*%|\bremaining\b`)
+
+// checkMediaUsage asks for the account quota with /usage, which agy acp answers
+// without a model turn (agy changelog, 1.5.31). Only a fixed word is recorded.
+func checkMediaUsage(ctx context.Context, client prompter, out io.Writer) error {
+	var reply strings.Builder
+	usageCtx, stop := context.WithTimeout(ctx, 35*time.Second)
+	defer stop()
+	err := client.Prompt(usageCtx, acp.Turn{Text: "/usage", Delta: func(delta string) error {
+		if len(delta) > trialOutput-reply.Len() {
+			return acp.ErrProtocol
+		}
+		reply.WriteString(delta)
+		return nil
+	}})
+	if err != nil {
+		stage := "transport"
+		switch err {
+		case acp.ErrQuota:
+			stage = "quota"
+		case acp.ErrEntitlement, acp.ErrSuspended:
+			stage = "access"
+		case acp.ErrSignIn:
+			stage = "sign-in"
+		case acp.ErrDenied:
+			stage = "denied"
+		case acp.ErrProtocol:
+			stage = "protocol"
+		}
+		if usageCtx.Err() != nil {
+			stage = "timeout"
+		}
+		writeMediaLine(out, "ISLAND_MEDIA usage="+stage)
+		switch stage {
+		case "quota", "access", "sign-in", "denied":
+			return err
+		}
+		// The failed exchange closed this session. ErrChooseModel lets
+		// retryMediaSetup start another process, which skips this check.
+		return acp.ErrChooseModel
+	}
+	status := "other"
+	switch text := reply.String(); {
+	case mediaLicense.MatchString(text):
+		status = "license"
+	case strings.TrimSpace(text) == "":
+		status = "empty"
+	case mediaQuota.MatchString(text):
+		status = "ok"
+	}
+	writeMediaLine(out, "ISLAND_MEDIA usage="+status)
+	if status == "license" {
+		return acp.ErrEntitlement
+	}
+	return nil
+}
+
 // sent is set before the first turn can leave.
-func mediaProbe(ctx context.Context, c *acp.Client, term *os.File, sent *bool) error {
+func mediaProbe(ctx context.Context, c *acp.Client, term *os.File, sent, checked *bool) error {
 	setup, stop := context.WithTimeout(ctx, 35*time.Second)
 	if err := c.Open(setup, ""); err != nil {
 		stop()
@@ -471,8 +538,15 @@ func mediaProbe(ctx context.Context, c *acp.Client, term *os.File, sent *bool) e
 		return acp.ErrChooseModel
 	}
 	writeMediaLine(os.Stdout, "ISLAND_MEDIA session=opened")
-	return runMediaPrompts(ctx, c, os.Stdout, mediaSamplesDir, func() bool {
-		*sent = confirmMediaTurn(term)
+	if !*checked {
+		*checked = true
+		if err := checkMediaUsage(ctx, c, os.Stdout); err != nil {
+			return err
+		}
+	}
+	limit := mediaLimit - initialUsed()
+	return runMediaPrompts(ctx, c, os.Stdout, mediaSamplesDir, limit, func() bool {
+		*sent = confirmMediaTurn(term, limit)
 		return *sent
 	})
 }
