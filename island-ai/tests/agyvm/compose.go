@@ -1335,19 +1335,13 @@ func (t *trial) collectRecording(gen uint64, r *voice.Recorder, done <-chan stru
 	if t.discardClip {
 		return
 	}
-	switch err {
-	case voice.ErrTooShort:
-		t.view.VoiceNotice = "short"
-		return
-	case voice.ErrNoMicrophone:
-		t.view.VoiceNotice = "microphone"
-		return
-	case nil:
-	default:
-		return
-	}
 	if info.Reason == "microphone" {
 		t.view.VoiceNotice = "microphone"
+	} else if err == voice.ErrTooShort {
+		t.view.VoiceNotice = "short"
+	}
+	if err != nil {
+		return
 	}
 	t.recCount++
 	att.Name = fmt.Sprintf("Ghi âm %d.wav", t.recCount)

@@ -325,6 +325,9 @@ func TestVoiceVerbs(t *testing.T) {
 	for _, verb := range []string{`attach:["file:///missing"]`, `mention:{"Folder":"x","Rel":"a"}`, "paste", "find:a", "model:default", "effort:high", "reset", "rec-start"} {
 		voiceReject(t, h, verb, "InvalidAction")
 	}
+	h.tr.view.State = "interrupted"
+	voiceReject(t, h, "reset", "InvalidAction")
+	h.tr.view.State = "ready"
 	voiceReject(t, h, "send:hi", "InvalidTurn")
 	voiceReject(t, h, mustTurnJSON("hi", nil, false), "InvalidTurn")
 	if v := voiceView(t, h, "detach:"+id); len(v.Items) != 0 || v.Recording == nil {
@@ -366,6 +369,17 @@ func TestVoiceNamingAndNotices(t *testing.T) {
 	}
 	if voiceView(t, h, "detach:"+v.Items[0].ID).VoiceNotice != "" {
 		t.Error("detach notice")
+	}
+	h.tr.recorder = voice.New(fakeVoice(t, voiceHold), nil)
+	h.mustCall(t, "rec-start")
+	if v := voiceView(t, h, "rec-stop"); len(v.Items) != 0 || v.VoiceNotice != "short" {
+		t.Fatalf("stopped before the first sample %+v", v)
+	}
+	h.tr.recorder = voice.New(fakeVoice(t, "head -c 8000 /dev/zero"), nil)
+	h.mustCall(t, "rec-start")
+	eventuallyVoice(t, func() bool { return h.tr.snapshotView().Recording == nil })
+	if v := voiceView(t, h, "poll:0:0"); len(v.Items) != 0 || v.VoiceNotice != "microphone" {
+		t.Fatalf("microphone lost in a short clip %+v", v)
 	}
 	h.tr.recorder = voice.New(fakeVoice(t, "exit 1"), nil)
 	h.mustCall(t, "rec-start")
@@ -626,17 +640,27 @@ func TestVoicePlaybackReplacement(t *testing.T) {
 }
 
 func TestVoiceEndedAtPoll(t *testing.T) {
-	h := voiceReady(t, "exec head -c 3840000 /dev/zero")
+	release := filepath.Join(t.TempDir(), "release")
+	h := voiceReady(t, "until [ -e "+release+" ]; do /bin/sleep 0.01; done\nexec head -c 3840000 /dev/zero")
 	h.mustCall(t, "rec-start")
-	// Hold the broker lock while the process finishes. The first poll
-	// must not see a zeroed meter awaiting a delayed collector.
-	h.tr.mu.Lock()
 	done := h.tr.recorder.Done()
-	if done != nil {
-		<-done
+	if done == nil {
+		t.Fatal("recording ended early")
 	}
+	// Park the poll on the broker lock before the process may finish, so it
+	// runs before the collector. It must not see a zeroed meter.
+	h.tr.mu.Lock()
+	poll := voiceAsync(h, "poll:0:0")
+	time.Sleep(50 * time.Millisecond)
+	if err := os.WriteFile(release, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	<-done
 	h.tr.mu.Unlock()
-	v := voiceView(t, h, "poll:0:0")
+	var v trialView
+	if err := json.Unmarshal([]byte(<-poll), &v); err != nil {
+		t.Fatal(err)
+	}
 	if v.Recording != nil || len(v.Items) != 1 || v.Items[0].Seconds != 120 {
 		t.Fatal("unfinished poll", v)
 	}

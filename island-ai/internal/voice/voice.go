@@ -37,6 +37,8 @@ var (
 	ErrBusy         = errors.New("voice: busy")
 	ErrNotRecording = errors.New("voice: not recording")
 	ErrInvalidWAV   = errors.New("voice: invalid wav")
+
+	availableTimeout = time.Second
 )
 
 type process struct {
@@ -102,7 +104,7 @@ func Available(ctx context.Context, dump []string) bool {
 			return false
 		}
 	}
-	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	ctx, cancel := context.WithTimeout(ctx, availableTimeout)
 	defer cancel()
 	if ctx.Err() != nil {
 		return false
@@ -349,7 +351,7 @@ func (r *Recorder) collect(s *capture) (acp.Attachment, Info, error) {
 	}
 	n := (len(s.wav) - WAVHeaderBytes) &^ 1
 	info := Info{Seconds: float64(n) / BytesPerSecond, Silent: s.silent, Reason: s.reason}
-	if n == 0 {
+	if n == 0 && s.reason == "microphone" {
 		return acp.Attachment{}, info, ErrNoMicrophone
 	}
 	if n < BytesPerSecond/2 {
@@ -420,7 +422,7 @@ func (r *Recorder) StopPlay() {
 	p := r.player
 	r.mu.Unlock()
 	if p != nil {
-		p.stop(r.KillTimeout)
+		p.stop(0) // nothing to flush
 		r.mu.Lock()
 		if r.player == p {
 			r.player = nil

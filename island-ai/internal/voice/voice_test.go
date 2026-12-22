@@ -2,7 +2,6 @@ package voice
 
 import (
 	"bytes"
-	"context"
 	"encoding/binary"
 	"fmt"
 	"os"
@@ -97,17 +96,16 @@ func TestCanRecordNeedsEverything(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := fakeTools(t, "", tc.body)
-			ctx := t.Context()
 			if tc.name == "hang" {
-				var cancel context.CancelFunc
-				ctx, cancel = context.WithTimeout(ctx, 100*time.Millisecond)
-				defer cancel()
+				before := availableTimeout
+				availableTimeout = 100 * time.Millisecond
+				defer func() { availableTimeout = before }()
 			}
 			start := time.Now()
-			if got := Available(ctx, DumpCmd); got != tc.want {
+			if got := Available(t.Context(), DumpCmd); got != tc.want {
 				t.Errorf("available = %v", got)
 			}
-			if elapsed := time.Since(start); elapsed > 1400*time.Millisecond || tc.name == "hang" && elapsed < 90*time.Millisecond {
+			if elapsed := time.Since(start); elapsed > 1400*time.Millisecond || tc.name == "hang" && (elapsed < 90*time.Millisecond || elapsed > 700*time.Millisecond) {
 				t.Error("unexpected probe duration", elapsed)
 			}
 			checkReaped(t, dir+"/pid")
@@ -324,6 +322,18 @@ func TestPlayback(t *testing.T) {
 	r.StopPlay()
 	if r.Playing() {
 		t.Fatal("still playing")
+	}
+	// Playback has nothing to flush, so a stuck player costs no grace time.
+	ready := filepath.Join(t.TempDir(), "ready")
+	r = New(nil, []string{helperScript(t, "deaf", "trap '' INT\necho > "+ready+"\n"+hold)})
+	defer r.StopPlay()
+	if err := r.Play(a.Data); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, time.Second, "player", func() bool { _, err := os.Stat(ready); return err == nil })
+	before := time.Now()
+	if r.StopPlay(); time.Since(before) > 400*time.Millisecond || r.Playing() {
+		t.Fatal("slow stop of a stuck player", time.Since(before))
 	}
 }
 
