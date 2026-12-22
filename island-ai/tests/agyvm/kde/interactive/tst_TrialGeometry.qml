@@ -39,6 +39,8 @@ Item {
         function findTimers(node, out, seen) {
             if (!node || seen.indexOf(node) !== -1) return out
             seen.push(node)
+            // Styled scroll bars own their fade timers (org.kde.desktop).
+            if (node instanceof T.ScrollBar) return out
             if (node instanceof Timer) out.push(node)
             if (node.contentItem) findTimers(node.contentItem, out, seen)
             for (let i = 0; node.data && i < node.data.length; ++i) findTimers(node.data[i], out, seen)

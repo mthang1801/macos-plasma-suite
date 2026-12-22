@@ -556,6 +556,9 @@ Item {
                 C.Menu {
                     id: settingsMenu
                     objectName: "aiSettingsMenu"
+                    // org.kde.desktop fades out, and open() is ignored until the fade ends.
+                    enter: null
+                    exit: null
                     x: settingsBtn.width - width
                     y: settingsBtn.height
                     padding: 4
@@ -875,6 +878,11 @@ Item {
                             required property int index
                             width: ListView.view ? ListView.view.width : reviewModeBox.popup.availableWidth
                             highlighted: reviewModeBox.highlightedIndex === index
+                            // org.kde.desktop insets the background, so the highlight misses the row edges.
+                            topInset: 0
+                            bottomInset: 0
+                            leftInset: 0
+                            rightInset: 0
                             padding: 0
                             leftPadding: 10
                             rightPadding: 10
@@ -893,6 +901,9 @@ Item {
                             }
                         }
                         popup: C.Popup {
+                            enter: null
+                            // Empty, not null: org.kde.desktop reads popup.exit.running.
+                            exit: Transition {}
                             x: Math.max(-reviewModeBox.x, Math.min(0, toolsRow.width - reviewModeBox.x - width))
                             y: -height - 2
                             width: Math.max(120, reviewModeBox.implicitWidth + 24)

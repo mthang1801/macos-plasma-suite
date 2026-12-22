@@ -180,6 +180,8 @@ Item {
             if (!node || seen.indexOf(node) !== -1)
                 return out
             seen.push(node)
+            // Styled scroll bars own their fade timers (org.kde.desktop).
+            if (node instanceof T.ScrollBar) return out
             if (node instanceof Timer || isFrameAnimation(node))
                 out.push(node)
             if (node.contentItem)
