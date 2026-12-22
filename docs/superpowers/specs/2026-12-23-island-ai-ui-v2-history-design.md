@@ -1,6 +1,6 @@
 # Island AI: new look and conversation history · Design
 
-**Status:** the owner approved the drawing on 2026-12-23. This document waits for the owner's approval. No code exists yet.
+**Status:** the owner approved the drawing and this design on 2026-12-23. No code exists yet.
 **Drawing (binding):** [`docs/specs/assets/2026-12-23-island-ai-v2.html`](../../specs/assets/2026-12-23-island-ai-v2.html), 46 states, light and dark, 366 × 350 and 600 × 472.
 **Parent spec:** [`docs/specs/2026-12-16-island-ai.html`](../../specs/2026-12-16-island-ai.html). Where the two disagree on storage or on the look of the AI tab, this document wins.
 
