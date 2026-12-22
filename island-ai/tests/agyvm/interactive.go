@@ -38,6 +38,7 @@ type trialView struct {
 	Models        []acp.Choice `json:",omitempty"`
 	Efforts       []acp.Choice `json:",omitempty"`
 	ModelNotice   string       `json:",omitempty"`
+	Audio         bool         `json:",omitempty"` // the session accepts clips
 	CanRecord     bool         `json:",omitempty"`
 	Recording     *recView     `json:",omitempty"`
 	Playing       string       `json:",omitempty"`
@@ -115,9 +116,6 @@ func (t *trial) Dispatch(sender dbus.Sender, request string) (string, *dbus.Erro
 		}
 		if t.recDone != nil {
 			t.recorder.Beat()
-		}
-		if request == "poll:0:0" && t.hasAudioCap && v.State != "login" {
-			t.checkCanRecordLocked()
 		}
 		// The process can finish before its collector acquires mu. Join
 		// only an already-ended capture, so the first poll gets the clip.

@@ -156,6 +156,7 @@ func (t *trial) copyView() trialView {
 	v.Items = items
 	v.Models = nil
 	v.Efforts = nil
+	v.Audio = t.hasAudioCap
 	if v.Recording != nil && t.recDone != nil {
 		st := t.recorder.Status()
 		v.Recording = &recView{Seconds: st.Seconds, Level: st.Level}
@@ -730,6 +731,17 @@ func (t *trial) dispatchCompose(request string) (bool, string, *dbus.Error) {
 			<-done
 		}
 		data, _ := json.Marshal(t.snapshotView())
+		return true, string(data), nil
+	case request == "rec-check":
+		// The UI asks once each time the tab is shown. Polls never look for devices.
+		t.mu.Lock()
+		if !t.hasAudioCap || t.view.Recording != nil || !(composeAllowedState(t.view.State) || t.view.State == "choose") {
+			t.mu.Unlock()
+			return true, "", dbus.NewError("org.example.InvalidAction", nil)
+		}
+		t.checkCanRecordLocked()
+		data, _ := json.Marshal(t.copyView())
+		t.mu.Unlock()
 		return true, string(data), nil
 	case request == "rec-start", request == "rec-play-stop", strings.HasPrefix(request, "rec-play:"):
 		res, derr := t.handleVoice(request)

@@ -29,6 +29,7 @@ type trialViewWire struct {
 	Models        *[]acp.Choice `json:",omitempty"`
 	Efforts       *[]acp.Choice `json:",omitempty"`
 	ModelNotice   string        `json:",omitempty"`
+	Audio         bool          `json:",omitempty"`
 	CanRecord     bool          `json:",omitempty"`
 	Recording     *recView      `json:",omitempty"`
 	Playing       string        `json:",omitempty"`
@@ -94,6 +95,7 @@ func (t *trial) copyViewWireLocked(includeCatalog bool) trialViewWire {
 		Items:         v.Items,
 		ShareAccepted: v.ShareAccepted,
 		ModelNotice:   v.ModelNotice,
+		Audio:         v.Audio,
 		CanRecord:     v.CanRecord,
 		Recording:     v.Recording,
 		Playing:       v.Playing,

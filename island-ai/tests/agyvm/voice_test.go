@@ -175,9 +175,10 @@ func TestVoiceMissingCapabilityAndSmoke(t *testing.T) {
 			if !h.tr.event(trialEvent{"ready", model}) {
 				t.Fatal("ready")
 			}
+			voiceReject(t, h, "rec-check", "InvalidAction")
 			for _, verb := range []string{"poll:0:0", "cancel"} {
 				raw := h.mustCall(t, verb)
-				for _, field := range []string{"CanRecord", "Playing", "Recording", "VoiceNotice"} {
+				for _, field := range []string{"Audio", "CanRecord", "Playing", "Recording", "VoiceNotice"} {
 					if strings.Contains(raw, field) {
 						t.Error("leaked", field)
 					}
@@ -201,8 +202,8 @@ func TestVoiceFirstReady(t *testing.T) {
 			}
 			return true
 		}
-		h.mustCall(t, "poll:0:0")
-		if calls != 0 {
+		voiceReject(t, h, "rec-check", "InvalidAction")
+		if v := voiceView(t, h, "poll:0:0"); calls != 0 || !v.Audio {
 			t.Fatal("login probe")
 		}
 		event := "ready"
@@ -218,13 +219,14 @@ func TestVoiceFirstReady(t *testing.T) {
 				t.Fatalf("%s missed first check", event)
 			}
 			h.tr.panel.appendMessage("user", "text", "hi", "")
+			h.mustCall(t, "poll:0:0")
 			h.mustCall(t, "poll:1:0")
 			h.mustCall(t, "folders")
 			if calls != 1 {
 				t.Fatal("extra probe")
 			}
-			if !voiceView(t, h, "poll:0:0").CanRecord || calls != 2 {
-				t.Fatal("missing poll check")
+			if v := voiceView(t, h, "rec-check"); !v.CanRecord || !v.Audio || calls != 2 {
+				t.Fatal("missing requested check")
 			}
 		})
 		if !strings.HasPrefix(out, "ISLAND_TRIAL voice=ok\n") || strings.Count(out, "voice=") != 1 {
@@ -237,7 +239,7 @@ func TestVoiceNeedsLockSubscription(t *testing.T) {
 	h := voiceLogin(t)
 	h.tr.lockSubscribed = false
 	out := captureVoiceOutput(t, func() {
-		if !h.tr.event(trialEvent{"ready", defaultModelID}) || voiceView(t, h, "poll:0:0").CanRecord {
+		if !h.tr.event(trialEvent{"ready", defaultModelID}) || voiceView(t, h, "rec-check").CanRecord {
 			t.Fatal("recording available without subscription")
 		}
 	})
@@ -272,11 +274,11 @@ func TestVoiceHangingDump(t *testing.T) {
 	h.tr.availableCmd = nil
 	h.tr.panel.appendMessage("user", "text", "hi", "")
 	start := time.Now()
-	first := voiceAsync(h, "poll:0:0")
+	first := voiceAsync(h, "rec-check")
 	eventuallyVoice(t, func() bool { b, _ := os.ReadFile(marker); return len(b) > 0 })
-	second := voiceAsync(h, "poll:0:0")
+	second := voiceAsync(h, "rec-check")
 	before := time.Now()
-	h.mustCall(t, "poll:1:0")
+	h.mustCall(t, "poll:0:0")
 	h.mustCall(t, "folders")
 	if time.Since(before) > 300*time.Millisecond {
 		t.Fatal("other calls blocked")
@@ -296,19 +298,19 @@ func TestVoiceProbeLogout(t *testing.T) {
 	h := voiceReady(t, voiceHold)
 	entered, release := make(chan struct{}), make(chan struct{})
 	h.tr.availableCmd = func(context.Context, []string) bool { close(entered); <-release; return true }
-	poll := voiceAsync(h, "poll:0:0")
+	check := voiceAsync(h, "rec-check")
 	<-entered
 	h.mustCall(t, "logout")
 	close(release)
-	<-poll
-	if v := h.tr.snapshotView(); v.State != "closed" || v.CanRecord {
+	<-check
+	if v := h.tr.snapshotView(); v.State != "closed" || v.CanRecord || v.Audio {
 		t.Fatal("stale probe result")
 	}
 }
 
 func TestVoiceVerbs(t *testing.T) {
 	h := voiceReady(t, halfSecond+voiceHold)
-	for _, verb := range []string{"rec-start:x", "rec-stop:x", "rec-cancel:x", "rec-play-stop:x", "rec-play:", "rec-play:unknown"} {
+	for _, verb := range []string{"rec-start:x", "rec-stop:x", "rec-cancel:x", "rec-play-stop:x", "rec-check:x", "rec-play:", "rec-play:unknown"} {
 		voiceReject(t, h, verb, "InvalidAction")
 	}
 	h.tr.view.CanRecord = false
@@ -322,7 +324,7 @@ func TestVoiceVerbs(t *testing.T) {
 	voiceReject(t, h, "rec-play:"+id, "InvalidAction")
 	h.tr.pasteCmd = func(context.Context) ([]byte, error) { t.Error("read clipboard"); return nil, io.EOF }
 	voiceStart(t, h, .5)
-	for _, verb := range []string{`attach:["file:///missing"]`, `mention:{"Folder":"x","Rel":"a"}`, "paste", "find:a", "model:default", "effort:high", "reset", "rec-start"} {
+	for _, verb := range []string{`attach:["file:///missing"]`, `mention:{"Folder":"x","Rel":"a"}`, "paste", "find:a", "model:default", "effort:high", "reset", "rec-start", "rec-check"} {
 		voiceReject(t, h, verb, "InvalidAction")
 	}
 	h.tr.view.State = "interrupted"
@@ -333,8 +335,8 @@ func TestVoiceVerbs(t *testing.T) {
 	if v := voiceView(t, h, "detach:"+id); len(v.Items) != 0 || v.Recording == nil {
 		t.Fatal("detach while recording")
 	}
-	h.tr.availableCmd = func(context.Context, []string) bool { return false }
-	if v := voiceView(t, h, "poll:0:0"); v.CanRecord || v.Recording == nil || v.Recording.Seconds != .5 || v.Recording.Level <= 0 || v.Recording.Level > 1 {
+	h.tr.availableCmd = func(context.Context, []string) bool { t.Error("heartbeat looked for devices"); return false }
+	if v := voiceView(t, h, "poll:0:0"); !v.CanRecord || v.Recording == nil || v.Recording.Seconds != .5 || v.Recording.Level <= 0 || v.Recording.Level > 1 {
 		t.Fatalf("poll %+v", v)
 	}
 	if v := voiceView(t, h, "rec-cancel"); v.Recording != nil || len(v.Items) != 0 || v.VoiceNotice != "" {
