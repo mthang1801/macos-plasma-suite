@@ -26,6 +26,7 @@ import (
 	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/attach"
 	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/folders"
 	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/pref"
+	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/voice"
 )
 
 const (
@@ -45,6 +46,7 @@ var imageDecodeMu sync.Mutex
 type stagedItem struct {
 	ID, Kind, Name, Warn, Thumb string
 	Bytes                       int
+	Seconds                     float64 `json:",omitempty"`
 }
 
 type internalStaged struct {
@@ -86,6 +88,7 @@ func newTrial(view trialView, bus *dbus.Conn, pipe *os.File, cancel context.Canc
 		stageRoot = defaultStageRoot()
 	}
 	cleanStaleStaging(stageRoot)
+	voiceCtx, voiceCancel := context.WithCancel(context.Background())
 	t := &trial{
 		view:        view,
 		bus:         bus,
@@ -94,6 +97,10 @@ func newTrial(view trialView, bus *dbus.Conn, pipe *os.File, cancel context.Canc
 		prefDir:     prefDir,
 		stageRoot:   stageRoot,
 		folderPaths: map[string]string{},
+		voiceCtx:    voiceCtx,
+		voiceCancel: voiceCancel,
+		recorder:    voice.New(voice.RecordCmd, voice.PlayCmd),
+		dumpCmd:     voice.DumpCmd,
 	}
 	if prefDir != "" {
 		p, _ := pref.Load(prefDir)
@@ -149,6 +156,13 @@ func (t *trial) copyView() trialView {
 	v.Items = items
 	v.Models = nil
 	v.Efforts = nil
+	if v.Recording != nil && t.recDone != nil {
+		st := t.recorder.Status()
+		v.Recording = &recView{Seconds: st.Seconds, Level: st.Level}
+	}
+	if v.Playing != "" && !t.recorder.Playing() {
+		v.Playing = ""
+	}
 	return v
 }
 
@@ -181,6 +195,14 @@ func (t *trial) stagedBytesLocked() int {
 // takeStageCleanupLocked invalidates in-flight staging and returns paths to delete outside t.mu.
 func (t *trial) takeStageCleanupLocked() (string, []string) {
 	t.gen++
+	t.hasAudioCap = false
+	t.view.CanRecord = false
+	t.view.Recording = nil
+	t.view.Playing = ""
+	t.view.VoiceNotice = ""
+	if t.voiceCancel != nil {
+		t.voiceCancel()
+	}
 	dir := t.stageDir
 	t.stageDir = ""
 	var paths []string
@@ -209,6 +231,7 @@ func (t *trial) cleanupStaging() {
 	t.mu.Lock()
 	dir, paths := t.takeStageCleanupLocked()
 	t.mu.Unlock()
+	t.cancelVoice()
 	removeStageFiles(dir, paths)
 }
 
@@ -223,6 +246,7 @@ func (t *trial) failSession(reason string) {
 	t.finishReply()
 	t.appendNotice("[Phiên đã dừng · " + reason + " · Không tự gửi lại.]")
 	t.mu.Unlock()
+	t.cancelVoice()
 	removeStageFiles(dir, paths)
 }
 
@@ -376,14 +400,19 @@ func (t *trial) commitItem(startGen uint64, item attach.Item, rejectName string)
 		removeStageFiles(dir, []string{thumbPath})
 		return true, nil
 	}
-	if len(t.staged) >= maxTurnItems {
+	slots, total := len(t.staged), t.stagedBytesLocked()
+	if t.view.Recording != nil {
+		slots++
+		total += voice.MaxClipWAVBytes
+	}
+	if slots >= maxTurnItems {
 		t.mu.Unlock()
 		if thumbPath != "" {
 			_ = os.Remove(thumbPath)
 		}
 		return false, &rejectedItem{Name: rejectName, Reason: "count"}
 	}
-	if t.stagedBytesLocked()+len(item.Data) > maxTurnBytes {
+	if total+len(item.Data) > maxTurnBytes {
 		t.mu.Unlock()
 		if thumbPath != "" {
 			_ = os.Remove(thumbPath)
@@ -569,6 +598,7 @@ func (t *trial) writeTurnOutsideLock(msg workerMsg, replyJSON string) (string, *
 		t.mu.Lock()
 		failedJSON, dir, paths := t.failSendLocked("[Không gửi được yêu cầu.]")
 		t.mu.Unlock()
+		t.cancelVoice()
 		removeStageFiles(dir, paths)
 		return failedJSON, nil
 	}
@@ -582,6 +612,7 @@ func (t *trial) writeTurnOutsideLock(msg workerMsg, replyJSON string) (string, *
 			t.mu.Lock()
 			failedJSON, dir, paths := t.failSendLocked("[Không gửi được yêu cầu.]")
 			t.mu.Unlock()
+			t.cancelVoice()
 			removeStageFiles(dir, paths)
 			return failedJSON, nil
 		}
@@ -690,6 +721,19 @@ func (t *trial) dispatchCompose(request string) (bool, string, *dbus.Error) {
 	case request == "cancel":
 		res, derr := t.handleCancel()
 		return true, res, derr
+	case request == "rec-stop", request == "rec-cancel":
+		t.voiceMu.Lock()
+		done := t.requestRecordingEnd(request == "rec-cancel")
+		t.voiceMu.Unlock()
+		// A concurrent cancellation can still win while the child shuts down.
+		if done != nil {
+			<-done
+		}
+		data, _ := json.Marshal(t.snapshotView())
+		return true, string(data), nil
+	case request == "rec-start", request == "rec-play-stop", strings.HasPrefix(request, "rec-play:"):
+		res, derr := t.handleVoice(request)
+		return true, res, derr
 	default:
 		return false, "", nil
 	}
@@ -701,10 +745,11 @@ func (t *trial) handleAttach(raw string) (string, *dbus.Error) {
 		return "", dbus.NewError("org.example.InvalidAction", nil)
 	}
 	t.mu.Lock()
-	if !composeAllowedState(t.view.State) {
+	if !composeAllowedState(t.view.State) || t.view.Recording != nil {
 		t.mu.Unlock()
 		return "", dbus.NewError("org.example.InvalidAction", nil)
 	}
+	t.view.VoiceNotice = ""
 	startGen := t.gen
 	t.mu.Unlock()
 
@@ -759,10 +804,11 @@ func (t *trial) handleMention(raw string) (string, *dbus.Error) {
 		return "", dbus.NewError("org.example.InvalidAction", nil)
 	}
 	t.mu.Lock()
-	if !composeAllowedState(t.view.State) {
+	if !composeAllowedState(t.view.State) || t.view.Recording != nil {
 		t.mu.Unlock()
 		return "", dbus.NewError("org.example.InvalidAction", nil)
 	}
+	t.view.VoiceNotice = ""
 	startGen := t.gen
 	atLimit := len(t.staged) >= maxTurnItems
 	t.mu.Unlock()
@@ -793,10 +839,11 @@ func (t *trial) handleMention(raw string) (string, *dbus.Error) {
 
 func (t *trial) handlePaste() (string, *dbus.Error) {
 	t.mu.Lock()
-	if !composeAllowedState(t.view.State) {
+	if !composeAllowedState(t.view.State) || t.view.Recording != nil {
 		t.mu.Unlock()
 		return "", dbus.NewError("org.example.InvalidAction", nil)
 	}
+	t.view.VoiceNotice = ""
 	startGen := t.gen
 	atLimit := len(t.staged) >= maxTurnItems
 	pasteFn := t.pasteCmd
@@ -851,7 +898,9 @@ func (t *trial) handleDetach(id string) (string, *dbus.Error) {
 		t.mu.Unlock()
 		return "", dbus.NewError("org.example.InvalidAction", nil)
 	}
+	t.view.VoiceNotice = ""
 	var thumbPath string
+	stopPlay := false
 	for i, s := range t.staged {
 		if s.meta.ID == id {
 			thumbPath = s.thumbPath
@@ -859,11 +908,18 @@ func (t *trial) handleDetach(id string) (string, *dbus.Error) {
 			t.staged[len(t.staged)-1] = internalStaged{}
 			t.staged = t.staged[:len(t.staged)-1]
 			t.rebuildItemsLocked()
+			if t.view.Playing == id {
+				t.view.Playing = ""
+				stopPlay = true
+			}
 			break
 		}
 	}
 	tv := t.copyView()
 	t.mu.Unlock()
+	if stopPlay {
+		t.stopRemovedPlayer()
+	}
 	if thumbPath != "" {
 		_ = os.Remove(thumbPath)
 	}
@@ -876,7 +932,7 @@ func (t *trial) handleFind(query string) (string, *dbus.Error) {
 		return "", dbus.NewError("org.example.InvalidAction", nil)
 	}
 	t.mu.Lock()
-	allowed := composeAllowedState(t.view.State)
+	allowed := composeAllowedState(t.view.State) && t.view.Recording == nil
 	t.mu.Unlock()
 	if !allowed {
 		return "", dbus.NewError("org.example.InvalidAction", nil)
@@ -1002,8 +1058,8 @@ func (t *trial) handleTurn(raw string) (string, *dbus.Error) {
 	}
 	t.mu.Lock()
 	v := &t.view
-	// 1. State and budget.
-	if v.State != "ready" || v.Used >= trialLimit {
+	// 1. State, budget and recording lock.
+	if v.State != "ready" || v.Used >= trialLimit || t.view.Recording != nil {
 		t.mu.Unlock()
 		return "", dbus.NewError("org.example.InvalidTurn", nil)
 	}
@@ -1046,6 +1102,9 @@ func (t *trial) handleTurn(raw string) (string, *dbus.Error) {
 	// Accepted: move items out of staging and reserve turn.
 	v.Used++
 	v.State = "streaming"
+	v.VoiceNotice = ""
+	stopPlay := v.Playing != ""
+	v.Playing = ""
 	items := t.staged
 	t.staged = nil
 	t.view.Items = []stagedItem{}
@@ -1071,6 +1130,9 @@ func (t *trial) handleTurn(raw string) (string, *dbus.Error) {
 	replyBytes, _ := json.Marshal(t.copyView())
 	t.mu.Unlock()
 
+	if stopPlay {
+		t.stopRemovedPlayer()
+	}
 	removeStageFiles("", thumbPaths)
 	return t.writeTurnOutsideLock(workerMsg{Kind: "send", Text: req.Text, Items: atts}, string(replyBytes))
 }
@@ -1094,9 +1156,254 @@ func (t *trial) handleCancel() (string, *dbus.Error) {
 		t.mu.Lock()
 		failedJSON, dir, paths := t.failSendLocked("[Không gửi được yêu cầu.]")
 		t.mu.Unlock()
+		t.cancelVoice()
 		removeStageFiles(dir, paths)
 		return failedJSON, nil
 	}
 	data, _ := json.Marshal(tv)
 	return string(data), nil
+}
+
+// Called with mu held. Other callers share the in-flight result. Neither
+// waiting nor starting the probe may block unrelated broker operations.
+func (t *trial) checkCanRecordLocked() {
+	if pending := t.voiceChecking; pending != nil {
+		t.mu.Unlock()
+		<-pending
+		t.mu.Lock()
+		return
+	}
+	pending := make(chan struct{})
+	t.voiceChecking = pending
+	gen, enabled := t.gen, t.hasAudioCap && t.lockSubscribed
+	check := t.availableCmd
+	if check == nil {
+		check = voice.Available
+	}
+	t.mu.Unlock()
+	ok := enabled && check(t.voiceCtx, t.dumpCmd)
+	t.mu.Lock()
+	close(pending)
+	t.voiceChecking = nil
+	if gen != t.gen {
+		return
+	}
+	t.view.CanRecord = ok
+	if !t.voiceChecked {
+		t.voiceChecked = true
+		if ok {
+			fmt.Println("ISLAND_TRIAL voice=ok")
+		} else {
+			fmt.Println("ISLAND_TRIAL voice=none")
+		}
+	}
+}
+
+func (t *trial) beforeReadyLocked(model string) bool {
+	if t.voiceChecked {
+		return true
+	}
+	gen, state := t.gen, t.view.State
+	t.checkCanRecordLocked()
+	return t.gen == gen && t.view.State == state && currentChoice(t.view.Models) == model
+}
+
+func (t *trial) subscribeScreenLock() {
+	const iface = "org.freedesktop.ScreenSaver"
+	ch := make(chan *dbus.Signal, 16)
+	t.bus.Signal(ch)
+	if t.bus.AddMatchSignal(dbus.WithMatchInterface(iface), dbus.WithMatchMember("ActiveChanged")) != nil {
+		t.bus.RemoveSignal(ch)
+		return
+	}
+	t.lockSubscribed = true
+	go func() {
+		defer t.bus.RemoveSignal(ch)
+		for {
+			select {
+			case <-t.voiceCtx.Done():
+				return
+			case sig, ok := <-ch:
+				if !ok {
+					return
+				}
+				if sig != nil && sig.Name == iface+".ActiveChanged" && len(sig.Body) == 1 {
+					active, _ := sig.Body[0].(bool)
+					t.handleScreenLock(active)
+				}
+			}
+		}
+	}()
+}
+
+// voiceMu serializes starts, stops and replacements. Never acquire it
+// under mu. Recording completion needs only mu, so we can join it here.
+func (t *trial) handleVoice(request string) (string, *dbus.Error) {
+	t.voiceMu.Lock()
+	defer t.voiceMu.Unlock()
+	switch request {
+	case "rec-start":
+		return t.startRecording()
+	case "rec-play-stop":
+		t.mu.Lock()
+		t.view.VoiceNotice = ""
+		t.view.Playing = ""
+		t.mu.Unlock()
+		if t.recorder != nil {
+			t.recorder.StopPlay()
+		}
+	default:
+		id := strings.TrimPrefix(request, "rec-play:")
+		t.mu.Lock()
+		var wav []byte
+		if id != "" && t.view.Recording == nil && (composeAllowedState(t.view.State) || t.view.State == "choose") {
+			for _, item := range t.staged {
+				if item.meta.ID == id && item.att.Kind == "audio" {
+					wav = item.att.Data
+					break
+				}
+			}
+		}
+		if wav == nil {
+			t.mu.Unlock()
+			return "", dbus.NewError("org.example.InvalidAction", nil)
+		}
+		t.view.VoiceNotice = ""
+		t.view.Playing = id
+		t.mu.Unlock()
+		t.recorder.StopPlay()
+		t.mu.Lock()
+		stillStaged := t.view.Playing == id
+		t.mu.Unlock()
+		if stillStaged {
+			_ = t.recorder.Play(wav)
+		}
+	}
+	data, _ := json.Marshal(t.snapshotView())
+	return string(data), nil
+}
+
+func (t *trial) startRecording() (string, *dbus.Error) {
+	t.mu.Lock()
+	if t.view.State != "ready" || !t.view.CanRecord || t.view.Recording != nil || len(t.staged) >= maxTurnItems {
+		t.mu.Unlock()
+		return "", dbus.NewError("org.example.InvalidAction", nil)
+	}
+	if t.stagedBytesLocked()+voice.MaxClipWAVBytes > maxTurnBytes {
+		t.mu.Unlock()
+		return "", dbus.NewError("org.example.NoRoom", nil)
+	}
+	gen := t.gen
+	t.view.VoiceNotice = ""
+	t.view.Playing = ""
+	t.view.Recording = &recView{} // reserves one item and the full WAV size
+	t.mu.Unlock()
+
+	r := t.recorder
+	r.StopPlay()
+	err := r.Start(t.voiceCtx)
+	t.mu.Lock()
+	if err != nil {
+		if gen == t.gen {
+			t.view.Recording = nil
+			t.view.VoiceNotice = "microphone"
+		}
+	} else {
+		t.recDone = make(chan struct{})
+		t.discardClip = false
+		go t.collectRecording(gen, r, r.Done())
+	}
+	v := t.copyView()
+	t.mu.Unlock()
+	data, _ := json.Marshal(v)
+	return string(data), nil
+}
+
+// The sole collector publishes the item and releases the reservation in
+// the same critical section, even if Stop races the last sample.
+func (t *trial) collectRecording(gen uint64, r *voice.Recorder, done <-chan struct{}) {
+	<-done
+	att, info, err := r.Stop()
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	defer close(t.recDone)
+	t.recDone = nil
+	if t.gen != gen {
+		return
+	}
+	t.view.Recording = nil
+	if t.discardClip {
+		return
+	}
+	switch err {
+	case voice.ErrTooShort:
+		t.view.VoiceNotice = "short"
+		return
+	case voice.ErrNoMicrophone:
+		t.view.VoiceNotice = "microphone"
+		return
+	case nil:
+	default:
+		return
+	}
+	if info.Reason == "microphone" {
+		t.view.VoiceNotice = "microphone"
+	}
+	t.recCount++
+	att.Name = fmt.Sprintf("Ghi âm %d.wav", t.recCount)
+	meta := stagedItem{ID: rand.Text(), Kind: att.Kind, Name: att.Name, Bytes: len(att.Data), Seconds: info.Seconds}
+	if info.Silent {
+		meta.Warn = "silent"
+	}
+	t.staged = append(t.staged, internalStaged{meta: meta, att: att})
+	t.rebuildItemsLocked()
+}
+
+// Caller holds voiceMu. Keep the reservation until the collector exits.
+func (t *trial) requestRecordingEnd(discard bool) <-chan struct{} {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.recDone != nil {
+		t.discardClip = t.discardClip || discard
+		t.recorder.RequestStop()
+	}
+	return t.recDone
+}
+
+func (t *trial) cancelVoice() {
+	t.voiceMu.Lock()
+	defer t.voiceMu.Unlock()
+	if done := t.requestRecordingEnd(true); done != nil {
+		<-done
+	}
+	if t.recorder != nil {
+		t.recorder.StopPlay()
+	}
+}
+
+func (t *trial) handleScreenLock(active bool) {
+	if !active {
+		return
+	}
+	t.voiceMu.Lock()
+	defer t.voiceMu.Unlock()
+	if done := t.requestRecordingEnd(false); done != nil {
+		<-done
+	}
+	t.mu.Lock()
+	t.view.Playing = ""
+	t.mu.Unlock()
+	t.recorder.StopPlay()
+}
+
+// A replacement may have started since detach or turn released mu.
+func (t *trial) stopRemovedPlayer() {
+	t.voiceMu.Lock()
+	defer t.voiceMu.Unlock()
+	t.mu.Lock()
+	stop := t.view.Playing == ""
+	t.mu.Unlock()
+	if stop {
+		t.recorder.StopPlay()
+	}
 }

@@ -29,6 +29,10 @@ type trialViewWire struct {
 	Models        *[]acp.Choice `json:",omitempty"`
 	Efforts       *[]acp.Choice `json:",omitempty"`
 	ModelNotice   string        `json:",omitempty"`
+	CanRecord     bool          `json:",omitempty"`
+	Recording     *recView      `json:",omitempty"`
+	Playing       string        `json:",omitempty"`
+	VoiceNotice   string        `json:",omitempty"`
 }
 
 type trialPage struct {
@@ -82,22 +86,24 @@ func (p *trialPanel) appendMessage(role, kind, text, lang string) {
 func (t *trial) appendNotice(text string) { t.panel.appendMessage("notice", "error", text, "") }
 
 func (t *trial) copyViewWireLocked(includeCatalog bool) trialViewWire {
-	v := t.view
-	items := make([]stagedItem, len(v.Items))
-	copy(items, v.Items)
+	v := t.copyView()
 	wire := trialViewWire{
 		State:         v.State,
 		Model:         v.Model,
 		Used:          v.Used,
-		Items:         items,
+		Items:         v.Items,
 		ShareAccepted: v.ShareAccepted,
 		ModelNotice:   v.ModelNotice,
+		CanRecord:     v.CanRecord,
+		Recording:     v.Recording,
+		Playing:       v.Playing,
+		VoiceNotice:   v.VoiceNotice,
 	}
 	if includeCatalog && t.hasCatalog {
-		ms := make([]acp.Choice, len(v.Models))
-		copy(ms, v.Models)
-		es := make([]acp.Choice, len(v.Efforts))
-		copy(es, v.Efforts)
+		ms := make([]acp.Choice, len(t.view.Models))
+		copy(ms, t.view.Models)
+		es := make([]acp.Choice, len(t.view.Efforts))
+		copy(es, t.view.Efforts)
 		wire.Models = &ms
 		wire.Efforts = &es
 	}

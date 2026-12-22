@@ -43,6 +43,7 @@ type catalogPayload struct {
 type modelState struct {
 	Model, Effort string
 	NeedModel     bool
+	catalogSent   bool // persists across ACP resets
 }
 type prompter interface {
 	Prompt(context.Context, acp.Turn) error
@@ -595,9 +596,15 @@ func manualSessionIO(ctx context.Context, c *acp.Client, w, term io.Writer, stat
 	if chooseReason == "" && (cm == "" || !strings.HasPrefix(cm, "gemini-")) {
 		chooseReason = "missing"
 	}
+	if !state.catalogSent && c.Capabilities().Audio {
+		if err := out.Encode(trialEvent{"caps", "audio"}); err != nil {
+			return err
+		}
+	}
 	if err := emitCatalog(out, c); err != nil {
 		return err
 	}
+	state.catalogSent = true
 	if chooseReason != "" {
 		state.NeedModel = true
 		if err := out.Encode(trialEvent{"choose", chooseReason}); err != nil {

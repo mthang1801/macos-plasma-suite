@@ -18,11 +18,17 @@ import (
 	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/acp"
 	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/folders"
 	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/pref"
+	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/voice"
 	"github.com/mthang1801/macos-plasma-suite/island-ai/tests/internal/tunnel"
 	"golang.org/x/sys/unix"
 )
 
 const trialName = "org.example.IslandTrial"
+
+type recView struct {
+	Seconds float64
+	Level   float64
+}
 
 type trialView struct {
 	State, Model  string
@@ -32,33 +38,50 @@ type trialView struct {
 	Models        []acp.Choice `json:",omitempty"`
 	Efforts       []acp.Choice `json:",omitempty"`
 	ModelNotice   string       `json:",omitempty"`
+	CanRecord     bool         `json:",omitempty"`
+	Recording     *recView     `json:",omitempty"`
+	Playing       string       `json:",omitempty"`
+	VoiceNotice   string       `json:",omitempty"`
 }
 type trial struct {
-	mu           sync.Mutex
-	pipeMu       sync.Mutex
-	folderMu     sync.Mutex
-	prefMu       sync.Mutex
-	view         trialView
-	bus          *dbus.Conn
-	pipe         *os.File
-	cancel       context.CancelFunc
-	panel        trialPanel
-	staged       []internalStaged
-	folders      folders.Set
-	folderPaths  map[string]string
-	pref         pref.Pref
-	prefDir      string
-	stageRoot    string
-	stageDir     string
-	ownerCheck   func(sender dbus.Sender) bool
-	pasteCmd     func(ctx context.Context) ([]byte, error)
-	turnWriting  bool
-	turnCancel   bool
-	hasCatalog   bool
-	catalogDirty bool
-	pendingModel bool
-	pendingReset bool
-	gen          uint64
+	mu             sync.Mutex
+	pipeMu         sync.Mutex
+	folderMu       sync.Mutex
+	prefMu         sync.Mutex
+	voiceMu        sync.Mutex
+	view           trialView
+	bus            *dbus.Conn
+	pipe           *os.File
+	cancel         context.CancelFunc
+	panel          trialPanel
+	staged         []internalStaged
+	folders        folders.Set
+	folderPaths    map[string]string
+	pref           pref.Pref
+	prefDir        string
+	stageRoot      string
+	stageDir       string
+	ownerCheck     func(sender dbus.Sender) bool
+	pasteCmd       func(ctx context.Context) ([]byte, error)
+	recorder       *voice.Recorder
+	dumpCmd        []string
+	availableCmd   func(ctx context.Context, dump []string) bool
+	lockSubscribed bool
+	voiceCtx       context.Context
+	voiceCancel    context.CancelFunc
+	voiceChecking  chan struct{}
+	voiceChecked   bool
+	hasAudioCap    bool
+	recDone        chan struct{}
+	discardClip    bool
+	recCount       int
+	turnWriting    bool
+	turnCancel     bool
+	hasCatalog     bool
+	catalogDirty   bool
+	pendingModel   bool
+	pendingReset   bool
+	gen            uint64
 }
 
 func (t *trial) savedModelPref() (string, string) {
@@ -90,6 +113,19 @@ func (t *trial) Dispatch(sender dbus.Sender, request string) (string, *dbus.Erro
 			t.mu.Unlock()
 			return "", dbus.NewError("org.example.InvalidAction", nil)
 		}
+		if t.recDone != nil {
+			t.recorder.Beat()
+		}
+		if request == "poll:0:0" && t.hasAudioCap && v.State != "login" {
+			t.checkCanRecordLocked()
+		}
+		// The process can finish before its collector acquires mu. Join
+		// only an already-ended capture, so the first poll gets the clip.
+		if pending := t.recDone; pending != nil && !t.recorder.Status().Active {
+			t.mu.Unlock()
+			<-pending
+			t.mu.Lock()
+		}
 		data, ok := t.page(n, k)
 		t.mu.Unlock()
 		if !ok {
@@ -98,7 +134,7 @@ func (t *trial) Dispatch(sender dbus.Sender, request string) (string, *dbus.Erro
 		return string(data), nil
 	case strings.HasPrefix(request, "model:"), strings.HasPrefix(request, "effort:"):
 		kind, val, _ := strings.Cut(request, ":")
-		if (v.State != "ready" && v.State != "choose") || !t.hasCatalog {
+		if (v.State != "ready" && v.State != "choose") || !t.hasCatalog || v.Recording != nil {
 			t.mu.Unlock()
 			return "", dbus.NewError("org.example.InvalidAction", nil)
 		}
@@ -130,6 +166,7 @@ func (t *trial) Dispatch(sender dbus.Sender, request string) (string, *dbus.Erro
 			}
 			failedJSON, dir, paths := t.failSendLocked(notice)
 			t.mu.Unlock()
+			t.cancelVoice()
 			removeStageFiles(dir, paths)
 			return failedJSON, nil
 		}
@@ -139,7 +176,7 @@ func (t *trial) Dispatch(sender dbus.Sender, request string) (string, *dbus.Erro
 		data, _ := json.Marshal(t.copyView())
 		t.mu.Unlock()
 		return string(data), nil
-	case request == "reset" && v.State == "interrupted" && v.Used < trialLimit:
+	case request == "reset" && v.State == "interrupted" && v.Used < trialLimit && v.Recording == nil:
 		v.State = "connecting"
 		t.pendingReset = true
 		t.pendingModel = false
@@ -149,6 +186,7 @@ func (t *trial) Dispatch(sender dbus.Sender, request string) (string, *dbus.Erro
 			t.mu.Lock()
 			failedJSON, dir, paths := t.failSendLocked("[Không gửi được yêu cầu đặt lại.]")
 			t.mu.Unlock()
+			t.cancelVoice()
 			removeStageFiles(dir, paths)
 			return failedJSON, nil
 		}
@@ -161,6 +199,7 @@ func (t *trial) Dispatch(sender dbus.Sender, request string) (string, *dbus.Erro
 		data, _ := json.Marshal(t.copyView())
 		cancel := t.cancel
 		t.mu.Unlock()
+		t.cancelVoice()
 		removeStageFiles(dir, paths)
 		if cancel != nil {
 			cancel()
@@ -168,7 +207,7 @@ func (t *trial) Dispatch(sender dbus.Sender, request string) (string, *dbus.Erro
 		return string(data), nil
 	case strings.HasPrefix(request, "send:"):
 		text := strings.TrimPrefix(request, "send:")
-		if v.State != "ready" || v.Used >= trialLimit || !validText(text) {
+		if v.State != "ready" || v.Used >= trialLimit || !validText(text) || v.Recording != nil {
 			t.mu.Unlock()
 			return "", dbus.NewError("org.example.InvalidTurn", nil)
 		}
@@ -178,6 +217,7 @@ func (t *trial) Dispatch(sender dbus.Sender, request string) (string, *dbus.Erro
 		}
 		v.Used++
 		v.State = "streaming"
+		v.VoiceNotice = ""
 		t.panel.appendMessage("user", "text", text, "")
 		fmt.Printf("ISLAND_TRIAL reserved=%d\n", v.Used)
 		t.turnWriting = true
@@ -198,6 +238,12 @@ func (t *trial) event(e trialEvent) bool {
 	t.mu.Lock()
 	v := &t.view
 	switch {
+	case e.Kind == "caps":
+		if v.State != "login" || v.Model == "fixture" || t.hasAudioCap || t.hasCatalog || e.Value != "audio" {
+			t.mu.Unlock()
+			return false
+		}
+		t.hasAudioCap = true
 	case e.Kind == "catalog" && v.Model != "fixture" && (v.State == "login" || v.State == "connecting" || v.State == "ready" || v.State == "choose"):
 		ms, es, ok := validateCatalog(e.Value)
 		if !ok {
@@ -218,7 +264,11 @@ func (t *trial) event(e trialEvent) bool {
 				t.mu.Unlock()
 				return false
 			}
-		} else if e.Value != "fixture" {
+		} else if e.Value != "fixture" || t.hasAudioCap {
+			t.mu.Unlock()
+			return false
+		}
+		if t.hasCatalog && !t.beforeReadyLocked(e.Value) {
 			t.mu.Unlock()
 			return false
 		}
@@ -235,6 +285,10 @@ func (t *trial) event(e trialEvent) bool {
 		}
 	case e.Kind == "chosen" && v.State == "connecting" && t.pendingModel && t.hasCatalog:
 		if !strings.HasPrefix(e.Value, "gemini-") || !isSafeModelValue(e.Value) || currentChoice(v.Models) != e.Value {
+			t.mu.Unlock()
+			return false
+		}
+		if !t.beforeReadyLocked(e.Value) {
 			t.mu.Unlock()
 			return false
 		}
@@ -282,7 +336,6 @@ func (t *trial) event(e trialEvent) bool {
 		fmt.Println("ISLAND_TRIAL interrupted=" + e.Value)
 		if v.Used >= trialLimit {
 			v.State = "limit"
-			cleanDir, cleanPaths = t.takeStageCleanupLocked()
 		}
 	case e.Kind == "cancelled" && v.State == "streaming":
 		t.finishReply()
@@ -291,7 +344,6 @@ func (t *trial) event(e trialEvent) bool {
 		fmt.Println("ISLAND_TRIAL cancelled")
 		if v.Used >= trialLimit {
 			v.State = "limit"
-			cleanDir, cleanPaths = t.takeStageCleanupLocked()
 		}
 	case (e.Kind == "done" || e.Kind == "empty") && v.State == "streaming":
 		t.finishReply()
@@ -302,17 +354,21 @@ func (t *trial) event(e trialEvent) bool {
 		fmt.Printf("ISLAND_TRIAL done=%d\n", v.Used)
 		if v.Used == trialLimit {
 			v.State = "limit"
-			cleanDir, cleanPaths = t.takeStageCleanupLocked()
 		}
 	default:
 		t.mu.Unlock()
 		return false
 	}
+	atLimit := v.State == "limit"
+	if atLimit {
+		cleanDir, cleanPaths = t.takeStageCleanupLocked()
+	}
 	t.mu.Unlock()
 	if saveModelPref {
 		t.savePref()
 	}
-	if cleanDir != "" || len(cleanPaths) > 0 {
+	if atLimit {
+		t.cancelVoice()
 		removeStageFiles(cleanDir, cleanPaths)
 	}
 	return true
@@ -400,6 +456,9 @@ func interactive() int {
 	fmt.Printf("ISLAND_TRIAL used=%d\n", used)
 	broker := newTrial(trialView{State: "login", Used: used}, bus, pipe, cancel, defaultStateDir(), defaultStageRoot())
 	defer broker.cleanupStaging()
+	if mode == "manual" {
+		broker.subscribeScreenLock()
+	}
 	if bus.Export(broker, "/Chat", trialName) != nil {
 		return 76
 	}
