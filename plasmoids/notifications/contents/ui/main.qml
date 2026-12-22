@@ -236,6 +236,7 @@ PlasmoidItem {
                 anchors.margins: 14
 
                 notifCtrl: notificationController
+                panelOpen: root.expanded || !root.inPanel
                 nowDate: root.nowDate
                 use24Hour: Plasmoid.configuration.use24Hour
                 showCalendarWidget: Plasmoid.configuration.showCalendarWidget

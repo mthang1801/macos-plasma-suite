@@ -27,7 +27,7 @@ else
     mkdir -p "$DEST"
 fi
 
-for widget in island controlcenter topbar visualintelligence; do
+for widget in island controlcenter topbar visualintelligence notifications; do
     mkdir -p "$DEST/plasmoids/$widget"
     cp -a "$REPO_ROOT/plasmoids/$widget/contents" "$DEST/plasmoids/$widget/contents"
     mkdir -p "$DEST/plasmoids/$widget/contents/ui/shared"

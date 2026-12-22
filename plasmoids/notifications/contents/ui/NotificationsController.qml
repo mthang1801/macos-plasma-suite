@@ -48,6 +48,9 @@ Item {
         Qt.resolvedUrl("../code/widgets_helper.py").toString().replace(/^file:\/\//, "")
     )
 
+    // Any change of the list the view shows.
+    signal rowsChanged()
+
     function shellQuote(arg) {
         return "'" + String(arg || "").replace(/'/g, "'\\''") + "'";
     }
@@ -68,6 +71,13 @@ Item {
         urgencies: NotificationManager.Notifications.LowUrgency
             | NotificationManager.Notifications.NormalUrgency
             | NotificationManager.Notifications.CriticalUrgency
+
+        onRowsInserted: ctrl.rowsChanged()
+        onRowsRemoved: ctrl.rowsChanged()
+        onRowsMoved: ctrl.rowsChanged()
+        onDataChanged: ctrl.rowsChanged()
+        onLayoutChanged: ctrl.rowsChanged()
+        onModelReset: ctrl.rowsChanged()
     }
 
     // Count unread popups even when their group is collapsed. Reading a popup
@@ -186,36 +196,126 @@ Item {
         notifSettings.save();
     }
 
-    function closeRow(row) {
-        const idx = notifModel.index(row, 0);
-        if (idx && idx.valid) {
-            notifModel.close(idx);
+    function cleanNotificationBody(raw) {
+        let s = String(raw || "");
+        if (s.length === 0) {
+            return "";
+        }
+        s = s.replace(/<\?xml[\s\S]*?\?>/gi, "");
+        s = s.replace(/<br\s*\/?>/gi, "\n");
+        s = s.replace(/<\/(?:p|div|li|tr)>/gi, "\n");
+        s = s.replace(/<[^>]*>/g, "");
+        s = s.replace(/&amp;/g, "&")
+             .replace(/&lt;/g, "<")
+             .replace(/&gt;/g, ">")
+             .replace(/&quot;/g, "\"")
+             .replace(/&#39;|&apos;/g, "'")
+             .replace(/&nbsp;/g, " ");
+        s = s.replace(/\n{3,}/g, "\n\n").trim();
+        return s;
+    }
+
+    function roleData(row, role) {
+        return notifModel.data(notifModel.index(row, 0), role);
+    }
+
+    // 0 for a date Plasma does not know.
+    function timeOf(date) {
+        return date && !isNaN(date.getTime()) && date.getFullYear() > 1970 ? date.getTime() : 0;
+    }
+
+    // One key per row, kept while the message or group lives. Plasma groups by desktop entry or
+    // application name, plus the origin; a group row's id is the one of its newest message.
+    function rowKeys() {
+        const used = new Set();
+        for (let row = 0; row < notifModel.count; ++row) {
+            const key = roleData(row, NotificationManager.Notifications.IsGroupRole)
+                ? "g:" + (roleData(row, NotificationManager.Notifications.DesktopEntryRole)
+                    || roleData(row, NotificationManager.Notifications.ApplicationNameRole) || "")
+                    + "|" + (roleData(row, NotificationManager.Notifications.OriginNameRole) || "")
+                : "n:" + roleData(row, NotificationManager.Notifications.IdRole);
+            let own = key;
+            for (let n = 2; used.has(own); ++n) {
+                own = key + "#" + n;
+            }
+            used.add(own);
+        }
+        // A Set keeps the order of the rows.
+        return Array.from(used);
+    }
+
+    function rowForKey(key) {
+        return rowKeys().indexOf(key);
+    }
+
+    // What the cards show, newest state, in display order.
+    function readRows() {
+        const roles = NotificationManager.Notifications;
+        return rowKeys().map(function(key, row) {
+            const idx = notifModel.index(row, 0);
+            const get = function(role) { return notifModel.data(idx, role); };
+            const isGroup = get(roles.IsGroupRole) === true;
+            const createdMs = timeOf(get(roles.CreatedRole));
+            const names = isGroup ? [] : Array.from(get(roles.ActionNamesRole) || []);
+            const labels = get(roles.ActionLabelsRole) || [];
+            return {
+                key: key,
+                notificationId: Number(get(roles.IdRole) || 0),
+                isGroup: isGroup,
+                isInGroup: get(roles.IsInGroupRole) === true,
+                groupExpanded: get(roles.IsGroupExpandedRole) === true,
+                groupCount: Math.max(0, Number(get(roles.GroupChildrenCountRole) || 0)),
+                appName: String(get(roles.ApplicationNameRole) || i18n("Notification")),
+                summary: isGroup ? "" : String(get(roles.SummaryRole) || get(Qt.DisplayRole) || ""),
+                body: isGroup ? "" : cleanNotificationBody(get(roles.BodyRole)),
+                iconName: String(get(roles.IconNameRole) || "").trim()
+                    || String(get(roles.ApplicationIconNameRole) || "").trim()
+                    || "preferences-desktop-notification-bell",
+                timeMs: timeOf(get(roles.UpdatedRole)) || createdMs,
+                createdMs: createdMs,
+                critical: get(roles.UrgencyRole) === roles.CriticalUrgency,
+                closable: get(roles.ClosableRole) !== false,
+                hasDefaultAction: !isGroup && get(roles.HasDefaultActionRole) === true,
+                actionsJson: JSON.stringify(names.map(function(name, i) {
+                    return { name: String(name || ""), label: String(labels[i] || name || "") };
+                })),
+                desktopEntry: String(get(roles.DesktopEntryRole) || "")
+            };
+        });
+    }
+
+    function closeRow(key) {
+        const row = rowForKey(key);
+        if (row >= 0) {
+            notifModel.close(notifModel.index(row, 0));
+        }
+    }
+
+    function toggleGroup(key) {
+        const row = rowForKey(key);
+        if (row >= 0) {
+            const role = NotificationManager.Notifications.IsGroupExpandedRole;
+            notifModel.setData(notifModel.index(row, 0), !roleData(row, role), role);
         }
     }
 
     function clearAll() {
         notifModel.clear(NotificationManager.Notifications.ClearExpired);
-        let guard = 0;
-        let idxCursor = notifModel.count - 1;
-        while (idxCursor >= 0 && guard < 200) {
-            guard += 1;
-            idxCursor = Math.min(idxCursor, notifModel.count - 1);
-            if (idxCursor < 0) {
-                break;
-            }
-            const idx = notifModel.index(idxCursor, 0);
+        // Closed rows leave the model a little later, so one pass from the end meets every row.
+        for (let row = notifModel.count - 1; row >= 0; --row) {
+            const idx = notifModel.index(row, 0);
             if (idx && idx.valid) {
                 notifModel.close(idx);
             }
-            idxCursor -= 1;
         }
     }
 
-    function invokeAction(row, actionId, sourceWindow) {
-        const idx = notifModel.index(row, 0);
-        if (!idx.valid || notifModel.data(idx, NotificationManager.Notifications.IsGroupRole)) {
+    function invokeAction(key, actionId, sourceWindow) {
+        const row = rowForKey(key);
+        if (row < 0 || roleData(row, NotificationManager.Notifications.IsGroupRole)) {
             return false;
         }
+        const idx = notifModel.index(row, 0);
 
         // Plasma shares the source model. Supply the click's window for Wayland activation.
         const previousWindow = notifModel.window;

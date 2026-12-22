@@ -187,6 +187,7 @@ Window {
                     anchors.margins: 14
 
                     notifCtrl: drawerWin.notifCtrl
+                    panelOpen: drawerWin.visible
                     nowDate: drawerWin.nowDate
                     use24Hour: drawerWin.use24Hour
                     showCalendarWidget: drawerWin.showCalendarWidget
