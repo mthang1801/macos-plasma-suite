@@ -2292,15 +2292,14 @@ fix. Level is Private_Dirty over the last three cycles, against the start.
   hidden panel. None of them counts. The harness now keeps the session unlocked
   and fails any run that was locked or blanked.
 * The two failures did not recur. They were a 2.5 MiB step at cycle 28 and a
-  1.1 MiB rise over the last ten cycles. No second-half step in the valid runs
-  is larger than 1.1 MiB, and the level came back down after it. What allocated that memory behind the lock screen was
-  not traced.
+  1.1 MiB rise over the last ten cycles. What allocated that memory behind the
+  lock screen was not traced.
 * Resizing does not leak in these runs. Growth is the same with and without it,
   and 1,500 resizes did not add more.
-* The 40-cycle runs still rise by about 30 to 40 KiB per cycle, with or without
-  resizing. The 80-cycle run shows this slowing down, to 12 KiB per cycle over
-  its second half and 3 over its last 20 cycles. The native heap did not grow
-  after cycle 20. The rest is the JavaScript heap, which moves up and down.
+* Most 40-cycle runs still rise by about 30 to 40 KiB per cycle, with or without
+  resizing. Over the second half of the 80-cycle run this was 12 KiB per cycle.
+  In that run the native heap grew by 12 KiB in total after cycle 20. The level
+  moves up and down by up to 1 MiB with the JavaScript heap.
 * Two runs were discarded because the harness failed, not the tab. A broken pipe
   in the guest script ended one at cycle 15, which is fixed. The other VM stalled
   while booting, before the widget was installed.
