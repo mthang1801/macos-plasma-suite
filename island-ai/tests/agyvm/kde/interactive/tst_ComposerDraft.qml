@@ -417,6 +417,18 @@ Item {
             compare(AiDraft.text, "")
         }
 
+        function test_enter_while_answering_adds_nothing() {
+            const chat = loadChat(false)
+            const composer = findComposer(chat, [])
+            chat.phase = "streaming"
+            chat.transportEnabled = true
+            composer.forceActiveFocus()
+            for (const key of [Qt.Key_Return, Qt.Key_Enter])
+                keyClick(key)
+            compare(composer.text, "")
+            compare(scene.sentRequests.filter(r => r.indexOf("poll:") !== 0).length, 0)
+        }
+
         function test_shift_enter_adds_line_data() {
             return [
                 { tag: "return", key: Qt.Key_Return },

@@ -487,6 +487,7 @@ Item {
             tryVerify(() => fdLoader.item !== null, 1000, "FileDialog must be created on click")
             tryCompare(chat, "fileDialogOpen", true, 1000)
             compare(fdLoader.item.fileMode, Dialogs.FileDialog.OpenFiles, "FileDialog must use OpenFiles")
+            compare(fdLoader.item.modality, Qt.NonModal, "the composer must stay usable")
             fdLoader.item.reject()
             tryCompare(chat, "fileDialogOpen", false, 1000)
             tryCompare(fdLoader, "active", false, 1000)

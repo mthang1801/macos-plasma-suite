@@ -64,6 +64,10 @@ for item in IslandPopup IslandMorphWindow; do
     grep -q 'objectName: "aiTrialLoader"' "$file"
     grep -q TrialChat "$file"
 done
+# An overlay would cover the file dialog. Step behind it until the Island gets the
+# keyboard back. "active" stays true while a dialog of this window has it.
+sed -i 's/^    LayerShell\.Window\.layer: LayerShell\.Window\.LayerOverlay$/    LayerShell.Window.layer: morphWin.fileDialogOpen \&\& morphWin.activeFocusItem === null ? LayerShell.Window.LayerBottom : LayerShell.Window.LayerOverlay/' "$ui/IslandMorphWindow.qml"
+grep -q 'activeFocusItem === null ? LayerShell.Window.LayerBottom' "$ui/IslandMorphWindow.qml"
 display=gtk,gl=off
 limit=3000
 extra_cmdline=""

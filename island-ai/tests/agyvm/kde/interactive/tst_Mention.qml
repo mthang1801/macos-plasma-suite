@@ -782,6 +782,58 @@ Item {
             compare(mention.opened, false)
         }
 
+        // The composer stays usable while a dialog is open, so it can be asked for again.
+        function test_dialogs_can_be_asked_for_again() {
+            const chat = loadChat(350, false)
+            chat.transportEnabled = true
+            chat.phase = "ready"
+            const folderLoader = findByName(chat, "aiFolderDialogLoader", [], true)
+            const fileLoader = findByName(chat, "aiFileDialogLoader", [], true)
+            chat.chooseFirstFolder()
+            tryVerify(() => folderLoader.item !== null, 500)
+            const first = folderLoader.item
+            compare(chat.mentionAwaitsFolder, true)
+            chat.chooseFirstFolder()
+            tryVerify(() => folderLoader.item !== null && folderLoader.item !== first, 500, "the dialog comes back to the front")
+            compare(chat.mentionAwaitsFolder, true)
+            chat.openFileDialog()
+            tryVerify(() => fileLoader.item !== null, 500)
+            compare(folderLoader.active, false, "one dialog at a time")
+            compare(chat.mentionAwaitsFolder, false)
+            chat.openFolderDialog(false)
+            tryVerify(() => folderLoader.item !== null, 500)
+            compare(fileLoader.active, false, "one dialog at a time")
+            folderLoader.item.reject()
+            tryCompare(folderLoader, "active", false, 500)
+        }
+
+        // Typing behind the open dialog searched before the folder was added.
+        function test_new_folder_is_searched_after_typing_behind_dialog() {
+            const chat = loadChat(350, false)
+            chat.transportEnabled = true
+            chat.phase = "ready"
+            const composer = findComposer(chat, [])
+            scene.queuedReplies = [{ isError: false, value: findReply([], [], false) }]
+            setDraft(composer, "@max", 4)
+            tryVerify(() => chat.mentionOpen && chat.mentionHasReply, 1000)
+            chat.chooseFirstFolder()
+            const loader = findByName(chat, "aiFolderDialogLoader", [], true)
+            tryVerify(() => loader.item !== null, 500)
+            scene.queuedReplies = [{ isError: false, value: findReply([], [], false) }]
+            setDraft(composer, "@ma", 3)
+            tryVerify(() => chat.mentionOpen && chat.mentionHasReply, 1000)
+            const folder = { ID: "f1", Name: "Mau", Parent: "" }
+            scene.sentRequests = []
+            scene.queuedReplies = [
+                { isError: false, value: foldersReply([folder]) },
+                { isError: false, value: findReply([folder], [{ Folder: "f1", Rel: "sample.pdf", Name: "sample.pdf", Kind: "pdf", Size: 700 }], false) }
+            ]
+            loader.item.selectedFolder = "file:///home/user/Mau"
+            loader.item.accept()
+            tryVerify(() => scene.sentRequests.indexOf("find:ma") > 0, 1000, "the new folder must be searched")
+            tryVerify(() => chat.mentionMatches.length === 1, 1000)
+        }
+
         function test_folder_popup_crud_focus_and_refused_data() {
             return [
                 { tag: "348", w: 348, h: 350, popupW: 326, listH: 128, refusedListH: 64, popupH: 201, refusedH: 137 },
@@ -861,6 +913,11 @@ Item {
             tryVerify(() => fdLoader.item !== null, 500)
             tryCompare(chat, "fileDialogOpen", true, 500)
             compare(fdLoader.item instanceof Dialogs.FolderDialog, true)
+            // A modal KDE dialog leaves the caret blinking but takes every key and click.
+            compare(fdLoader.item.modality, Qt.NonModal)
+            // KDE lists no files here, so the dialog has to say what it is for.
+            compare(fdLoader.item.title, "Chọn thư mục để tìm bằng @")
+            compare(fdLoader.item.acceptLabel, "Chọn thư mục này")
 
             // Reject dialog keeps popup open, clears fileDialogOpen, and restores focus to Thêm thư mục….
             fdLoader.item.reject()

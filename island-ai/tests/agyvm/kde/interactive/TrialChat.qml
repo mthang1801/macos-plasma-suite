@@ -878,8 +878,23 @@ Item {
     // The first folder is chosen from the @ popup. The search goes on after the answer.
     function chooseFirstFolder() {
         closeMention(false)
-        mentionAwaitsFolder = true
+        openFolderDialog(true)
+    }
+
+    // The dialogs leave the composer usable, so either can be asked for while one
+    // is open. Only a new dialog is sure to come to the front.
+    function openFolderDialog(forMention) {
+        fileDialogLoader.active = false
+        folderDialogLoader.active = false
+        mentionAwaitsFolder = forMention
         folderDialogLoader.active = true
+    }
+
+    function openFileDialog() {
+        folderDialogLoader.active = false
+        mentionAwaitsFolder = false
+        fileDialogLoader.active = false
+        fileDialogLoader.active = true
     }
 
     function resumeMention() {
@@ -887,6 +902,7 @@ Item {
             return
         mentionAwaitsFolder = false
         composer.forceActiveFocus()
+        closeMention(false) // what is shown was searched without the new folder
         updateMention(composer.inputMethodComposing)
     }
 
@@ -1749,6 +1765,7 @@ Item {
         active: false
         sourceComponent: Component {
             Dialogs.FileDialog {
+                modality: Qt.NonModal // see the folder dialog
                 fileMode: Dialogs.FileDialog.OpenFiles
                 onAccepted: {
                     chat.attachUrls(selectedFiles)
@@ -1773,6 +1790,11 @@ Item {
         active: false
         sourceComponent: Component {
             Dialogs.FolderDialog {
+                // A modal KDE dialog takes every key and click from the Island
+                // while the caret there goes on blinking.
+                modality: Qt.NonModal
+                title: "Chọn thư mục để tìm bằng @"
+                acceptLabel: "Chọn thư mục này"
                 onAccepted: {
                     const u = String(selectedFolder)
                     chat.pendingFolderFocus = "add"
@@ -2450,7 +2472,7 @@ Item {
                     }
                     onAddRequested: {
                         if (chat.canAttach && chat.decoratedFolders.length < 8)
-                            folderDialogLoader.active = true
+                            chat.openFolderDialog(false)
                     }
                     onClosedByUser: chat.closeFolderPopup(true)
                 }
@@ -2577,7 +2599,7 @@ Item {
                             chat.attachSuppressFocus = true
                             attachMenu.close()
                             if (chat.canAttach)
-                                fileDialogLoader.active = true
+                                chat.openFileDialog()
                         }
                     }
 
