@@ -137,7 +137,7 @@ Drag the left, right or bottom edge, or a bottom corner. The text reflows and th
 **Not available yet**
 
 - Conversation history. **Ask Review / Auto** can be opened, but does not change anything.
-- Proof of every file type with the real service. Gemini has read a test image correctly. Of a synthetic voice clip it understood the number, but not the first word. PDFs, a real microphone and switching models have not been tried with it yet.
+- Proof of every file type with the real service. Gemini has read a test image, a note, a PDF and two synthetic voice clips correctly. A real microphone, stopping an answer and switching models in the middle of a conversation have not been tried with it yet.
 - Tools, MCP servers, and access to system information or to files you did not attach. Permission requests from the agent are rejected.
 - Use on a real desktop. The [release criteria](docs/specs/2026-12-16-island-ai.html) (Vietnamese) are not met yet.
 

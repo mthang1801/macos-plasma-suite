@@ -1919,8 +1919,9 @@ public HTTPS access than the CLI. The original no-NIC probes stay separate.
   and open the CLI link in Firefox. Keep Konsole open, minimize it and
   click the top Island, then AI. Use synthetic text only. Never paste credentials
   in Island or in developer chat.
-* The model comes from the existing Gemini Medium selector. Attachments
-  are disabled. Ask Review and Auto demonstrate the dropdown only.
+* The trial starts on Gemini Medium. The guest's home holds a folder `Mau` with
+  an image, a PDF and a note to attach, and a virtual microphone repeats a
+  spoken sample. Ask Review and Auto demonstrate the dropdown only.
   No MCP servers are registered, ACP permission requests are rejected
   and the existing CLI deny settings remain in effect.
 * The worker accepts at most five manual turns per run, one at a time,
@@ -2340,8 +2341,9 @@ the user choose a Gemini model and its effort. It follows the
 [decisions](../docs/specs/2026-12-16-island-ai.html#composer-context) of
 22 December. It exists only in the VM trial.
 
-**Not accepted yet.** The five acceptance turns with a real account are still
-open, see [Limits](#p05n6-limits).
+**Not accepted yet.** Three of the five acceptance turns with a real account are
+used, see [Real account](#p05n6-real). Stopping an answer with ■ and changing the
+model in the middle of a conversation are still open.
 
 ### How content travels
 
@@ -2377,15 +2379,41 @@ the limit. It now reads "Mới tìm trong một phần thư mục".
 
 ### Checks
 
-* 327 of 327 Qt Quick results pass in each of nine configurations: Basic, Fusion
+* 330 of 330 Qt Quick results pass in each of nine configurations: Basic, Fusion
   and the KDE desktop style at 100%, 150% and 200%.
 * The offline suite passes, with the race detector. Statement coverage of
-  `internal/` is 87.7%.
+  `internal/` is 87.8%.
 * The headless VM run passes. The voice run in the VM passes 13 of 13 steps with
   a virtual microphone, among them unplugging, locking and unlocking.
 * An early run with a real account read a test image correctly. Of a synthetic
   clip saying "lemon thirty six" it understood the number. See the
   [probe results](tests/agyvm/kde/media/README.md).
+
+<a id="p05n6-real"></a>
+### Real account
+
+On 23 December the user signed in inside the VM, on two sessions, and sent three
+turns with CLI 1.6.2 and `gemini-helium`. The files came from the project, the
+microphone was virtual. The broker's trace names the markers found in a reply,
+and the user's screen recordings show the replies.
+
+| Turn | Sent | Result |
+| --- | --- | --- |
+| 1 | an image, a note, a PDF and two voice clips in one message | pass: `CAM 47`, `KIWI 58`, `LAM 82` and "lemon 36" for both clips |
+| 2 | a PDF found with `@` | pass: `LAM 82` |
+| 3 | a long answer, to be stopped with ■ | ended by itself before ■ was pressed, so ■ is not tested |
+
+In both sessions the model was changed before the first message, and the share
+notice appeared before the first files left the VM. In turn 3 the trace also
+says `saw=voice`. That is a false match on the 36 streets of old Hanoi.
+
+**A KDE file dialog locked the Island.** The user found it before the first turn.
+The dialog was modal, so the Island took no key or click while its caret went on
+blinking, and the Island covered the dialog's title and path. The dialogs are now
+not modal, the folder dialog has a title and a clear button, and the Island steps
+behind a dialog until it gets the keyboard back. This was reproduced and checked
+with the real dialog on a virtual screen, and in the second session the user added
+a folder with it. The offscreen tests had missed it: they use Qt's own dialog.
 
 ### Memory
 
@@ -2415,19 +2443,17 @@ released and closed.
   half. Why it does not reach zero was not traced here either.
 * The microphone and the model list are fixtures in these runs, so they say
   nothing about PipeWire.
-* The runs used the final code. A run before the review fixes also passed and is
-  not listed.
+* The runs used the code before the file dialog fix, which these cycles do not
+  reach. A run before the review fixes also passed and is not listed.
 
 <a id="p05n6-limits"></a>
 ### Limits
 
-* With the real service, PDFs, `@` files, model changes and stopping an answer
-  were never tried. All 8 approved turns are spent, some of them on an account
-  that Google refused.
+* With the real service, stopping an answer and changing the model in the middle
+  of a conversation were never tried. Two approved turns are left.
 * No real microphone was used, and no Bluetooth headset, whose delay before the
   first sound is unknown.
-* These were tested only offscreen or by the harness: dragging files in, the KDE
-  file dialogs, typing Vietnamese with an input method, pasting an image, and
+* These were tested only offscreen or by the harness: dragging files in, typing Vietnamese with an input method, pasting an image, and
   screen readers.
 * Playback of a clip goes on when the tab is left.
 * While files are read or searched, a running answer pauses on screen for up to

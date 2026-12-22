@@ -137,7 +137,7 @@ Kéo cạnh trái, cạnh phải, cạnh dưới hoặc hai góc dưới. Nội 
 **Chưa có**
 
 - Lịch sử trò chuyện. Mở được ô **Ask Review / Auto** nhưng chưa có tác dụng.
-- Thử đủ mọi loại tệp với dịch vụ thật. Gemini đã đọc đúng một ảnh mẫu. Với một đoạn ghi âm giọng máy, Gemini nghe đúng con số nhưng sai từ đầu tiên. PDF, micro thật và việc đổi mô hình chưa được thử với dịch vụ thật.
+- Thử đủ mọi loại tệp với dịch vụ thật. Gemini đã đọc đúng ảnh, ghi chú, PDF và hai đoạn ghi âm giọng máy. Micro thật, việc dừng câu trả lời và việc đổi mô hình giữa cuộc trò chuyện chưa được thử với dịch vụ thật.
 - Công cụ, máy chủ MCP, quyền xem thông tin máy hay đọc tệp bạn không đính kèm. Mọi yêu cầu cấp quyền từ agent đều bị từ chối.
 - Chạy trên máy thật. [Tiêu chí phát hành](docs/specs/2026-12-16-island-ai.html) chưa đạt đủ.
 
