@@ -862,3 +862,41 @@ func TestSearchTimeoutKeepsWhatWasFound(t *testing.T) {
 		}
 	}
 }
+
+// A folder can be swapped for a link between two system calls, so the kernel
+// has to refuse links in the same call that opens the file.
+func TestOpenBeneathFollowsNoLink(t *testing.T) {
+	dir := t.TempDir()
+	mustMkdir(t, filepath.Join(dir, ".secrets"))
+	mustMkdir(t, filepath.Join(dir, "sub"))
+	mustWrite(t, filepath.Join(dir, ".secrets", "a.txt"), []byte("x"))
+	mustWrite(t, filepath.Join(dir, "sub", "a.txt"), []byte("x"))
+	for link, target := range map[string]string{"linked": ".secrets", "sub/file.txt": "../.secrets/a.txt", "out": ".."} {
+		if err := os.Symlink(target, filepath.Join(dir, link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	top, err := os.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer top.Close()
+	for rel, ok := range map[string]bool{"sub/a.txt": true, "linked/a.txt": false, "sub/file.txt": false, "../" + filepath.Base(dir) + "/sub/a.txt": false} {
+		f, err := openBeneath(top, rel, fileOpenFlags)
+		if (err == nil) != ok {
+			t.Errorf("%s: err=%v, want ok=%v", rel, err, ok)
+		}
+		if f != nil {
+			_ = f.Close()
+		}
+	}
+	for rel, ok := range map[string]bool{".": true, "sub": true, "linked": false, "out": false} {
+		f, err := openBeneath(top, rel, dirOpenFlags)
+		if (err == nil) != ok {
+			t.Errorf("%s: err=%v, want ok=%v", rel, err, ok)
+		}
+		if f != nil {
+			_ = f.Close()
+		}
+	}
+}

@@ -14,6 +14,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"golang.org/x/sys/unix"
 )
 
 var (
@@ -274,6 +276,21 @@ func (s *Set) Search(ctx context.Context, query string) (matches []Match, partia
 	return rankEntries(ctx, idx, query)
 }
 
+// openBeneath opens rel below dir and fails on any link along the way. os.Root
+// follows links that stay inside, which could lead to a hidden file.
+func openBeneath(dir *os.File, rel string, flags int) (*os.File, error) {
+	how := unix.OpenHow{Flags: uint64(flags), Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS}
+	for {
+		fd, err := unix.Openat2(int(dir.Fd()), rel, &how)
+		if err == nil {
+			return os.NewFile(uintptr(fd), rel), nil
+		}
+		if err != unix.EINTR && err != unix.EAGAIN {
+			return nil, err
+		}
+	}
+}
+
 // Open opens a regular, allowed, non-hidden file strictly within the specified folder root.
 func (s *Set) Open(id, rel string) (*os.File, error) {
 	if id == "" || !isValidOpenRel(rel) {
@@ -295,26 +312,17 @@ func (s *Set) Open(id, rel string) (*os.File, error) {
 	}
 	defer s.releaseFolders([]*folderEntry{target})
 
-	parts := strings.Split(rel, "/")
-	for i := range len(parts) - 1 {
-		prefix := strings.Join(parts[:i+1], "/")
-		fi, err := target.root.Lstat(prefix)
-		if err != nil || !fi.Mode().IsDir() {
-			return nil, ErrNotFound
-		}
-	}
-
-	// os.Root follows a link that stays inside, which could lead to a hidden file.
-	want, err := target.root.Lstat(rel)
-	if err != nil || !want.Mode().IsRegular() {
+	top, err := target.root.Open(".")
+	if err != nil {
 		return nil, ErrNotFound
 	}
-	f, err := target.root.OpenFile(rel, fileOpenFlags, 0)
+	defer top.Close()
+	f, err := openBeneath(top, rel, fileOpenFlags)
 	if err != nil {
 		return nil, ErrNotFound
 	}
 	fi, err := f.Stat()
-	if err != nil || !fi.Mode().IsRegular() || !os.SameFile(want, fi) {
+	if err != nil || !fi.Mode().IsRegular() {
 		_ = f.Close()
 		return nil, ErrNotFound
 	}
@@ -357,6 +365,11 @@ func buildIndex(ctx context.Context, folders []*folderEntry, builtAt time.Time) 
 		if ctx.Err() != nil {
 			return stopped()
 		}
+		top, err := f.root.Open(".")
+		if err != nil {
+			continue
+		}
+		defer top.Close()
 		stack := []walkDir{{rel: ".", depth: 0}}
 		for len(stack) > 0 {
 			if ctx.Err() != nil {
@@ -365,7 +378,7 @@ func buildIndex(ctx context.Context, folders []*folderEntry, builtAt time.Time) 
 			cur := stack[len(stack)-1]
 			stack = stack[:len(stack)-1]
 
-			df, err := f.root.OpenFile(cur.rel, dirOpenFlags, 0)
+			df, err := openBeneath(top, cur.rel, dirOpenFlags)
 			if err != nil {
 				continue
 			}
