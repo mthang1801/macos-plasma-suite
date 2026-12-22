@@ -114,4 +114,16 @@ QA_PANEL mark 12 released
 PSS_CYCLE 12 released 516024
 SMAPS 12 released uptime=215.50 Rss=673024 Pss=516024 Anon=433024 File=76000 Shmem=7848 PrivDirty=434024 Anonymous=433024
 QA_PANEL done
+SESSION 1 locked=no dpms=On
+SESSION 2 locked=no dpms=On
+SESSION 3 locked=no dpms=On
+SESSION 4 locked=no dpms=On
+SESSION 5 locked=no dpms=On
+SESSION 6 locked=no dpms=On
+SESSION 7 locked=no dpms=On
+SESSION 8 locked=no dpms=On
+SESSION 9 locked=no dpms=On
+SESSION 10 locked=no dpms=On
+SESSION 11 locked=no dpms=On
+SESSION 12 locked=no dpms=On
 FINISHED PASS

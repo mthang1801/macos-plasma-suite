@@ -108,6 +108,10 @@ if [ -e /etc/initrd-release ] && [ -d /fixture ] && [ -d /sysroot/etc/xdg ]; the
   } > /run/systemd/user/plasma-plasmashell.service.d/99-island-variant.conf
   chmod 644 /run/systemd/user/plasma-plasmashell.service.d/99-island-variant.conf
  fi
+ # A long run would otherwise lock at 5 minutes and measure a hidden panel.
+ printf '[Daemon]\nAutolock=false\nLockOnResume=false\nTimeout=0\n' > /sysroot/etc/xdg/kscreenlockerrc
+ printf '[AC][Display]\nDimDisplayWhenIdle=false\nTurnOffDisplayWhenIdle=false\n\n[AC][SuspendAndShutdown]\nAutoSuspendAction=0\n' > /sysroot/etc/xdg/powerdevilrc
+ chmod 644 /sysroot/etc/xdg/kscreenlockerrc /sysroot/etc/xdg/powerdevilrc
  mkdir -p /run/systemd/user/plasma-workspace.target.wants
  cat >/run/systemd/user/island-check.service <<'UNIT'
 [Unit]

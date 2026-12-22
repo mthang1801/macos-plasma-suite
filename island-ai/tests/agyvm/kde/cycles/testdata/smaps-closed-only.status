@@ -23,3 +23,9 @@ QA_PANEL pollers 0 cycle 6 loaded 0 tab timer
 PSS_CYCLE 6 closed 520296
 SMAPS 6 closed uptime=116.00 Rss=670296 Pss=520296 File=76000 PrivDirty=438296 Anonymous=437296
 PSS_CYCLE 6 released 519096
+SESSION 1 locked=no dpms=On
+SESSION 2 locked=no dpms=On
+SESSION 3 locked=no dpms=On
+SESSION 4 locked=no dpms=On
+SESSION 5 locked=no dpms=On
+SESSION 6 locked=no dpms=On

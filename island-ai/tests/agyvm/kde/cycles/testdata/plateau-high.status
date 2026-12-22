@@ -366,4 +366,44 @@ QA_PANEL mark 40 released
 PSS_CYCLE 40 released 533432
 SMAPS 40 released uptime=635.50 Rss=690432 Pss=533432 Anon=450432 File=76000 Shmem=7848 PrivDirty=451432 Anonymous=450432
 QA_PANEL done
+SESSION 1 locked=no dpms=On
+SESSION 2 locked=no dpms=On
+SESSION 3 locked=no dpms=On
+SESSION 4 locked=no dpms=On
+SESSION 5 locked=no dpms=On
+SESSION 6 locked=no dpms=On
+SESSION 7 locked=no dpms=On
+SESSION 8 locked=no dpms=On
+SESSION 9 locked=no dpms=On
+SESSION 10 locked=no dpms=On
+SESSION 11 locked=no dpms=On
+SESSION 12 locked=no dpms=On
+SESSION 13 locked=no dpms=On
+SESSION 14 locked=no dpms=On
+SESSION 15 locked=no dpms=On
+SESSION 16 locked=no dpms=On
+SESSION 17 locked=no dpms=On
+SESSION 18 locked=no dpms=On
+SESSION 19 locked=no dpms=On
+SESSION 20 locked=no dpms=On
+SESSION 21 locked=no dpms=On
+SESSION 22 locked=no dpms=On
+SESSION 23 locked=no dpms=On
+SESSION 24 locked=no dpms=On
+SESSION 25 locked=no dpms=On
+SESSION 26 locked=no dpms=On
+SESSION 27 locked=no dpms=On
+SESSION 28 locked=no dpms=On
+SESSION 29 locked=no dpms=On
+SESSION 30 locked=no dpms=On
+SESSION 31 locked=no dpms=On
+SESSION 32 locked=no dpms=On
+SESSION 33 locked=no dpms=On
+SESSION 34 locked=no dpms=On
+SESSION 35 locked=no dpms=On
+SESSION 36 locked=no dpms=On
+SESSION 37 locked=no dpms=On
+SESSION 38 locked=no dpms=On
+SESSION 39 locked=no dpms=On
+SESSION 40 locked=no dpms=On
 FINISHED PASS

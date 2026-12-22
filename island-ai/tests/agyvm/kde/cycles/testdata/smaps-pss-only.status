@@ -30,3 +30,9 @@ PSS_CYCLE 6 closed 520296
 SMAPS 6 closed uptime=116.00 Rss=670296 Pss=520296 File=76000
 PSS_CYCLE 6 released 519096
 SMAPS 6 released uptime=116.00 Rss=669096 Pss=519096 File=76000
+SESSION 1 locked=no dpms=On
+SESSION 2 locked=no dpms=On
+SESSION 3 locked=no dpms=On
+SESSION 4 locked=no dpms=On
+SESSION 5 locked=no dpms=On
+SESSION 6 locked=no dpms=On

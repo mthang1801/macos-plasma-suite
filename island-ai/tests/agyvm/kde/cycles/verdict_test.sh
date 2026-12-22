@@ -199,6 +199,31 @@ check_fixture "smaps-pss-only.status" \
     "verdict_metric=Pss" \
     "metric_note=fallback to PSS (SMAPS lines had no PrivDirty or Anonymous; shared-library PSS shifts when other processes start/stop)"
 
+# A locked or blanked session does not show the panel, so its numbers prove nothing.
+check_fixture "session-locked.status" \
+    "verdict=FAIL (session_locked)" \
+    "" \
+    "verdict_metric=Private_Dirty" \
+    "absent" \
+    "" \
+    "exact:session_locked_cycles=20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40"
+
+check_fixture "display-off.status" \
+    "verdict=FAIL (display_off)" \
+    "" \
+    "verdict_metric=Private_Dirty" \
+    "absent" \
+    "" \
+    "exact:display_off_cycles=30,31,32,33,34,35,36,37,38,39,40"
+
+check_fixture "missing-session.status" \
+    "verdict=FAIL (missing_session)" \
+    "" \
+    "verdict_metric=Private_Dirty" \
+    "absent" \
+    "" \
+    "exact:session_missing=12"
+
 # Window fallback boundaries (N<10, N<12, 12<=N<20, N=20).
 check_fixture "plateau-over-warn.status" \
     "verdict=PASS" \

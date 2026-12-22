@@ -48,3 +48,15 @@ PSS_CYCLE 11 released 519096
 QA_PANEL pollers 0 cycle 12 loaded 0 tab timer
 PSS_CYCLE 12 closed 520296
 PSS_CYCLE 12 released 519096
+SESSION 1 locked=no dpms=On
+SESSION 2 locked=no dpms=On
+SESSION 3 locked=no dpms=On
+SESSION 4 locked=no dpms=On
+SESSION 5 locked=no dpms=On
+SESSION 6 locked=no dpms=On
+SESSION 7 locked=no dpms=On
+SESSION 8 locked=no dpms=On
+SESSION 9 locked=no dpms=On
+SESSION 10 locked=no dpms=On
+SESSION 11 locked=no dpms=On
+SESSION 12 locked=no dpms=On

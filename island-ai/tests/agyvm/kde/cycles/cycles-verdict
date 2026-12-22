@@ -43,6 +43,12 @@ function calc_slope(arr, start_c, end_c,    m, c, sumx, sumy, mx, my, num, den) 
 {
     sub(/\r$/, "")
 }
+$1 == "SESSION" && $2 ~ /^[0-9]+$/ {
+    c = $2 + 0
+    has_session[c] = 1
+    if ($0 !~ / locked=no( |$)/) locked_at[c] = 1
+    if ($0 !~ / dpms=On( |$)/) blank_at[c] = 1
+}
 $1 == "PSS_BASE" && NF >= 2 && $2 ~ /^[0-9]+$/ {
     pss_base = $2 + 0
     has_pss_base = 1
@@ -366,6 +372,28 @@ END {
     if (missing_poll_c != "") {
         printf "poller_cycles_missing=%s\n", missing_poll_c
         reasons = reasons " missing_poller_cycle"
+        fail = 1
+    }
+
+    session_miss = ""; session_lock = ""; session_blank = ""
+    for (c = 1; c <= N; c++) {
+        if (!has_session[c]) session_miss = session_miss (session_miss == "" ? "" : ",") c
+        if (locked_at[c]) session_lock = session_lock (session_lock == "" ? "" : ",") c
+        if (blank_at[c]) session_blank = session_blank (session_blank == "" ? "" : ",") c
+    }
+    if (session_miss != "") {
+        printf "session_missing=%s\n", session_miss
+        reasons = reasons " missing_session"
+        fail = 1
+    }
+    if (session_lock != "") {
+        printf "session_locked_cycles=%s\n", session_lock
+        reasons = reasons " session_locked"
+        fail = 1
+    }
+    if (session_blank != "") {
+        printf "display_off_cycles=%s\n", session_blank
+        reasons = reasons " display_off"
         fail = 1
     }
 

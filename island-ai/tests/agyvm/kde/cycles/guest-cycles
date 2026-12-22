@@ -101,6 +101,22 @@ emit_smaps_maps() {
         }' "/proc/${pid}/smaps" | sort -k3,3nr | head -15
 }
 
+# The panel is only on screen while the session is unlocked and the display is on.
+emit_session() {
+    local cycle=$1 active locked=unknown f dpms=unknown
+    active=$(busctl --timeout=5s --user call org.freedesktop.ScreenSaver /ScreenSaver org.freedesktop.ScreenSaver GetActive 2>/dev/null || true)
+    case "$active" in
+        "b false") locked=no ;;
+        "b true") locked=yes ;;
+    esac
+    for f in /sys/class/drm/*/dpms; do
+        [[ -r "$f" && $(< "${f%/dpms}/status") == connected ]] || continue
+        dpms=$(< "$f")
+        [[ $dpms == On ]] || break
+    done
+    echo "SESSION $cycle locked=$locked dpms=$dpms"
+}
+
 measure_stage() {
     local cycle=$1 stage=$2 count=$3 delay=$4
     local pid i line
@@ -191,6 +207,7 @@ while IFS= read -r -t 30 line <&"${JLOG[0]}"; do
             measure_stage "$cycle" closed 3 0.25
         elif [[ $stage == released ]]; then
             measure_stage "$cycle" released 3 0.25
+            emit_session "$cycle"
             stop_broker
             flush_broker_log "$cycle"
             if ((cycle < cycles)); then

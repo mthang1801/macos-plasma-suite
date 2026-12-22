@@ -58,3 +58,15 @@ PSS_CYCLE 12 closed 523896
 SMAPS 12 closed uptime=206.00 Rss=673896 Pss=523896 File=76000 PrivDirty=441896 Anonymous=440896
 PSS_CYCLE 12 released 519096
 SMAPS 12 released uptime=206.00 Rss=669096 Pss=519096 File=76000 PrivDirty=437096 Anonymous=436096
+SESSION 1 locked=no dpms=On
+SESSION 2 locked=no dpms=On
+SESSION 3 locked=no dpms=On
+SESSION 4 locked=no dpms=On
+SESSION 5 locked=no dpms=On
+SESSION 6 locked=no dpms=On
+SESSION 7 locked=no dpms=On
+SESSION 8 locked=no dpms=On
+SESSION 9 locked=no dpms=On
+SESSION 10 locked=no dpms=On
+SESSION 11 locked=no dpms=On
+SESSION 12 locked=no dpms=On
