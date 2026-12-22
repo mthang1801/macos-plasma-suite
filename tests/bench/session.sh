@@ -14,7 +14,7 @@ TIMEOUT_SEC=120
 KEEP=0
 
 usage() {
-    echo "Usage: $0 --out DIR [--widget island|notifications|visualintelligence|dock] [--layout stacked|swapped|side|single] [--panel full|short] [--driver FILE.qml] [--run SCRIPT] [--timeout SEC] [--keep]" >&2
+    echo "Usage: $0 --out DIR [--widget island|notifications|visualintelligence|dock|suite|stock] [--layout stacked|swapped|side|single] [--panel full|short] [--driver FILE.qml] [--run SCRIPT] [--timeout SEC] [--keep]" >&2
     exit 2
 }
 
@@ -34,7 +34,7 @@ while [ "$#" -gt 0 ]; do
 done
 
 [ -n "$OUT_DIR" ] || { echo "Error: --out DIR is required" >&2; exit 2; }
-case "$WIDGET" in island|notifications|visualintelligence|dock) ;; *) echo "Error: invalid --widget '$WIDGET'" >&2; exit 2 ;; esac
+case "$WIDGET" in island|notifications|visualintelligence|dock|suite|stock) ;; *) echo "Error: invalid --widget '$WIDGET'" >&2; exit 2 ;; esac
 case "$LAYOUT" in stacked|swapped|side|single) ;; *) echo "Error: invalid --layout '$LAYOUT'" >&2; exit 2 ;; esac
 case "$PANEL_MODE" in full|short) ;; *) echo "Error: invalid --panel '$PANEL_MODE'" >&2; exit 2 ;; esac
 [ -z "$DRIVER_FILE" ] || [ -f "$DRIVER_FILE" ] || { echo "Error: driver file not found: $DRIVER_FILE" >&2; exit 2; }
@@ -47,6 +47,10 @@ if [ "$WIDGET" = "dock" ]; then
     PANEL_LOC="bottom"
     PANEL_HEIGHT=68
 fi
+# suite: every widget as install-suite.sh lays them out. stock: plain Plasma panels, for comparison.
+INSTALL_TARGET="$WIDGET"
+[ "$WIDGET" != "suite" ] || { INSTALL_TARGET="all"; PLUGIN_ID="com.macosglass.notifications"; }
+[ "$WIDGET" != "stock" ] || { INSTALL_TARGET=""; PLUGIN_ID="org.kde.plasma.digitalclock"; }
 
 if [ -e "$OUT_DIR" ]; then
     [ -d "$OUT_DIR" ] || { echo "Error: --out path exists and is not a directory: $OUT_DIR" >&2; exit 2; }
@@ -159,6 +163,7 @@ set -u
 export KSCREEN_BACKEND_INPROCESS=1
 BENCH_DIR="$DIR"
 WIDGET="$WIDGET"
+INSTALL_TARGET="$INSTALL_TARGET"
 PLUGIN_ID="$PLUGIN_ID"
 LAYOUT="$LAYOUT"
 PANEL_MODE="$PANEL_MODE"
@@ -173,7 +178,7 @@ record_exit() {
     exit "\$1"
 }
 
-bash "\$BENCH_DIR/src/scripts/install.sh" "\$WIDGET" > "\$BENCH_DIR/install.log" 2>&1 || {
+[ -z "\$INSTALL_TARGET" ] || bash "\$BENCH_DIR/src/scripts/install.sh" "\$INSTALL_TARGET" > "\$BENCH_DIR/install.log" 2>&1 || {
     echo "INNER install.sh failed" >&2
     record_exit 2
 }
@@ -305,7 +310,15 @@ cleanup() {
 }
 trap cleanup EXIT
 
-if [ "\$PANEL_MODE" = "short" ]; then
+multi_panel_js() {
+    printf 'var a=panels(); for (var i=0;i<a.length;i++) a[i].remove(); for (var s=0;s<screenCount;s++){ var p=new Panel("org.kde.panel"); p.screen=s; p.location="top"; p.height=34; p.floating=false; %s.forEach(function(w){p.addWidget(w)}); } var d=new Panel("org.kde.panel"); d.screen=0; d.location="bottom"; d.height=68; d.addWidget("%s"); print("made on "+screenCount);' "\$1" "\$2"
+}
+
+if [ "\$WIDGET" = "suite" ]; then
+    PANEL_JS="\$(multi_panel_js '["com.macosglass.topbar","org.kde.plasma.panelspacer","com.macosglass.island","org.kde.plasma.panelspacer","com.macosglass.visualintelligence","org.kde.plasma.systemtray","com.macosglass.controlcenter","com.macosglass.notifications"]' com.macosglass.dock)"
+elif [ "\$WIDGET" = "stock" ]; then
+    PANEL_JS="\$(multi_panel_js '["org.kde.plasma.kickoff","org.kde.plasma.panelspacer","org.kde.plasma.systemtray","org.kde.plasma.digitalclock"]' org.kde.plasma.icontasks)"
+elif [ "\$PANEL_MODE" = "short" ]; then
     PANEL_JS='var a=panels(); for (var i=0;i<a.length;i++) a[i].remove(); for (var s=0;s<screenCount;s++){ var p=new Panel("org.kde.panel"); p.screen=s; p.location="'"\$PANEL_LOC"'"; p.height='"\$PANEL_HEIGHT"'; p.floating=false; p.lengthMode="custom"; p.alignment="right"; p.minimumLength=600; p.maximumLength=600; p.addWidget("'"\$PLUGIN_ID"'"); } print("made on "+screenCount);'
 else
     PANEL_JS='var a=panels(); for (var i=0;i<a.length;i++) a[i].remove(); for (var s=0;s<screenCount;s++){ var p=new Panel("org.kde.panel"); p.screen=s; p.location="'"\$PANEL_LOC"'"; p.height='"\$PANEL_HEIGHT"'; p.floating=false; p.addWidget("org.kde.plasma.panelspacer"); p.addWidget("'"\$PLUGIN_ID"'"); p.addWidget("org.kde.plasma.panelspacer"); } print("made on "+screenCount);'

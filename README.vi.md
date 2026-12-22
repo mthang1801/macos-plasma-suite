@@ -251,6 +251,69 @@ Các tuỳ chọn thường dùng của `install-suite.sh`:
 | `Shift+Meta+Space` | Mở **Visual Intelligence** (OCR cục bộ / QR / Ask AI) |
 | Click đồng hồ góc trên phải | Trượt mở **Notification & Widgets Center** |
 
+## Benchmark & dung lượng cài đặt
+
+Đo ngày 22/12/2026 trên Plasma 6.7.6, Fedora 43 (Ryzen AI 9 365, Radeon 880M, RAM 27 GB). Kết quả trên máy bạn sẽ khác tuỳ phần cứng, số màn hình và các widget khác.
+
+### Dung lượng cài đặt
+
+| Thành phần                                        |  Dung lượng |      Số file |
+| ------------------------------------------------- | ----------: | -----------: |
+| 6 widget + `dock-pin-bridge`                      |      1,6 MB |          160 |
+| Dịch vụ Phone Continuity                          |      0,2 MB |           10 |
+| **Chỉ cài widget (`--skip-theme`)**               | **~1,8 MB** |     **~170** |
+| Icon MacTahoe + con trỏ                           |       74 MB |       20.950 |
+| Font chữ                                          |       50 MB |           25 |
+| Theme GTK                                         |        9 MB |        3.460 |
+| Hình nền Tahoe                                    |        9 MB |            5 |
+| Kvantum, Plasma, Aurorae, KWin và bảng màu        |        8 MB |         ~415 |
+| **Toàn bộ suite kèm theme**                       | **~152 MB** |  **~25.000** |
+
+- Bộ icon gồm hàng nghìn file rất nhỏ, nên toàn bộ suite chiếm khoảng **320 MB dung lượng đĩa thực tế** trên Btrfs.
+- Clone rút gọn (`git clone --depth 1`) tải khoảng 87 MB và chiếm 187 MB trên đĩa.
+- Chưa tính các gói cài thêm bằng `--with-packages` hoặc `--with-boot-themes`.
+
+### Mức tiêu thụ khi để yên
+
+Đo `plasmashell` trên hai màn hình ảo, lấy trung vị của 3 lần khởi động nguội. "Plasma gốc" gồm Kickoff, System Tray, Digital Clock và dock Task Manager; "Suite" gồm cả 6 widget trên hai màn hình, riêng Dock ở một màn hình.
+
+| Desktop để yên                               | Plasma gốc |  Suite | Chênh lệch |
+| -------------------------------------------- | ---------: | -----: | ---------: |
+| Bộ nhớ (riêng + swap)                        |     308 MB | 357 MB |     +49 MB |
+| CPU của `plasmashell`, tính trên 1 nhân      |      0,2 % |  0,7 % |     +0,5 % |
+| Tiến trình kiểm tra nền, tính trên 1 nhân    |        0 % |  6,2 % |     +6,2 % |
+| Lần khựng giao diện dài nhất (đo 30 s, mỗi 10 ms) |  không |  không |          — |
+
+### Tốc độ mở cửa sổ
+
+Thời gian từ lúc gọi mở đến khi KWin hiện cửa sổ, chưa tính hiệu ứng mở (mỗi loại mở 21 lần).
+
+| Cửa sổ                          | Lần đầu | Các lần sau (trung vị) | Lần sau chậm nhất |
+| ------------------------------- | ------: | ---------------------: | ----------------: |
+| Popup Dynamic Island            |   38 ms |                   4 ms |              9 ms |
+| Notification & Widgets Center   |   24 ms |                   4 ms |              6 ms |
+| App Grid Launcher               |   18 ms |                   6 ms |              8 ms |
+| Lớp phủ Visual Intelligence\*  |   55 ms |                  16 ms |             17 ms |
+
+\* Chưa tính thời gian KWin chụp màn hình.
+
+### Chạy lâu trên desktop thật
+
+Đo trên một máy dùng hằng ngày, hai màn hình và có cài thêm widget khác, nên tổng bộ nhớ cao hơn bảng để yên.
+
+| `plasmashell`       | Trước bản sửa lỗi chạy lâu       | Sau bản sửa (mới hơn v1.2.0)                             |
+| ------------------- | -------------------------------- | -------------------------------------------------------- |
+| Khựng giao diện     | tới 1,4 s sau 9,5 giờ            | không lần nào ≥ 20 ms trong các mẫu 30 s lúc 1, 2 và 4 giờ |
+| Bộ nhớ              | tăng khoảng 800 MB trong 9,5 giờ | 306 MB lúc 1 phút, 484 MB lúc 50 phút, 507 MB lúc 4 giờ  |
+
+Chưa đo quá 4 giờ với bản sửa này.
+
+Tự đo lại phần để yên và tốc độ mở trong phiên cô lập, không đụng tới desktop đang dùng (khoảng 8 phút, cần `bwrap`):
+
+```bash
+SAMPLE=30 ./tests/bench/measure.sh
+```
+
 ## Kiểm thử an toàn trong Sandbox (không đụng desktop thật)
 
 ### Cấp 1 — Xem nhanh từng widget (`plasmawindowed` cô lập)
@@ -321,6 +384,9 @@ macos-plasma-suite/
 │   ├── fix-dolphin-background.sh   # Giữ nền đục cho cửa sổ Dolphin khi dùng theme Darkly/Kvantum
 │   ├── preview.sh                  # Sandbox Cấp 1 (plasmawindowed cô lập)
 │   └── sandbox-desktop.sh          # Sandbox Cấp 2 (nested kwin_wayland + plasmashell)
+├── tests/
+│   ├── bench/                      # Phiên Plasma cô lập hai màn hình: test vị trí cửa sổ & benchmark
+│   └── qml/                        # Unit test QML
 └── docs/
     ├── media/                      # Ảnh preview Dark/Light & Animated WebP minh hoạ tính năng
     └── specs/                      # Tài liệu thiết kế
