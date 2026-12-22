@@ -1,5 +1,7 @@
 import QtQuick
 import QtQuick.Controls as C
+import QtQuick.Templates as T
+import "AiDraft.js" as AiDraft
 
 Item {
     id: strip
@@ -22,7 +24,13 @@ Item {
     readonly property bool narrowMixed: itemsModel.count > 1 && hasAnyWarning && compact
     readonly property real cardRowHeight: !hasAnyWarning ? 50 : (narrowMixed ? 96 : 72)
 
+    // The clip the broker is playing, or empty.
+    property string playingId: ""
+    property bool playEnabled: true
+
     signal detachRequested(string itemId, int index)
+    signal playRequested(string itemId)
+    signal stopRequested()
 
     implicitHeight: count === 0 ? 0 : (cardRowHeight + (hasOverflow ? 8 : 0))
     height: implicitHeight
@@ -50,8 +58,6 @@ Item {
         }
         if (kind === "pdf")
             return "PDF"
-        if (kind === "audio")
-            return "Ghi âm"
         return "Văn bản"
     }
 
@@ -61,6 +67,31 @@ Item {
         if (warn === "silent")
             return "Không nghe thấy tiếng"
         return ""
+    }
+
+    property string wantedId: ""
+
+    // Scrolls only; the focus stays where it is.
+    function showItem(itemId) {
+        wantedId = itemId
+        reveal()
+    }
+
+    function reveal() {
+        // Before the first layout there is no view to scroll; the width brings us back.
+        if (!wantedId || stripList.width <= 0)
+            return
+        for (let i = 0; i < itemsModel.count; ++i) {
+            if (itemsModel.get(i).itemId !== wantedId)
+                continue
+            stripList.forceLayout()
+            const card = stripList.itemAtIndex(i)
+            // Moving the view would cancel a press on it, so only when needed.
+            if (!card || card.x < stripList.contentX || card.x + card.width > stripList.contentX + stripList.width)
+                stripList.positionViewAtIndex(i, ListView.Contain)
+            break
+        }
+        wantedId = ""
     }
 
     function focusRemoveAt(index) {
@@ -82,6 +113,10 @@ Item {
 
     ListView {
         id: stripList
+        onWidthChanged: {
+            if (strip.wantedId)
+                Qt.callLater(strip.reveal)
+        }
         objectName: "aiStripList"
         anchors.left: parent.left
         anchors.right: parent.right
@@ -117,6 +152,7 @@ Item {
             required property string kind
             required property string name
             required property int bytes
+            required property real seconds
             required property string warn
             required property string thumb
             width: card.width
@@ -136,15 +172,18 @@ Item {
                 readonly property string kind: slot.kind
                 readonly property string name: slot.name
                 readonly property int bytes: slot.bytes
+                readonly property real seconds: slot.seconds
                 readonly property string warn: slot.warn
                 readonly property string thumb: slot.thumb
+                readonly property bool isAudio: kind === "audio"
+                readonly property bool playing: isAudio && strip.playingId === itemId
                 readonly property bool flagged: warn === "secret" || warn === "silent"
                 readonly property bool isSingleFlag: flagged && strip.singleWarning
                 readonly property bool isNarrowFlag: flagged && strip.narrowMixed
                 readonly property real padY: 6
                 readonly property real padX: 8
                 readonly property real iconBox: isNarrowFlag ? 24 : 32
-                readonly property real glyphSize: isNarrowFlag ? 16 : (kind === "audio" ? 18 : 20)
+                readonly property real glyphSize: isNarrowFlag ? 16 : (isAudio ? 18 : 20)
                 readonly property real gap: isNarrowFlag ? 4 : 8
                 readonly property bool validThumb: kind === "image" && thumb.indexOf("file://") === 0
 
@@ -161,7 +200,7 @@ Item {
                 Item {
                     id: leadBox
                     x: card.border.width + card.padX
-                    y: card.border.width + card.padY
+                    y: card.border.width + card.padY + (card.isNarrowFlag ? 0 : Math.round((36 - height) / 2))
                     width: card.iconBox
                     height: card.iconBox
 
@@ -178,19 +217,60 @@ Item {
 
                     Rectangle {
                         anchors.fill: parent
-                        visible: !card.validThumb
-                        radius: card.kind === "audio" ? width / 2 : 6
-                        color: card.kind === "audio" ? "transparent" : strip.theme.bg
-                        border.width: card.kind === "audio" ? 1 : 0
-                        border.color: strip.theme.accent
+                        visible: !card.validThumb && !card.isAudio
+                        radius: 6
+                        color: strip.theme.bg
 
                         AiGlyph {
                             anchors.centerIn: parent
                             width: card.glyphSize
                             height: card.glyphSize
                             color: strip.theme.accent
-                            name: card.kind === "pdf" ? "pdf" : (card.kind === "audio" ? "play" : (card.kind === "image" ? "clip" : "doc"))
+                            name: card.kind === "pdf" ? "pdf" : (card.kind === "image" ? "clip" : "doc")
                         }
+                    }
+
+                    // Declared before the ✕, so Tab goes play or stop → ✕.
+                    T.Button {
+                        id: playBtn
+                        objectName: card.isAudio ? "aiItemPlay" : ""
+                        anchors.fill: parent
+                        visible: card.isAudio
+                        enabled: card.playing || strip.playEnabled
+                        padding: 0
+                        topPadding: 0
+                        bottomPadding: 0
+                        leftPadding: 0
+                        rightPadding: 0
+                        focusPolicy: Qt.StrongFocus
+                        Accessible.name: card.playing ? "Dừng nghe" : "Nghe lại"
+                        background: Rectangle {
+                            radius: width / 2
+                            color: (playBtn.hovered || playBtn.down) ? strip.theme.bg : "transparent"
+                            border.width: playBtn.visualFocus ? 2 : 1
+                            border.color: playBtn.enabled ? strip.theme.accent : strip.theme.line
+                        }
+                        contentItem: Item {
+                            AiGlyph {
+                                anchors.centerIn: parent
+                                width: card.glyphSize
+                                height: card.glyphSize
+                                color: playBtn.enabled ? strip.theme.accent : strip.theme.sub
+                                name: card.playing ? "stop" : "play"
+                            }
+                        }
+                        onActiveFocusChanged: {
+                            if (activeFocus)
+                                stripList.positionViewAtIndex(card.index, ListView.Contain)
+                        }
+                        // A held key must not act again.
+                        property var pressKey: function (event) {
+                            if (!event.isAutoRepeat)
+                                clicked()
+                        }
+                        Keys.onReturnPressed: event => pressKey(event)
+                        Keys.onEnterPressed: event => pressKey(event)
+                        onClicked: card.playing ? strip.stopRequested() : strip.playRequested(card.itemId)
                     }
                 }
 
@@ -224,7 +304,7 @@ Item {
                         ? Math.max(0, card.width - 2 * (card.border.width + card.padX))
                         : nameLabel.width
                     height: 18
-                    text: strip.kindLabel(card.kind, card.name) + " · " + strip.formatBytes(card.bytes)
+                    text: (card.isAudio ? AiDraft.clock(card.seconds) : strip.kindLabel(card.kind, card.name)) + " · " + strip.formatBytes(card.bytes)
                     textFormat: Text.PlainText
                     elide: Text.ElideRight
                     maximumLineCount: 1
@@ -235,14 +315,14 @@ Item {
                     color: strip.theme.sub
                 }
 
-                // Remove button (only keyboard stop in card).
+                // Remove button (after play or stop, else the only keyboard stop in the card).
                 C.ToolButton {
                     id: removeBtn
                     objectName: "aiItemRemove"
                     x: card.width - card.border.width - card.padX - width
                     y: card.isNarrowFlag
                         ? (card.border.width + card.padY)
-                        : (card.border.width + card.padY + Math.round((card.iconBox - height) / 2))
+                        : (card.border.width + card.padY + Math.round((36 - height) / 2))
                     width: 24
                     height: 24
                     implicitWidth: 24
@@ -276,8 +356,13 @@ Item {
                         if (activeFocus)
                             stripList.positionViewAtIndex(card.index, ListView.Contain)
                     }
-                    Keys.onReturnPressed: clicked()
-                    Keys.onEnterPressed: clicked()
+                    // A held key must not act again.
+                    property var pressKey: function (event) {
+                        if (!event.isAutoRepeat)
+                            clicked()
+                    }
+                    Keys.onReturnPressed: event => pressKey(event)
+                    Keys.onEnterPressed: event => pressKey(event)
                     onClicked: strip.detachRequested(card.itemId, card.index)
                 }
 
@@ -285,7 +370,7 @@ Item {
                 Item {
                     visible: card.flagged
                     x: card.border.width + card.padX
-                    y: (card.isNarrowFlag ? (metaLabel.y + metaLabel.height) : (leadBox.y + leadBox.height)) + 4
+                    y: metaLabel.y + metaLabel.height + 4
                     width: Math.max(0, card.width - 2 * (card.border.width + card.padX))
                     height: card.isNarrowFlag ? 36 : 18
 

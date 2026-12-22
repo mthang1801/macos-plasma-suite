@@ -645,7 +645,8 @@ Item {
             verify(Math.abs(rt.x - 11) <= 0.5, "Left inset at 261 must be 11, got " + rt.x)
             verify(Math.abs((frame.width - rs.r) - 11) <= 0.5, "Right inset at 261 must be 11, got " + (frame.width - rs.r))
             verify(rt.r <= rh.x + 0.5 && rh.r <= rn.x + 0.5 && rn.r <= rs.x + 0.5, "Header items must not overlap at width 261")
-            verifyToolsRow(compBox, 12, 10, 5, "w=261")
+            // Below 368 the tools row widens by 6 on each side and its gap is 3.
+            verifyToolsRow(compBox, 6, 10, 3, "w=261")
 
             // Width 260 (inclusive <= 260 boundary): ⚙ hidden, composer padding 8, tools gap 4.
             host.width = 260

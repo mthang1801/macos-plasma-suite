@@ -357,6 +357,18 @@ Item {
             wait(15)
         }
 
+        // Deliver the reply to a verb and answer the poll that follows it 40 ms later. Left to
+        // chance, a slow computer sends that poll in the middle of the next step.
+        function finishVerb(pollOpts) {
+            const sent = scene.sentRequests.length
+            scene.queuedReplies = [{ isError: false, value: JSON.stringify(replyObjJson(Object.assign({ page: true }, pollOpts))) }]
+            verify(scene.flushOneReply())
+            tryVerify(() => scene.sentRequests.length === sent + 1, 1000)
+            verify(scene.sentRequests[sent].startsWith("poll:"))
+            verify(scene.flushOneReply())
+            tryCompare(scene.heldCallbacks, "length", 0)
+        }
+
         function activateWindow() {
             if (Window.window) {
                 Window.window.requestActivate()
@@ -592,8 +604,7 @@ Item {
             tryCompare(menu, "opened", false, 500)
             tryVerify(() => scene.sentRequests.length === 1, 500)
             compare(scene.sentRequests, ["model:gemini-4-hydrogen"])
-            scene.flushOneReply()
-            wait(20)
+            finishVerb({ state: "connecting", model: "gemini-4-helium", items: threeCards() })
             compare(chat.phase, "connecting")
             compare(composer.text, "Bản nháp giữ nguyên", "connecting after choice must keep draft")
             compare(findByName(chat, "aiStripList", [], false).count, 3, "connecting after choice must keep cards")
@@ -609,7 +620,7 @@ Item {
             keyClick(Qt.Key_Up)
             keyClick(Qt.Key_Return)
             tryVerify(() => scene.sentRequests.length === 1, 500)
-            scene.flushOneReply()
+            scene.flushOneReply() // a refused verb is not followed by a poll
             wait(20)
             compare(nameLbl.text, "Helium", "InvalidAction must keep previous model on chip")
 
@@ -639,7 +650,7 @@ Item {
             keyClick(Qt.Key_Return)
             tryVerify(() => scene.sentRequests.length === 1, 500)
             compare(scene.sentRequests, ["effort:high"])
-            scene.flushOneReply()
+            finishVerb({ state: "connecting", model: "gemini-4-helium", items: threeCards() })
 
             // "Đặt lại mặc định" enqueues model:default.
             applyReply(chat, { state: "ready", model: "gemini-4-helium" })
@@ -654,7 +665,7 @@ Item {
             keyClick(Qt.Key_Return)
             tryVerify(() => scene.sentRequests.length === 1, 500)
             compare(scene.sentRequests, ["model:default"])
-            scene.flushOneReply()
+            finishVerb({ state: "connecting", model: "gemini-4-helium", items: threeCards() })
 
             // Outside click / closing tab closes menu.
             applyReply(chat, { state: "ready", model: "gemini-4-helium" })
@@ -842,8 +853,7 @@ Item {
             removeBtn.clicked()
             tryVerify(() => scene.sentRequests.length === 1, 500)
             compare(scene.sentRequests, ["detach:i1"])
-            scene.flushOneReply()
-            wait(15)
+            finishVerb({ state: "choose", model: "", items: threeCards().slice(1), notice: "missing" })
             compare(findByName(chat, "aiStripList", [], false).count, 2)
 
             // Opening menu in missing shows warning line of model-choose.
@@ -876,7 +886,7 @@ Item {
             tryCompare(menu, "opened", false, 500)
             tryVerify(() => scene.sentRequests.length === 1, 500)
             compare(scene.sentRequests, ["model:gemini-4-bad"])
-            scene.flushOneReply()
+            finishVerb({ state: "connecting", model: "gemini-4-hydrogen" })
 
             // connecting -> failed keeps menu closed and shows exact PlainText shortName sentence.
             applyReply(chat, { state: "choose", model: "gemini-4-hydrogen", notice: "failed" })
@@ -913,7 +923,8 @@ Item {
             tryCompare(menu, "opened", true, 500)
             keyClick(Qt.Key_Down) // xssLong
             keyClick(Qt.Key_Return)
-            scene.flushOneReply()
+            tryVerify(() => scene.sentRequests.length === 1, 500)
+            finishVerb({ state: "connecting", model: "gemini-4-hydrogen" })
             applyReply(chat, { state: "choose", model: "gemini-4-hydrogen", notice: "failed" })
             verify(findByName(chat, "aiDockNotice", [], false) !== null, "new failed choice must show notice again")
         }
@@ -939,7 +950,7 @@ Item {
             keyClick(Qt.Key_Return)
             tryVerify(() => scene.sentRequests.length === 1, 500)
             compare(scene.sentRequests, ["model:" + current])
-            scene.flushOneReply()
+            finishVerb({ state: "connecting", model: "gemini-4-hydrogen" })
 
             applyReply(chat, { state: "choose", model: "gemini-4-hydrogen", notice: "failed" })
             const effort = chat.effortList.filter(e => e.Current)[0]

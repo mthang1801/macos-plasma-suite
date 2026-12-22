@@ -761,6 +761,20 @@ Item {
             compare(chat.note, "Kiểm tra nội dung và giới hạn 4 KiB.")
         }
 
+        // A new notice moves for a few frames. If it moves between press and release, the click
+        // is lost. Waiting for one item is not enough: any pending layout can move the button.
+        function clickWhenSettled(item) {
+            let last = null
+            tryVerify(() => {
+                waitForPolish(Window.window)
+                const p = item.mapToItem(null, 0, 0)
+                const still = last !== null && p.x === last.x && p.y === last.y
+                last = p
+                return still
+            }, 2000)
+            mouseClick(item)
+        }
+
         function test_send_with_items_consent_and_secret() {
             failOnWarning(/TypeError|ReferenceError|QQmlVMEMetaObject|Cannot read|Cannot assign/)
             const chat = loadChat(350, false)
@@ -832,7 +846,7 @@ Item {
             ]
             chat.submit()
             tryVerify(() => findByName(chat, "aiShareNotice", [], false) !== null, 2000)
-            mouseClick(findByName(chat, "aiShareConfirm", [], false))
+            clickWhenSettled(findByName(chat, "aiShareConfirm", [], false))
             tryVerify(() => scene.sentRequests.length === 3 && !chat.pending, 2000)
             compare(scene.sentRequests, [
                 'turn:{"Text":"Kiểm tra giúp","Items":["c1"],"Confirm":false}',
@@ -861,13 +875,15 @@ Item {
             scene.sentRequests = []
             scene.queuedReplies = [
                 { isError: true, value: "", error: { name: "org.example.SecretWarning" } },
-                { isError: false, value: JSON.stringify({ State: "streaming", Model: "gemini-4-hydrogen-medium", Used: 1, Items: [] }) }
+                { isError: false, value: JSON.stringify({ State: "streaming", Model: "gemini-4-hydrogen-medium", Used: 1, Items: [] }) },
+                { isError: false, value: pollReply("ready", 1, []) } // ends the 40 ms polls of streaming
             ]
             chat.submit()
             tryVerify(() => findByName(chat, "aiShareNotice", [], false) !== null, 2000)
-            mouseClick(findByName(chat, "aiShareConfirm", [], false))
-            tryVerify(() => scene.sentRequests.length === 2 && !chat.pending, 2000)
-            compare(scene.sentRequests, [
+            clickWhenSettled(findByName(chat, "aiShareConfirm", [], false))
+            tryVerify(() => scene.sentRequests.length === 3 && !chat.pending, 2000)
+            verify(scene.sentRequests[2].startsWith("poll:"))
+            compare(scene.sentRequests.slice(0, 2), [
                 'turn:{"Text":"Kiểm tra giúp","Items":["c2"],"Confirm":false}',
                 'turn:{"Text":"Kiểm tra giúp","Items":["c2"],"Confirm":true}'
             ])

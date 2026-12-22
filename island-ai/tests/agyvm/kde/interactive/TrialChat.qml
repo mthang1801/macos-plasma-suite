@@ -3,6 +3,7 @@ import QtQuick.Controls as C
 import QtQuick.Dialogs as Dialogs
 import QtQuick.Layouts
 import QtQuick.Shapes
+import QtQuick.Templates as T
 
 import org.kde.kirigami as Kirigami
 import org.kde.plasma.workspace.dbus as DBus
@@ -31,12 +32,16 @@ Item {
     readonly property bool transportActive: readyFlag && transportEnabled
     readonly property bool isShown: visible && Window.window !== null && Window.window.visible
     property bool wasShown: false
+    // The tab was shown and no page has said yet whether to look for a microphone.
+    property bool recCheckOwed: false
     property string cursor: "0:0"
     property bool morePending: false
     property bool hasHydrated: false
     readonly property string stopCommand: smoke ? "stop" : "cancel"
     readonly property int maxQueueSize: 8
     property var requestQueue: []
+    // Every request in the queue changes state: polls are never queued.
+    readonly property int queuedCount: requestQueue.length
     property string inFlightRequest: ""
     property bool draftReady: false
     property bool stopQueued: false
@@ -54,9 +59,21 @@ Item {
     property string requestedModelName: ""
     property bool modelFailedDismissed: false
     property bool showingModelFailed: false
+    // Voice clips. All of it comes from the last view reply.
+    property bool canRecord: false
+    property bool recording: false
+    property real recordSeconds: 0
+    property real recordLevel: 0
+    property string playingId: ""
+    // The drawing hides the button once the microphone is gone, until a new check.
+    property bool recStartPending: false
+    property bool recEndRequested: false
+    readonly property bool recordingActive: recording || recStartPending
+    readonly property bool micUsable: canRecord && phase === "ready" && stagedCount < 5
+        && !sendBlockedByPending && queuedCount === 0 && !recordingActive && !shareNoticeOpen
     readonly property bool hasModelList: Array.isArray(modelList) && modelList.length > 0
     readonly property bool modelLocked: hasModelList && (phase === "streaming" || phase === "connecting" || phase === "limit")
-    readonly property bool modelCanOpen: hasModelList && (phase === "ready" || phase === "choose")
+    readonly property bool modelCanOpen: hasModelList && !recordingActive && (phase === "ready" || phase === "choose")
     readonly property bool modelInteractive: modelCanOpen || modelLocked
     readonly property var currentModelChoice: {
         if (!Array.isArray(modelList))
@@ -134,13 +151,13 @@ Item {
     property string pendingFolderFocus: ""
     property int pendingFolderRemoveIndex: -1
     readonly property int stagedCount: itemsModel.count
-    readonly property bool canAttach: phase === "ready" || phase === "streaming" || phase === "interrupted"
+    readonly property bool canAttach: !recordingActive && (phase === "ready" || phase === "streaming" || phase === "interrupted")
     readonly property bool folderDialogOpen: folderDialogLoader.item !== null && folderDialogLoader.item.visible === true
     readonly property bool fileDialogOpen: (fileDialogLoader.item !== null && fileDialogLoader.item.visible === true)
         || folderDialogOpen
     readonly property bool hideModelSpark: width < 400
     readonly property bool turnInFlight: isTurnRequest(inFlightRequest) || turnQueued
-    readonly property bool sendBlockedByPending: (pending && inFlightRequest.indexOf("poll:") !== 0) || turnInFlight
+    readonly property bool sendBlockedByPending: (pending && inFlightRequest.indexOf("poll:") !== 0 && inFlightRequest !== "rec-check") || turnInFlight
 
     signal foldersRequested()
     onFoldersRequested: openFolderPopup()
@@ -208,6 +225,7 @@ Item {
         chat.modelNotice = p.ModelNotice !== undefined ? String(p.ModelNotice) : ""
         if (p.Items !== undefined && p.Items !== null)
             chat.syncItems(p.Items)
+        chat.applyVoice(p)
         if (chat.phase === "choose" && chat.modelNotice === "failed") {
             const wasOpen = modelMenu.opened || modelMenu.visible
             closeModelMenu(wasOpen)
@@ -233,6 +251,124 @@ Item {
         chat.morePending = Boolean(p.More)
         panel.acceptPage(p, Boolean(isReplay))
         chat.cursor = panel.committedCount + ":" + panel.previewOffset
+    }
+
+    readonly property string noMicNotice: "Không thể ghi âm vì không tìm thấy micro."
+
+    // Absent means false or empty.
+    function applyVoice(p) {
+        const micHadFocus = micBtn.activeFocus
+        const could = chat.canRecord
+        chat.canRecord = p.CanRecord === true
+        // The microphone is back, so its notice goes. Other notices stay.
+        if (!could && chat.canRecord && chat.dockNoticeLines[0] === chat.noMicNotice)
+            chat.clearDockNotice()
+        chat.playingId = p.Playing !== undefined ? String(p.Playing) : ""
+        const rec = p.Recording
+        const recorderHadFocus = recorder.holdsFocus
+        if (rec) {
+            chat.recordSeconds = Number(rec.Seconds)
+            chat.recordLevel = Number(rec.Level)
+        }
+        chat.recording = Boolean(rec)
+        if (!chat.recording && recorderHadFocus)
+            chat.focusComposer()
+        const notice = p.VoiceNotice !== undefined ? String(p.VoiceNotice) : ""
+        if (notice !== AiDraft.voiceNotice) {
+            AiDraft.voiceNotice = notice
+            if (notice === "short") {
+                chat.showDockNotice(["Đoạn ghi quá ngắn, chưa được thêm."], false, "warn")
+            } else if (notice === "microphone") {
+                chat.showDockNotice([chat.noMicNotice], false, "warn")
+            }
+        }
+        // A button that goes away must not take the keys with it.
+        if (micHadFocus && !chat.canRecord && !chat.recording)
+            chat.focusComposer()
+    }
+
+    // Once for each showing, decided by the first page in a phase that allows it.
+    function checkMicrophone(p) {
+        if (["ready", "choose", "streaming", "interrupted"].indexOf(phase) === -1)
+            return
+        recCheckOwed = false
+        if (p.Audio !== true || recordingActive)
+            return
+        if (inFlightRequest !== "rec-check" && requestQueue.indexOf("rec-check") === -1)
+            enqueue("rec-check")
+    }
+
+    function focusComposer() {
+        if (!disposed && isShown && !shareNoticeOpen)
+            composer.forceActiveFocus()
+    }
+
+    function focusRecorder() {
+        if (!disposed && isShown && recording && !recEndRequested)
+            recorder.focusInitial()
+    }
+
+    function startRecording() {
+        if (disposed || !transportActive || !micUsable)
+            return
+        closeRecordingRivals()
+        clearDockNotice()
+        // The same failure twice must be said twice.
+        AiDraft.voiceNotice = ""
+        recEndRequested = false
+        recStartPending = true
+        if (!enqueue("rec-start"))
+            recStartPending = false
+    }
+
+    // verb is rec-stop or rec-cancel. A second click or key does nothing.
+    function endRecording(verb) {
+        if (disposed || !transportActive || !recordingActive || recEndRequested)
+            return
+        // Not sent yet: drop it, so the microphone never opens.
+        const queued = requestQueue.indexOf("rec-start")
+        if (queued !== -1) {
+            setQueue(requestQueue.filter(r => r !== "rec-start"))
+            recStartPending = false
+            if (!recording) {
+                focusComposer()
+                return
+            }
+        }
+        recEndRequested = true
+        if (!enqueue(verb))
+            recEndRequested = false
+    }
+
+    // The verb still owed to the broker when the panel is destroyed.
+    function owedRecordingEnd() {
+        if (!recording && inFlightRequest !== "rec-start")
+            return ""
+        if (inFlightRequest === "rec-stop" || inFlightRequest === "rec-cancel")
+            return ""
+        return requestQueue.indexOf("rec-cancel") !== -1 ? "rec-cancel" : "rec-stop"
+    }
+
+    function closeRecordingRivals() {
+        closeMention(false)
+        closeFolderPopup(false)
+        closeModelMenu(false)
+        if (attachMenu.visible || attachMenu.opened) {
+            attachSuppressFocus = true
+            attachMenu.close()
+        }
+        if (settingsMenu.visible || settingsMenu.opened)
+            settingsMenu.close()
+        if (reviewModeBox.popup.visible || reviewModeBox.popup.opened)
+            reviewModeBox.popup.close()
+    }
+
+    // One click, one verb, however long the answer takes.
+    function enqueueOnce(req) {
+        if (inFlightRequest === req || requestQueue.indexOf(req) !== -1)
+            return
+        clearDockNotice()
+        enqueue(req)
     }
 
     function cloneChoices(list) {
@@ -354,6 +490,7 @@ Item {
             const bytes = Number(raw.Bytes) || 0
             const warn = raw.Warn !== undefined && raw.Warn !== null ? String(raw.Warn) : ""
             const thumb = raw.Thumb !== undefined && raw.Thumb !== null ? String(raw.Thumb) : ""
+            const seconds = Number(raw.Seconds) || 0
             let found = -1
             for (let j = i; j < itemsModel.count; ++j) {
                 if (itemsModel.get(j).itemId === id) {
@@ -368,8 +505,12 @@ Item {
                     name: name,
                     bytes: bytes,
                     warn: warn,
-                    thumb: thumb
+                    thumb: thumb,
+                    seconds: seconds
                 })
+                // A clip just recorded is added at the end.
+                if (kind === "audio" && i === newItems.length - 1)
+                    Qt.callLater(attachStrip.showItem, id)
             } else {
                 if (found !== i)
                     itemsModel.move(found, i, 1)
@@ -384,6 +525,8 @@ Item {
                     itemsModel.setProperty(i, "warn", warn)
                 if (cur.thumb !== thumb)
                     itemsModel.setProperty(i, "thumb", thumb)
+                if (cur.seconds !== seconds)
+                    itemsModel.setProperty(i, "seconds", seconds)
             }
         }
         if (removedAny && chat.shareNoticeOpen)
@@ -566,7 +709,9 @@ Item {
             closeShareNotice(false)
         clearDockNotice()
         pendingFocusIndex = index
-        enqueue("detach:" + String(itemId))
+        const req = "detach:" + String(itemId)
+        if (inFlightRequest !== req && requestQueue.indexOf(req) === -1)
+            enqueue(req)
     }
 
     function closeFileDialog() {
@@ -825,14 +970,20 @@ Item {
         AiDraft.clear()
     }
 
-    function clearQueue() {
-        requestQueue = []
-        stopQueued = false
-        turnQueued = false
+    // The only way the queue changes, so nothing read from it can fall behind.
+    function setQueue(list) {
+        requestQueue = list
+        turnQueued = list.some(isTurnRequest)
     }
 
-    function refreshTurnQueued() {
-        turnQueued = requestQueue.some(isTurnRequest)
+    function clearQueue() {
+        setQueue([])
+        stopQueued = false
+        // What was only queued will never be answered.
+        if (inFlightRequest !== "rec-start")
+            recStartPending = false
+        if (inFlightRequest !== "rec-stop" && inFlightRequest !== "rec-cancel")
+            recEndRequested = false
     }
 
     function drainQueue() {
@@ -842,8 +993,8 @@ Item {
             clearQueue()
             return false
         }
-        const next = requestQueue.shift()
-        refreshTurnQueued()
+        const next = requestQueue[0]
+        setQueue(requestQueue.slice(1))
         dispatch(next)
         return true
     }
@@ -862,9 +1013,8 @@ Item {
                 dispatch("logout")
                 return true
             }
-            requestQueue = ["logout"]
+            setQueue(["logout"])
             stopQueued = false
-            turnQueued = false
             return true
         }
         if (req === stopCommand && (stopQueued || inFlightRequest === stopCommand || requestQueue.indexOf(stopCommand) !== -1))
@@ -880,18 +1030,17 @@ Item {
         if (req.indexOf("find:") === 0) {
             for (let i = 0; i < requestQueue.length; ++i) {
                 if (requestQueue[i].indexOf("find:") === 0) {
-                    requestQueue[i] = req
+                    setQueue(requestQueue.map((old, j) => j === i ? req : old))
                     return true
                 }
             }
         }
-        if (requestQueue.length >= maxQueueSize)
+        // The end of a recording is never dropped.
+        if (requestQueue.length >= maxQueueSize && req !== "rec-stop" && req !== "rec-cancel")
             return false
-        requestQueue.push(req)
+        setQueue(requestQueue.concat([req]))
         if (req === stopCommand)
             stopQueued = true
-        if (isTurnRequest(req))
-            turnQueued = true
         return true
     }
 
@@ -899,7 +1048,12 @@ Item {
         pollTimer.stop()
         if (!transportActive || !isShown || phase === "closed" || phase === "offline" || pending || requestQueue.length > 0)
             return
-        if (afterAction || morePending || phase === "streaming")
+        // The poll is also the heartbeat of a recording.
+        if (morePending || phase === "streaming")
+            pollTimer.interval = 40
+        else if (recording || playingId.length > 0)
+            pollTimer.interval = 250
+        else if (afterAction)
             pollTimer.interval = 40
         else if (phase === "login" || phase === "connecting")
             pollTimer.interval = 900
@@ -925,6 +1079,9 @@ Item {
         morePending = false
         hasHydrated = false
         dragActive = false
+        forgetVoice()
+        canRecord = false
+        AiDraft.voiceNotice = ""
         clearDockNotice()
         closeShareNotice(false)
         closeMention(false)
@@ -944,6 +1101,14 @@ Item {
             note = ""
     }
 
+    // The broker stops a recording by itself when the polls end.
+    function forgetVoice() {
+        recording = false
+        recStartPending = false
+        recEndRequested = false
+        playingId = ""
+    }
+
     function protocolError() {
         pollTimer.stop()
         morePending = false
@@ -954,6 +1119,7 @@ Item {
         closeModelMenu(false)
         folderDialogLoader.active = false
         mentionAwaitsFolder = false
+        forgetVoice()
         clearQueue()
         if (phase !== "closed")
             phase = "failed"
@@ -996,6 +1162,23 @@ Item {
         }
         if (s.ShareAccepted !== undefined && typeof s.ShareAccepted !== "boolean")
             return null
+        const amount = v => typeof v === "number" && isFinite(v)
+        if (s.Audio !== undefined && typeof s.Audio !== "boolean")
+            return null
+        if (s.CanRecord !== undefined && typeof s.CanRecord !== "boolean")
+            return null
+        if (s.Recording !== undefined) {
+            const r = s.Recording
+            if (!r || typeof r !== "object" || Array.isArray(r))
+                return null
+            if (!amount(r.Seconds) || r.Seconds < 0 || !amount(r.Level))
+                return null
+            r.Level = Math.max(0, Math.min(1, r.Level))
+        }
+        if (s.Playing !== undefined && typeof s.Playing !== "string")
+            return null
+        if (s.VoiceNotice !== undefined && s.VoiceNotice !== "" && s.VoiceNotice !== "short" && s.VoiceNotice !== "microphone")
+            return null
         if (s.Items !== undefined && s.Items !== null) {
             if (!Array.isArray(s.Items))
                 return null
@@ -1010,6 +1193,8 @@ Item {
                 if (it.Warn !== undefined && typeof it.Warn !== "string")
                     return null
                 if (it.Thumb !== undefined && typeof it.Thumb !== "string")
+                    return null
+                if (it.Seconds !== undefined && (!amount(it.Seconds) || it.Seconds < 0))
                     return null
             }
         }
@@ -1105,8 +1290,7 @@ Item {
         const req = String(request)
         const isPoll = req.indexOf("poll:") === 0
         if (req === "logout") {
-            requestQueue = []
-            turnQueued = false
+            setQueue([])
         }
         if (req.indexOf("turn:") === 0) {
             try {
@@ -1127,6 +1311,9 @@ Item {
                 chat.inFlightTurn = null
                 chat.pending = false
                 chat.inFlightRequest = ""
+                const endedByUser = req === "rec-stop" || req === "rec-cancel"
+                if (endedByUser)
+                    chat.recEndRequested = false
                 if (!chat.transportActive) {
                     chat.clearQueue()
                     return
@@ -1161,10 +1348,32 @@ Item {
                         chat.schedulePoll()
                         return
                     }
+                    if (req === "rec-start" && (errName === "org.example.NoRoom" || errName === "org.example.InvalidAction")) {
+                        chat.recStartPending = false
+                        // Its queued end would stop a recording that belongs to another panel.
+                        chat.setQueue(chat.requestQueue.filter(r => r !== "rec-stop" && r !== "rec-cancel"))
+                        chat.recEndRequested = false
+                        chat.showDockNotice([errName === "org.example.NoRoom"
+                            ? chat.rejectionSentence("Ghi âm.wav", "total") : "Thao tác không hợp lệ."], false)
+                        if (chat.micUsable && chat.isShown)
+                            micBtn.forceActiveFocus(Qt.TabFocusReason)
+                        else
+                            chat.focusComposer()
+                        if (chat.drainQueue())
+                            return
+                        chat.schedulePoll()
+                        return
+                    }
+                    // Nobody asked for rec-check, so a refusal says nothing.
+                    if (req === "rec-check" && errName === "org.example.InvalidAction") {
+                        if (chat.drainQueue())
+                            return
+                        chat.schedulePoll()
+                        return
+                    }
                     if (errName === "org.example.InvalidAction") {
                         if (req === "share-accept" && chat.requestQueue.length > 0 && chat.requestQueue[0].indexOf("turn:") === 0) {
-                            chat.requestQueue.shift()
-                            chat.refreshTurnQueued()
+                            chat.setQueue(chat.requestQueue.slice(1))
                         }
                         if (req.indexOf("model:") === 0 || req.indexOf("effort:") === 0)
                             chat.requestedModelName = ""
@@ -1205,6 +1414,14 @@ Item {
                 if (isPoll)
                     chat.hasHydrated = true
                 chat.acceptPage(s, replay)
+                if (req === "rec-start") {
+                    chat.recStartPending = false
+                    // The broker answered but could not open the microphone.
+                    if (!chat.recording)
+                        chat.focusComposer()
+                } else if (endedByUser && !chat.recording) {
+                    chat.focusComposer()
+                }
 
                 if (req.indexOf("find:") === 0) {
                     const sentQuery = req.slice(5)
@@ -1270,6 +1487,8 @@ Item {
                     chat.clearQueue()
                     return
                 }
+                if (isPoll && chat.recCheckOwed)
+                    chat.checkMicrophone(s)
                 if (chat.drainQueue())
                     return
 
@@ -1299,18 +1518,22 @@ Item {
                     call.destroy()
             }
         }
-        sessionBus.asyncCall({
+        sessionBus.asyncCall(serviceCall(req), received, received)
+    }
+
+    function serviceCall(req) {
+        return {
             service: "org.example.IslandTrial",
             path: "/Chat",
             iface: "org.example.IslandTrial",
             member: "Dispatch",
             signature: "(s)",
             arguments: [req]
-        }, received, received)
+        }
     }
 
     function submit() {
-        if (!transportActive || phase !== "ready" || morePending || sendBlockedByPending)
+        if (!transportActive || phase !== "ready" || morePending || sendBlockedByPending || recordingActive)
             return
         if (itemsModel.count > 0) {
             const payload = {
@@ -1339,11 +1562,15 @@ Item {
         draftReady = true
         readyFlag = true
         wasShown = isShown
+        recCheckOwed = isShown
         if (transportActive && isShown)
             reconnect()
     }
 
     Component.onDestruction: {
+        const owed = transportActive ? owedRecordingEnd() : ""
+        if (owed)
+            sessionBus.asyncCall(serviceCall(owed), AiDraft.release, AiDraft.release)
         disposed = true
         readyFlag = false
         inFlightRequest = ""
@@ -1386,6 +1613,21 @@ Item {
             closeShareNotice(false)
     }
 
+    onRecordingChanged: {
+        // The rows swap under the pointer.
+        if (isShown)
+            swapGuardTimer.restart()
+        if (recording) {
+            closeRecordingRivals()
+            closeShareNotice(false)
+            dragActive = false
+            // After the popups have given the focus back.
+            Qt.callLater(focusRecorder)
+        } else {
+            recEndRequested = false
+        }
+    }
+
     onTransportActiveChanged: {
         if (!transportActive) {
             pollTimer.stop()
@@ -1424,7 +1666,13 @@ Item {
             closeMention(false)
             closeFolderPopup(false)
             closeModelMenu(false)
+            // Leaving keeps the clip.
+            endRecording("rec-stop")
         }
+        if (!isShown)
+            recCheckOwed = false
+        else if (!wasShown)
+            recCheckOwed = true
         if (!transportActive) {
             wasShown = isShown
             return
@@ -1439,6 +1687,15 @@ Item {
 
     ListModel {
         id: itemsModel
+    }
+
+    // Takes Esc before the popup that hosts the panel closes on it.
+    Shortcut {
+        sequence: "Escape"
+        context: Qt.WindowShortcut
+        autoRepeat: false
+        enabled: chat.recordingActive && chat.isShown
+        onActivated: chat.endRecording("rec-cancel")
     }
 
     FontMetrics {
@@ -1651,6 +1908,7 @@ Item {
 
     Timer {
         id: pollTimer
+        objectName: "aiPollTimer"
         interval: 40
         repeat: false
         running: false
@@ -1854,7 +2112,9 @@ Item {
                     x: settingsBtn.width - width
                     y: settingsBtn.height
                     padding: 4
-                    closePolicy: C.Popup.CloseOnEscape | C.Popup.CloseOnPressOutsideParent
+                    // While recording Esc belongs to the recording.
+                    closePolicy: chat.recordingActive ? C.Popup.CloseOnPressOutsideParent
+                        : (C.Popup.CloseOnEscape | C.Popup.CloseOnPressOutsideParent)
                     palette.window: theme.bg
                     palette.windowText: theme.fg
                     palette.base: theme.bg
@@ -1990,7 +2250,12 @@ Item {
                 roomTaken: shareNoticeLoader.item !== null && mainLayout.height > 0
                     && headerRow.implicitHeight + 2 * mainLayout.spacing + implicitHeight + dockLayout.spacing
                         + shareNoticeLoader.item.implicitHeight > mainLayout.height
+                playingId: chat.playingId
+                // The broker refuses playback while it records. canAttach is false then.
+                playEnabled: chat.canAttach || chat.phase === "choose"
                 onDetachRequested: (itemId, index) => chat.detachItem(itemId, index)
+                onPlayRequested: itemId => chat.enqueueOnce("rec-play:" + itemId)
+                onStopRequested: chat.enqueueOnce("rec-play-stop")
             }
 
             Rectangle {
@@ -2391,7 +2656,7 @@ Item {
                                 event.accepted = false
                                 return false
                             }
-                            function handleEnter(event, composing) {
+                            property var handleEnter: function (event, composing) {
                                 if (composing) {
                                     event.accepted = false
                                     return
@@ -2403,6 +2668,11 @@ Item {
                                 }
                                 if (event.modifiers & Qt.ShiftModifier) {
                                     event.accepted = false
+                                    return
+                                }
+                                // A key held since "Xong" must not send the new clip.
+                                if (event.isAutoRepeat) {
+                                    event.accepted = true
                                     return
                                 }
                                 chat.submit()
@@ -2481,12 +2751,18 @@ Item {
 
                     Item {
                         id: toolsRow
+                        visible: !chat.recording
+                        // Below 368 the drawing widens this row by 6 on each side.
+                        readonly property bool widened: chat.width < 368 && !chat.narrow
+                        Layout.leftMargin: widened ? -6 : 0
+                        Layout.rightMargin: widened ? -6 : 0
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
                         Layout.minimumHeight: implicitHeight
                         Layout.preferredHeight: implicitHeight
-                        readonly property real toolGap: chat.narrow ? 4 : (chat.compact ? 5 : 8)
-                        readonly property real maxModelW: Math.max(0, width - attachBtn.width - reviewModeBox.width - sendBtn.width - 3 * toolGap)
+                        readonly property real toolGap: chat.narrow ? 4 : (widened ? 3 : (chat.compact ? 5 : 8))
+                        readonly property real micRoom: chat.canRecord ? micBtn.width + toolGap : 0
+                        readonly property real maxModelW: Math.max(0, width - attachBtn.width - reviewModeBox.width - sendBtn.width - micRoom - 3 * toolGap)
                         implicitHeight: Math.max(26, attachBtn.implicitHeight, modelChip.implicitHeight, reviewModeBox.implicitHeight)
 
                         C.ToolButton {
@@ -2544,12 +2820,17 @@ Item {
                             readonly property real leadGap: leadW > 0 ? chipGap : 0
                             readonly property real effortW: chat.chipEffortText.length > 0 ? Math.ceil(modelEffortLabel.implicitWidth) : 0
                             readonly property real caretW: Math.ceil(modelCaretLabel.implicitWidth)
-                            readonly property real nameMaxW: Math.max(0, width - leadW - leadGap - effortW - chipGap - caretW)
+                            // 40 px of the name shows about four letters, enough to tell the model.
+                            readonly property real nameMinW: Math.min(Math.ceil(modelNameLabel.implicitWidth), 40)
+                            // The effort goes first when the chip cannot keep that much of the name.
+                            readonly property bool effortFits: leadW + leadGap + nameMinW + effortW + chipGap + caretW <= toolsRow.maxModelW
+                            readonly property real shownEffortW: effortFits ? effortW : 0
+                            readonly property real nameMaxW: Math.max(0, width - leadW - leadGap - shownEffortW - chipGap - caretW)
                             x: attachBtn.x + attachBtn.width + toolsRow.toolGap
                             anchors.verticalCenter: parent.verticalCenter
                             height: 26
                             implicitHeight: 26
-                            implicitWidth: leadW + leadGap + Math.ceil(modelNameLabel.implicitWidth) + effortW + chipGap + caretW
+                            implicitWidth: leadW + leadGap + Math.ceil(modelNameLabel.implicitWidth) + shownEffortW + chipGap + caretW
                             width: Math.min(implicitWidth, toolsRow.maxModelW)
                             padding: 0
                             topPadding: 0
@@ -2631,7 +2912,7 @@ Item {
                                 Text {
                                     id: modelEffortLabel
                                     objectName: "aiModelEffort"
-                                    visible: chat.chipEffortText.length > 0
+                                    visible: chat.chipEffortText.length > 0 && modelChip.effortFits
                                     x: modelNameLabel.x + Math.min(modelNameLabel.width, Math.ceil(modelNameLabel.contentWidth))
                                     y: modelChipContent.lineY
                                     height: modelChipContent.lineH
@@ -2648,7 +2929,7 @@ Item {
                                 Text {
                                     id: modelCaretLabel
                                     objectName: "aiModelCaret"
-                                    x: modelEffortLabel.x + modelChip.effortW + modelChip.chipGap
+                                    x: modelEffortLabel.x + modelChip.shownEffortW + modelChip.chipGap
                                     y: modelChipContent.lineY
                                     height: modelChipContent.lineH
                                     text: "▾"
@@ -2809,6 +3090,55 @@ Item {
                             onActivated: index => chat.autoDemo = index === 1
                         }
 
+                        T.Button {
+                            id: micBtn
+                            objectName: "aiMic"
+                            visible: chat.canRecord
+                            x: sendBtn.x - toolsRow.toolGap - width
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: chat.canRecord ? 24 : 0
+                            height: 26
+                            padding: 0
+                            topPadding: 0
+                            bottomPadding: 0
+                            leftPadding: 0
+                            rightPadding: 0
+                            enabled: chat.micUsable
+                            focusPolicy: Qt.StrongFocus
+                            activeFocusOnTab: enabled && visible
+                            Accessible.name: {
+                                if (enabled)
+                                    return "Ghi âm"
+                                if (chat.phase === "choose")
+                                    return "Cần chọn mô hình trước khi ghi âm"
+                                if (chat.phase === "streaming" || chat.turnInFlight)
+                                    return "Không thể ghi âm khi đang trả lời"
+                                return chat.stagedCount >= 5 ? "Không thể ghi âm khi đã đủ 5 mục" : "Ghi âm"
+                            }
+                            background: Rectangle {
+                                radius: micBtn.enabled ? 10 : Math.min(width, height) / 2
+                                color: "transparent"
+                                border.width: micBtn.enabled ? (micBtn.visualFocus ? 2 : 0) : 1
+                                border.color: micBtn.enabled ? theme.accent : theme.line
+                            }
+                            contentItem: Item {
+                                AiGlyph {
+                                    anchors.centerIn: parent
+                                    width: 18
+                                    height: 18
+                                    name: "mic"
+                                    color: micBtn.enabled ? theme.fg : theme.sub
+                                }
+                            }
+                            property var pressKey: function (event) {
+                                if (!event.isAutoRepeat)
+                                    clicked()
+                            }
+                            Keys.onReturnPressed: event => pressKey(event)
+                            Keys.onEnterPressed: event => pressKey(event)
+                            onClicked: chat.startRecording()
+                        }
+
                         C.Button {
                             id: sendBtn
                             objectName: "aiSend"
@@ -2828,7 +3158,7 @@ Item {
                             text: chat.phase === "streaming" ? "" : "↑"
                             Accessible.name: chat.phase === "streaming" ? "Dừng" : "Gửi"
                             enabled: (chat.phase === "streaming" && !chat.stopQueued)
-                                || (!chat.sendBlockedByPending && !chat.morePending && chat.phase === "ready"
+                                || (!chat.sendBlockedByPending && !chat.morePending && !chat.recordingActive && chat.phase === "ready"
                                     && (composer.text.trim().length > 0 || chat.stagedCount > 0))
                             background: Rectangle {
                                 radius: 13
@@ -2862,6 +3192,39 @@ Item {
                             Keys.onEnterPressed: if (enabled) clicked()
                             onClicked: chat.phase === "streaming" ? chat.requestStop() : chat.submit()
                         }
+                    }
+
+                    AiRecorder {
+                        id: recorder
+                        visible: chat.recording
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        Layout.minimumHeight: toolsRow.implicitHeight
+                        Layout.preferredHeight: toolsRow.implicitHeight
+                        theme: chat.theme
+                        seconds: chat.recordSeconds
+                        level: chat.recordLevel
+                        gap: chat.compact ? 5 : 8
+                        onCancelRequested: chat.endRecording("rec-cancel")
+                        onDoneRequested: chat.endRecording("rec-stop")
+                    }
+                }
+
+                // The second click of a double click must not land on the other row.
+                // It only swallows: keys pass, and nothing looks disabled.
+                MouseArea {
+                    objectName: "aiSwapGuard"
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.bottom: composerInner.bottom
+                    height: toolsRow.implicitHeight
+                    z: 1
+                    enabled: swapGuardTimer.running
+                    acceptedButtons: Qt.AllButtons
+
+                    Timer {
+                        id: swapGuardTimer
+                        interval: Qt.styleHints.mouseDoubleClickInterval
                     }
                 }
             }
