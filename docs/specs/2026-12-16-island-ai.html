@@ -628,7 +628,7 @@ figure:before{display:block;content:'Vuốt ngang để xem phần còn lại �
 │   ├── dbus/           IPC bất đồng bộ với QML
 │   ├── permission/     Quyền thao tác và quyền gửi dữ liệu
 │   ├── session/        Hội thoại, trạng thái và hủy
-│   ├── storage/        SQLite và phiên bản dữ liệu
+│   ├── storage/        Kho lịch sử JSONL và phiên bản dữ liệu
 │   ├── resource/       Hạn mức, thời gian chờ và dọn dẹp
 │   └── tools/
 │       ├── filesystem/
@@ -651,9 +651,9 @@ island-ai/ui/             Applet riêng do plasmawindowed nạp
 scripts/setup-island-ai.sh
 </code></pre>
 <ul>
-<li><strong>Tách trách nhiệm.</strong> <code>cmd/island-ai</code> lắp ghép các thành phần. <code>agent</code> chỉ biết các giao diện cần cho nhiệm vụ. Adapter ACP, D-Bus và SQLite xử lý chi tiết giao thức. Mọi công cụ và dữ liệu gửi ra đều qua kiểm tra quyền trong Go, kể cả yêu cầu từ QML. Không để QML mở kho SQLite hoặc chạy lệnh hệ thống.</li>
+<li><strong>Tách trách nhiệm.</strong> <code>cmd/island-ai</code> lắp ghép các thành phần. <code>agent</code> chỉ biết các giao diện cần cho nhiệm vụ. Adapter ACP, D-Bus và kho lịch sử xử lý chi tiết giao thức. Mọi công cụ và dữ liệu gửi ra đều qua kiểm tra quyền trong Go, kể cả yêu cầu từ QML. Không để QML mở kho lịch sử hoặc chạy lệnh hệ thống.</li>
 <li><strong>Vòng đời.</strong> Mỗi tác vụ có một <code>context.Context</code> gốc với hạn chót. Từng bước nhận context con. Goroutine đọc, ghi và chuyển sự kiện dùng channel hữu hạn, có đường thoát khi hủy. Không tạo goroutine cho từng token. Stop hủy context, gửi yêu cầu hủy ACP, đóng đường ống và chờ thu hồi tiến trình con. Nếu quá hạn, chỉ dừng nhóm do unit AI sở hữu.</li>
-<li><strong>Thư viện dự kiến.</strong> Dùng <a href="https://pkg.go.dev/github.com/godbus/dbus/v5">github.com/godbus/dbus/v5</a> cho session bus, <code>database/sql</code> với <a href="https://pkg.go.dev/modernc.org/sqlite">modernc.org/sqlite</a> cho SQLite và <code>log/slog</code> cho log có cấu trúc. Ghim phiên bản trong Go module sau khi xác nhận tương thích. Mỗi lần nâng cấp schema cần giao dịch, bản sao khôi phục và thử quay về bản cũ.</li>
+<li><strong>Thư viện dự kiến.</strong> Dùng <a href="https://pkg.go.dev/github.com/godbus/dbus/v5">github.com/godbus/dbus/v5</a> cho session bus, thư viện chuẩn của Go cho kho lịch sử và tệp zip, và <code>log/slog</code> cho log có cấu trúc. Ghim phiên bản trong Go module sau khi xác nhận tương thích. Mỗi lần nâng cấp schema cần giao dịch, bản sao khôi phục và thử quay về bản cũ.</li>
 <li><strong>Tích hợp với suite.</strong> Visual Intelligence chỉ bàn giao ảnh khi người dùng chọn Ask AI in Island. Shelf chỉ trao tệp đã chọn. Giữ riêng các nhánh BYOK, Ollama và CLI cũ của Visual Intelligence, không dùng làm fallback. Hai tính năng này phải tiếp tục hoạt động độc lập nếu backend Go bị thiếu hoặc lỗi. Không mở lại dịch vụ, chia sẻ cơ sở dữ liệu hoặc thay đổi quy trình cài đặt của các thành phần trước đó.</li>
 </ul>
 <h3>Trách nhiệm và ranh giới lỗi</h3>
@@ -697,7 +697,7 @@ scripts/setup-island-ai.sh
 <td data-heading="Khi gặp lỗi">Không đủ quyền → dừng bước. Lỗi một công cụ không làm treo giao diện hay dừng app khác.</td>
 </tr>
 <tr>
-<td data-heading="Thành phần dự kiến">Kho SQLite của Island AI</td>
+<td data-heading="Thành phần dự kiến">Kho dữ liệu của Island AI</td>
 <td data-heading="Trách nhiệm">Trạng thái đăng xuất, lựa chọn model theo hồ sơ, lịch sử, liên kết phiên, quyền và nhật ký tối thiểu trong thư mục XDG riêng.</td>
 <td data-heading="Khi gặp lỗi">Hỏng kho quyền → mặc định từ chối. Lỗi lưu → báo rõ, không tuyên bố đã lưu hay tự ghi đè cơ sở dữ liệu hỏng.</td>
 </tr>
@@ -750,7 +750,7 @@ scripts/setup-island-ai.sh
 </tbody>
 </table></div>
 <p>Với nhánh chỉ đọc cục bộ, MCP nhận <strong>0 byte dữ liệu từ nguồn</strong>. Không đưa tên, số lượng, dung lượng, dấu vết lỗi hoặc thông tin suy ra vào <code>content</code>, <code>structuredContent</code>, metadata, thông báo tiến độ hay lệnh gọi sau. Quy tắc áp dụng cả cho <a href="https://modelcontextprotocol.io/specification/2025-11-25/server/tools">lỗi công cụ MCP</a>. Trả mã trước khi đọc giúp hạn chế lộ thời gian xử lý, chưa chứng minh loại được mọi kênh suy luận.</p>
-<p>Gắn <code>local_only=1</code> từ lúc tạo sự kiện cho đến khi hiển thị. Nếu được phép lưu, giữ cờ trong SQLite của đúng hồ sơ. Không lưu mặc định log thô, không phát lại thẻ khi khôi phục ACP, tóm tắt lịch sử, tạo cache cho model hoặc ghi telemetry. Không tái dùng kết quả đã giữ tại máy cho một yêu cầu gửi khác.</p>
+<p>Gắn <code>local_only=1</code> từ lúc tạo sự kiện cho đến khi hiển thị. Nếu được phép lưu, giữ cờ trong kho lịch sử của đúng hồ sơ. Không lưu mặc định log thô, không phát lại thẻ khi khôi phục ACP, tóm tắt lịch sử, tạo cache cho model hoặc ghi telemetry. Không tái dùng kết quả đã giữ tại máy cho một yêu cầu gửi khác.</p>
 <h4 id="task-end">Khi nào một taskId kết thúc?</h4>
 <ol>
 <li>Go đăng ký nhánh đọc cục bộ vào <code>taskId</code> trước khi trả mã MCP. Lượt ACP và nhánh đọc dùng chung <code>context.Context</code> gốc. Chỉ bắt đầu đọc khi đã trả mã và quyền vẫn còn hiệu lực. Không gắn vòng đời đọc vào hàm xử lý MCP đã trả về.</li>
@@ -859,10 +859,10 @@ scripts/setup-island-ai.sh
 <p><strong>Giới hạn tin cậy.</strong> Gắn session với unique bus name, kiểm tra credentials của sender và vòng đời chủ sở hữu. UID, PID và tên binary không phân biệt mọi plasmoid trong cùng Plasma. Không broadcast dữ liệu. Chỉ client cửa sổ riêng được xác minh mới duyệt ghi. Kiểm tra PID, nonce và phiên bus của <a href="#runtime">applet plasmawindowed</a>. Nếu không chứng minh được danh tính cho thao tác nhạy cảm, khóa thao tác đó. Không giả định QML thuần có kênh IPC bí mật. Quyền file 0600 cũng không cách ly tiến trình độc hại cùng UID.</p>
 <h3>Hồ sơ cô lập và lưu trữ</h3>
 <ul>
-<li>Mỗi hồ sơ có UUID do Go sinh, tên hiển thị, thư mục CLI, SQLite, quyền, audit và lựa chọn model riêng. Có thể tạo, chọn, khóa hoặc xóa riêng với xác nhận. Chỉ một hồ sơ hoạt động. Xóa hồ sơ không xóa phiên CLI chung, file nguồn hay dữ liệu đã gửi. Không tự chuyển hồ sơ khi hết quota.</li>
+<li>Mỗi hồ sơ có UUID do Go sinh, tên hiển thị, thư mục CLI, lịch sử, quyền, audit và lựa chọn model riêng. Có thể tạo, chọn, khóa hoặc xóa riêng với xác nhận. Chỉ một hồ sơ hoạt động. Xóa hồ sơ không xóa phiên CLI chung, file nguồn hay dữ liệu đã gửi. Không tự chuyển hồ sơ khi hết quota.</li>
 <li>UUID chỉ phân vùng dữ liệu. <a href="https://agentclientprotocol.com/protocol/v1/schema">ACP AuthAccount</a> quy định thông tin hiển thị không dùng làm định danh ổn định. Không dùng email, tên, hash của chúng, exit code đăng nhập hay session ID để chứng minh danh tính. Chỉ nối lại khi có bằng chứng liên tục của phiên cô lập qua cơ chế chính thức đã kiểm chứng. Đăng nhập mới, mất bằng chứng hoặc đổi tài khoản → khóa dữ liệu cũ, cho tạo hồ sơ sạch. Không tự phục hồi quyền gửi, liên kết ACP hoặc lịch sử. Mỗi lần khóa hoặc đổi hồ sơ, Go tăng số thế hệ phiên (epoch) để vô hiệu hóa cursor, handle và phiếu cũ.</li>
-<li>SQLite v1 theo từng UUID. <code>profile(id PK, locked, epoch)</code>, <code>preference(id PK, mode, model, effort)</code>, <code>chat(id PK, acp_session, updated)</code>, <code>message(chat_id FK, seq, role, body, local_only NOT NULL, bytes)</code> với khóa ghép chat và seq, <code>grant_scope(id PK, task_kind, action, source, scope, destination, data_kind, revoked)</code> và <code>audit(id PK, action, result, bytes, time)</code>. Không lưu phiếu duyệt ghi, OAuth hoặc ảnh thô. Loại nội dung local_only khỏi context và bộ nhớ đệm của agent.</li>
-<li>Giao dịch migration theo <code>PRAGMA user_version</code>, thử WAL với một writer, <code>foreign_keys=ON</code>, <code>busy_timeout=1000</code> ms và queue hữu hạn. Đo cả WAL, checkpoint và backup. Khi đầy, dừng lưu thêm, báo rõ và cho xóa hội thoại theo lựa chọn. Không tự xóa quyền hoặc dữ liệu cần Undo. Mở lại ở trạng thái khóa khi kho hỏng.</li>
+<li><strong>Lịch sử, đổi ngày 23/12/2026.</strong> Mỗi cuộc trò chuyện là một tệp JSONL chỉ ghi thêm, đặt trong thư mục riêng của hồ sơ, kèm một chỉ mục dựng lại được. Thay cho SQLite dự kiến trước đây, vì lịch sử chỉ cần danh sách, tìm theo tiêu đề và đọc trọn cuộc, còn một tệp hỏng chỉ ảnh hưởng một cuộc. Định dạng, quy tắc khôi phục và cách mở lại phiên nằm trong <a href="../superpowers/specs/2026-12-23-island-ai-ui-v2-history-design.md">tài liệu thiết kế giao diện mới và lịch sử</a>. Không lưu phiếu duyệt ghi, OAuth, ảnh thô, bản ghi âm hoặc sự kiện CLI thô. Nội dung local_only không vào context và bộ nhớ đệm của agent.</li>
+<li>Nơi lưu quyền đã cấp và audit sẽ được chốt khi làm READ và SHARE. Khi lịch sử đạt 50 MiB, dừng gửi, báo rõ và cho người dùng tải xuống hoặc xóa cuộc trò chuyện. Không tự xóa dữ liệu. Tệp hỏng chỉ mở để đọc phần còn lại, không ghi đè.</li>
 </ul>
 <h3 id="logout">Đăng xuất khỏi Island AI</h3>
 <p>Trong <strong>Cài đặt → Hồ sơ → Đăng xuất khỏi Island AI</strong>, giải thích rằng phiên Antigravity CLI dùng chung vẫn được giữ. Nếu đang chạy hoặc chờ duyệt, cho chọn <strong>Tiếp tục tác vụ</strong> hoặc <strong>Dừng và đăng xuất</strong>. Hủy hộp thoại giữ nguyên công việc.</p>
@@ -967,6 +967,7 @@ scripts/setup-island-ai.sh
 <li><strong>Mô hình.</strong> Chỉ hiện mô hình Gemini lấy từ CLI. Mặc định Gemini 4 Hydrogen · Medium. Đổi được giữa cuộc trò chuyện, áp dụng từ tin kế tiếp, khóa khi đang trả lời. Không tự đổi khi hết hạn mức hoặc gặp lỗi.</li>
 <li><strong>Nút dừng</strong> chỉ dừng câu trả lời đang chạy và giữ phiên. Đăng xuất kết thúc phiên.</li>
 <li><strong>Ranh giới.</strong> Go đọc tệp, clipboard và micro ở ngoài sandbox, chỉ khi người dùng thao tác, rồi chuyển nội dung qua ACP. CLI không nhận đường dẫn thật hay công cụ đọc tệp. Tên gửi đi có dạng <code>attachment:///tên-tệp</code>.</li>
+<li><strong>Giao diện hiện hành, duyệt ngày 23/12/2026.</strong> Tab AI theo <a href="assets/2026-12-23-island-ai-v2.html">bản vẽ mới</a> gồm 46 trạng thái cho nền sáng và nền tối. Bản này thay mọi bản vẽ trước của tab AI, kể cả hình minh họa phía trên. Cách hoạt động nằm trong <a href="../superpowers/specs/2026-12-23-island-ai-ui-v2-history-design.md">tài liệu thiết kế</a>.</li>
 <li><strong>Phần giao diện mới.</strong> Nút 🎙 bên trái nút gửi, hàng thẻ đính kèm phía trên ô soạn, menu của nút ＋, khung chọn cho @ và cho mô hình. Dùng lại màu, bo góc và phông chữ của bản vẽ gốc. Theo <a href="assets/2026-12-22-composer-mockup.html">bản vẽ trình soạn thảo</a> gồm 34 trạng thái, người dùng duyệt ngày 22/12/2026. Ở cỡ hẹp, bản vẽ này ẩn dấu ✦ trước tên mô hình để hiện đủ mức suy luận.</li>
 </ul>
 <p><strong>Ngoại lệ cho tài khoản thật.</strong> Ngày 22/12/2026 người dùng cho phép tối đa 8 lượt trong VM với tài khoản Google của mình: 3 lượt kiểm tra sớm và 5 lượt nghiệm thu, chỉ dùng mẫu do dự án tạo. Người dùng tự đăng nhập. Không dùng credit trả phí, không tự gửi lại. Cả 8 lượt đã dùng hết khi tìm lỗi và thử ảnh, ghi âm. Ngày 23/12/2026 người dùng duyệt thêm tối đa 5 lượt nghiệm thu với cùng điều kiện; cả 5 lượt đã dùng, kết quả ở <a href="../../island-ai/README.md#p05n6-real">P0.5N.6</a>. Ngoại lệ này không mở G0 và không áp dụng cho việc khác.</p>
@@ -1146,7 +1147,7 @@ CGO_ENABLED=0 go build -trimpath -o ./out/island-ai ./cmd/island-ai
 <tr>
 <td data-heading="ID">P1.4</td>
 <td data-heading="Phụ thuộc">P1.3</td>
-<td data-heading="Việc cần làm">SQLite riêng, phân trang, đổi hồ sơ, khóa epoch cũ, thử nâng schema, phục hồi và xóa</td>
+<td data-heading="Việc cần làm">Kho lịch sử riêng, phân trang, đổi hồ sơ, khóa epoch cũ, đọc phiên bản cũ, phục hồi và xóa</td>
 <td data-heading="Hành vi phải kiểm chứng">Khởi động lại chỉ hiện cuộc Island phù hợp. Không chạy lại thao tác đang dở.</td>
 </tr>
 <tr>
@@ -1490,7 +1491,7 @@ CGO_ENABLED=0 go build -trimpath -o ./out/island-ai ./cmd/island-ai
 <td data-heading="Cảnh báo từ">500 MiB</td>
 </tr>
 <tr>
-<td data-heading="Thành phần">SQLite và buffer</td>
+<td data-heading="Thành phần">Kho lịch sử và buffer</td>
 <td data-heading="Mục tiêu RAM">≤ 8 MiB</td>
 <td data-heading="Cảnh báo từ">16 MiB</td>
 </tr>
@@ -1506,7 +1507,7 @@ CGO_ENABLED=0 go build -trimpath -o ./out/island-ai ./cmd/island-ai
 </tr>
 </tbody>
 </table></div>
-<p>Đo tổng theo nhóm AI cộng phần tăng PSS trong Plasma. Các dòng SQLite, buffer và ảnh là chi phí thành phần đã nằm trong tiến trình. Không cộng trùng. Cảnh báo yêu cầu phân tích và giảm tải, không tự nâng ngân sách. Đối chiếu cấu hình chuẩn và VM ít RAM, thử cả khi không còn đủ dư địa khởi động. Ghi mức RAM trống tối thiểu thực đo, gồm đỉnh khởi động và phần dự phòng cho desktop. Không dùng kích thước binary để dự báo OOM.</p>
+<p>Đo tổng theo nhóm AI cộng phần tăng PSS trong Plasma. Các dòng kho lịch sử, buffer và ảnh là chi phí thành phần đã nằm trong tiến trình. Không cộng trùng. Cảnh báo yêu cầu phân tích và giảm tải, không tự nâng ngân sách. Đối chiếu cấu hình chuẩn và VM ít RAM, thử cả khi không còn đủ dư địa khởi động. Ghi mức RAM trống tối thiểu thực đo, gồm đỉnh khởi động và phần dự phòng cho desktop. Không dùng kích thước binary để dự báo OOM.</p>
 <h3 id="budget">Phân bổ CPU và kiểm tra bộ nhớ</h3>
 <p><strong>Quyết định ngày 21.12.2026 cho Quick Chat.</strong> Bộ nhớ được phép vượt 10 MiB, nhưng không được rò rỉ. Một lượt đo không đạt khi Private_Dirty của plasmashell tăng quá 128 KiB mỗi chu kỳ ở nửa sau hoặc ở 10 chu kỳ cuối, hoặc khi còn bộ hẹn giờ lấy dữ liệu chạy lúc thu gọn. Mức tăng tuyệt đối được ghi lại và cảnh báo khi vượt 20 MiB. Không dùng PSS để chấm.</p>
 <p>Trong VM, tạo một slice thuộc phiên người dùng chỉ dành cho Island AI. Giữ <code>MemoryHigh=640M</code>, <code>MemoryMax=1G</code>, <code>TasksMax=256</code> ở slice cha. <strong>Không đặt CPUQuota chung ở slice này.</strong> Xác minh giới hạn có hiệu lực ở cấp trên, vị trí từng PID và các controller khả dụng. Không sửa giới hạn của phiên desktop, Plasma Shell, KWin, CLI ngoài Island hoặc ứng dụng khác.</p><div class="table" tabindex="0"><table>
@@ -1540,12 +1541,12 @@ CGO_ENABLED=0 go build -trimpath -o ./out/island-ai ./cmd/island-ai
 </ul>
 <p>Các mức trên giữ nguyên giới hạn cứng, tối đa một tác vụ, hàng đợi 256 KiB và sự kiện 32 KiB. Không trì hoãn Stop, yêu cầu quyền hoặc sự kiện kết thúc để chờ gom dữ liệu. Không hủy tác vụ đang chạy chỉ vì thu nhỏ cửa sổ.</p>
 <h3>Xử lý theo luồng và backpressure</h3>
-<p><code>ACP stdio → đọc JSON-RPC có giới hạn → giải mã từng phần → channel hữu hạn → parser tăng dần → hai hàng đợi UI và SQLite</code></p>
+<p><code>ACP stdio → đọc JSON-RPC có giới hạn → giải mã từng phần → channel hữu hạn → parser tăng dần → hai hàng đợi UI và lịch sử</code></p>
 <ul>
 <li>Chỉ một tác vụ và một yêu cầu model do Island khởi tạo tại một thời điểm trên mọi panel. Khi bận, trả Busy. Đọc file, log, ảnh và phản hồi theo chunk. Chặn frame quá lớn trước khi cấp phát toàn bộ. Không nhân bản hội thoại mỗi token. Xử lý đúng khi chia giữa ký tự UTF-8, dòng, code fence hoặc hunk.</li>
 <li>Go phân tích Markdown và diff theo block có kiểu, giới hạn độ sâu và chiều dài, bỏ HTML chủ động và URL tải ngoài. QML chỉ render phần nhìn thấy bằng ListView. Cắt trang an toàn và giữ vị trí cuộn. Có thể dùng tô màu sẵn có ở UI riêng khi đạt benchmark.</li>
 <li>Gom delta mỗi <strong>40 ms</strong> khi có dữ liệu, tối đa 25 đợt/giây. Dừng timer khi hết dữ liệu. Đầy queue thì gộp delta cùng đoạn, gửi mốc đồng bộ lại và lấy snapshot giới hạn. Tách đường điều khiển cho Stop, thu hồi, review, lỗi và kết thúc. Không bỏ phiếu duyệt, không chặn hủy khi consumer chậm.</li>
-<li>Một writer SQLite gom giao dịch. Chỉ ghi nội dung được phép. Khi nghẽn kéo dài, áp backpressure rồi dừng có báo lỗi trước khi vượt trần. Chốt dữ liệu còn hợp lệ khi kết thúc, giải phóng buffer, goroutine, pipe và file. Không chờ đĩa trên UI thread.</li>
+<li>Một writer lịch sử, ghi xuống đĩa trước khi gửi tin nhắn. Chỉ ghi nội dung được phép. Khi nghẽn kéo dài, áp backpressure rồi dừng có báo lỗi trước khi vượt trần. Chốt dữ liệu còn hợp lệ khi kết thúc, giải phóng buffer, goroutine, pipe và file. Không chờ đĩa trên UI thread.</li>
 </ul>
 <h3>Vòng đời và hạn mức</h3>
 <div class="table" tabindex="0"><table>
@@ -1669,7 +1670,7 @@ CGO_ENABLED=0 go build -trimpath -o ./out/island-ai ./cmd/island-ai
 </tr>
 <tr>
 <td data-heading="Mã">S10</td>
-<td data-heading="Tình huống thử">Đĩa đầy, file chỉ đọc, thay đổi cạnh tranh, quyền bị hỏng, SQLite bị khóa, lỗi nâng schema, backup thất bại</td>
+<td data-heading="Tình huống thử">Đĩa đầy, file chỉ đọc, thay đổi cạnh tranh, quyền bị hỏng, kho lịch sử bị khóa, định dạng lạ, backup thất bại</td>
 <td data-heading="Kết quả bắt buộc">Giữ nguyên file gốc, không cấp thêm quyền, báo lỗi và dọn tạm.</td>
 </tr>
 <tr>
@@ -1709,7 +1710,7 @@ CGO_ENABLED=0 go build -trimpath -o ./out/island-ai ./cmd/island-ai
 </tr>
 <tr>
 <td data-heading="Mã">S18</td>
-<td data-heading="Tình huống thử">Đổi model thất bại, SQLite chỉ đọc, model đã nhớ hết quota hoặc mất hỗ trợ, mở hội thoại cũ</td>
+<td data-heading="Tình huống thử">Đổi model thất bại, kho lưu chỉ đọc, model đã nhớ hết quota hoặc mất hỗ trợ, mở hội thoại cũ</td>
 <td data-heading="Kết quả bắt buộc">Không ghi đè lựa chọn cũ. Báo lỗi, không đổi model hoặc tự gửi nếu chưa được xác nhận.</td>
 </tr>
 <tr>
@@ -1739,7 +1740,7 @@ CGO_ENABLED=0 go build -trimpath -o ./out/island-ai ./cmd/island-ai
 </tr>
 <tr>
 <td data-heading="Mã">S24</td>
-<td data-heading="Tình huống thử">Hội thoại dài, chunk chia giữa ký tự, UI và SQLite chậm, Stop khi queue đầy</td>
+<td data-heading="Tình huống thử">Hội thoại dài, chunk chia giữa ký tự, UI và ổ đĩa chậm, Stop khi queue đầy</td>
 <td data-heading="Kết quả bắt buộc">RAM hữu hạn, ghép đúng dữ liệu, không mất sự kiện điều khiển. Kiểm tra cả 60/180/300 giây khi vẫn mở Quick Chat và sau khi đóng.</td>
 </tr>
 <tr>
@@ -2581,7 +2582,7 @@ CGO_ENABLED=0 go build -trimpath -o ./out/island-ai ./cmd/island-ai
 </tr>
 <tr>
 <td data-heading="Giai đoạn">Phase 1</td>
-<td data-heading="Nội dung">Go service, D-Bus, lịch sử SQLite, hủy và kết nối lại</td>
+<td data-heading="Nội dung">Go service, D-Bus, lịch sử riêng, hủy và kết nối lại</td>
 <td data-heading="Ước tính">4–7 ngày</td>
 </tr>
 <tr>
