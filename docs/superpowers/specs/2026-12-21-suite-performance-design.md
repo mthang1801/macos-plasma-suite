@@ -194,7 +194,14 @@ Rust first. The order inside the Rust work follows two rules: the largest measur
 | **P2** | What is left of the QML and Liquid Glass review: Dock app-grid growth (~0.1 MB per open), glass matrix (needs the owner at the machine), UI/UX audit and the fixes the owner picks | partly | measured improvement; owner's rating |
 | **R8** | 24 h soak, acceptance against §7, Python removed | yes | all budgets met, owner sign-off |
 
-N1 is a serious defect and independent of the Rust work. It comes directly after R1 and may run earlier if the owner asks.
+N1 was a serious defect and independent of the Rust work.
+
+**Status on 2026-12-22:** R1 and N1 are done. Next: R2.
+
+R5 also has to cover two things found while checking the owner's iPhone:
+
+- An iPhone paired only over classic Bluetooth cannot deliver notifications: ANCS needs a Bluetooth LE bond. Today the Island only says "Waiting for iPhone (BLE)". Say what is wrong and how to pair again from the iPhone.
+- While Bluetooth is off, the daemon retries every 10 s and logs a warning each time (8,160 of them). Wait for the adapter instead.
 
 Status of the old phases:
 
@@ -271,3 +278,8 @@ Rules carried over:
   - CPU per run: `system_services_probe.py` 112 ms (every 5 s, per screen), `privacy_probe.py` 70 ms (every 4 s, per screen), `trash_helper.py status` 46 ms (every 15 s).
   - 200 notifications in 10 s with the suite: freezes of 4.0–4.4 s, 355 → 2,388 MB, the UI thread still 98 % busy afterwards. Stock Plasma: 26 ms. The Notification Center alone reproduces it. With cards created only while the panel is open (trial): 36 ms and normal memory. This is N1.
   - Owner's machine, 6 h 15 min after the last restart: 376 MB, no crash.
+
+**2026-12-22, night (N1 done)**
+- Cause: `NotificationManager.Notifications` with grouping emits `layoutChanged` for every message. A QML view treats that as a reset and rebuilds every card, also in the closed window of each screen.
+- 200 notifications in 10 s, Notification Center alone, two screens: longest block 5-48 ms (before 4.0-7.0 s), about +10 MB (before about +1,700 MB). Cases: panel closed, open, a group expanded, opened afterwards, twice in a row.
+- Whole suite, panel open: 36 ms (before 4.7 s), 407 → 487 → 470 MB; the UI thread was still at 6.8 % right after the burst. Measured before the last changes of the slice.
