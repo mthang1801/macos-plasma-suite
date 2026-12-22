@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- **Visual Intelligence no longer exposes secrets on the command line:** the AI key, prompts, screen text and copied text (including Wi-Fi passwords from QR codes) were visible to every user of the computer and stayed in `plasmashell` memory until logout. They now travel in a one-shot file inside the private runtime directory, and `gemini`, `claude` and Klipper no longer receive them as arguments either. `vi_engine.py ask` and `copy-text` take `--request-file` instead of the old options.
+
 ### Added
 - **Unified Phone Continuity Bridge (`continuity/` + Dynamic Island):**
   - **iPhone Continuity (0 third-party iOS apps):** Pure user-space Python `asyncio` daemon (`macos-continuity.service`) with BlueZ BLE **ANCS** (`SolicitUUIDs` advertising, multi-packet UTF-8 attribute assembly, contextual 1-click **OTP** extraction, incoming call `Accept`/`Decline`, battery reporting) + dual-site `aiohttp` 2-way Clipboard API (`127.0.0.1:18765` QML long-poll & RFC1918/Tailscale LAN `0.0.0.0:8765`), pure-Python ISO QR pairing page (`/setup`) with browser text send/receive box, iOS HTTP-safe copy fallback, and 1-tap Apple Shortcuts `?token=` URLs for Back Tap.
@@ -14,8 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Suite Integration:** Integrated `scripts/setup-continuity.sh` cleanly into `scripts/install-suite.sh` (`--skip-continuity` / `--with-continuity` / `--uninstall`) and refreshed `README.md` and `README.vi.md`.
 
 ### Fixed
-- **Desktop freezes that grow with uptime:** Topbar, Control Center and Dynamic Island gave every background command a unique name, and Plasma keeps each name forever, so `plasmashell` slowed down until it stalled for over a second at every poll. Command names are now reused through `shared/CommandSlots.js`.
+- **Desktop freezes that grow with uptime:** Topbar, Control Center, Dynamic Island and Visual Intelligence gave every background command a unique name, and Plasma keeps each name forever, so `plasmashell` slowed down until it stalled for over a second at every poll. Command names are now reused through `shared/CommandSlots.js`.
 - **Lost clicks with two screens:** identical commands sent at the same moment from two instances of a widget (for example mute in both Control Centers) were merged into one; each now runs.
+- **Dynamic Island popup opened on the wrong screen the first time:** on its first show Qt moved the LayerShell window to the screen at `0,0` because it had no position yet; `openFromAnchor` now sets `x` and `y` to the target screen's `virtualX` and `virtualY`.
 
 ## [1.2.0] - 2026-12-15
 
