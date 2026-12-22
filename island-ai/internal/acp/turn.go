@@ -83,6 +83,7 @@ func (c *Client) Prompt(ctx context.Context, t Turn) error {
 	}
 	var cancelled atomic.Bool
 	p := prompt{SessionID: c.session, Content: content, cancelFlag: &cancelled, Turn: t}
+	c.report = TurnReport{}
 	var reply struct{ StopReason string }
 	if err := c.call(ctx, "session/prompt", p, &reply); err != nil {
 		return err

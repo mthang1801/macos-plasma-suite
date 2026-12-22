@@ -45,6 +45,7 @@ type Client struct {
 	failureStage string
 	shape        SetupShape
 	updates      int
+	report       TurnReport
 }
 
 func (c *Client) writeFrame(v any) error {
@@ -81,6 +82,7 @@ type frame struct {
 		Options   []struct{ Kind, OptionID string }
 		Update    struct {
 			SessionUpdate string
+			Kind          string
 			Content       messageBlock
 		}
 	}
@@ -187,6 +189,7 @@ func (c *Client) call(ctx context.Context, method string, params any, result any
 				f.Method == "session/update" && f.ID == nil && f.Error == nil && f.Result == nil {
 				switch f.Params.Update.SessionUpdate {
 				case "tool_call", "tool_call_update":
+					c.count(&f)
 					continue
 				}
 			}
@@ -231,14 +234,13 @@ func (c *Client) event(ctx, cancelCtx context.Context, turn prompt, f *frame, ca
 		return ErrProtocol
 	}
 	if f.Method == "session/request_permission" && f.ID != nil {
+		c.report.Asked++
 		return c.review(ctx, cancelCtx, turn, *f, cancelled)
 	}
 	if f.Method != "session/update" || f.ID != nil {
 		return ErrProtocol
 	}
-	if f.Params.Update.SessionUpdate == "config_option_update" {
-		c.updates++
-	}
+	c.count(f)
 	if turn.SessionID != "" && f.Params.SessionID == turn.SessionID {
 		update := f.Params.Update
 		if update.SessionUpdate == "agent_message_chunk" && update.Content.Type == "text" && turn.Delta != nil && (cancelled == nil || !cancelled.Load()) {

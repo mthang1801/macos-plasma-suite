@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"image"
+	"image/png"
 	"io"
 	"os"
 	"path/filepath"
@@ -82,18 +84,30 @@ func TestMediaProbe(t *testing.T) {
 		}
 	})
 
-	t.Run("miss and numeric audio marker", func(t *testing.T) {
+	t.Run("numeric markers", func(t *testing.T) {
 		dir := writeFakeSamples(t)
 		var out bytes.Buffer
 		fake := &fakeMediaPrompter{
-			replies: []string{"147", "nope", "it said 36"},
+			replies: []string{"CAM 47", "82", "it said 36"},
 		}
 		if err := runMediaPrompts(t.Context(), fake, &out, dir, func() bool { return true }); err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		want := "ISLAND_MEDIA image=miss\nISLAND_MEDIA pdf=miss\nISLAND_MEDIA audio=pass\n"
-		if out.String() != want {
-			t.Fatalf("got %q, want %q", out.String(), want)
+		if !strings.HasSuffix(out.String(), "ISLAND_MEDIA audio=pass\n") {
+			t.Fatalf("got %q", out.String())
+		}
+	})
+
+	// Real turns are few. The first miss must be explained before the next.
+	t.Run("a miss stops the run", func(t *testing.T) {
+		dir := writeFakeSamples(t)
+		var out bytes.Buffer
+		fake := &fakeMediaPrompter{replies: []string{"147", "82", "36"}}
+		if err := runMediaPrompts(t.Context(), fake, &out, dir, func() bool { return true }); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if out.String() != "ISLAND_MEDIA image=miss\n" || len(fake.turns) != 1 {
+			t.Fatalf("turns=%d output=%q", len(fake.turns), out.String())
 		}
 	})
 
@@ -348,4 +362,72 @@ func TestMediaSetupRetry(t *testing.T) {
 	if calls != 1 || err == nil {
 		t.Fatalf("cancelled wait: calls=%d err=%v", calls, err)
 	}
+}
+
+// The run on 2026-12-22 answered three turns and matched none. Over the real
+// wire format, each turn must say why without recording the reply.
+func TestMediaTurnReport(t *testing.T) {
+	const open = `{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"promptCapabilities":{"image":true,"audio":true,"embeddedContext":true}}}}` + "\n" +
+		`{"jsonrpc":"2.0","id":2,"result":{"sessionId":"m","configOptions":[{"id":"model","category":"model","type":"select","currentValue":"gemini-4-hydrogen","options":[{"value":"gemini-helium"},{"value":"gemini-4-hydrogen"}]},` +
+		`{"id":"thought_level","category":"thought_level","type":"select","currentValue":"medium","options":[{"value":"medium"}]}]}}` + "\n"
+	const done = `{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}` + "\n"
+	event := func(update string) string {
+		return `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"m","update":{` + update + `}}}` + "\n"
+	}
+	say := func(text string) string {
+		return event(`"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"` + text + `"}`)
+	}
+	const ask = `{"jsonrpc":"2.0","id":"p","method":"session/request_permission","params":{"sessionId":"m","toolCall":{"toolCallId":"t","title":"Read /home/secret"},"options":[{"kind":"allow_once","optionId":"y"},{"kind":"reject_once","optionId":"n"}]}}` + "\n"
+	for _, tc := range []struct{ name, wire, want string }{
+		{"split marker", say("CAM 4") + say("7"),
+			"ISLAND_MEDIA turn=image text=6 tools=0 tool=none asked=0 said=number\nISLAND_MEDIA image=pass\n"},
+		{"nothing", "",
+			"ISLAND_MEDIA turn=image text=0 tools=0 tool=none asked=0 said=empty\nISLAND_MEDIA image=miss\n"},
+		{"tried to read a file", event(`"sessionUpdate":"tool_call","toolCallId":"t","kind":"read","title":"/home/secret"`) + ask +
+			event(`"sessionUpdate":"tool_call_update","toolCallId":"t","kind":"read","content":[{"type":"content"}]`) + say("I can't see an image."),
+			"ISLAND_MEDIA turn=image text=21 tools=1 tool=read asked=1 said=unseen\nISLAND_MEDIA image=miss\n"},
+		{"unknown tool", event(`"sessionUpdate":"tool_call","toolCallId":"t","kind":"/home/secret"`) + say("hello"),
+			"ISLAND_MEDIA turn=image text=5 tools=1 tool=other asked=0 said=text\nISLAND_MEDIA image=miss\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			for name, data := range map[string][]byte{"sample.png": tinyPNG(t), "sample.pdf": []byte("%PDF-1.4"), "sample.wav": []byte("RIFF")} {
+				if err := os.WriteFile(filepath.Join(dir, name), data, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var sent, out bytes.Buffer
+			c := acp.New(io.NopCloser(strings.NewReader(open+tc.wire+done)), nopSink{&sent})
+			if err := c.Open(t.Context(), ""); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := c.Select(t.Context(), ""); err != nil {
+				t.Fatal(err)
+			}
+			_ = runMediaPrompts(t.Context(), c, &out, dir, func() bool { return true })
+			first, _, _ := strings.Cut(out.String(), "ISLAND_MEDIA turn=pdf")
+			first, _, _ = strings.Cut(first, "ISLAND_MEDIA pdf=")
+			if first != tc.want {
+				t.Fatalf("got %q, want %q", first, tc.want)
+			}
+		})
+	}
+	for _, line := range []string{
+		"ISLAND_MEDIA turn=image text=5 tools=1 tool=/home/x asked=0 said=text",
+		"ISLAND_MEDIA turn=image text=5 tools=1 tool=read asked=0 said=CAM 47",
+		"ISLAND_MEDIA turn=image text=5",
+	} {
+		if isMediaLine(line) {
+			t.Errorf("accepted %q", line)
+		}
+	}
+}
+
+func tinyPNG(t *testing.T) []byte {
+	t.Helper()
+	var b bytes.Buffer
+	if err := png.Encode(&b, image.NewGray(image.Rect(0, 0, 2, 2))); err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes()
 }

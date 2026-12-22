@@ -102,6 +102,32 @@ func shapeOf(raw []byte) SetupShape {
 	return s
 }
 
+// TurnReport counts what happened in the latest turn, for diagnosis only.
+// Tool is a fixed ACP tool kind, "other" or "none", never a title or path.
+type TurnReport struct {
+	Tools, Asked int
+	Tool         string
+}
+
+// TurnReport reports the latest turn.
+func (c *Client) TurnReport() TurnReport {
+	r := c.report
+	r.Tool = known(r.Tool, "read", "edit", "delete", "move", "search", "execute", "think", "fetch")
+	return r
+}
+
+func (c *Client) count(f *frame) {
+	switch u := f.Params.Update; u.SessionUpdate {
+	case "config_option_update":
+		c.updates++
+	case "tool_call":
+		c.report.Tools++
+		if c.report.Tool == "" {
+			c.report.Tool = u.Kind
+		}
+	}
+}
+
 func present(raw json.RawMessage) bool { return len(raw) > 0 && string(raw) != "null" }
 
 func known(word string, words ...string) string {

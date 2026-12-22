@@ -21,8 +21,33 @@ The Plasma panel is skipped. Only the worker receives `/run/island/samples` read
 The broker forwards only whitelisted `ISLAND_MEDIA` lines:
 
 - `ISLAND_MEDIA option=<id> values=<gemini- ids only, comma separated, max 32>` (and `thought_level` values)
+- `ISLAND_MEDIA setup …`: how many config options and models the CLI offered, as counts and fixed labels
+- `ISLAND_MEDIA turn=<kind> text=<bytes> tools=<n> tool=<ACP tool kind> asked=<n> said=<empty|unseen|number|text>`:
+  how a turn went. `asked` counts permission requests, which this probe always rejects. The reply is never recorded.
 - `ISLAND_MEDIA <image|pdf|audio>=pass|miss|<failure stage>`
 
-## Status
+If no Gemini model is offered, the probe opens a fresh CLI process, at most
+three times, without a new sign-in. This sends no turn. The run stops at the
+first `miss`.
 
-Not run yet (Task 2 Step 7 has not been executed).
+## Results
+
+CLI 1.6.1, 2026-12-22. The user signed in. 3 of the 8 approved real turns are spent.
+
+| Run | Turns sent | Result |
+| --- | --- | --- |
+| 1 | 0 | `session=model`. No Gemini model option was reported. Cause unknown. |
+| 2 | 3 | Session opened at the first attempt. `image=miss`, `pdf=miss`, `audio=miss`. |
+
+Catalogue in run 2: `model` with `gemini-helium` and `gemini-4-hydrogen`, a
+separate `thought_level` with `low`, `medium`, `high` and `xhigh`, and a `mode`
+option with three values. The probe used `gemini-4-hydrogen` with `medium`.
+
+All three turns ended normally, but no reply contained its marker. **This is not a
+pass, and it does not yet show that Gemini cannot read the files.** Run 2 did
+not record the turn report, which was added afterwards. Checked offline: the
+probe recognises a marker split over two chunks, and the samples are valid.
+One untested explanation is that the CLI hands attachments to the model through
+a file tool, which the deny rules in `check.go` reject.
+
+Task 9 (voice) stays closed until a real `audio=pass`.

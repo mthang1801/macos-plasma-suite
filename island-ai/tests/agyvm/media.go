@@ -105,6 +105,9 @@ func isMediaLine(line string) bool {
 	if strings.HasPrefix(rest, "setup ") {
 		return mediaSetupLine.MatchString(rest)
 	}
+	if strings.HasPrefix(rest, "turn=") {
+		return mediaTurnLine.MatchString(rest)
+	}
 	if strings.HasPrefix(rest, "option=") {
 		id, values, ok := strings.Cut(strings.TrimPrefix(rest, "option="), " values=")
 		if !ok || !isSafeMediaToken(id) {
@@ -155,6 +158,28 @@ func isMediaLine(line string) bool {
 
 var mediaSetupLine = regexp.MustCompile(`^setup (options=(none|\d{1,3}) models=(none|other|\d{1,3}) gemini=\d{1,3} updates=\d{1,3}|` +
 	`option=(model|mode|thought_level|model_config|other|none)/(select|boolean|other|none)/\d{1,3}/\d{1,3})$`)
+
+var (
+	mediaTurnLine = regexp.MustCompile(`^turn=(image|pdf|audio) text=\d{1,5} tools=\d{1,3} ` +
+		`tool=(read|edit|delete|move|search|execute|think|fetch|other|none) asked=\d{1,3} said=(empty|unseen|number|text)$`)
+	mediaUnseen = regexp.MustCompile(`(?i)\b(can(no|['’])t|unable|not able|do(n['’]t| not) (see|have)|no (image|picture|file|pdf|document|audio|attachment)|not? (attached|provided))\b`)
+	mediaNumber = regexp.MustCompile(`\d`)
+)
+
+// writeMediaTurn says how a turn went. The reply itself is never written.
+func writeMediaTurn(w io.Writer, kind, reply string, r acp.TurnReport) {
+	said := "text"
+	switch {
+	case strings.TrimSpace(reply) == "":
+		said = "empty"
+	case mediaUnseen.MatchString(reply):
+		said = "unseen"
+	case mediaNumber.MatchString(reply):
+		said = "number"
+	}
+	writeMediaLine(w, fmt.Sprintf("ISLAND_MEDIA turn=%s text=%d tools=%d tool=%s asked=%d said=%s",
+		kind, min(len(reply), 99999), min(r.Tools, 999), r.Tool, min(r.Asked, 999), said))
+}
 
 // writeMediaSetup says what the CLI offered after sign-in: counts and fixed
 // words only. It explains a run that stops before the first turn.
@@ -226,7 +251,7 @@ func confirmMediaTurn(term *os.File) bool {
 	if !setupTerminal() || unix.IoctlSetInt(0, unix.TCFLSH, unix.TCIFLUSH) != nil {
 		return false
 	}
-	const msg = "\nĐã mở phiên ACP. Nhập liệu được ẩn. Trong 60 giây:\n1 + Enter = gửi 3 lượt thử, 0 = thoát\n"
+	const msg = "\nĐã mở phiên ACP. Nhập liệu được ẩn. Trong 60 giây:\n1 + Enter = gửi tối đa 3 lượt thử, dừng ở lượt đầu tiên không khớp, 0 = thoát\n"
 	if _, err := io.WriteString(term, msg); err != nil {
 		return false
 	}
@@ -344,6 +369,9 @@ func runMediaPrompts(ctx context.Context, client prompter, out io.Writer, sample
 		})
 		turnErr := turnCtx.Err()
 		stop()
+		if tr, ok := client.(interface{ TurnReport() acp.TurnReport }); ok {
+			writeMediaTurn(out, s.kind, reply.String(), tr.TurnReport())
+		}
 		if err != nil {
 			writeMediaLine(out, "ISLAND_MEDIA "+s.kind+"="+mediaFailureStage(err, turnErr, client))
 			return err
@@ -353,6 +381,10 @@ func runMediaPrompts(ctx context.Context, client prompter, out io.Writer, sample
 			status = "pass"
 		}
 		writeMediaLine(out, "ISLAND_MEDIA "+s.kind+"="+status)
+		if status == "miss" {
+			// Real turns are few. Find out why before spending the next one.
+			return nil
+		}
 	}
 	return nil
 }
