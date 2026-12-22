@@ -1,0 +1,621 @@
+import QtQuick
+import QtQuick.Controls as C
+import QtQuick.Templates as T
+import QtTest
+import "AiDraft.js" as AiDraft
+
+Item {
+    id: scene
+    width: 560
+    height: 420
+
+    property var sentRequests: []
+    property var queuedReplies: []
+    property bool holdReplies: false
+    property var heldCallbacks: []
+    property int destroyedReplies: 0
+    property int destroyedChats: 0
+    property int postDestroySignals: 0
+    property bool unloaded: false
+
+    Loader {
+        id: loader
+        width: 520
+        height: 350
+    }
+
+    Component {
+        id: replyObj
+        QtObject {
+            property bool isError: false
+            property var value: ""
+            property var error: ({ name: "" })
+            Component.onDestruction: scene.destroyedReplies += 1
+        }
+    }
+
+    Component {
+        id: chatSentinel
+        QtObject {
+            Component.onDestruction: scene.destroyedChats += 1
+        }
+    }
+
+    function flushHeldReplies() {
+        const list = scene.heldCallbacks.slice()
+        scene.heldCallbacks = []
+        for (let i = 0; i < list.length; ++i)
+            list[i]()
+    }
+
+    property var fakeBus: ({
+        asyncCall: function(msg, resolve, reject) {
+            scene.sentRequests.push(String(msg.arguments[0]))
+            const next = scene.queuedReplies.shift()
+            const reply = replyObj.createObject(scene, {
+                isError: Boolean(next && next.isError),
+                value: next ? next.value : "",
+                error: next && next.error !== undefined ? next.error : ({ name: "" })
+            })
+            const deliver = function() {
+                if (reply.isError)
+                    reject(reply)
+                else
+                    resolve(reply)
+            }
+            if (scene.holdReplies)
+                scene.heldCallbacks.push(deliver)
+            else
+                Qt.callLater(deliver)
+        }
+    })
+
+    TestCase {
+        name: "ComposerDraft"
+        when: windowShown
+
+        function init() {
+            AiDraft.clear()
+            scene.unloaded = false
+            scene.holdReplies = false
+            scene.heldCallbacks = []
+            scene.sentRequests = []
+            scene.queuedReplies = []
+            scene.destroyedReplies = 0
+            scene.destroyedChats = 0
+            scene.postDestroySignals = 0
+        }
+
+        function cleanup() {
+            scene.unloaded = true
+            scene.holdReplies = false
+            scene.heldCallbacks = []
+            loader.setSource("")
+            AiDraft.clear()
+            scene.sentRequests = []
+            scene.queuedReplies = []
+            scene.unloaded = false
+        }
+
+        function loadChat(transportOn) {
+            loader.setSource("")
+            loader.setSource("TrialChat.qml", {
+                transportEnabled: Boolean(transportOn),
+                sessionBus: scene.fakeBus
+            })
+            tryVerify(() => loader.status === Loader.Ready || loader.status === Loader.Error, 2000)
+            verify(loader.status === Loader.Ready && loader.item !== null, "TrialChat must load")
+            wait(20)
+            return loader.item
+        }
+
+        function findByName(node, target, seen) {
+            if (!node || seen.indexOf(node) !== -1)
+                return null
+            seen.push(node)
+            if (node.objectName === target)
+                return node
+            if (node.contentItem) {
+                const hit = findByName(node.contentItem, target, seen)
+                if (hit)
+                    return hit
+            }
+            if (node.footerItem) {
+                const hit = findByName(node.footerItem, target, seen)
+                if (hit)
+                    return hit
+            }
+            for (let i = 0; node.data && i < node.data.length; ++i) {
+                const hit = findByName(node.data[i], target, seen)
+                if (hit)
+                    return hit
+            }
+            for (let i = 0; node.children && i < node.children.length; ++i) {
+                const hit = findByName(node.children[i], target, seen)
+                if (hit)
+                    return hit
+            }
+            return null
+        }
+
+        function findComposer(node, seen) {
+            if (!node || seen.indexOf(node) !== -1)
+                return null
+            seen.push(node)
+            if (node instanceof TextEdit && !node.readOnly)
+                return node
+            if (node.contentItem) {
+                const hit = findComposer(node.contentItem, seen)
+                if (hit)
+                    return hit
+            }
+            for (let i = 0; node.data && i < node.data.length; ++i) {
+                const hit = findComposer(node.data[i], seen)
+                if (hit)
+                    return hit
+            }
+            for (let i = 0; node.children && i < node.children.length; ++i) {
+                const hit = findComposer(node.children[i], seen)
+                if (hit)
+                    return hit
+            }
+            return null
+        }
+
+        function findTimers(node, out, seen) {
+            if (!node || seen.indexOf(node) !== -1)
+                return out
+            seen.push(node)
+            if (node instanceof T.ScrollBar)
+                return out
+            if (node instanceof Timer)
+                out.push(node)
+            if (node.contentItem)
+                findTimers(node.contentItem, out, seen)
+            if (node.footerItem)
+                findTimers(node.footerItem, out, seen)
+            for (let i = 0; node.data && i < node.data.length; ++i)
+                findTimers(node.data[i], out, seen)
+            for (let i = 0; node.children && i < node.children.length; ++i)
+                findTimers(node.children[i], out, seen)
+            return out
+        }
+
+        function pollPage(state, used) {
+            return JSON.stringify({
+                State: state,
+                Model: "fixture",
+                Used: used,
+                Next: "0:0",
+                More: false,
+                Blocks: null,
+                Delta: ""
+            })
+        }
+
+        function test_draft_survives_reload() {
+            let chat = loadChat(false)
+            let composer = findComposer(chat, [])
+            verify(composer !== null)
+
+            // AiDraft holds only text, cursor and clear().
+            compare(AiDraft.text, "")
+            compare(AiDraft.cursor, 0)
+            compare(typeof AiDraft.clear, "function")
+
+            composer.text = "Xin chào"
+            composer.cursorPosition = 3
+            compare(AiDraft.text, "Xin chào")
+            compare(AiDraft.cursor, 3)
+
+            // Destroy and recreate: draft text and cursor return without stealing focus or opening popups.
+            scene.forceActiveFocus()
+            loader.setSource("")
+            wait(20)
+            chat = loadChat(false)
+            composer = findComposer(chat, [])
+            verify(composer !== null)
+            compare(composer.text, "Xin chào", "draft text must survive TrialChat reload")
+            compare(composer.cursorPosition, 3, "draft cursor must survive TrialChat reload")
+            compare(composer.activeFocus, false, "restoring draft must not move focus")
+            const overlay = T.Overlay.overlay
+            verify(overlay === null || overlay.children.filter(c => c.visible).length === 0,
+                "restoring draft must not open a popup")
+
+            // Refused send keeps the draft.
+            chat.phase = "ready"
+            chat.transportEnabled = true
+            scene.queuedReplies = [{ isError: true, value: "", error: { name: "org.example.InvalidTurn" } }]
+            chat.submit()
+            tryCompare(chat, "pending", false, 2000)
+            compare(composer.text, "Xin chào", "refused send must keep composer text")
+            compare(AiDraft.text, "Xin chào", "refused send must keep AiDraft.text")
+            compare(AiDraft.cursor, 3, "refused send must keep AiDraft.cursor")
+
+            // Malformed send reply keeps the draft.
+            chat.phase = "ready"
+            scene.queuedReplies = [{ isError: false, value: "not-json" }]
+            chat.submit()
+            tryCompare(chat, "pending", false, 2000)
+            compare(composer.text, "Xin chào", "malformed send must keep composer text")
+            compare(AiDraft.text, "Xin chào", "malformed send must keep AiDraft.text")
+            compare(AiDraft.cursor, 3, "malformed send must keep AiDraft.cursor")
+
+            // Failed send (ServiceUnknown) keeps the draft.
+            chat.phase = "ready"
+            scene.queuedReplies = [{ isError: true, value: "", error: { name: "org.freedesktop.DBus.Error.ServiceUnknown" } }]
+            chat.submit()
+            tryCompare(chat, "pending", false, 2000)
+            compare(composer.text, "Xin chào", "failed send must keep composer text")
+            compare(AiDraft.text, "Xin chào", "failed send must keep AiDraft.text")
+            compare(AiDraft.cursor, 3, "failed send must keep AiDraft.cursor")
+
+            // Accepted send clears draft and reload stays empty.
+            chat.phase = "ready"
+            chat.used = 0
+            scene.queuedReplies = [{ isError: false, value: JSON.stringify({ State: "streaming", Model: "fixture", Used: 1 }) }]
+            chat.submit()
+            tryCompare(chat, "pending", false, 2000)
+            compare(composer.text, "", "accepted send must clear composer")
+            compare(AiDraft.text, "", "accepted send must clear AiDraft.text")
+            compare(AiDraft.cursor, 0, "accepted send must clear AiDraft.cursor")
+            loader.setSource("")
+            chat = loadChat(false)
+            composer = findComposer(chat, [])
+            compare(composer.text, "")
+            compare(composer.cursorPosition, 0)
+
+            // Logout clears draft and reload stays empty.
+            composer.text = "Bản nháp trước đăng xuất"
+            composer.cursorPosition = 5
+            chat.phase = "ready"
+            chat.transportEnabled = true
+            scene.queuedReplies = [{ isError: false, value: JSON.stringify({ State: "closed", Model: "", Used: 1 }) }]
+            chat.dispatch("logout")
+            tryCompare(chat, "pending", false, 2000)
+            compare(composer.text, "", "logout must clear composer")
+            compare(AiDraft.text, "", "logout must clear AiDraft.text")
+            compare(AiDraft.cursor, 0, "logout must clear AiDraft.cursor")
+            loader.setSource("")
+            chat = loadChat(false)
+            composer = findComposer(chat, [])
+            compare(composer.text, "")
+
+            // Poll reporting closed session clears draft and reload stays empty.
+            composer.text = "Bản nháp khi đóng phiên"
+            composer.cursorPosition = 4
+            chat.phase = "ready"
+            chat.transportEnabled = true
+            scene.queuedReplies = [{ isError: false, value: pollPage("closed", 1) }]
+            chat.pollNow()
+            tryCompare(chat, "pending", false, 2000)
+            compare(composer.text, "", "closed poll must clear composer")
+            compare(AiDraft.text, "", "closed poll must clear AiDraft.text")
+            compare(AiDraft.cursor, 0, "closed poll must clear AiDraft.cursor")
+            loader.setSource("")
+            chat = loadChat(false)
+            composer = findComposer(chat, [])
+            compare(composer.text, "")
+        }
+
+        function test_keypad_enter_sends_data() {
+            return [
+                { tag: "return", key: Qt.Key_Return },
+                { tag: "enter", key: Qt.Key_Enter }
+            ]
+        }
+
+        function test_keypad_enter_sends(data) {
+            const chat = loadChat(false)
+            const composer = findComposer(chat, [])
+            verify(composer !== null)
+            chat.phase = "ready"
+            chat.transportEnabled = true
+            composer.text = "Gửi " + data.tag
+            composer.cursorPosition = composer.text.length
+            composer.forceActiveFocus()
+            scene.queuedReplies = [{ isError: false, value: JSON.stringify({ State: "streaming", Model: "fixture", Used: 1 }) }]
+            keyClick(data.key)
+            tryCompare(chat, "pending", false, 2000)
+            compare(scene.sentRequests.length, 1, data.tag + " must send exactly once")
+            compare(scene.sentRequests[0], "send:Gửi " + data.tag)
+            compare(chat.phase, "streaming")
+            compare(composer.text, "")
+            compare(AiDraft.text, "")
+        }
+
+        function test_shift_enter_adds_line_data() {
+            return [
+                { tag: "return", key: Qt.Key_Return },
+                { tag: "enter", key: Qt.Key_Enter }
+            ]
+        }
+
+        function test_shift_enter_adds_line(data) {
+            const chat = loadChat(false)
+            const composer = findComposer(chat, [])
+            verify(composer !== null)
+            chat.phase = "ready"
+            chat.transportEnabled = true
+            composer.text = "AB"
+            composer.cursorPosition = 1
+            composer.forceActiveFocus()
+            keyClick(data.key, Qt.ShiftModifier)
+            wait(20)
+            compare(scene.sentRequests.length, 0, "Shift+" + data.tag + " must not send")
+            compare(composer.text, "A\nB", "Shift+" + data.tag + " must insert a newline at the cursor")
+            compare(composer.cursorPosition, 2)
+        }
+
+        function test_enter_during_ime_does_not_send_data() {
+            return [
+                { tag: "return", key: Qt.Key_Return },
+                { tag: "enter", key: Qt.Key_Enter }
+            ]
+        }
+
+        function test_enter_during_ime_does_not_send(data) {
+            const chat = loadChat(false)
+            const composer = findComposer(chat, [])
+            verify(composer !== null)
+            chat.phase = "ready"
+            chat.transportEnabled = true
+            composer.text = "Đang gõ"
+            composer.cursorPosition = composer.text.length
+            composer.forceActiveFocus()
+            // Qt TestCase cannot synthesize QInputMethodEvent to set inputMethodComposing=true.
+            compare(composer.inputMethodComposing, false)
+            verify(typeof composer.handleEnter === "function", "composer must expose shared handleEnter(event, composing)")
+            const ev = { key: data.key, modifiers: 0, accepted: true }
+            composer.handleEnter(ev, true)
+            compare(ev.accepted, false, "IME composition must leave " + data.tag + " unaccepted")
+            compare(scene.sentRequests.length, 0, "IME composition must not send on " + data.tag)
+            compare(composer.text, "Đang gõ")
+        }
+
+        function test_stop_cancels_answer() {
+            const chat = loadChat(false)
+            const send = findByName(chat, "aiSend", [], false)
+            verify(send !== null)
+            chat.phase = "streaming"
+            chat.used = 1
+            chat.transportEnabled = true
+            wait(20)
+
+            // Footer must no longer warn that Stop ends the session (Ask Review and Auto).
+            let noticeText = findByName(chat, "liveNoticeText", [], [])
+            verify(noticeText !== null)
+            verify(noticeText.text.indexOf("Dừng sẽ kết thúc phiên thử.") === -1,
+                "streaming notice must not say Stop ends the session, got: " + noticeText.text)
+            chat.autoDemo = true
+            wait(20)
+            verify(noticeText.text.indexOf("Dừng sẽ kết thúc phiên thử.") === -1,
+                "streaming Auto notice must not say Stop ends the session, got: " + noticeText.text)
+
+            // Clicking ■ dispatches cancel once per answer, also after a double click while still streaming.
+            scene.queuedReplies = [{ isError: false, value: JSON.stringify({ State: "streaming", Model: "fixture", Used: 1 }) }]
+            mouseClick(send)
+            tryCompare(chat, "pending", false, 2000)
+            compare(scene.sentRequests.length, 1)
+            compare(scene.sentRequests[0], "cancel", "■ must dispatch cancel")
+            compare(send.enabled, false, "■ must stay disabled after cancel until answer leaves streaming")
+            mouseClick(send)
+            chat.requestStop()
+            compare(chat.enqueue("cancel"), false, "duplicate cancel for the same answer must be refused")
+            compare(scene.sentRequests.length, 1, "double click on ■ must send cancel only once")
+
+            // Next answer allows cancel again.
+            chat.phase = "ready"
+            chat.used = 1
+            chat.phase = "streaming"
+            chat.used = 2
+            wait(20)
+            compare(send.enabled, true, "■ must re-enable for the next streaming answer")
+            scene.queuedReplies = [{ isError: false, value: JSON.stringify({ State: "ready", Model: "fixture", Used: 2 }) }]
+            mouseClick(send)
+            tryCompare(chat, "pending", false, 2000)
+            compare(scene.sentRequests.length, 2)
+            compare(scene.sentRequests[1], "cancel")
+
+            // Double-click while a poll is pending queues cancel once and sends it immediately after the poll.
+            chat.phase = "streaming"
+            chat.used = 3
+            scene.holdReplies = true
+            scene.queuedReplies = [
+                { isError: false, value: pollPage("streaming", 3) },
+                { isError: false, value: JSON.stringify({ State: "streaming", Model: "fixture", Used: 3 }) }
+            ]
+            chat.pollNow()
+            mouseClick(send)
+            mouseClick(send)
+            chat.requestStop()
+            compare(scene.sentRequests.length, 1 + 2, "only the poll should be sent so far")
+            scene.flushHeldReplies()
+            compare(scene.sentRequests.length, 4, "cancel must be sent immediately after the pending poll")
+            compare(scene.sentRequests[2], "poll:0:0")
+            compare(scene.sentRequests[3], "cancel")
+            scene.flushHeldReplies()
+            compare(chat.pending, false)
+            compare(send.enabled, false)
+            compare(scene.sentRequests.length, 4, "cancel must not be sent twice")
+        }
+
+        function test_queue_keeps_user_action_while_polling() {
+            const chat = loadChat(false)
+            verify(typeof chat.enqueue === "function", "TrialChat must expose enqueue(request)")
+            chat.phase = "ready"
+            chat.transportEnabled = true
+            scene.holdReplies = true
+            scene.queuedReplies = [
+                { isError: false, value: pollPage("ready", 1) },
+                { isError: false, value: JSON.stringify({ State: "ready", Model: "fixture", Used: 1 }) }
+            ]
+            chat.pollNow()
+            compare(chat.pending, true)
+            compare(chat.enqueue("poll:0:0"), false, "polls must never enter the queue")
+            compare(chat.enqueue("detach:a"), true, "user action during pending poll must be queued")
+            compare(scene.sentRequests.length, 1)
+            compare(scene.sentRequests[0], "poll:0:0")
+
+            scene.flushHeldReplies()
+            compare(scene.sentRequests.length, 2, "queued action must be sent right after the poll reply")
+            compare(scene.sentRequests[1], "detach:a")
+            scene.flushHeldReplies()
+            compare(chat.pending, false)
+            compare(scene.sentRequests.length, 2, "queued action must be sent exactly once")
+        }
+
+        function test_queue_fifo_cap_and_find_replace() {
+            const chat = loadChat(false)
+            verify(typeof chat.enqueue === "function")
+            chat.phase = "ready"
+            chat.transportEnabled = true
+            scene.holdReplies = true
+            scene.queuedReplies = [{ isError: false, value: pollPage("ready", 1) }]
+            for (let k = 0; k < 8; ++k)
+                scene.queuedReplies.push({ isError: false, value: JSON.stringify({ State: "ready", Model: "fixture", Used: 1 }) })
+
+            chat.pollNow()
+            compare(chat.enqueue("detach:1"), true)
+            compare(chat.enqueue("find:a"), true)
+            compare(chat.enqueue("detach:2"), true)
+            compare(chat.enqueue("detach:3"), true)
+            compare(chat.enqueue("detach:4"), true)
+            compare(chat.enqueue("detach:5"), true)
+            compare(chat.enqueue("detach:6"), true)
+            compare(chat.enqueue("detach:7"), true)
+            compare(chat.enqueue("detach:8"), false, "9th queued request must be refused")
+            compare(chat.enqueue("find:ab"), true, "newer find: must replace queued find: even at cap 8")
+            compare(chat.enqueue("find:abc"), true, "newer find: must replace again")
+
+            for (let step = 0; step < 9; ++step)
+                scene.flushHeldReplies()
+
+            compare(chat.pending, false)
+            compare(scene.sentRequests, [
+                "poll:0:0",
+                "detach:1",
+                "find:abc",
+                "detach:2",
+                "detach:3",
+                "detach:4",
+                "detach:5",
+                "detach:6",
+                "detach:7"
+            ])
+        }
+
+        function test_queue_drains_on_error_and_clears_on_lifecycle() {
+            // (a) Recoverable error (InvalidTurn) still drains queued action once.
+            let chat = loadChat(false)
+            verify(typeof chat.enqueue === "function")
+            chat.phase = "ready"
+            chat.transportEnabled = true
+            scene.holdReplies = true
+            scene.queuedReplies = [
+                { isError: true, value: "", error: { name: "org.example.InvalidTurn" } },
+                { isError: false, value: JSON.stringify({ State: "ready", Model: "fixture", Used: 1 }) }
+            ]
+            chat.dispatch("send:bad")
+            compare(chat.enqueue("detach:after-err"), true)
+            scene.flushHeldReplies()
+            compare(scene.sentRequests, ["send:bad", "detach:after-err"])
+            scene.flushHeldReplies()
+            compare(chat.pending, false)
+            compare(scene.sentRequests.length, 2)
+
+            // (b) Logout clears queued actions after it.
+            scene.sentRequests = []
+            scene.queuedReplies = [
+                { isError: false, value: pollPage("ready", 1) },
+                { isError: false, value: JSON.stringify({ State: "closed", Model: "", Used: 1 }) }
+            ]
+            chat.pollNow()
+            compare(chat.enqueue("logout"), true)
+            compare(chat.enqueue("detach:after-logout"), true)
+            scene.flushHeldReplies()
+            compare(scene.sentRequests, ["poll:0:0", "logout"])
+            scene.flushHeldReplies()
+            compare(chat.phase, "closed")
+            compare(chat.pending, false)
+            compare(scene.sentRequests.length, 2, "queue must be emptied on logout")
+
+            // (c) Closed poll clears queued actions.
+            scene.sentRequests = []
+            chat.phase = "ready"
+            scene.queuedReplies = [{ isError: false, value: pollPage("closed", 1) }]
+            chat.pollNow()
+            compare(chat.enqueue("detach:after-closed"), true)
+            scene.flushHeldReplies()
+            compare(chat.phase, "closed")
+            compare(chat.pending, false)
+            compare(scene.sentRequests, ["poll:0:0"], "queue must be emptied on closed")
+
+            // (d) Malformed reply (failure) clears queued actions.
+            scene.sentRequests = []
+            chat.phase = "ready"
+            scene.queuedReplies = [{ isError: false, value: "broken" }]
+            chat.pollNow()
+            compare(chat.enqueue("detach:after-malformed"), true)
+            scene.flushHeldReplies()
+            compare(chat.phase, "failed")
+            compare(chat.pending, false)
+            compare(scene.sentRequests, ["poll:0:0"], "queue must be emptied on failure")
+
+            // (e) Transport error (ServiceUnknown) clears queued actions.
+            scene.sentRequests = []
+            chat.phase = "ready"
+            scene.queuedReplies = [{ isError: true, value: "", error: { name: "org.freedesktop.DBus.Error.ServiceUnknown" } }]
+            chat.pollNow()
+            compare(chat.enqueue("detach:after-disconnect"), true)
+            scene.flushHeldReplies()
+            compare(chat.phase, "offline")
+            compare(chat.pending, false)
+            compare(scene.sentRequests, ["poll:0:0"], "queue must be emptied on disconnect")
+
+            // (f) Transport becoming inactive clears queued actions.
+            scene.sentRequests = []
+            chat.phase = "ready"
+            scene.queuedReplies = [{ isError: false, value: pollPage("ready", 1) }]
+            chat.pollNow()
+            compare(chat.enqueue("detach:while-inactive"), true)
+            chat.transportEnabled = false
+            scene.flushHeldReplies()
+            chat.transportEnabled = true
+            compare(chat.pending, false)
+            compare(scene.sentRequests, ["poll:0:0"], "queue must be emptied when transport becomes inactive")
+
+            // (g) Destruction while reply and queued action are pending: callback touches nothing.
+            failOnWarning(/TypeError|ReferenceError|QQmlVMEMetaObject/)
+            scene.sentRequests = []
+            scene.destroyedChats = 0
+            scene.postDestroySignals = 0
+            chat = loadChat(false)
+            chatSentinel.createObject(chat)
+            chat.pendingChanged.connect(function() { if (scene.unloaded) scene.postDestroySignals += 1 })
+            chat.phaseChanged.connect(function() { if (scene.unloaded) scene.postDestroySignals += 1 })
+            chat.transportEnabled = true
+            chat.phase = "ready"
+            scene.queuedReplies = [{ isError: false, value: pollPage("ready", 1) }]
+            chat.pollNow()
+            compare(chat.enqueue("detach:after-destroy"), true)
+            scene.unloaded = true
+            loader.setSource("")
+            tryCompare(scene, "destroyedChats", 1, 2000)
+            scene.flushHeldReplies()
+            wait(20)
+            scene.unloaded = false
+            compare(scene.postDestroySignals, 0, "no callback may touch destroyed TrialChat")
+            compare(scene.sentRequests, ["poll:0:0"])
+        }
+
+        function test_no_idle_timers() {
+            const chat = loadChat(false)
+            chat.phase = "ready"
+            wait(50)
+            const timers = findTimers(chat, [], [])
+            for (let i = 0; i < timers.length; ++i)
+                verify(!timers[i].running, "no timer may run while idle: " + timers[i].objectName)
+        }
+    }
+}

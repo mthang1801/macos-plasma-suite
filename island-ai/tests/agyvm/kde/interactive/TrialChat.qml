@@ -3,6 +3,7 @@ import QtQuick.Controls as C
 import QtQuick.Layouts
 
 import org.kde.plasma.workspace.dbus as DBus
+import "AiDraft.js" as AiDraft
 
 Item {
     id: chat
@@ -30,6 +31,11 @@ Item {
     property string cursor: "0:0"
     property bool morePending: false
     property bool hasHydrated: false
+    readonly property string stopCommand: smoke ? "stop" : "cancel"
+    readonly property int maxQueueSize: 8
+    property var requestQueue: []
+    property string inFlightRequest: ""
+    property bool draftReady: false
     property bool stopQueued: false
 
     readonly property var statusLabels: ({
@@ -96,9 +102,61 @@ Item {
         chat.cursor = panel.committedCount + ":" + panel.previewOffset
     }
 
+    function clearDraft() {
+        composer.clear()
+        AiDraft.clear()
+    }
+
+    function clearQueue() {
+        requestQueue = []
+        stopQueued = false
+    }
+
+    function drainQueue() {
+        if (disposed || !transportActive || pending || requestQueue.length === 0)
+            return false
+        if (phase === "offline" || phase === "closed" || phase === "failed") {
+            clearQueue()
+            return false
+        }
+        const next = requestQueue.shift()
+        dispatch(next)
+        return true
+    }
+
+    function enqueue(request) {
+        if (disposed || !transportActive)
+            return false
+        const req = request === null || request === undefined ? "" : String(request)
+        if (req.length === 0 || req.indexOf("poll:") === 0)
+            return false
+        if (req === stopCommand && (stopQueued || inFlightRequest === stopCommand || requestQueue.indexOf(stopCommand) !== -1))
+            return false
+        if (!pending && requestQueue.length === 0) {
+            if (req === stopCommand)
+                stopQueued = true
+            dispatch(req)
+            return true
+        }
+        if (req.indexOf("find:") === 0) {
+            for (let i = 0; i < requestQueue.length; ++i) {
+                if (requestQueue[i].indexOf("find:") === 0) {
+                    requestQueue[i] = req
+                    return true
+                }
+            }
+        }
+        if (requestQueue.length >= maxQueueSize)
+            return false
+        requestQueue.push(req)
+        if (req === stopCommand)
+            stopQueued = true
+        return true
+    }
+
     function schedulePoll(afterAction = false) {
         pollTimer.stop()
-        if (!transportActive || !isShown || phase === "closed" || phase === "offline" || pending)
+        if (!transportActive || !isShown || phase === "closed" || phase === "offline" || pending || requestQueue.length > 0)
             return
         if (afterAction || morePending || phase === "streaming")
             pollTimer.interval = 40
@@ -110,8 +168,13 @@ Item {
     }
 
     function pollNow() {
-        if (transportActive && isShown && phase !== "closed")
-            dispatch("poll:" + (hasHydrated ? cursor : "0:0"), !hasHydrated)
+        if (!transportActive || !isShown || phase === "closed" || pending)
+            return
+        if (requestQueue.length > 0) {
+            drainQueue()
+            return
+        }
+        dispatch("poll:" + (hasHydrated ? cursor : "0:0"), !hasHydrated)
     }
 
     function disconnected() {
@@ -120,7 +183,7 @@ Item {
         phase = "offline"
         morePending = false
         hasHydrated = false
-        stopQueued = false
+        clearQueue()
         if (note === protocolErrorNote)
             note = ""
     }
@@ -128,7 +191,7 @@ Item {
     function protocolError() {
         pollTimer.stop()
         morePending = false
-        stopQueued = false
+        clearQueue()
         if (phase !== "closed")
             phase = "failed"
         note = protocolErrorNote
@@ -177,7 +240,7 @@ Item {
         pollTimer.stop()
         hasHydrated = false
         morePending = false
-        stopQueued = false
+        clearQueue()
         cursor = "0:0"
         if (phase === "closed")
             phase = "offline"
@@ -185,38 +248,38 @@ Item {
     }
 
     function requestStop() {
-        if (!transportActive)
+        if (!transportActive || disposed || stopQueued)
             return
-        if (pending) {
-            stopQueued = true
-            return
-        }
-        dispatch("stop")
+        enqueue(stopCommand)
     }
 
     function dispatch(request, replay = false) {
-        if (!transportActive || pending)
+        if (disposed || !transportActive || pending)
             return
-        const isPoll = request.indexOf("poll:") === 0
+        const req = String(request)
+        const isPoll = req.indexOf("poll:") === 0
+        if (req === "logout")
+            requestQueue = []
         pending = true
+        inFlightRequest = req
         function received(call) {
             try {
                 if (!chat || chat.disposed)
                     return
                 chat.pending = false
-                if (!chat.transportActive)
+                chat.inFlightRequest = ""
+                if (!chat.transportActive) {
+                    chat.clearQueue()
                     return
+                }
                 if (call.isError) {
                     const errName = call.error && call.error.name !== undefined ? String(call.error.name) : ""
                     if (chat.smoke)
                         console.warn("TRIAL_ERROR", errName)
                     if (errName === "org.example.InvalidTurn") {
                         chat.note = "Kiểm tra nội dung và giới hạn 4 KiB."
-                        if (chat.stopQueued && chat.phase === "streaming") {
-                            chat.stopQueued = false
-                            chat.dispatch("stop")
+                        if (chat.drainQueue())
                             return
-                        }
                         chat.schedulePoll()
                         return
                     }
@@ -230,25 +293,31 @@ Item {
                 }
                 if (chat.note === chat.protocolErrorNote)
                     chat.note = ""
-                if (request.indexOf("send:") === 0 && s.Used > chat.used && composer.text === request.slice(5))
-                    composer.clear()
+                if (req.indexOf("send:") === 0 && s.Used > chat.used && composer.text === req.slice(5))
+                    chat.clearDraft()
                 if (isPoll)
                     chat.hasHydrated = true
                 chat.acceptPage(s, replay)
 
-                if (chat.stopQueued) {
+                if (req === chat.stopCommand && chat.phase !== "streaming")
                     chat.stopQueued = false
-                    if (chat.phase !== "offline" && chat.phase !== "closed") {
-                        chat.dispatch("stop")
-                        return
-                    }
+
+                if (req === "logout" || chat.phase === "closed") {
+                    chat.clearQueue()
+                    chat.clearDraft()
+                    if (!isPoll && chat.phase === "closed")
+                        panel.clearAll()
+                    return
                 }
+                if (chat.phase === "offline" || chat.phase === "failed") {
+                    chat.clearQueue()
+                    return
+                }
+                if (chat.drainQueue())
+                    return
 
                 if (!isPoll) {
-                    if (chat.phase === "closed") {
-                        panel.clearAll()
-                        composer.clear()
-                    } else if (request !== "verified" && chat.phase !== "offline")
+                    if (req !== "verified")
                         chat.schedulePoll(true)
                     return
                 }
@@ -279,7 +348,7 @@ Item {
             iface: "org.example.IslandTrial",
             member: "Dispatch",
             signature: "(s)",
-            arguments: [String(request)]
+            arguments: [req]
         }, received, received)
     }
 
@@ -293,6 +362,13 @@ Item {
     }
 
     Component.onCompleted: {
+        const savedText = typeof AiDraft.text === "string" ? AiDraft.text : ""
+        const savedCursor = Number(AiDraft.cursor)
+        composer.text = savedText
+        composer.cursorPosition = (isFinite(savedCursor) && savedCursor >= 0)
+            ? Math.min(Math.floor(savedCursor), composer.text.length)
+            : composer.text.length
+        draftReady = true
         readyFlag = true
         wasShown = isShown
         if (transportActive && isShown)
@@ -302,6 +378,8 @@ Item {
     Component.onDestruction: {
         disposed = true
         readyFlag = false
+        inFlightRequest = ""
+        clearQueue()
         pollTimer.stop()
         if (settingsMenu.visible || settingsMenu.opened)
             settingsMenu.close()
@@ -309,9 +387,16 @@ Item {
             reviewModeBox.popup.close()
     }
 
+    onPhaseChanged: {
+        if (phase !== "streaming")
+            stopQueued = false
+    }
+
     onTransportActiveChanged: {
-        if (!transportActive)
+        if (!transportActive) {
             pollTimer.stop()
+            clearQueue()
+        }
     }
 
     onNarrowChanged: {
@@ -668,9 +753,7 @@ Item {
             Layout.minimumHeight: 0
             Layout.preferredHeight: 0
             colors: theme
-            notice: chat.note || (chat.phase === "streaming"
-                ? "Dừng sẽ kết thúc phiên thử."
-                : (chat.autoDemo ? "Auto chỉ minh họa · Công cụ bị khóa" : "Sandbox · Chỉ văn bản · Không MCP"))
+            notice: chat.note || (chat.autoDemo ? "Auto chỉ minh họa · Công cụ bị khóa" : "Sandbox · Chỉ văn bản · Không MCP")
             placeholderText: chat.phase === "ready"
                 ? "Nhập câu hỏi đầu tiên bên dưới."
                 : (chat.phase === "offline"
@@ -725,7 +808,25 @@ Item {
 
                     C.TextArea {
                         id: composer
-                        onTextChanged: chat.note = ""
+                        function handleEnter(event, composing) {
+                            if ((event.modifiers & Qt.ShiftModifier) || composing) {
+                                event.accepted = false
+                                return
+                            }
+                            chat.submit()
+                        }
+                        onTextChanged: {
+                            if (!chat.draftReady || chat.disposed)
+                                return
+                            chat.note = ""
+                            AiDraft.text = text
+                            AiDraft.cursor = cursorPosition
+                        }
+                        onCursorPositionChanged: {
+                            if (!chat.draftReady || chat.disposed)
+                                return
+                            AiDraft.cursor = cursorPosition
+                        }
                         textFormat: TextEdit.PlainText
                         wrapMode: TextEdit.Wrap
                         padding: 0
@@ -740,12 +841,8 @@ Item {
                         selectionColor: theme.accent
                         selectedTextColor: theme.accentText
                         placeholderText: "Nhập câu hỏi tiếp theo…"
-                        Keys.onReturnPressed: event => {
-                            if (event.modifiers & Qt.ShiftModifier || inputMethodComposing)
-                                event.accepted = false
-                            else
-                                chat.submit()
-                        }
+                        Keys.onReturnPressed: event => handleEnter(event, inputMethodComposing)
+                        Keys.onEnterPressed: event => handleEnter(event, inputMethodComposing)
                     }
                 }
 

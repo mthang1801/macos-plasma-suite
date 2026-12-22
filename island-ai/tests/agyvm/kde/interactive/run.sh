@@ -37,8 +37,20 @@ cp -r "$repo/shared" overlay/fixture/
 cp "$repo/scripts/sync-shared.sh" overlay/fixture/scripts/
 bash overlay/fixture/scripts/sync-shared.sh island
 ui=overlay/fixture/plasmoids/island/contents/ui
-[[ -f "$ui/AiResizeModel.qml" && -f "$ui/AiResizeHandles.qml" ]]
-cp "$here/TrialChat.qml" "$here/AgentPanel.qml" "$ui/"
+[[ -f "$ui/AiResizeModel.qml" && -f "$ui/AiResizeHandles.qml" ]] || {
+    echo "missing AiResizeModel.qml or AiResizeHandles.qml in $ui" >&2
+    exit 1
+}
+for req in TrialChat.qml AgentPanel.qml AiDraft.js; do
+    [[ -f "$here/$req" ]] || { echo "missing $req in $here" >&2; exit 1; }
+    cp -- "$here/$req" "$ui/"
+done
+(
+    shopt -s nullglob
+    for f in "$here"/Ai*.qml; do
+        if [[ -f "$f" ]]; then cp -- "$f" "$ui/"; fi
+    done
+)
 sed -i '/function isTabEnabled(tabId) {/a\        if (tabId === "ai") return true;' "$ui/main.qml"
 for item in IslandPopup IslandMorphWindow; do
     scope=popupRoot

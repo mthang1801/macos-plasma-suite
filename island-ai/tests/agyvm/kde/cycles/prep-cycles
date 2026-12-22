@@ -73,10 +73,12 @@ cycles="${CYCLES:-6}"
     echo "missing plasmoid sources under $repo" >&2
     exit 1
 }
-[[ -f "$qml_dir/TrialChat.qml" && -f "$qml_dir/AgentPanel.qml" ]] || {
-    echo "missing TrialChat.qml or AgentPanel.qml in $qml_dir" >&2
-    exit 1
-}
+for req in TrialChat.qml AgentPanel.qml AiDraft.js; do
+    [[ -f "$qml_dir/$req" ]] || {
+        echo "missing $req in $qml_dir" >&2
+        exit 1
+    }
+done
 
 mkdir -p -- "$work"
 work=$(realpath "$work")
@@ -102,7 +104,15 @@ ui="$fixture_dir/plasmoids/island/contents/ui"
     echo "missing AiResizeModel.qml or AiResizeHandles.qml in $ui" >&2
     exit 1
 }
-cp "$qml_dir/TrialChat.qml" "$qml_dir/AgentPanel.qml" "$ui/"
+for req in TrialChat.qml AgentPanel.qml AiDraft.js; do
+    cp -- "$qml_dir/$req" "$ui/"
+done
+(
+    shopt -s nullglob
+    for f in "$qml_dir"/Ai*.qml; do
+        if [[ -f "$f" ]]; then cp -- "$f" "$ui/"; fi
+    done
+)
 
 sed -i '/function isTabEnabled(tabId) {/a\        if (tabId === "ai") return true;' "$ui/main.qml"
 grep -q 'if (tabId === "ai") return true;' "$ui/main.qml"

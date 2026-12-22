@@ -3,6 +3,7 @@ import QtQuick.Controls as C
 import QtQuick.Layouts
 import QtQuick.Templates as T
 import QtTest
+import "AiDraft.js" as AiDraft
 
 Item {
     id: scene
@@ -109,6 +110,7 @@ Item {
             scene.queuedReplies = []
             scene.menuDestroyed = 0
             scene.noticeDestroyed = 0
+            AiDraft.clear()
         }
 
         function applyPalette(textCol, baseCol, hostBg) {
@@ -737,13 +739,13 @@ Item {
             verify(findAll(notices[0], n => n instanceof Text && n.text === "Auto chỉ minh họa · Công cụ bị khóa", [], [], false).length === 1,
                 "Auto selection must replace notice with Auto hint")
 
-            // Streaming hint replaces Auto hint.
+            // Streaming keeps the active mode hint without the old Stop-ends-session warning.
             chat.phase = "streaming"
             waitForPolish(popupLayout)
             notices = liveNotices()
             compare(notices.length, 1)
-            verify(findAll(notices[0], n => n instanceof Text && n.text === "Dừng sẽ kết thúc phiên thử.", [], [], false).length === 1,
-                "Streaming must replace notice with stop warning")
+            verify(findAll(notices[0], n => n instanceof Text && n.text === "Auto chỉ minh họa · Công cụ bị khóa", [], [], false).length === 1,
+                "Streaming must keep Auto hint instead of old stop warning")
 
             // chat.note replaces (never appends) without growing blockModel.
             chat.note = "Lỗi thứ nhất"
@@ -1249,12 +1251,12 @@ Item {
             chat.stopQueued = false
             compare(send.enabled, true)
 
-            // Clicking stop dispatches 'stop'.
+            // Clicking stop dispatches 'cancel'.
             scene.queuedReplies = [{ isError: false, value: JSON.stringify({ State: "interrupted", Model: "fixture", Used: 1 }) }]
             mouseClick(send)
             tryCompare(chat, "pending", false, 2000)
             compare(scene.sentRequests.length, 2)
-            compare(scene.sentRequests[1], "stop", "Clicking stop must dispatch stop")
+            compare(scene.sentRequests[1], "cancel", "Clicking stop must dispatch cancel")
             compare(chat.phase, "interrupted")
             compare(send.enabled, false)
         }
