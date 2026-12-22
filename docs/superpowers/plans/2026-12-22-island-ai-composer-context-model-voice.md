@@ -28,7 +28,7 @@
 1. **UI not drawn in the mockup:** a 🎙 button directly left of `↑`, a row of cards above the text, a `＋` menu (`Thêm tệp…`, `Thư mục cho @…`), and popups for `@` and for the model. They reuse the mockup's palette, radii and fonts.
 2. **Limits:** 5 items and 20 MiB of raw data per turn. Clip length 2 minutes.
 3. **Stop ends only the current answer.** Today `■` ends the whole trial session, which would also throw away the attached context. `Đăng xuất` keeps ending the session.
-4. **Extra Fedora packages inside the test VM** (`pipewire`, `pipewire-utils`, `wireplumber`, `wl-clipboard` and their missing dependencies), pinned by SHA-256 like the trial browser. Nothing is installed on the host.
+4. **Extra Fedora packages inside the test VM** (`pipewire`, `pipewire-utils`, `wireplumber`, `wl-clipboard` and their missing dependencies), pinned by SHA-256 like the trial browser. Nothing is installed on the host. Checked on 2026-12-22: the VM disk already has all of them, so nothing is downloaded.
 
 ## What is measured and what is not
 
@@ -245,15 +245,15 @@ Added on 2026-12-22 at the user's request: GPT-6.3 Astra high draws, then the dr
 ### Task 7: Attachment UI
 
 **Files:**
-- Create: `AiAttachmentStrip.qml`, `AiMentionPopup.qml`, `AiShareNotice.qml`, `tst_Attachments.qml`, `tst_Mention.qml`, `island-ai/tests/agyvm/kde/interactive/extras.sha256`
-- Modify: `TrialChat.qml`, `run.sh`, `network.sh`, `island-ai/tests/baseline/render/fetch43.sh`
+- Create: `AiAttachmentStrip.qml`, `AiMentionPopup.qml`, `AiFolderPopup.qml`, `AiShareNotice.qml`, `tst_Attachments.qml`, `tst_Mention.qml`
+- Modify: `TrialChat.qml`, `run.sh`, `../cycles/prep-cycles`
 
 **Interfaces:**
 - Consumes: the verbs and fields of Task 5 and `chat.enqueue` of Task 6.
 - Produces: `objectName`s `aiAttachMenu`, `aiStrip`, `aiMention`, `aiShareNotice`.
 
 - [ ] **Step 1: Write the failing tests** in `tst_Attachments.qml`:
-  - `＋` is enabled in `ready` and `streaming`, with the two menu entries. The file dialog is created only on click.
+  - `＋` is enabled in `ready` and `streaming`, with the two menu entries. The file dialog is created only on click. The popup stays open while it is shown, through `fileDialogOpen` like the shelf.
   - Cards show the thumbnail or type, the name elided in the middle, the size and `✕`. `✕` dispatches `detach:<id>`. The strip scrolls sideways at the 368 px minimum and the transcript keeps at least 80 px.
   - Dropping URLs dispatches one `attach:` with all of them and does not switch to the Shelf tab. Ctrl+V dispatches `paste` only if the clipboard has no text. Neither sends a turn.
   - Each `Rejected` reason has its own Vietnamese sentence with the file name. `FolderRejected` and `ItemsChanged` have one too.
@@ -270,7 +270,7 @@ Added on 2026-12-22 at the user's request: GPT-6.3 Astra high draws, then the dr
   - The composer keeps `activeFocus` and its caret while the popup is open. Enter never sends while it is open, also with no result.
 - [ ] **Step 3:** Run both on Basic, scale 1. Expected: FAIL.
 - [ ] **Step 4: Implement.** `Thumb` becomes a square crop with rounded corners made in Go, since `Image` has no radius. The dashed drop border exists only while dragging. Consent copy, exact: title `Gửi tệp tới Google?`; body `Nội dung tệp, ảnh và ghi âm bạn đính kèm sẽ được gửi tới Gemini qua tài khoản Google của bạn. Google có thể lưu lại theo cài đặt tài khoản. Không thu hồi được sau khi gửi.`
-- [ ] **Step 5:** Pin `wl-clipboard` in `extras.sha256` and install it in the VM snapshot the way the trial browser is installed. Check once in the VM, with a synthetic image on the clipboard, that `paste` creates a card.
+- [ ] **Step 5:** Check once in the VM, with a synthetic image on the clipboard, that `paste` creates a card.
 - [ ] **Step 6:** Run all nine configs. Expected: 0 failed.
 - [ ] **Step 7: Commit.** `feat(island-ai): attach files, images and @ mentions`
 
@@ -303,7 +303,7 @@ Starts only if Task 2 recorded `audio=pass`.
 
 **Files:**
 - Create: `island-ai/internal/voice/{voice,voice_test}.go`, `AiRecorder.qml`, `tst_Recorder.qml`
-- Modify: `compose.go`, `interactive.go`, `TrialChat.qml`, `session.sh`, `extras.sha256` (from Task 7)
+- Modify: `compose.go`, `interactive.go`, `TrialChat.qml`, `session.sh`
 
 **Interfaces:**
 - Produces: `voice.New(record, play []string) *Recorder`, `Start(ctx) error`, `Beat()`, `Stop() (acp.Attachment, Info, error)`, `Cancel()`, `Play(wav []byte) error`, `type Info struct { Seconds float64; Silent bool }`, errors `ErrNoMicrophone`, `ErrTooShort`.
@@ -327,7 +327,7 @@ Starts only if Task 2 recorded `audio=pass`.
 - [ ] **Step 2: Write the failing QML tests:** with `CanRecord` false or absent, 🎙 is not visible, takes no width and is skipped by Tab; a later true shows it without losing the draft or focus; a false during a recording does not hide the recorder; 🎙 sits left of `↑` and is reachable by keyboard; 🎙 works only in `ready` with fewer than 5 items, so it can never hide `■`; Enter does not send while recording; `Xong` has the first focus; a clip under 0.5 s shows a reason; recording replaces the tools row with a dot in the accent colour, as drawn, the time, a level bar, `Huỷ` and `Xong`; `Xong` creates a card with play and `✕` and does not send; Esc cancels; leaving the tab stops and keeps the clip; a silent clip shows `Không nghe thấy tiếng`; there is no animation or timer when idle.
 - [ ] **Step 3:** Run both suites. Expected: FAIL.
 - [ ] **Step 4: Implement.** `pw-record` writes raw samples to a pipe and Go adds the WAV header. Playback uses `pw-play`, so plasmashell does not load QtMultimedia. The UI polls every 250 ms while recording, which is also the heartbeat.
-- [ ] **Step 5: Give the VM audio.** Add `pipewire`, `pipewire-utils`, `wireplumber` and their missing dependencies to `extras.sha256`. A PipeWire null sink monitor plays `sample.wav` as the virtual microphone. The host microphone is never passed to the VM.
+- [ ] **Step 5: Give the VM audio.** PipeWire is already on its disk. A PipeWire null sink monitor plays `sample.wav` as the virtual microphone. The host microphone is never passed to the VM.
 - [ ] **Step 6:** Run `test-offline.sh`, the nine QML configs and one VM check that records from the virtual source. Repeat the check without the virtual source: 🎙 is hidden. Expected: all pass and the clip is not silent.
 - [ ] **Step 7: Commit.** `feat(island-ai): record and send voice clips`
 
