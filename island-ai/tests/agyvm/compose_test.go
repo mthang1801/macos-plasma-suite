@@ -900,7 +900,7 @@ func TestCancelVerbAndEvent(t *testing.T) {
 	if !h.tr.event(trialEvent{Kind: "cancelled"}) {
 		t.Fatal("cancelled event rejected")
 	}
-	var page testResp
+	var page chatReply
 	_ = json.Unmarshal([]byte(h.mustCall(t, "poll:0:0")), &page)
 	if page.State != "ready" || page.Used != 1 {
 		t.Fatalf("after cancel: %+v", page)
@@ -909,13 +909,16 @@ func TestCancelVerbAndEvent(t *testing.T) {
 	for _, b := range page.Blocks {
 		if b.Role == "assistant" && strings.Contains(b.Text, "một phần") {
 			foundPartial = true
+			if b.Status != "stopped" || b.Message != 0 {
+				t.Fatalf("stopped unsaved block status=%q message=%d, want stopped/0: %+v", b.Status, b.Message, page.Blocks)
+			}
 		}
 		if b.Role == "notice" && b.Text == "[Đã dừng.]" {
 			foundNotice = true
 		}
 	}
-	if !foundPartial || !foundNotice {
-		t.Fatalf("expected partial and [Đã dừng.] notice, got %+v", page.Blocks)
+	if !foundPartial || foundNotice {
+		t.Fatalf("expected partial with Status=stopped and no [Đã dừng.] notice, got %+v", page.Blocks)
 	}
 
 	// Cancel on turn 5 ends in state limit.

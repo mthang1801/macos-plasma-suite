@@ -152,7 +152,9 @@ Item {
             verify(!overlaps(sh, sc) && !overlaps(sh, bf) && !overlaps(sc, bf), "Controls must not overlap")
 
             verify(v.list.contentHeight > v.list.height, "Transcript must overflow")
-            let y0 = v.list.originY; v.list.contentY = y0
+            // Wait for ListView to polish and render at originY (topMargin is now 0, so contentY === minY with StopAtBounds).
+            v.list.positionViewAtBeginning(); waitForPolish(popupLayout); waitForPolish(v.list); waitForRendering(v.list)
+            let y0 = v.list.originY
             mouseWheel(v.list, v.list.width / 2, v.list.height / 2, 0, -120)
             tryVerify(() => v.list.contentY > y0, 500, "Transcript must wheel scroll")
             let f = v.compV.contentItem
@@ -181,7 +183,8 @@ Item {
             ]})
             waitForPolish(popupLayout); wait(50)
             verify(!hasText(v.list, "Đang tạo") && !hasText(v.list, "mã nguồn"), "Preview delta must disappear on final")
-            verify(!hasText(v.list, "Bạn") && hasText(v.list, "✦ Gemini"), "Expected no 'Bạn' label and visible '✦ Gemini' label")
+            verify(!hasText(v.list, "Bạn") && findAll(v.list, n => n.objectName === "assistantLabel", [], []).length >= 1,
+                "Expected no 'Bạn' label and visible assistantLabel")
             let bts = findAll(v.list, n => n.objectName === "blockText", [], [])
             verify(bts.length >= 4 && bts.every(isTextNode), "blockText delegates must be Text or TextEdit")
             let joined = bts.map(textOf).join("\n")

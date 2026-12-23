@@ -9,6 +9,7 @@ Rectangle {
     required property AiTheme theme
     property string kind: "info"
     property string text
+    property string textObjectName: "aiStripText"
     // [{ text, primary, danger, run }]
     property var actions: []
     readonly property var actionList: actions && actions.length ? actions : []
@@ -34,7 +35,7 @@ Rectangle {
 
     Text {
         id: words
-        objectName: "aiStripText"
+        objectName: strip.textObjectName
         readonly property real room: Math.max(0, (strip.oneRow ? buttons.x - 4 : strip.width - 12) - x)
         x: strip.oneRow ? 8 : 36
         y: strip.oneRow ? Math.round((strip.height - height) / 2) : 12

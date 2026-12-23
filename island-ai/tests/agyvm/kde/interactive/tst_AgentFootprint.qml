@@ -212,12 +212,11 @@ Item {
             hits = forbiddenHits(chat)
             verify(hits.length === 0, "Forbidden fallback glyphs visible (code + preview): " + hits.join("; "))
 
-            // Task 3 replaces all drawn 6x6 rotated sparkle diamonds with the mockup's
-            // "✦ Gemini" Text label in every assistant delegate (code, diff, table, prose, error, preview).
+            // Assistant headers use AiGlyph "spark" plus a "Gemini" Text label instead of drawn diamonds.
             const diamonds = findAll(chat, n => n instanceof Rectangle && n.rotation === 45 && n.width === 6 && n.height === 6, [], [], false)
-            compare(diamonds.length, 0, "Expected 0 visible drawn diamonds after Task 3, got " + diamonds.length)
-            const geminiLabels = findAll(chat, n => n instanceof Text && n.text === "✦ Gemini", [], [], false)
-            verify(geminiLabels.length >= 2, "Expected >= 2 visible '✦ Gemini' labels (code, preview), got " + geminiLabels.length)
+            compare(diamonds.length, 0, "Expected 0 visible drawn diamonds, got " + diamonds.length)
+            const geminiLabels = findAll(chat, n => n.objectName === "assistantLabel", [], [], false)
+            verify(geminiLabels.length >= 2, "Expected >= 2 visible assistantLabel rows (code, preview), got " + geminiLabels.length)
 
             // The attach button shows the drawn icon and keeps its Accessible.name.
             const attachBtns = findAll(chat, n => n.objectName === "aiAttach", [], [], false)
@@ -545,6 +544,1268 @@ Item {
             compare(panel.settledChunks.length, 0)
             compare(panel.activeChunk, "")
             verifyNoTimers()
+        }
+
+        function test_continuation_headers_are_lazy() {
+            failOnWarning(/Binding loop|TypeError|ReferenceError|QQmlVMEMetaObject|Cannot read|Cannot assign/)
+            host.width = 368
+            loadChat(350)
+            const list = findTranscript()
+
+            chat.acceptPage({
+                State: "ready",
+                Model: "gemini",
+                Used: 1,
+                Next: "5:0",
+                More: false,
+                Delta: "",
+                Blocks: [
+                    { ID: 1, Conversation: 1, Role: "assistant", Kind: "text", Text: "First", Language: "" },
+                    { ID: 1, Conversation: 1, Role: "assistant", Kind: "text", Text: "Second", Language: "" },
+                    { ID: 1, Conversation: 1, Role: "assistant", Kind: "list", Text: "Item", Language: "" },
+                    { ID: 1, Conversation: 1, Role: "assistant", Kind: "code", Text: "x := 1", Language: "go" },
+                    { ID: 1, Conversation: 1, Role: "assistant", Kind: "error", Text: "Err", Language: "" }
+                ]
+            }, true)
+            waitForPolish(popupLayout)
+            wait(40)
+            list.positionViewAtBeginning()
+            waitForPolish(popupLayout)
+            let allLabels = findAll(list.contentItem, n => n.objectName === "assistantLabel", [], [], true)
+            compare(allLabels.length, 1, "Only the first block of an assistant message may instantiate assistantLabel")
+            let allGlyphs = findAll(list.contentItem, n => n.objectName === "aiGlyph", [], [], true)
+            compare(allGlyphs.length, 2, "Only header spark and copyCode glyphs should exist on the visible top blocks")
+            list.positionViewAtEnd()
+            waitForPolish(popupLayout)
+            const errShown = findAll(list, n => n.objectName === "blockText" && String(n.text) === "Err", [], [], false)
+            compare(errShown.length, 1, "Error continuation block must be instantiated at end")
+            allLabels = findAll(list.contentItem, n => n.objectName === "assistantLabel", [], [], true)
+            verify(allLabels.length <= 1, "Continuation blocks must not instantiate hidden assistantLabel")
+            allGlyphs = findAll(list.contentItem, n => n.objectName === "aiGlyph", [], [], true)
+            verify(allGlyphs.every(g => g.visible), "No hidden AiGlyph shapes may be instantiated on continuation blocks")
+        }
+
+        function test_long_code_and_elided_lang() {
+            failOnWarning(/Binding loop|TypeError|ReferenceError|QQmlVMEMetaObject|Cannot read|Cannot assign/)
+            host.width = 368
+            loadChat(350)
+            const list = findTranscript()
+
+            const longLine = "const value = \"" + "x".repeat(400) + "\";"
+            const longLang = "typescript-with-a-very-long-language-label-".repeat(3)
+            chat.acceptPage({
+                State: "ready",
+                Model: "gemini",
+                Used: 1,
+                Next: "1:0",
+                More: false,
+                Delta: "",
+                Blocks: [{ ID: 1, Conversation: 1, Role: "assistant", Kind: "code", Text: longLine, Language: longLang }]
+            }, true)
+            waitForPolish(popupLayout)
+            wait(40)
+            const codeFlick = findAll(list, n => n.objectName === "codeText", [], [], false)[0]
+            const codeEdit = findAll(codeFlick, n => n instanceof TextEdit, [], [], false)[0]
+            const codeLang = findAll(list, n => n.objectName === "codeLang", [], [], false)[0]
+            const copyBtn = findAll(list, n => n.objectName === "copyCode", [], [], false)[0]
+            verify(codeFlick && codeEdit && codeLang && copyBtn)
+            verify(codeFlick.contentWidth > codeFlick.width, "Long code line must scroll horizontally")
+            let hbar = null
+            for (let i = 0; codeFlick.children && i < codeFlick.children.length; ++i) {
+                const c = codeFlick.children[i]
+                if (c instanceof T.ScrollBar && c.orientation === Qt.Horizontal)
+                    hbar = c
+            }
+            verify(hbar !== null && hbar.size < 1, "Horizontal scrollbar must engage for long code line")
+            verify(codeFlick.height >= codeEdit.y + codeEdit.implicitHeight + hbar.implicitHeight,
+                "Horizontal scrollbar must not overlap code line: h=" + codeFlick.height + " need>=" + (codeEdit.y + codeEdit.implicitHeight + hbar.implicitHeight))
+            const copyX = copyBtn.mapToItem(codeLang.parent, 0, 0).x
+            verify(codeLang.x + codeLang.width <= copyX - 4,
+                "Long code language label must not overlap copyCode: right=" + (codeLang.x + codeLang.width) + " copyX=" + copyX)
+            codeEdit.selectAll()
+            compare(codeEdit.selectedText, longLine, "Long code line must remain selectable")
+            codeEdit.deselect()
+        }
+
+        function test_thumb_growth_and_2000_rows() {
+            failOnWarning(/Binding loop|TypeError|ReferenceError|QQmlVMEMetaObject|Cannot read|Cannot assign/)
+            host.width = 368
+            loadChat(350)
+            const panel = findAgentPanel(chat, [])
+            const list = findTranscript()
+            verify(panel !== null)
+
+            const initial = []
+            for (let i = 1; i <= 14; ++i)
+                initial.push({ ID: i, Conversation: 1, Role: i % 2 ? "user" : "assistant", Kind: "text", Text: "Row " + i, Language: "" })
+            chat.acceptPage({ State: "ready", Model: "gemini", Used: 2, Next: "14:0", More: false, Delta: "", Blocks: initial }, true)
+            waitForPolish(popupLayout)
+            wait(50)
+            const thumb = findAll(panel, n => n.objectName === "aiScrollThumb", [], [], true)[0]
+            const frame = findAll(panel, n => n.objectName === "scrollFrame", [], [], false)[0]
+            verify(thumb && frame)
+            list.contentY = list.originY + (list.contentHeight - list.height) / 2
+            waitForPolish(popupLayout)
+            wait(20)
+            const beforeH = thumb.height
+            const beforeY = thumb.y
+            const extra = []
+            for (let i = 15; i <= 34; ++i)
+                extra.push({ ID: i, Conversation: 1, Role: i % 2 ? "user" : "assistant", Kind: "text", Text: "Row " + i, Language: "" })
+            chat.acceptPage({ State: "ready", Model: "gemini", Used: 3, Next: "34:0", More: false, Delta: "", Blocks: extra }, false)
+            waitForPolish(popupLayout)
+            wait(50)
+            verify(thumb.height < beforeH, "Thumb must shrink when content grows")
+            verify(thumb.y < beforeY, "Thumb must shift up when content grows below a scrolled-up position")
+
+            panel.scrollToLatest()
+            waitForPolish(popupLayout)
+            wait(30)
+            compare(panel.followTail, true)
+            const heldY = list.contentY
+            mousePress(frame, frame.width / 2, thumb.y + thumb.height / 2)
+            compare(panel.followTail, false, "Pressing the thumb must hold the position while streaming")
+            chat.acceptPage({ State: "streaming", Model: "gemini", Used: 3, Next: "34:80", More: false, Delta: "stream ".repeat(12), Blocks: [] }, false)
+            waitForPolish(popupLayout)
+            wait(40)
+            fuzzyCompare(list.contentY, heldY, 1, "Streaming must not jump while the thumb is held")
+            mouseRelease(frame, frame.width / 2, thumb.y + thumb.height / 2)
+
+            const huge = []
+            for (let i = 1; i <= 2000; ++i)
+                huge.push({ ID: i, Conversation: 1, Role: i % 2 ? "user" : "assistant", Kind: i % 10 === 0 ? "code" : "text", Text: "Line " + i, Language: i % 10 === 0 ? "py" : "" })
+            chat.acceptPage({ State: "ready", Model: "gemini", Used: 4, Next: "2000:0", More: false, Delta: "", Blocks: huge }, true)
+            waitForPolish(popupLayout)
+            wait(80)
+            compare(panel.blockCount, 2000)
+            compare(thumb.visible, true)
+            compare(thumb.height, 32)
+            fuzzyCompare(thumb.y + thumb.height, list.height, 1, "Thumb bottom at end of 2,000 rows")
+            const headerLine = findAll(chat, n => n.objectName === "aiHeaderLine", [], [], true)[0]
+            verify(headerLine !== null)
+            compare(headerLine.visible, true, "Header line must show when scrolled to end of 2,000 rows")
+            const hugeGlyphs = findAll(list.contentItem, n => n.objectName === "aiGlyph", [], [], true)
+            verify(hugeGlyphs.length < 40, "2,000 rows must stay virtualized, got " + hugeGlyphs.length + " glyphs")
+            list.positionViewAtBeginning()
+            waitForPolish(popupLayout)
+            wait(40)
+            fuzzyCompare(thumb.y, 0, 1, "Thumb at top of 2,000 rows")
+            compare(headerLine.visible, false, "Header line must hide at top of 2,000 rows")
+            verifyNoTimers()
+        }
+
+        function test_follow_tail_at_350_and_200_heights_data() {
+            return [
+                { tag: "350", availH: 350 },
+                { tag: "200", availH: 200 }
+            ]
+        }
+
+        function test_follow_tail_at_350_and_200_heights(d) {
+            failOnWarning(/Binding loop|TypeError|ReferenceError|QQmlVMEMetaObject|Cannot read|Cannot assign/)
+            host.width = 368
+            loadChat(d.availH)
+            const panel = findAgentPanel(chat, [])
+            const list = findTranscript()
+            verify(panel !== null)
+
+            // Fresh panel keeps followTail even after aiTopNotice mounts at height 0.
+            compare(panel.followTail, true, "Fresh panel must start with followTail=true at " + d.availH)
+            compare(panel.hasNewMessages, false)
+
+            // A note appearing on the fresh panel scrolls cleanly into view.
+            chat.note = "Lỗi kết nối."
+            waitForPolish(popupLayout)
+            wait(50)
+            compare(panel.followTail, true, "Note on fresh panel must keep followTail=true at " + d.availH)
+            compare(panel.hasNewMessages, false, "Note on fresh panel must not show Tin mới at " + d.availH)
+            const strip = findAll(list.footerItem, n => n.objectName === "liveNotice", [], [], false)[0]
+            verify(strip !== undefined, "Expected visible liveNotice at " + d.availH)
+            tryVerify(() => list.atYEnd, 500, "Transcript must scroll to end when note appears at " + d.availH)
+            const stripBottom = strip.mapToItem(list, 0, strip.height).y
+            verify(stripBottom <= list.height + 1, "Error strip must not clip below viewport at " + d.availH + ": bottom=" + stripBottom + " listH=" + list.height)
+
+            // New conversation after a long scrolled-up conversation resets followTail cleanly.
+            chat.note = ""
+            waitForPolish(popupLayout)
+            const longBlocks = []
+            for (let i = 1; i <= 20; ++i)
+                longBlocks.push({ ID: i, Conversation: 1, Role: i % 2 ? "user" : "assistant", Kind: "text", Text: "Long row " + i, Language: "" })
+            chat.acceptPage({ State: "ready", Model: "gemini", Used: 2, Next: "20:0", More: false, Delta: "", Blocks: longBlocks }, true)
+            waitForPolish(popupLayout)
+            wait(50)
+            list.positionViewAtBeginning()
+            waitForPolish(popupLayout)
+            wait(20)
+            compare(panel.followTail, false, "Scrolled-up long conversation must clear followTail")
+
+            chat.acceptPage({ State: "ready", Model: "gemini", Used: 2, Next: "0:0", More: false, Delta: "", Blocks: [] }, true)
+            waitForPolish(popupLayout)
+            wait(40)
+            compare(panel.followTail, true, "New empty conversation after long one must restore followTail=true at " + d.availH)
+            compare(panel.hasNewMessages, false)
+
+            chat.note = "Lỗi mới."
+            waitForPolish(popupLayout)
+            wait(50)
+            compare(panel.followTail, true, "Note on new conversation must keep followTail=true at " + d.availH)
+            tryVerify(() => list.atYEnd, 500, "Note on new conversation must scroll to end at " + d.availH)
+            const strip2 = findAll(list.footerItem, n => n.objectName === "liveNotice", [], [], false)[0]
+            verify(strip2 !== undefined && strip2.mapToItem(list, 0, strip2.height).y <= list.height + 1,
+                "Note on new conversation must stay visible at " + d.availH)
+
+            // Switching to an empty conversation while a note is already shown keeps followTail and scrolls to end.
+            chat.acceptPage({ State: "ready", Model: "gemini", Used: 3, Next: "20:0", More: false, Delta: "", Blocks: longBlocks }, true)
+            waitForPolish(popupLayout)
+            wait(50)
+            list.positionViewAtBeginning()
+            waitForPolish(popupLayout)
+            wait(20)
+            chat.acceptPage({ State: "ready", Model: "gemini", Used: 3, Next: "0:0", More: false, Delta: "", Blocks: [] }, true)
+            waitForPolish(popupLayout)
+            wait(50)
+            compare(panel.followTail, true, "New empty conversation with active note must restore followTail=true at " + d.availH)
+            tryVerify(() => list.atYEnd, 500, "New empty conversation with active note must scroll to end at " + d.availH)
+            verifyNoTimers()
+        }
+
+        function test_code_selection_pauses_follow_tail() {
+            failOnWarning(/Binding loop|TypeError|ReferenceError|QQmlVMEMetaObject|Cannot read|Cannot assign/)
+            host.width = 368
+            loadChat(350)
+            const panel = findAgentPanel(chat, [])
+            const list = findTranscript()
+            verify(panel !== null)
+
+            const codeBody = [
+                "line one alpha beta",
+                "line two gamma delta",
+                "line three epsilon",
+                "line four zeta",
+                "line five eta",
+                "line six theta"
+            ].join("\n")
+            const blocks = []
+            for (let i = 1; i <= 6; ++i)
+                blocks.push({ ID: i, Conversation: 1, Role: i % 2 ? "user" : "assistant", Kind: "text", Text: "Intro " + i, Language: "" })
+            blocks.push({ ID: 7, Conversation: 1, Role: "assistant", Kind: "code", Text: codeBody, Language: "txt" })
+            chat.acceptPage({ State: "ready", Model: "gemini", Used: 2, Next: "7:0", More: false, Delta: "", Blocks: blocks }, true)
+            waitForPolish(popupLayout)
+            wait(60)
+            tryVerify(() => list.atYEnd && panel.followTail, 500, "Must start at end with followTail=true")
+
+            const findCodeEdit = () => {
+                const flick = findAll(list, n => n.objectName === "codeText", [], [], false)[0]
+                return flick ? findAll(flick, n => n instanceof TextEdit, [], [], false)[0] : null
+            }
+            const codeEdit = findCodeEdit()
+            verify(codeEdit !== null)
+            const lineH = codeEdit.implicitHeight / 6
+            const heldY = list.contentY
+
+            // Horizontal drag on line 1 during streaming must hold position and keep selection on line 1.
+            mousePress(codeEdit, 10, lineH * 0.5)
+            mouseMove(codeEdit, 110, lineH * 0.5)
+            wait(20)
+            verify(codeEdit.selectedText.length > 0, "Expected selection on line 1")
+            compare(codeEdit.selectedText.indexOf("\n"), -1, "Selection must stay on line 1 before streaming")
+            compare(panel.followTail, false, "Dragging selection must pause followTail")
+
+            chat.acceptPage({ State: "streaming", Model: "gemini", Used: 2, Next: "7:180", More: false, Delta: "Streaming chunk 1\n".repeat(10), Blocks: [] }, false)
+            waitForPolish(popupLayout)
+            wait(40)
+            fuzzyCompare(list.contentY, heldY, 1, "Streaming must not jump while dragging selection")
+            compare(codeEdit.selectedText.indexOf("\n"), -1, "Streaming must not stretch line-1 selection onto line 2")
+
+            // Releasing the mouse while keeping the selection still pauses following.
+            mouseRelease(codeEdit, 110, lineH * 0.5)
+            wait(20)
+            compare(panel.followTail, false, "Held selection after release must keep followTail=false")
+            chat.acceptPage({ State: "streaming", Model: "gemini", Used: 2, Next: "7:360", More: false, Delta: "Streaming chunk 2\n".repeat(10), Blocks: [] }, false)
+            waitForPolish(popupLayout)
+            wait(40)
+            fuzzyCompare(list.contentY, heldY, 1, "Streaming must not jump while selection remains held")
+            compare(panel.hasNewMessages, true, "Streaming past held selection must show Tin mới")
+
+            // Clearing the selection while NOT at the end keeps followTail=false.
+            mouseClick(codeEdit, 10, lineH * 0.5)
+            wait(20)
+            compare(codeEdit.selectionStart, codeEdit.selectionEnd)
+            compare(panel.followTail, false, "Clearing selection away from end must not resume followTail")
+            compare(panel.hasNewMessages, true)
+
+            // Selecting and clearing while still at the end resumes followTail.
+            chat.acceptPage({
+                State: "ready", Model: "gemini", Used: 3, Next: "1:0", More: false, Delta: "",
+                Blocks: [{ ID: 8, Conversation: 1, Role: "assistant", Kind: "code", Text: codeBody, Language: "txt" }]
+            }, true)
+            waitForPolish(popupLayout)
+            wait(50)
+            tryVerify(() => list.atYEnd && panel.followTail, 500)
+            const codeEdit2 = findCodeEdit()
+            verify(codeEdit2 !== null)
+            const lineH2 = codeEdit2.implicitHeight / 6
+            mousePress(codeEdit2, 10, lineH2 * 0.5)
+            mouseMove(codeEdit2, 110, lineH2 * 0.5)
+            mouseRelease(codeEdit2, 110, lineH2 * 0.5)
+            wait(20)
+            verify(codeEdit2.selectedText.length > 0)
+            compare(panel.followTail, false)
+            verify(panel.isNearEnd(), "Still at end while selection is held")
+            mouseClick(codeEdit2, 10, lineH2 * 0.5)
+            wait(20)
+            compare(panel.followTail, true, "Letting go of selection while still at end must resume followTail")
+            compare(panel.hasNewMessages, false)
+            chat.acceptPage({ State: "streaming", Model: "gemini", Used: 3, Next: "1:180", More: false, Delta: "After release\n".repeat(10), Blocks: [] }, false)
+            waitForPolish(popupLayout)
+            wait(50)
+            tryVerify(() => list.atYEnd && panel.followTail, 500, "Streaming must follow again after selection is cleared at end")
+
+            // Clicking copyCode while following must leave followTail=true.
+            const copyBtn = findAll(list, n => n.objectName === "copyCode", [], [], false)[0]
+            verify(copyBtn !== null)
+            mouseClick(copyBtn)
+            wait(20)
+            compare(panel.followTail, true, "Clicking copyCode must not break followTail")
+            verifyNoTimers()
+        }
+
+        function focusRingBox(btn) {
+            const bg = btn.background
+            if (bg && bg.border && bg.border.width > 0 && bg.border.color.a > 0
+                    && !(bg.border.width === 1 && String(bg.border.color) === "#000000")) {
+                return { x: bg.mapToItem(btn, 0, 0).x, y: bg.mapToItem(btn, 0, 0).y,
+                         w: bg.width, h: bg.height, bw: bg.border.width }
+            }
+            for (let i = 0; bg && bg.children && i < bg.children.length; ++i) {
+                const c = bg.children[i]
+                if (c.visible && c.border && c.border.width > 0 && c.border.color.a > 0) {
+                    const p = c.mapToItem(btn, 0, 0)
+                    return { x: p.x, y: p.y, w: c.width, h: c.height, bw: c.border.width }
+                }
+            }
+            return null
+        }
+
+        function test_focus_and_return_on_new_messages_and_copy() {
+            failOnWarning(/Binding loop|TypeError|ReferenceError|QQmlVMEMetaObject|Cannot read|Cannot assign/)
+            host.width = 368
+            loadChat(350)
+            const panel = findAgentPanel(chat, [])
+            const list = findTranscript()
+            const transcriptFocus = findAll(panel, n => n.objectName === "transcriptFocus", [], [], false)[0]
+            verify(panel && list && transcriptFocus)
+
+            const blocks = []
+            for (let i = 1; i <= 18; ++i)
+                blocks.push({ ID: i, Conversation: 1, Role: i % 2 ? "user" : "assistant", Kind: "text", Text: "Row " + i, Language: "" })
+            blocks.push({ ID: 19, Conversation: 1, Role: "assistant", Kind: "code", Text: "x := 1", Language: "go" })
+            blocks.push({ ID: 20, Conversation: 1, Role: "assistant", Kind: "diff", Text: "+a\n-b", Language: "diff" })
+            chat.acceptPage({ State: "ready", Model: "gemini", Used: 2, Next: "20:0", More: false, Delta: "", Blocks: blocks }, true)
+            waitForPolish(popupLayout)
+            wait(50)
+
+            // Test copyCode and copyDiff Return/Enter activation and focus ring clearance.
+            list.positionViewAtEnd()
+            waitForPolish(popupLayout)
+            wait(30)
+            const copyCode = findAll(list, n => n.objectName === "copyCode", [], [], false)[0]
+            const copyDiff = findAll(list, n => n.objectName === "copyDiff", [], [], false)[0]
+            verify(copyCode && copyDiff)
+            copyCode.forceActiveFocus(Qt.TabFocusReason)
+            tryCompare(copyCode, "visualFocus", true, 500)
+            const ring = focusRingBox(copyCode)
+            verify(ring !== null, "copyCode must show a focus ring")
+            const cPos = copyCode.contentItem.mapToItem(copyCode, 0, 0)
+            verify(ring.x + ring.bw <= cPos.x - 1,
+                "copyCode focus ring overlaps icon left: innerLeft=" + (ring.x + ring.bw) + " contentX=" + cPos.x)
+            verify(ring.x + ring.w - ring.bw >= cPos.x + copyCode.contentItem.width + 1,
+                "copyCode focus ring overlaps text right: innerRight=" + (ring.x + ring.w - ring.bw) + " contentRight=" + (cPos.x + copyCode.contentItem.width))
+            keyClick(Qt.Key_Return)
+            tryCompare(copyCode, "text", "Đã chép", 500)
+            copyDiff.forceActiveFocus(Qt.TabFocusReason)
+            tryCompare(copyDiff, "visualFocus", true, 500)
+            keyClick(Qt.Key_Enter)
+            tryCompare(copyDiff, "text", "Đã chép", 500)
+        }
+
+        function test_new_messages_focus_and_return() {
+            failOnWarning(/Binding loop|TypeError|ReferenceError|QQmlVMEMetaObject|Cannot read|Cannot assign/)
+            host.width = 368
+            loadChat(350)
+            const panel = findAgentPanel(chat, [])
+            const list = findTranscript()
+            const transcriptFocus = findAll(panel, n => n.objectName === "transcriptFocus", [], [], false)[0]
+            verify(panel && list && transcriptFocus)
+
+            const blocks = []
+            for (let i = 1; i <= 18; ++i)
+                blocks.push({ ID: i, Conversation: 1, Role: i % 2 ? "user" : "assistant", Kind: "text", Text: "Row " + i, Language: "" })
+            chat.acceptPage({ State: "ready", Model: "gemini", Used: 2, Next: "18:0", More: false, Delta: "", Blocks: blocks }, true)
+            waitForPolish(popupLayout)
+            wait(50)
+
+            const showNewMsg = () => {
+                list.positionViewAtBeginning()
+                waitForPolish(popupLayout)
+                wait(30)
+                const n = panel.blockCount + 1
+                chat.acceptPage({
+                    State: "ready", Model: "gemini", Used: 3, Next: n + ":0", More: false, Delta: "",
+                    Blocks: [{ ID: n, Conversation: 1, Role: "assistant", Kind: "text", Text: "New " + n, Language: "" }]
+                }, false)
+                waitForPolish(popupLayout)
+                wait(30)
+                const btn = findAll(panel, n => n.objectName === "newMessages", [], [], false)[0]
+                verify(btn !== undefined, "Expected visible newMessages button")
+                return btn
+            }
+
+            let btn = showNewMsg()
+            btn.forceActiveFocus(Qt.TabFocusReason)
+            tryCompare(btn, "visualFocus", true, 500)
+            compare(btn.background.border.width, chat.theme.focus, "newMessages focus ring width")
+            compare(String(btn.background.border.color), String(chat.theme.text), "newMessages focus ring color")
+            keyClick(Qt.Key_Return)
+            tryCompare(panel, "hasNewMessages", false, 500)
+            verify(list.atYEnd, "Return on newMessages must scroll to end")
+            verify(transcriptFocus.activeFocus, "Focus must return to transcriptHost when newMessages hides after Return")
+
+            btn = showNewMsg()
+            btn.forceActiveFocus(Qt.TabFocusReason)
+            tryCompare(btn, "visualFocus", true, 500)
+            keyClick(Qt.Key_Enter)
+            tryCompare(panel, "hasNewMessages", false, 500)
+            verify(list.atYEnd, "Enter on newMessages must scroll to end")
+            verify(transcriptFocus.activeFocus, "Focus must return to transcriptHost when newMessages hides after Enter")
+
+            // Scrolling to bottom while newMessages is focused also returns focus to transcriptHost.
+            btn = showNewMsg()
+            btn.forceActiveFocus(Qt.TabFocusReason)
+            tryCompare(btn, "visualFocus", true, 500)
+            list.positionViewAtEnd()
+            waitForPolish(popupLayout)
+            tryCompare(panel, "hasNewMessages", false, 500)
+            verify(transcriptFocus.activeFocus, "Focus must return to transcriptHost when newMessages hides on scroll")
+        }
+
+        function test_scroll_thumb_hidden_at_zero_height() {
+            failOnWarning(/Binding loop|TypeError|ReferenceError|QQmlVMEMetaObject|Cannot read|Cannot assign/)
+            host.width = 368
+            loadChat(200)
+            const panel0 = findAgentPanel(chat, [])
+            const blocks0 = []
+            for (let i = 1; i <= 20; ++i)
+                blocks0.push({ ID: i, Conversation: 1, Role: i % 2 ? "user" : "assistant", Kind: "text", Text: "Row " + i, Language: "" })
+            chat.acceptPage({ State: "ready", Model: "gemini", Used: 2, Next: "20:0", More: false, Delta: "", Blocks: blocks0 }, true)
+            chat.showDockNotice(["Thông báo dòng 1", "Thông báo dòng 2", "Thông báo dòng 3"], false)
+            waitForPolish(popupLayout)
+            wait(50)
+            compare(panel0.height, 0, "Panel height must collapse to 0 at 200 with dockNotice")
+            const frame0 = findAll(panel0, n => n.objectName === "scrollFrame", [], [], true)[0]
+            const thumb0 = findAll(panel0, n => n.objectName === "aiScrollThumb", [], [], true)[0]
+            compare(frame0.visible, false, "scrollFrame must hide at zero height")
+            compare(thumb0.visible, false, "scrollThumb must hide at zero height")
+        }
+
+        function test_mixed_height_thumb_drag() {
+            failOnWarning(/Binding loop|TypeError|ReferenceError|QQmlVMEMetaObject|Cannot read|Cannot assign/)
+            host.width = 368
+            loadChat(350)
+            const panel = findAgentPanel(chat, [])
+            const list = findTranscript()
+            const tallCode = Array.from({ length: 25 }, (_, k) => "const line_" + (k + 1) + " = " + k + ";").join("\n")
+            const mixed = []
+            // Short rows at the top and tall code blocks below shift contentHeight sharply mid-drag.
+            for (let i = 1; i <= 14; ++i)
+                mixed.push({ ID: i, Conversation: 1, Role: i % 2 ? "user" : "assistant", Kind: "text", Text: "Short row " + i, Language: "" })
+            for (let i = 15; i <= 24; ++i)
+                mixed.push({ ID: i, Conversation: 1, Role: "assistant", Kind: "code", Text: tallCode, Language: "js" })
+            chat.acceptPage({ State: "ready", Model: "gemini", Used: 2, Next: "24:0", More: false, Delta: "", Blocks: mixed }, true)
+            waitForPolish(popupLayout)
+            wait(60)
+            const frame = findAll(panel, n => n.objectName === "scrollFrame", [], [], false)[0]
+            const thumb = findAll(panel, n => n.objectName === "aiScrollThumb", [], [], true)[0]
+            verify(frame && thumb && thumb.visible)
+
+            // Drag from bottom (tall code) to top (short rows): must keep thumb under pointer and reach row 0.
+            list.positionViewAtEnd()
+            waitForPolish(popupLayout)
+            wait(30)
+            let startY = thumb.y + thumb.height / 2
+            let grabOff = startY - thumb.y
+            mousePress(frame, frame.width / 2, startY)
+            for (let y = startY - 12; y >= 0; y -= 12) {
+                mouseMove(frame, frame.width / 2, y)
+                waitForPolish(popupLayout)
+                wait(10)
+                if (y > grabOff && y < frame.height - thumb.height / 2) {
+                    verify(thumb.y <= y + 2 && y <= thumb.y + thumb.height + 2,
+                        "Thumb ran away from pointer going up: pointer=" + y + " thumb=[" + thumb.y + "," + (thumb.y + thumb.height) + "] ch=" + list.contentHeight + " oy=" + list.originY + " cy=" + list.contentY)
+                }
+            }
+            mouseMove(frame, frame.width / 2, 0)
+            waitForPolish(popupLayout)
+            wait(30)
+            mouseRelease(frame, frame.width / 2, 0)
+            waitForPolish(popupLayout)
+            wait(30)
+            verify(list.contentY <= list.originY + 1, "Dragging thumb to top must reach originY: cy=" + list.contentY + " oy=" + list.originY)
+            verify(findAll(list, n => n.objectName === "blockText" && String(n.text) === "Short row 1", [], [], false).length === 1,
+                "Dragging thumb to top must show the first row")
+            fuzzyCompare(thumb.y, 0, 1, "Thumb must sit at top after drag to 0")
+
+            // Press near the bottom of the big top thumb, then drag down into tall code blocks.
+            startY = thumb.y + thumb.height - 4
+            grabOff = startY - thumb.y
+            mousePress(frame, frame.width / 2, startY)
+            for (let y = startY + 12; y < frame.height; y += 12) {
+                mouseMove(frame, frame.width / 2, y)
+                waitForPolish(popupLayout)
+                wait(10)
+                if (y > grabOff && y < frame.height - 4) {
+                    verify(thumb.y <= y + 2 && y <= thumb.y + thumb.height + 2,
+                        "Thumb ran away from pointer going down: pointer=" + y + " thumb=[" + thumb.y + "," + (thumb.y + thumb.height) + "] ch=" + list.contentHeight + " oy=" + list.originY + " cy=" + list.contentY)
+                }
+            }
+            mouseMove(frame, frame.width / 2, frame.height)
+            waitForPolish(popupLayout)
+            wait(30)
+            mouseRelease(frame, frame.width / 2, frame.height)
+            waitForPolish(popupLayout)
+            wait(30)
+            verify(list.atYEnd, "Dragging thumb to bottom must reach end: cy=" + list.contentY + " oy=" + list.originY + " ch=" + list.contentHeight + " h=" + list.height)
+            const lastCode = findAll(list, n => n instanceof TextEdit && String(n.text).indexOf("line_25") !== -1, [], [], false)
+            verify(lastCode.length >= 1, "Dragging thumb to bottom must show the last row")
+            fuzzyCompare(thumb.y + thumb.height, list.height, 1, "Thumb must sit at bottom after drag to end")
+            verifyNoTimers()
+        }
+
+        function test_empty_state_at_low_height_data() {
+            return [
+                { tag: "366x200", w: 366, h: 200 },
+                { tag: "260x200", w: 260, h: 200 },
+                { tag: "366x230", w: 366, h: 230 },
+                { tag: "366x350", w: 366, h: 350 }
+            ]
+        }
+
+        function test_empty_state_at_low_height(d) {
+            failOnWarning(/Binding loop|TypeError|ReferenceError|QQmlVMEMetaObject|Cannot read|Cannot assign/)
+            host.width = d.w
+            loadChat(d.h)
+            chat.phase = "ready"
+            waitForPolish(popupLayout)
+            wait(40)
+            const panel = findAgentPanel(chat, [])
+            const list = findTranscript()
+            const title = findAll(panel, n => n.objectName === "aiEmptyTitle", [], [], true)[0]
+            const body = findAll(panel, n => n.objectName === "aiEmptyText", [], [], true)[0]
+            const topNotice = findAll(list.headerItem, n => n.objectName === "aiTopNotice", [], [], true)[0]
+            verify(panel && title && body && topNotice)
+            compare(title.visible, true, "Title must stay visible at " + d.tag)
+            compare(title.truncated, false, "Title must not truncate at " + d.tag)
+            const tTop = title.mapToItem(panel, 0, 0).y
+            const tBot = tTop + title.height
+            verify(tTop >= -0.5 && tBot <= panel.height + 0.5,
+                "Title must not clip at " + d.tag + ": y=" + tTop + ".." + tBot + " panelH=" + panel.height)
+            verify(title.height >= title.implicitHeight - 0.5, "Title must be whole at " + d.tag)
+            if (topNotice.visible && list.headerItem.visible) {
+                const nBot = topNotice.mapToItem(panel, 0, topNotice.height).y
+                verify(tTop >= nBot - 0.5, "Title must not overlap top notice at " + d.tag + ": tTop=" + tTop + " nBot=" + nBot)
+            }
+            if (d.h >= 350) {
+                compare(body.visible, true, "Subtitle must stay visible at " + d.tag)
+                compare(topNotice.visible, true, "Top notice must stay visible at " + d.tag)
+                const bBot = body.mapToItem(panel, 0, body.height).y
+                verify(bBot <= panel.height + 0.5, "Subtitle must not clip at " + d.tag)
+            } else if (body.visible) {
+                const bBot = body.mapToItem(panel, 0, body.height).y
+                verify(bBot <= panel.height + 0.5, "Visible subtitle must not clip at " + d.tag + ": bBot=" + bBot + " panelH=" + panel.height)
+            }
+        }
+
+        function test_copied_timer_stops_when_hidden_and_table_has_no_copy_button() {
+            failOnWarning(/Binding loop|TypeError|ReferenceError|QQmlVMEMetaObject|Cannot read|Cannot assign/)
+            host.width = 368
+            loadChat(350)
+            const panel = findAgentPanel(chat, [])
+            const list = findTranscript()
+            chat.acceptPage({
+                State: "ready", Model: "gemini", Used: 1, Next: "2:0", More: false, Delta: "",
+                Blocks: [
+                    { ID: 1, Conversation: 1, Role: "assistant", Kind: "table", Text: "a | b\n1 | 2", Language: "" },
+                    { ID: 2, Conversation: 1, Role: "assistant", Kind: "code", Text: "x := 1", Language: "go" }
+                ]
+            }, true)
+            waitForPolish(popupLayout)
+            wait(40)
+            const codeBlocks = findAll(list, n => n.objectName === "codeBlock", [], [], false)
+            compare(codeBlocks.length, 2)
+            // Table row has no copy button, no AiGlyph, and no Timer.
+            const tableBlock = codeBlocks[0]
+            compare(findTimers(tableBlock, [], []).length, 0, "Table block must not instantiate a copiedReset Timer")
+            compare(findAll(tableBlock, n => n.objectName === "aiGlyph", [], [], true).length, 0, "Table block must not instantiate a copy AiGlyph")
+
+            const copyBtn = findAll(list, n => n.objectName === "copyCode", [], [], false)[0]
+            verify(copyBtn !== null)
+            mouseClick(copyBtn)
+            tryCompare(copyBtn, "text", "Đã chép", 500)
+            const activeTimers = findTimers(codeBlocks[1], [], []).filter(t => t.running)
+            compare(activeTimers.length, 1, "copiedReset timer must run after clicking copyCode")
+            panel.visible = false
+            wait(20)
+            compare(activeTimers[0].running, false, "copiedReset timer must stop when panel hides")
+            panel.visible = true
+            wait(20)
+            compare(activeTimers[0].running, false, "copiedReset timer must stay stopped when panel reopens")
+            compare(copyBtn.text, "Sao chép", "copyBtn must reset label after hiding")
+        }
+
+        function test_drop_overlay_subtitle_line_height() {
+            failOnWarning(/Binding loop|TypeError|ReferenceError|QQmlVMEMetaObject|Cannot read|Cannot assign/)
+            host.width = 368
+            loadChat(350)
+            chat.dragActive = true
+            waitForPolish(popupLayout)
+            const subs = findAll(chat, n => n instanceof Text && String(n.text) === "Tệp sẽ được thêm vào bản nháp.", [], [], true)
+            compare(subs.length, 1, "Expected drop overlay subtitle text")
+            compare(subs[0].font.pixelSize, chat.theme.labelSize)
+            compare(subs[0].lineHeight, chat.theme.labelLine, "dropOverlay subtitle must use labelLine (20), not metaLine (18)")
+            chat.dragActive = false
+        }
+
+        function test_code_selection_cleared_on_replace_25_rows() {
+            failOnWarning(/Binding loop|TypeError|ReferenceError|QQmlVMEMetaObject|Cannot read|Cannot assign/)
+            host.width = 368
+            loadChat(350)
+            const panel = findAgentPanel(chat, [])
+            const list = findTranscript()
+            verify(panel && list)
+
+            const codeBody = "alpha beta gamma\ndelta epsilon zeta\neta theta iota"
+            const oldBlocks = []
+            for (let i = 1; i <= 10; ++i)
+                oldBlocks.push({ ID: i, Conversation: 1, Role: i % 2 ? "user" : "assistant", Kind: "text", Text: "Old row " + i, Language: "" })
+            oldBlocks.push({ ID: 11, Conversation: 1, Role: "assistant", Kind: "code", Text: codeBody, Language: "txt" })
+            chat.acceptPage({ State: "ready", Model: "gemini", Used: 1, Next: "11:0", More: false, Delta: "", Blocks: oldBlocks }, true)
+            waitForPolish(popupLayout)
+            wait(50)
+            tryVerify(() => list.atYEnd, 500)
+            const codeEdit = findAll(list, n => n instanceof TextEdit, [], [], false)[0]
+            verify(codeEdit !== null)
+            const lineH = codeEdit.implicitHeight / 3
+            mousePress(codeEdit, 8, lineH * 0.5)
+            mouseMove(codeEdit, 90, lineH * 0.5)
+            mouseRelease(codeEdit, 90, lineH * 0.5)
+            wait(20)
+            verify(codeEdit.selectedText.length > 0, "Expected held code selection before replace")
+            verify(codeEdit.activeFocus, "Expected codeEdit activeFocus before replace")
+            compare(panel.followTail, false)
+            const rows25 = []
+            for (let i = 1; i <= 25; ++i)
+                rows25.push({ ID: 100 + i, Conversation: 2, Role: i % 2 ? "user" : "assistant", Kind: "text", Text: "New conversation row " + i, Language: "" })
+            chat.acceptPage({ State: "ready", Model: "gemini", Used: 2, Next: "25:0", More: false, Delta: "", Blocks: rows25 }, true)
+            compare(panel.holdingCode, false, "Replacing conversation must immediately clear holdingCode")
+            compare(panel.followTail, true, "New 25-row conversation must immediately start with followTail=true")
+            compare(panel.hasNewMessages, false, "New 25-row conversation must not show Tin mới")
+            waitForPolish(popupLayout)
+            wait(60)
+            tryVerify(() => list.atYEnd, 500, "New 25-row conversation must start at its end, not row 0")
+            verifyNoTimers()
+        }
+
+        function test_code_selection_scrolled_out_by_wheel() {
+            failOnWarning(/Binding loop|TypeError|ReferenceError|QQmlVMEMetaObject|Cannot read|Cannot assign/)
+            host.width = 368
+            loadChat(350)
+            const panel = findAgentPanel(chat, [])
+            const list = findTranscript()
+            verify(panel && list)
+
+            const codeBody = "line one alpha\nline two beta\nline three gamma"
+            const blocks = []
+            for (let i = 1; i <= 18; ++i)
+                blocks.push({ ID: i, Conversation: 1, Role: i % 2 ? "user" : "assistant", Kind: "text", Text: "Filler row " + i, Language: "" })
+            blocks.push({ ID: 19, Conversation: 1, Role: "assistant", Kind: "code", Text: codeBody, Language: "txt" })
+
+            chat.acceptPage({ State: "ready", Model: "gemini", Used: 1, Next: "19:0", More: false, Delta: "", Blocks: blocks }, true)
+            waitForPolish(popupLayout)
+            wait(60)
+            tryVerify(() => list.atYEnd, 500)
+            const codeEdit = findAll(list, n => n instanceof TextEdit, [], [], false)[0]
+            verify(codeEdit !== null)
+            const lineH = codeEdit.implicitHeight / 3
+            mousePress(codeEdit, 8, lineH * 0.5)
+            mouseMove(codeEdit, 90, lineH * 0.5)
+            mouseRelease(codeEdit, 90, lineH * 0.5)
+            wait(20)
+            verify(codeEdit.selectedText.length > 0 && panel.holdingCode)
+
+            for (let s = 0; s < 14 && codeEdit.rowItem.mapToItem(list, 0, 0).y < list.height; ++s) {
+                mouseWheel(list, list.width / 2, list.height / 2, 0, 240)
+                wait(40)
+            }
+            tryVerify(() => !list.moving, 1000)
+            verify(codeEdit.rowItem.mapToItem(list, 0, 0).y >= list.height, "Code row must be scrolled below viewport by wheel")
+            compare(panel.holdingCode, false, "Wheel-scrolling selected code row out of view must release hold")
+
+            for (let s = 0; s < 35 && !list.atYEnd; ++s) {
+                mouseWheel(list, list.width / 2, list.height / 2, 0, -240)
+                if (s < 5)
+                    chat.acceptPage({ State: "streaming", Model: "gemini", Used: 1, Next: "19:" + ((s + 1) * 12), More: false, Delta: "Wheel " + s + "\n", Blocks: [] }, false)
+                wait(30)
+            }
+            tryVerify(() => !list.moving && list.atYEnd, 1000, "Must return to end by wheel")
+            chat.acceptPage({ State: "streaming", Model: "gemini", Used: 1, Next: "19:900", More: false, Delta: "After wheel back\n", Blocks: [] }, false)
+            waitForPolish(popupLayout)
+            wait(40)
+            compare(panel.followTail, true, "Streaming after wheeling selection off-screen and returning must follow")
+            compare(panel.hasNewMessages, false, "Must not show Tin mới after wheeling back to end")
+            tryVerify(() => list.atYEnd, 500)
+            verifyNoTimers()
+        }
+
+        function test_code_selection_scrolled_out_by_thumb() {
+            failOnWarning(/Binding loop|TypeError|ReferenceError|QQmlVMEMetaObject|Cannot read|Cannot assign/)
+            host.width = 368
+            loadChat(350)
+            const panel = findAgentPanel(chat, [])
+            const list = findTranscript()
+            verify(panel && list)
+
+            const codeBody = "line one alpha\nline two beta\nline three gamma"
+            const blocks = []
+            blocks.push({ ID: 1, Conversation: 1, Role: "assistant", Kind: "code", Text: codeBody, Language: "txt" })
+            for (let i = 2; i <= 19; ++i)
+                blocks.push({ ID: i, Conversation: 1, Role: i % 2 ? "user" : "assistant", Kind: "text", Text: "Filler row " + i, Language: "" })
+
+            chat.acceptPage({ State: "ready", Model: "gemini", Used: 2, Next: "19:0", More: false, Delta: "", Blocks: blocks }, true)
+            waitForPolish(popupLayout)
+            wait(60)
+            list.positionViewAtBeginning()
+            waitForPolish(popupLayout)
+            wait(30)
+            const codeEdit = findAll(list, n => n instanceof TextEdit, [], [], false)[0]
+            verify(codeEdit !== null)
+            const lineH = codeEdit.implicitHeight / 3
+            mousePress(codeEdit, 8, lineH * 0.5)
+            mouseMove(codeEdit, 90, lineH * 0.5)
+            mouseRelease(codeEdit, 90, lineH * 0.5)
+            wait(20)
+            verify(codeEdit.selectedText.length > 0 && panel.holdingCode)
+
+            const frame = findAll(panel, n => n.objectName === "scrollFrame", [], [], false)[0]
+            const thumb = findAll(panel, n => n.objectName === "aiScrollThumb", [], [], true)[0]
+            verify(frame && thumb && thumb.visible)
+            mousePress(frame, frame.width / 2, thumb.y + thumb.height / 2)
+            mouseMove(frame, frame.width / 2, frame.height)
+            mouseRelease(frame, frame.width / 2, frame.height)
+            waitForPolish(popupLayout)
+            wait(30)
+            compare(panel.holdingCode, false, "Thumb-scrolling selected code row out of view must release hold")
+            chat.acceptPage({ State: "streaming", Model: "gemini", Used: 2, Next: "19:50", More: false, Delta: "Thumb after\n", Blocks: [] }, false)
+            waitForPolish(popupLayout)
+            wait(40)
+            compare(panel.followTail, true, "Streaming after thumb-scrolling selection off-screen and back to end must follow")
+            compare(panel.hasNewMessages, false, "Must not show Tin mới after thumb drag back to end")
+            tryVerify(() => list.atYEnd, 500)
+            verifyNoTimers()
+        }
+
+        function test_code_selection_released_21px_above_end() {
+            failOnWarning(/Binding loop|TypeError|ReferenceError|QQmlVMEMetaObject|Cannot read|Cannot assign/)
+            host.width = 368
+            loadChat(350)
+            const panel = findAgentPanel(chat, [])
+            const list = findTranscript()
+            verify(panel && list)
+
+            const blocks = []
+            for (let i = 1; i <= 6; ++i)
+                blocks.push({ ID: i, Conversation: 1, Role: i % 2 ? "user" : "assistant", Kind: "text", Text: "Intro " + i, Language: "" })
+            blocks.push({ ID: 7, Conversation: 1, Role: "assistant", Kind: "code", Text: "line one alpha\nline two beta\nline three gamma\nline four delta", Language: "txt" })
+            chat.acceptPage({ State: "ready", Model: "gemini", Used: 1, Next: "7:0", More: false, Delta: "", Blocks: blocks }, true)
+            waitForPolish(popupLayout)
+            wait(50)
+            // Start the streaming preview so adding one more line grows height by exactly 21 px.
+            chat.acceptPage({ State: "streaming", Model: "gemini", Used: 1, Next: "7:6", More: false, Delta: "Line 1", Blocks: [] }, false)
+            waitForPolish(popupLayout)
+            wait(50)
+            tryVerify(() => list.atYEnd && panel.followTail, 500)
+
+            const codeEdit = findAll(list, n => n instanceof TextEdit, [], [], false)[0]
+            verify(codeEdit !== null)
+            const lineH = codeEdit.implicitHeight / 4
+            mousePress(codeEdit, 8, lineH * 0.5)
+            mouseMove(codeEdit, 90, lineH * 0.5)
+            mouseRelease(codeEdit, 90, lineH * 0.5)
+            wait(20)
+            verify(codeEdit.selectedText.length > 0 && !panel.followTail)
+            const heldY = list.contentY
+
+            chat.acceptPage({ State: "streaming", Model: "gemini", Used: 1, Next: "7:13", More: false, Delta: "\nLine 2", Blocks: [] }, false)
+            waitForPolish(popupLayout)
+            wait(40)
+            const dist = panel.maxContentY() - list.contentY
+            fuzzyCompare(dist, 21, 1, "One streamed line should leave 21 px below viewport")
+            fuzzyCompare(list.contentY, heldY, 1)
+            compare(panel.hasNewMessages, true)
+
+            mouseClick(codeEdit, 8, lineH * 0.5)
+            waitForPolish(popupLayout)
+            wait(40)
+            compare(panel.followTail, true, "Releasing selection 21 px above end must resume followTail")
+            compare(panel.hasNewMessages, false, "Releasing selection 21 px above end must hide Tin mới")
+            tryVerify(() => list.atYEnd, 500, "Releasing selection 21 px above end must scroll those 21 px into view")
+            verifyNoTimers()
+        }
+
+        function test_wheel_notch_up_and_small_step_while_streaming() {
+            failOnWarning(/Binding loop|TypeError|ReferenceError|QQmlVMEMetaObject|Cannot read|Cannot assign/)
+            host.width = 368
+            loadChat(350)
+            const panel = findAgentPanel(chat, [])
+            const list = findTranscript()
+            verify(panel && list)
+
+            const blocks = []
+            for (let i = 1; i <= 20; ++i)
+                blocks.push({ ID: i, Conversation: 1, Role: i % 2 ? "user" : "assistant", Kind: "text", Text: "Stream row " + i, Language: "" })
+            chat.acceptPage({ State: "ready", Model: "gemini", Used: 1, Next: "20:0", More: false, Delta: "", Blocks: blocks }, true)
+            waitForPolish(popupLayout)
+            wait(50)
+            chat.acceptPage({ State: "streaming", Model: "gemini", Used: 1, Next: "20:5", More: false, Delta: "Start", Blocks: [] }, false)
+            waitForPolish(popupLayout)
+            wait(50)
+            tryVerify(() => list.atYEnd && panel.followTail, 500)
+            const startY = list.contentY
+
+            // One upward wheel notch while chunks arrive every 40 ms must not be yanked back down.
+            mouseWheel(list, list.width / 2, list.height / 2, 0, 120)
+            let off = 5
+            for (let k = 0; k < 5; ++k) {
+                wait(40)
+                const chunk = " p" + k
+                off += chunk.length
+                chat.acceptPage({ State: "streaming", Model: "gemini", Used: 1, Next: "20:" + off, More: false, Delta: chunk, Blocks: [] }, false)
+                compare(panel.followTail, false, "One wheel notch up must keep followTail=false during 40 ms poll " + k)
+            }
+            tryVerify(() => !list.moving, 1000)
+            verify(!list.atYEnd && list.contentY < startY - 20,
+                "One wheel notch up must stay scrolled up while streaming: startY=" + startY + " cy=" + list.contentY)
+
+            // Return to end by wheel down: must resume following.
+            for (let s = 0; s < 6 && !list.atYEnd; ++s) {
+                mouseWheel(list, list.width / 2, list.height / 2, 0, -120)
+                wait(40)
+            }
+            tryVerify(() => !list.moving && list.atYEnd, 1000, "Wheeling back down must reach end")
+            compare(panel.followTail, true, "Returning to end must resume followTail")
+            compare(panel.hasNewMessages, false, "Returning to end must hide Tin mới")
+            off += 20
+            chat.acceptPage({ State: "streaming", Model: "gemini", Used: 1, Next: "20:" + off, More: false, Delta: "\nBack at end line 1\n", Blocks: [] }, false)
+            waitForPolish(popupLayout)
+            wait(50)
+            tryVerify(() => list.atYEnd && panel.followTail, 500, "Streaming after returning to end must follow")
+            verifyNoTimers()
+        }
+
+        function test_small_step_up_and_back_to_end() {
+            failOnWarning(/Binding loop|TypeError|ReferenceError|QQmlVMEMetaObject|Cannot read|Cannot assign/)
+            host.width = 368
+            loadChat(350)
+            const panel = findAgentPanel(chat, [])
+            const list = findTranscript()
+            verify(panel && list)
+
+            const blocks = []
+            for (let i = 1; i <= 20; ++i)
+                blocks.push({ ID: i, Conversation: 1, Role: i % 2 ? "user" : "assistant", Kind: "text", Text: "Stream row " + i, Language: "" })
+            chat.acceptPage({ State: "ready", Model: "gemini", Used: 1, Next: "20:0", More: false, Delta: "", Blocks: blocks }, true)
+            waitForPolish(popupLayout)
+            wait(50)
+            chat.acceptPage({ State: "streaming", Model: "gemini", Used: 1, Next: "20:5", More: false, Delta: "Start", Blocks: [] }, false)
+            waitForPolish(popupLayout)
+            wait(50)
+            tryVerify(() => list.atYEnd && panel.followTail, 500)
+
+            // A step smaller than 28 px (15 px up) must immediately stop following and stay stopped.
+            const beforeSmall = list.contentY
+            list.contentY = beforeSmall - 15
+            waitForPolish(popupLayout)
+            compare(panel.followTail, false, "A 15 px upward step (< 28 px) must end followTail at once")
+            chat.acceptPage({ State: "streaming", Model: "gemini", Used: 1, Next: "20:13", More: false, Delta: " more...", Blocks: [] }, false)
+            waitForPolish(popupLayout)
+            wait(40)
+            compare(panel.followTail, false, "Streaming must not re-enable followTail after a 15 px upward step")
+            fuzzyCompare(list.contentY, beforeSmall - 15, 1, "15 px upward step must not jump back to end")
+
+            // Stepping down 15 px back to end resumes following.
+            list.contentY = panel.maxContentY()
+            waitForPolish(popupLayout)
+            compare(panel.followTail, true, "Coming back down to the end must resume followTail")
+            compare(panel.hasNewMessages, false)
+            verifyNoTimers()
+        }
+
+        function test_empty_error_note_position_view_at_beginning() {
+            failOnWarning(/Binding loop|TypeError|ReferenceError|QQmlVMEMetaObject|Cannot read|Cannot assign/)
+            host.width = 368
+            loadChat(350)
+            const panel = findAgentPanel(chat, [])
+            const list = findTranscript()
+            verify(panel && list)
+
+            const parts = []
+            for (let i = 1; i <= 40; ++i)
+                parts.push("Lỗi dài số " + i + " mô tả chi tiết nguyên nhân kết nối bị gián đoạn.")
+            chat.note = parts.join(" ")
+            waitForPolish(popupLayout)
+            wait(60)
+            verify(list.contentHeight > list.height + 20, "Error note must overflow empty list at 350 px: ch=" + list.contentHeight + " h=" + list.height)
+            tryVerify(() => list.atYEnd, 500, "Initial overflowing error note must show at end")
+            compare(panel.emptyFooterRetry, false, "emptyFooterRetry must be disarmed after initial settle")
+
+            list.positionViewAtBeginning()
+            list.forceLayout()
+            waitForPolish(popupLayout)
+            wait(60)
+            verify(list.contentY <= list.originY + 1,
+                "positionViewAtBeginning with empty-list error note must not bounce back to bottom: cy=" + list.contentY + " oy=" + list.originY)
+            compare(panel.followTail, false, "positionViewAtBeginning must clear followTail")
+            verifyNoTimers()
+        }
+
+        function test_later_block_without_status_keeps_answer_status() {
+            failOnWarning(/Binding loop|TypeError|ReferenceError|QQmlVMEMetaObject|Cannot read|Cannot assign/)
+            host.width = 368
+            loadChat(350)
+            const list = findTranscript()
+            verify(list)
+
+            chat.acceptPage({
+                State: "ready", Model: "gemini", Used: 1, Next: "2:0", More: false, Delta: "",
+                Blocks: [
+                    { ID: 10, Conversation: 1, Role: "assistant", Kind: "text", Text: "Phần đầu", Language: "", Status: "stopped" },
+                    { ID: 10, Conversation: 1, Role: "assistant", Kind: "text", Text: "Phần sau", Language: "" }
+                ]
+            }, true)
+            waitForPolish(popupLayout)
+            wait(40)
+            const statuses = findAll(list, n => n.objectName === "assistantStatus", [], [], true)
+            compare(statuses.length, 1)
+            compare(statuses[0].text, "Đã dừng.", "A later block without Status must not wipe the answer status")
+            verifyNoTimers()
+        }
+
+        function textRows(from, count) {
+            const rows = []
+            for (let i = from; i < from + count; ++i)
+                rows.push({ ID: i, Conversation: 1, Role: i % 2 ? "user" : "assistant", Kind: "text", Text: "Follow row " + i, Language: "" })
+            return rows
+        }
+
+        function codeRow(id, lines) {
+            const body = []
+            for (let i = 0; i < lines; ++i)
+                body.push("code line " + i)
+            return { ID: id, Conversation: 1, Role: "assistant", Kind: "code", Text: body.join("\n"), Language: "txt" }
+        }
+
+        function openRows(rows) {
+            host.width = 368
+            loadChat(350)
+            const panel = findAgentPanel(chat, [])
+            const list = findTranscript()
+            verify(panel && list)
+            chat.acceptPage({ State: "ready", Model: "gemini", Used: 1, Next: rows.length + ":0", More: false, Delta: "", Blocks: rows }, true)
+            waitForPolish(popupLayout)
+            wait(80)
+            tryVerify(() => list.atYEnd && panel.followTail, 500, "Must start at the end")
+            return { panel: panel, list: list, offset: 0 }
+        }
+
+        function stream(v, rows, text) {
+            v.offset += text.length
+            chat.acceptPage({ State: "streaming", Model: "gemini", Used: 1, Next: rows + ":" + v.offset, More: false, Delta: text, Blocks: [] }, false)
+        }
+
+        function wheel(list, delta) {
+            mouseWheel(list, list.width / 2, list.height / 2, 0, delta)
+            wait(30)
+            tryVerify(() => !list.moving, 1500)
+            wait(30)
+        }
+
+        function distanceToEnd(v) { return v.panel.maxContentY() - v.list.contentY }
+
+        function tinMoi() { return findAll(chat, n => n.objectName === "newMessages", [], [], false).length }
+
+        function test_wheel_up_into_tall_code_block_stays_up() {
+            failOnWarning(/Binding loop|TypeError|ReferenceError|QQmlVMEMetaObject|Cannot read|Cannot assign/)
+            const v = openRows(textRows(1, 8).concat([codeRow(9, 30)], textRows(10, 6)))
+            const firstOrigin = v.list.originY
+            let shifted = false
+            for (let s = 0; s < 8; ++s) {
+                wheel(v.list, 240)
+                shifted = shifted || Math.abs(v.list.originY - firstOrigin) > 500
+                compare(v.panel.followTail, false, "Notch " + s + " up must leave followTail=false")
+                verify(distanceToEnd(v) > 20, "Notch " + s + " up must not be yanked back: dist=" + distanceToEnd(v))
+            }
+            verify(shifted, "Scenario needs an originY shift from the tall block: " + firstOrigin + " -> " + v.list.originY)
+            const heldY = v.list.contentY
+            stream(v, 15, "after wheel\n")
+            waitForPolish(popupLayout)
+            wait(60)
+            fuzzyCompare(v.list.contentY, heldY, 1, "Streaming must not move a user who wheeled into the tall block")
+            compare(v.panel.hasNewMessages, true)
+            compare(tinMoi(), 1)
+            verifyNoTimers()
+        }
+
+        // One move that reaches the block, as a touchpad or a fling can: the originY
+        // estimate changes in the same step as contentY.
+        function test_step_up_into_tall_code_block_stays_up() {
+            failOnWarning(/Binding loop|TypeError|ReferenceError|QQmlVMEMetaObject|Cannot read|Cannot assign/)
+            const v = openRows(textRows(1, 6).concat([codeRow(7, 30)], textRows(8, 5)))
+            v.list.contentY -= 120
+            compare(v.panel.followTail, false, "A step up into the block must end followTail at once")
+            waitForPolish(popupLayout)
+            wait(80)
+            compare(v.panel.followTail, false, "The idle user must stay where the step left them")
+            verify(distanceToEnd(v) > 60, "Must not be yanked back: dist=" + distanceToEnd(v))
+            verifyNoTimers()
+        }
+
+        function test_return_to_end_across_origin_shift_resumes() {
+            failOnWarning(/Binding loop|TypeError|ReferenceError|QQmlVMEMetaObject|Cannot read|Cannot assign/)
+            const v = openRows(textRows(1, 6).concat([codeRow(7, 30)], textRows(8, 6)))
+            const codeInView = () => {
+                const row = v.list.itemAtIndex(6)
+                return row !== null && row.y + row.height - v.list.contentY > 60
+            }
+            for (let s = 0; s < 20 && !codeInView(); ++s)
+                wheel(v.list, 240)
+            for (let s = 0; s < 3; ++s)
+                wheel(v.list, 240)
+            compare(v.panel.followTail, false)
+            const firstOrigin = v.list.originY
+            v.list.contentY = v.panel.maxContentY()
+            waitForPolish(popupLayout)
+            wait(80)
+            verify(v.list.originY > firstOrigin + 100, "Scenario needs a positive originY shift: " + firstOrigin + " -> " + v.list.originY)
+            verify(distanceToEnd(v) <= 0.5, "Must be at the end: dist=" + distanceToEnd(v))
+            compare(v.panel.followTail, true, "Scrolled down to the end must resume followTail")
+            compare(v.panel.hasNewMessages, false)
+            compare(tinMoi(), 0)
+            stream(v, 13, "more\nand more\n")
+            waitForPolish(popupLayout)
+            tryVerify(() => distanceToEnd(v) <= 0.5 && v.panel.followTail, 500, "Streaming after returning must follow")
+            verifyNoTimers()
+        }
+
+        function test_growing_panel_until_end_shows_resumes_data() {
+            return [
+                { tag: "end comes into view", rows: 20, availH: 440, fits: false },
+                { tag: "everything fits", rows: 6, availH: 600, fits: true }
+            ]
+        }
+
+        function test_growing_panel_until_end_shows_resumes(d) {
+            failOnWarning(/Binding loop|TypeError|ReferenceError|QQmlVMEMetaObject|Cannot read|Cannot assign/)
+            const v = openRows(textRows(1, d.rows))
+            wheel(v.list, 120)
+            compare(v.panel.followTail, false)
+            verify(distanceToEnd(v) > 10 && distanceToEnd(v) < 60, "One notch up: dist=" + distanceToEnd(v))
+            stream(v, d.rows, "new\n")
+            waitForPolish(popupLayout)
+            wait(60)
+            compare(tinMoi(), 1)
+            // The popup is dragged taller.
+            const before = v.list.height
+            chat.implicitHeight = d.availH
+            waitForPolish(popupLayout)
+            wait(80)
+            verify(v.list.height > before + 60, "Panel must grow: " + before + " -> " + v.list.height)
+            verify(distanceToEnd(v) <= 0.5, "Growing must show the end: dist=" + distanceToEnd(v))
+            compare(findAll(v.panel, n => n.objectName === "scrollFrame", [], [], false).length, d.fits ? 0 : 1)
+            compare(v.panel.followTail, true, "End in view after growing must resume followTail")
+            compare(v.panel.hasNewMessages, false)
+            compare(tinMoi(), 0)
+            stream(v, d.rows, "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten\neleven\ntwelve\n".repeat(2))
+            waitForPolish(popupLayout)
+            tryVerify(() => distanceToEnd(v) <= 0.5 && v.panel.followTail, 500, "Streaming after growing must follow")
+            compare(tinMoi(), 0)
+            verifyNoTimers()
+        }
+
+        function test_wheel_up_while_a_jump_is_pending() {
+            failOnWarning(/Binding loop|TypeError|ReferenceError|QQmlVMEMetaObject|Cannot read|Cannot assign/)
+            const v = openRows(textRows(1, 20))
+            const startY = v.list.contentY
+            stream(v, 20, "a\nb\nc\n")
+            // The notch arrives before the queued jump to the new end has run.
+            wheel(v.list, 120)
+            compare(v.panel.followTail, false, "A notch during a pending jump must end followTail")
+            verify(v.list.contentY < startY - 20, "The notch must not be cancelled: start=" + startY + " cy=" + v.list.contentY)
+            verifyNoTimers()
+        }
+
+        function test_touch_drag_up_while_streaming() {
+            failOnWarning(/Binding loop|TypeError|ReferenceError|QQmlVMEMetaObject|Cannot read|Cannot assign/)
+            const v = openRows(textRows(1, 20))
+            const startY = v.list.contentY
+            const x = v.list.width / 2
+            const y = v.list.height / 2
+            const touch = touchEvent(v.list)
+            touch.press(1, v.list, x, y).commit()
+            for (let i = 1; i <= 6; ++i) {
+                wait(20)
+                touch.move(1, v.list, x, y + i * 12).commit()
+                stream(v, 20, "t" + i + "\n")
+            }
+            compare(v.panel.followTail, false, "A finger dragging up must end followTail")
+            touch.release(1, v.list, x, y + 72).commit()
+            tryVerify(() => !v.list.moving, 1500)
+            wait(60)
+            compare(v.panel.followTail, false)
+            verify(v.list.contentY < startY - 20, "The drag must not be pulled back: start=" + startY + " cy=" + v.list.contentY)
+            compare(tinMoi(), 1)
+            verifyNoTimers()
+        }
+
+        function test_resizing_width_while_following_keeps_following() {
+            failOnWarning(/Binding loop|TypeError|ReferenceError|QQmlVMEMetaObject|Cannot read|Cannot assign/)
+            const rows = textRows(1, 30)
+            for (let i = 0; i < rows.length; ++i)
+                rows[i].Text += " a longer sentence that wraps differently at other widths".repeat(1 + i % 3)
+            const v = openRows(rows)
+            const widths = [300, 420, 260, 440, 368]
+            for (let i = 0; i < widths.length; ++i) {
+                host.width = widths[i]
+                waitForPolish(popupLayout)
+                wait(80)
+                compare(v.panel.followTail, true, "Width " + widths[i] + " must keep followTail")
+                stream(v, 30, "w" + i + "\n")
+                waitForPolish(popupLayout)
+                tryVerify(() => distanceToEnd(v) <= 0.5, 500, "Width " + widths[i] + " must stay at the end")
+                compare(tinMoi(), 0)
+            }
+            host.width = 368
+            verifyNoTimers()
+        }
+
+        function selectFirstLine(codeEdit, lines) {
+            const y = codeEdit.implicitHeight / lines / 2
+            mousePress(codeEdit, 8, y)
+            mouseMove(codeEdit, 90, y)
+            mouseRelease(codeEdit, 90, y)
+            wait(20)
+            verify(codeEdit.selectedText.length > 0)
+        }
+
+        function test_select_and_clear_after_small_step_up_does_not_jump() {
+            failOnWarning(/Binding loop|TypeError|ReferenceError|QQmlVMEMetaObject|Cannot read|Cannot assign/)
+            const v = openRows(textRows(1, 6).concat([codeRow(7, 4)]))
+            v.list.contentY -= 15
+            waitForPolish(popupLayout)
+            compare(v.panel.followTail, false)
+            const heldY = v.list.contentY
+            const codeEdit = findAll(v.list, n => n instanceof TextEdit, [], [], false)[0]
+            selectFirstLine(codeEdit, 4)
+            mouseClick(codeEdit, 8, codeEdit.implicitHeight / 8)
+            waitForPolish(popupLayout)
+            wait(60)
+            compare(v.panel.holdingCode, false)
+            compare(v.panel.followTail, false, "Letting go of a selection must not undo a step up")
+            fuzzyCompare(v.list.contentY, heldY, 1, "Letting go of a selection must not move a user who stepped up")
+            verifyNoTimers()
+        }
+
+        function test_tin_moi_leaves_a_held_selection_behind() {
+            failOnWarning(/Binding loop|TypeError|ReferenceError|QQmlVMEMetaObject|Cannot read|Cannot assign/)
+            const v = openRows(textRows(1, 6).concat([codeRow(7, 4)]))
+            const codeEdit = findAll(v.list, n => n instanceof TextEdit, [], [], false)[0]
+            selectFirstLine(codeEdit, 4)
+            stream(v, 7, "line\n".repeat(30))
+            waitForPolish(popupLayout)
+            wait(60)
+            compare(tinMoi(), 1)
+            mouseClick(findAll(chat, n => n.objectName === "newMessages", [], [], false)[0])
+            waitForPolish(popupLayout)
+            wait(60)
+            compare(v.panel.holdingCode, false, "A selection whose row left the view must not be held")
+            stream(v, 7, "tail\n".repeat(5))
+            waitForPolish(popupLayout)
+            tryVerify(() => distanceToEnd(v) <= 0.5 && v.panel.followTail, 500, "Streaming after Tin mới must follow")
+            compare(tinMoi(), 0)
+            verifyNoTimers()
+        }
+
+        property var sent: []
+        property var replies: []
+
+        Component {
+            id: replyObj
+            QtObject {
+                property bool isError: false
+                property var value: ""
+                property var error: ({ name: "" })
+            }
+        }
+
+        // Answers each queued reply once; with none queued the call stays open.
+        function fakeBus() {
+            const test = this
+            return {
+                asyncCall: function(msg, resolve, reject) {
+                    test.sent.push(String(msg.arguments[0]))
+                    const next = test.replies.shift()
+                    if (!next)
+                        return
+                    const reply = replyObj.createObject(scene, next)
+                    Qt.callLater(() => reply.isError ? reject(reply) : resolve(reply))
+                }
+            }
+        }
+
+        function test_sending_while_scrolled_up_data() {
+            const ok = { value: JSON.stringify({ State: "streaming", Model: "gemini", Used: 2 }) }
+            return [
+                { tag: "sent", reply: ok, goes: true },
+                { tag: "consent", reply: { isError: true, error: { name: "org.example.ConsentRequired" } }, goes: false },
+                { tag: "secret", reply: { isError: true, error: { name: "org.example.SecretWarning" } }, goes: false }
+            ]
+        }
+
+        function test_sending_while_scrolled_up(d) {
+            failOnWarning(/Binding loop|TypeError|ReferenceError|QQmlVMEMetaObject|Cannot read|Cannot assign/)
+            const v = openRows(textRows(1, 20))
+            wheel(v.list, 600)
+            compare(v.panel.followTail, false)
+            const heldY = v.list.contentY
+            sent = []
+            replies = [d.reply]
+            chat.sessionBus = fakeBus()
+            chat.transportEnabled = true
+            chat.phase = "ready"
+            const composer = findAll(chat, n => n instanceof TextEdit && !n.readOnly, [], [], false)[0]
+            composer.text = "Gửi khi đang đọc lại"
+            chat.submit()
+            tryCompare(chat, "pending", false, 500)
+            wait(80)
+            compare(sent[0], "send:Gửi khi đang đọc lại")
+            if (d.goes) {
+                tryVerify(() => distanceToEnd(v) <= 0.5 && v.panel.followTail, 500, "A sent turn must bring the list to its end")
+            } else {
+                compare(chat.shareNoticeOpen, true)
+                compare(v.panel.followTail, false, "Opening a notice must not move the list to its end")
+                verify(distanceToEnd(v) > 20)
+                if (d.tag === "consent")
+                    fuzzyCompare(v.list.contentY, heldY, 1)
+            }
+            chat.transportEnabled = false
         }
     }
 }

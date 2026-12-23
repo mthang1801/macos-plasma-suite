@@ -488,7 +488,7 @@ Item {
             wait(20)
 
             // Footer must no longer warn that Stop ends the session (Ask Review and Auto).
-            let noticeText = findByName(chat, "liveNoticeText", [], [])
+            let noticeText = findByName(chat, "aiTopNoticeText", [], [])
             verify(noticeText !== null)
             verify(noticeText.text.indexOf("Dừng sẽ kết thúc phiên thử.") === -1,
                 "streaming notice must not say Stop ends the session, got: " + noticeText.text)

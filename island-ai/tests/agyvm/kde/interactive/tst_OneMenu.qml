@@ -426,7 +426,14 @@ Item {
             mouseMove(auto, auto.width / 2, auto.height / 2)
             tryCompare(menu("review"), "current", 1, 500)
             shut("review")
-            byKey("review")
+            if (d.key) {
+                review.forceActiveFocus(Qt.TabFocusReason)
+                keyClick(d.key)
+            } else {
+                mouseClick(review)
+            }
+            settle("review")
+            wait(60)
             compare(menu("review").current, 0)
             compare(review.highlightedIndex, 0)
             keyClick(Qt.Key_Return)

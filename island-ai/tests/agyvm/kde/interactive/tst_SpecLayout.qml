@@ -262,28 +262,8 @@ Item {
 
         function test_header_and_palette_data() {
             return [
-                {
-                    tag: "dark",
-                    winBg: "#191e27",
-                    winText: "#f5f7fc",
-                    bg: "#191e27",
-                    fg: "#f5f7fc",
-                    sub: "#c4cedf",
-                    card: "#272f3c",
-                    accent: "#96e8da",
-                    line: "#8492a6"
-                },
-                {
-                    tag: "light",
-                    winBg: "#f8fafc",
-                    winText: "#182230",
-                    bg: "#f8fafc",
-                    fg: "#182230",
-                    sub: "#425267",
-                    card: "#e6ecf4",
-                    accent: "#006351",
-                    line: "#68768a"
-                }
+                { tag: "dark", winBg: "#191e27", winText: "#f5f7fc" },
+                { tag: "light", winBg: "#f8fafc", winText: "#182230" }
             ]
         }
 
@@ -349,20 +329,20 @@ Item {
 
             // Theme tokens and WCAG contrast ratios (including rendered pixel check for disabled Lịch sử).
             verify("theme" in chat && chat.theme !== null, "TrialChat must expose theme")
-            compare(colorHex(chat.theme.bg), data.bg, "theme.bg mismatch")
-            compare(colorHex(chat.theme.fg), data.fg, "theme.fg mismatch")
-            compare(colorHex(chat.theme.sub), data.sub, "theme.sub mismatch")
-            compare(colorHex(chat.theme.card), data.card, "theme.card mismatch")
-            compare(colorHex(chat.theme.accent), data.accent, "theme.accent mismatch")
-            compare(colorHex(chat.theme.line), data.line, "theme.line mismatch")
-            compare(colorHex(chat.theme.accentText), data.bg, "theme.accentText must equal bg")
+            compare(colorHex(chat.theme.panel), drawn.panel, "theme.panel mismatch")
+            compare(colorHex(chat.theme.text), drawn.text, "theme.text mismatch")
+            compare(colorHex(chat.theme.secondary), drawn.secondary, "theme.secondary mismatch")
+            compare(colorHex(chat.theme.hover), drawn.hover, "theme.hover mismatch")
+            compare(colorHex(chat.theme.accent), drawn.accent, "theme.accent mismatch")
+            compare(colorHex(chat.theme.outline), drawn.outline, "theme.outline mismatch")
+            compare(colorHex(chat.theme.accentText), drawn.accentText, "theme.accentText mismatch")
 
-            const cFg = contrast(chat.theme.fg, chat.theme.bg)
-            const cSub = contrast(chat.theme.sub, chat.theme.bg)
-            const cLine = contrast(chat.theme.line, chat.theme.bg)
-            verify(cFg >= 4.5, "fg on bg contrast must be >= 4.5, got " + cFg.toFixed(2))
-            verify(cSub >= 4.5, "sub on bg contrast must be >= 4.5, got " + cSub.toFixed(2))
-            verify(cLine >= 3.0, "line on bg contrast must be >= 3.0, got " + cLine.toFixed(2))
+            const cFg = contrast(chat.theme.text, chat.theme.panel)
+            const cSub = contrast(chat.theme.secondary, chat.theme.panel)
+            const cLine = contrast(chat.theme.outline, chat.theme.panel)
+            verify(cFg >= 4.5, "text on panel contrast must be >= 4.5, got " + cFg.toFixed(2))
+            verify(cSub >= 4.5, "secondary on panel contrast must be >= 4.5, got " + cSub.toFixed(2))
+            verify(cLine >= 3.0, "outline on panel contrast must be >= 3.0, got " + cLine.toFixed(2))
 
             const img = grabImage(scene)
             verify(img && img.width > 0 && img.height > 0, "grabImage failed")
@@ -754,23 +734,27 @@ Item {
                 .filter(n => rectIn(n, chat).y >= rComp.b - 1)
             compare(belowTexts.length, 0, "Expected no text/label below aiComposer, found " + belowTexts.map(n => n.text).join(", "))
 
+            function topNotices() {
+                return findAll(list.headerItem, n => n.objectName === "aiTopNotice", [], [], false)
+            }
             function liveNotices() {
-                return findAll(list, n => n.objectName === "liveNotice", [], [], false)
+                return findAll(list.footerItem, n => n.objectName === "liveNotice", [], [], false)
             }
 
-            // Default sandbox hint in transcript, 0 committed blocks.
+            // Default sandbox hint scrolls once at the top of transcript, 0 committed blocks, no footer notice.
             compare(panel.blockCount, 0)
-            let notices = liveNotices()
-            compare(notices.length, 1, "Expected exactly one live notice row in transcript")
-            verify(findAll(notices[0], n => n instanceof Text && n.text === "Sandbox · Không MCP", [], [], false).length === 1,
-                "Initial notice must show sandbox hint")
+            let notices = topNotices()
+            compare(notices.length, 1, "Expected exactly one top notice row in transcript header")
+            verify(findAll(notices[0], n => n instanceof Text && n.text === "Chạy trong môi trường cách ly, không dùng công cụ.", [], [], false).length === 1,
+                "Initial notice must match drawing")
+            compare(liveNotices().length, 0, "No footer error strip initially")
 
-            // Auto hint replaces sandbox hint.
+            // Auto hint replaces sandbox hint at the top.
             const review = findByName(compBox, "aiReviewMode", [], false)
             verify(review !== null)
             review.activated(1)
             waitForPolish(popupLayout)
-            notices = liveNotices()
+            notices = topNotices()
             compare(notices.length, 1)
             verify(findAll(notices[0], n => n instanceof Text && n.text === "Auto chỉ minh họa · Công cụ bị khóa", [], [], false).length === 1,
                 "Auto selection must replace notice with Auto hint")
@@ -778,16 +762,17 @@ Item {
             // Streaming keeps the active mode hint without the old Stop-ends-session warning.
             chat.phase = "streaming"
             waitForPolish(popupLayout)
-            notices = liveNotices()
+            notices = topNotices()
             compare(notices.length, 1)
             verify(findAll(notices[0], n => n instanceof Text && n.text === "Auto chỉ minh họa · Công cụ bị khóa", [], [], false).length === 1,
                 "Streaming must keep Auto hint instead of old stop warning")
 
-            // chat.note replaces (never appends) without growing blockModel.
+            // chat.note shows in footer AiStrip without replacing top notice or growing blockModel.
             chat.note = "Lỗi thứ nhất"
             waitForPolish(popupLayout)
             notices = liveNotices()
             compare(notices.length, 1)
+            compare(topNotices().length, 1)
             compare(panel.blockCount, 0, "Live notice must stay out of persisted blockModel")
             verify(findAll(notices[0], n => n instanceof Text && n.text === "Lỗi thứ nhất", [], [], false).length === 1)
 
@@ -807,7 +792,8 @@ Item {
             compare(chat.note, "", "Editing composer must clear chat.note")
             verify(findAll(list, n => n instanceof Text && String(n.text).indexOf("Lỗi thứ hai") !== -1, [], [], false).length === 0,
                 "Cleared note must disappear from transcript")
-            compare(liveNotices().length, 1)
+            compare(liveNotices().length, 0)
+            compare(topNotices().length, 1)
             compare(panel.blockCount, 0)
 
             // Also verify AgentPanel.showNotice() API replaces notice directly without growing blockModel.
@@ -1065,16 +1051,18 @@ Item {
             chat.pollNow()
             tryCompare(chat, "pending", false, 2000)
             compare(chat.note, "", "Valid D-Bus poll reply must clear protocol error note")
-            compare(liveText.text, "Sandbox · Không MCP", "Cleared protocol error must leave liveNoticeText")
+            compare(findByName(list.footerItem, "liveNotice", [], true), null, "Cleared protocol error must hide error strip")
+            compare(findByName(list.headerItem, "aiTopNoticeText", [], true).text,
+                "Chạy trong môi trường cách ly, không dùng công cụ.", "Top notice remains intact")
 
             composer.text = "Nội dung lỗi"
             scene.queuedReplies = [{ isError: true, value: "", error: { name: "org.example.InvalidTurn" } }]
             chat.submit()
             tryCompare(chat, "pending", false, 2000)
-            compare(liveText.text, "Kiểm tra nội dung và giới hạn 4 KiB.", "InvalidTurn error must render in liveNoticeText")
+            compare(findByName(list.footerItem, "liveNoticeText", [], false).text, "Kiểm tra nội dung và giới hạn 4 KiB.", "InvalidTurn error must render in liveNoticeText")
             composer.text = "Sửa lại"
             compare(chat.note, "")
-            compare(liveText.text, "Sandbox · Không MCP", "Editing composer must clear InvalidTurn notice")
+            compare(findByName(list.footerItem, "liveNotice", [], true), null, "Editing composer must clear InvalidTurn notice")
             chat.transportEnabled = false
 
             // 1000 notice updates lifecycle/leak check (fresh panel, 0 blocks).
@@ -1083,6 +1071,7 @@ Item {
             const list2 = findByName(panel2, "transcript", [], false)
             const noticeLoader = findByName(list2.footerItem, "liveNoticeLoader", [], true)
             verify(panel2 && list2 && noticeLoader)
+            panel2.showNotice("Khởi tạo")
             const initialItem = noticeLoader.item
             verify(initialItem !== null, "Initial liveNotice must exist")
             noticeSentinel.createObject(initialItem)
@@ -1165,7 +1154,7 @@ Item {
             wait(20)
             compare(composer.activeFocus, true)
             compare(colorHex(compBox.border.color), Drawing.tokens[data.tag].accent, "Focused composer border must equal accent")
-            verify(contrast(compBox.border.color, chat.theme.bg) >= 3.0, "Focused border contrast on bg must be >= 3.0")
+            verify(contrast(compBox.border.color, chat.theme.panel) >= 3.0, "Focused border contrast on panel must be >= 3.0")
             verify(contrast(compBox.border.color, compBox.color) >= 3.0, "Focused border contrast on card must be >= 3.0")
             compare(compBox.height, hUnfocused, "Focusing composer must not shift composer height")
             compare(compBox.width, wUnfocused, "Focusing composer must not shift composer width")
@@ -1762,12 +1751,14 @@ Item {
             const composer = findComposer(chat, [])
             verify(panel && list && settings && composer, "Expected AgentPanel, transcript, settings, composer")
 
-            // 1. Transcript panel is borderless with no radius-6 frame, padding 3/6/3/0.
+            // 1. Transcript panel is borderless with zero ListView margins; 12 px gutter sits inside rows.
             verify(!(panel instanceof Rectangle) || panel.border.width === 0,
                 "AgentPanel must be borderless (got border.width=" + (panel.border ? panel.border.width : -1) + ")")
-            compare(list.topMargin, 3, "transcript topMargin must be 3")
-            compare(list.bottomMargin, 3, "transcript bottomMargin must be 3")
+            compare(list.topMargin, 0, "transcript topMargin must be 0")
+            compare(list.bottomMargin, 0, "transcript bottomMargin must be 0")
             compare(list.anchors.margins, 0, "transcript must not have a 1 px inner frame margin")
+
+            const drawn = Drawing.tokens[data.tag]
 
             // 2. Short question, wrapping long question, prose, error, code, diff, table.
             const shortQ = "Ngắn?"
@@ -1778,6 +1769,7 @@ Item {
             const tableSnippet = "a | b\n1 | 2"
 
             // Batch A: short question + long question + Gemini prose reply (fits in view for pixel checks).
+            panel.notice = ""
             panel.showNotice("")
             chat.acceptPage({
                 State: "ready",
@@ -1807,69 +1799,74 @@ Item {
             const shortBubble = shortNode.parent
             const longBubble = longNode.parent
             verify(shortBubble instanceof Rectangle && longBubble instanceof Rectangle, "User bubbles must be Rectangles")
-            const contentW = panel.width - 6
+            const contentW = panel.width - 12
             const rShort = rectIn(shortBubble, panel)
             const rLong = rectIn(longBubble, panel)
 
-            // Top padding 3, right padding 6, right-aligned, fit-to-content, max-width 85%.
-            verify(Math.abs(rShort.y - 3) <= 0.5, "First user row top must be 3 px (padding-top), got " + rShort.y)
-            verify(Math.abs(contentW - rShort.r) <= 0.5, "Short user bubble must be right-aligned with 6 px right padding, right=" + rShort.r + " expected=" + contentW)
-            verify(Math.abs(contentW - rLong.r) <= 0.5, "Long user bubble must be right-aligned with 6 px right padding, right=" + rLong.r + " expected=" + contentW)
+            // Top 0, right gutter 12, right-aligned, fit-to-content, max-width 85%.
+            verify(Math.abs(rShort.y - 0) <= 0.5, "First user row top must be 0 px, got " + rShort.y)
+            verify(Math.abs(contentW - rShort.r) <= 0.5, "Short user bubble must be right-aligned with 12 px right gutter, right=" + rShort.r + " expected=" + contentW)
+            verify(Math.abs(contentW - rLong.r) <= 0.5, "Long user bubble must be right-aligned with 12 px right gutter, right=" + rLong.r + " expected=" + contentW)
             verify(Math.abs(rShort.w - (Math.ceil(shortNode.implicitWidth) + 24)) <= 1.0,
                 "Short user bubble must fit its content + 24 px horiz padding, got w=" + rShort.w + " implicitTextW=" + shortNode.implicitWidth)
             verify(rShort.w < contentW * 0.5, "Short question bubble must not stretch unnecessarily")
             verify(rLong.w <= contentW * 0.85 + 0.5, "User bubble width must be <= 85% of content width (" + (contentW * 0.85) + "), got " + rLong.w)
             verify(longNode.lineCount > 1, "Long question must wrap within 85% width")
 
-            // Card fill, no border, padding 9 x 12, radius 14.
-            compare(colorHex(shortBubble.color), data.card, "User bubble fill must equal card")
+            // Bubble fill, no border, padding 8 x 12, radius 16.
+            compare(colorHex(shortBubble.color), drawn.bubble, "User bubble fill must equal bubble token")
             compare(shortBubble.border.width, 0, "User bubble must have no border")
-            compare(shortBubble.radius, 14, "User bubble base radius must be 14")
+            compare(shortBubble.radius, 16, "User bubble base radius must be 16")
             compare(longBubble.border.width, 0, "Long user bubble must have no border")
             compare(shortNode.x, 12, "User text left padding must be 12")
-            compare(shortNode.y, 9, "User text top padding must be 9")
+            compare(shortNode.y, 8, "User text top padding must be 8")
             verify(Math.abs((shortBubble.width - (shortNode.x + shortNode.width)) - 12) <= 0.5, "User text right padding must be 12")
-            verify(Math.abs((shortBubble.height - (shortNode.y + shortNode.height)) - 9) <= 1.0, "User text bottom padding must be 9")
+            verify(Math.abs((shortBubble.height - (shortNode.y + shortNode.height)) - 8) <= 1.0, "User text bottom padding must be 8")
 
-            // Assistant label: text "✦ Gemini" bold 14 px, FixedHeight 21 (14 * 1.5), accent color, left padding 0, 12 px below user bubble.
-            const geminiLabels = findAll(list, n => n instanceof Text && n.text === "✦ Gemini", [], [], false)
-            compare(geminiLabels.length, 1, "Expected '✦ Gemini' label above prose reply")
+            // Assistant label: AiGlyph "spark" (16 px, accent) + "Gemini" DemiBold 14/20 (text), left 0, 12 px below user bubble.
+            const geminiLabels = findAll(list, n => n.objectName === "assistantLabel", [], [], false)
+            compare(geminiLabels.length, 1, "Expected assistantLabel above prose reply")
             const gLabel = geminiLabels[0]
-            compare(gLabel.font.bold, true, "'✦ Gemini' label must be bold")
-            compare(gLabel.font.pixelSize, 14, "'✦ Gemini' label must be 14 px")
-            compare(gLabel.lineHeightMode, Text.FixedHeight, "'✦ Gemini' lineHeightMode must be FixedHeight")
-            verify(Math.abs(gLabel.lineHeight - gLabel.font.pixelSize * 1.5) < 0.01, "'✦ Gemini' lineHeight must be 21 (14 * 1.5), got " + gLabel.lineHeight)
-            compare(colorHex(gLabel.color), data.accent, "'✦ Gemini' color must equal accent")
+            const gIcon = findByName(gLabel, "aiGlyph", [], false)
+            const gText = findByName(gLabel, "assistantLabelText", [], false)
+            verify(gIcon && gText)
+            compare(gIcon.name, "spark")
+            compare(gIcon.width, 16)
+            compare(colorHex(gIcon.color), drawn.accent)
+            compare(gText.text, "Gemini")
+            compare(gText.font.weight, Font.DemiBold)
+            compare(gText.font.pixelSize, 14)
+            compare(gText.lineHeightMode, Text.FixedHeight)
+            compare(gText.lineHeight, 20)
+            compare(colorHex(gText.color), drawn.text)
             const rLabel = rectIn(gLabel, panel)
-            verify(Math.abs(rLabel.x - 0) <= 0.5, "Assistant label left edge must be 0 (padding-left: 0), got " + rLabel.x)
-            verify(Math.abs((rLabel.y - rLong.b) - 12) <= 0.5, "Gap below user bubble to '✦ Gemini' must be 12 px, got " + (rLabel.y - rLong.b))
+            verify(Math.abs(rLabel.x - 0) <= 0.5, "Assistant label left edge must be 0, got " + rLabel.x)
+            verify(Math.abs((rLabel.y - rLong.b) - 12) <= 0.5, "Gap below user bubble to assistantLabel must be 12 px, got " + (rLabel.y - rLong.b))
 
             // Zero drawn 6x6 rotated diamonds.
             compare(findAll(panel, n => n instanceof Rectangle && n.rotation === 45 && n.width === 6 && n.height === 6, [], [], false).length, 0,
                 "All drawn sparkle diamonds must be removed")
 
-            // Prose and user text: font 14 px, FixedHeight 21 (14 * 1.5), Text.Wrap, fg color, left edge 0.
+            // Prose and user text: font 14 px, FixedHeight 21, Text.Wrap, text token, left edge 0.
             compare(shortNode.font.pixelSize, 14, "User text font must be 14 px")
             compare(shortNode.lineHeightMode, Text.FixedHeight, "User text lineHeightMode must be FixedHeight")
             verify(Math.abs(shortNode.lineHeight - shortNode.font.pixelSize * 1.5) < 0.01, "User text lineHeight must be 21 (14 * 1.5), got " + shortNode.lineHeight)
-            // Qt Text.Wrap (WrapAtWordBoundaryOrAnywhere) matches CSS overflow-wrap: anywhere;
-            // Text.WrapAnywhere acts like word-break: break-all and broke "kết"/"trong" mid-word vs the mockup.
             compare(shortNode.wrapMode, Text.Wrap, "User text wrapMode must be Text.Wrap (overflow-wrap: anywhere)")
-            compare(colorHex(shortNode.color), data.fg, "User text color must equal fg")
+            compare(colorHex(shortNode.color), drawn.text, "User text color must equal text token")
             compare(replyNode.font.pixelSize, 14, "Prose font must be 14 px")
             compare(replyNode.lineHeightMode, Text.FixedHeight, "Prose lineHeightMode must be FixedHeight")
             verify(Math.abs(replyNode.lineHeight - replyNode.font.pixelSize * 1.5) < 0.01, "Prose lineHeight must be 21 (14 * 1.5), got " + replyNode.lineHeight)
             compare(replyNode.wrapMode, Text.Wrap, "Prose wrapMode must be Text.Wrap (overflow-wrap: anywhere)")
-            compare(colorHex(replyNode.color), data.fg, "Prose color must equal fg")
+            compare(colorHex(replyNode.color), drawn.text, "Prose color must equal text token")
             const rReply = rectIn(replyNode, panel)
-            verify(Math.abs(rReply.x - 0) <= 0.5, "Prose left edge must be 0 (padding-left: 0), got " + rReply.x)
-            verify(Math.abs((panel.width - rReply.r) - 6) <= 0.5, "Prose right edge must leave 6 px right padding")
+            verify(Math.abs(rReply.x - 0) <= 0.5, "Prose left edge must be 0, got " + rReply.x)
+            verify(Math.abs((panel.width - rReply.r) - 12) <= 0.5, "Prose right edge must leave 12 px right gutter")
             // Pixel colors for rendered ink checks.
-            const bgCol = chat.theme.bg
-            const cardCol = chat.theme.card
-            // Two-line user question bubble height matches mockup (~60 px, within 2 px) and line pitch ~21 px.
-            verify(Math.abs(longBubble.height - 60) <= 2,
-                "Two-line user bubble height must match mockup (~60 px +/- 2), got " + longBubble.height)
+            const bgCol = Qt.color(drawn.panel)
+            const cardCol = Qt.color(drawn.bubble)
+            // Two-line user question bubble height matches drawing (58 px = 8 + 42 + 8) and line pitch ~21 px.
+            verify(Math.abs(longBubble.height - 58) <= 2,
+                "Two-line user bubble height must match drawing (~58 px +/- 2), got " + longBubble.height)
             sampleGrab(longBubble, function(bpx) {
                 const bands = inkLineBandsIn(bpx, 8, 4, longBubble.width - 16, longBubble.height - 8, cardCol, 0.25)
                 compare(bands.length, 2, "Expected 2 rendered text lines inside two-line user bubble")
@@ -1954,7 +1951,7 @@ Item {
             tryCompare(Window.window, "activeFocusItem", transcriptFocus, 500)
             compare(outline.visible, true, "Focus outline must appear after keyboard Tab focus")
             compare(outline.border.width, 2, "Focus outline must be 2 px wide")
-            compare(colorHex(outline.border.color), data.accent, "Focus outline must use accent color")
+            compare(colorHex(outline.border.color), drawn.accent, "Focus outline must use accent color")
             const ro = rectIn(outline, panel)
             verify(Math.abs(ro.x - (-4)) <= 0.5 && Math.abs(ro.y - (-4)) <= 0.5
                 && Math.abs(ro.w - (panel.width + 8)) <= 0.5 && Math.abs(ro.h - (panel.height + 8)) <= 0.5,
@@ -1963,8 +1960,8 @@ Item {
             sampleGrab(chat, function(cpx) {
                 const outlinePx = cpx(ppInChat.x - 3, ppInChat.y + panel.height * 0.5)
                 const offsetGapPx = cpx(ppInChat.x - 1, ppInChat.y + panel.height * 0.5)
-                verify(colorDist(outlinePx, chat.theme.accent) < 0.08, "Rendered focus outline pixel must match accent, got " + colorHex(outlinePx))
-                verify(colorDist(offsetGapPx, chat.theme.bg) < 0.08, "2 px outline-offset gap must show bg, got " + colorHex(offsetGapPx))
+                verify(colorDist(outlinePx, Qt.color(drawn.accent)) < 0.08, "Rendered focus outline pixel must match accent, got " + colorHex(outlinePx))
+                verify(colorDist(offsetGapPx, Qt.color(drawn.panel)) < 0.08, "2 px outline-offset gap must show panel, got " + colorHex(offsetGapPx))
             })
 
             // Clicking transcript while keyboard-focused clears focus-visible outline.
@@ -1986,7 +1983,7 @@ Item {
             composer.forceActiveFocus()
             compare(outline.visible, false)
 
-            // 4. All other assistant delegate kinds use "✦ Gemini" bold 14 px accent, 0 diamonds, mockup tokens, and keep copy/select.
+            // 4. All other assistant delegate kinds use assistantLabel (spark + Gemini), 0 diamonds, drawing tokens, and keep copy/select.
             chat.acceptPage({
                 State: "ready",
                 Model: "gemini",
@@ -2002,25 +1999,25 @@ Item {
             }, true)
             waitForPolish(popupLayout)
             wait(50)
-            let labels = findAll(list, n => n instanceof Text && n.text === "✦ Gemini", [], [], false)
-            compare(labels.length, 2, "Expected '✦ Gemini' labels on assistant error and code rows")
+            let labels = findAll(list, n => n.objectName === "assistantLabel", [], [], false)
+            compare(labels.length, 2, "Expected assistantLabel on assistant error and code rows")
             for (let i = 0; i < labels.length; ++i) {
-                compare(labels[i].font.bold, true)
-                compare(labels[i].font.pixelSize, 14)
-                compare(colorHex(labels[i].color), data.accent)
+                compare(findByName(labels[i], "assistantLabelText", [], false).font.weight, Font.DemiBold)
+                compare(findByName(labels[i], "assistantLabelText", [], false).font.pixelSize, 14)
+                compare(colorHex(findByName(labels[i], "aiGlyph", [], false).color), drawn.accent)
             }
             compare(findAll(panel, n => n instanceof Rectangle && n.rotation === 45 && n.width === 6 && n.height === 6, [], [], false).length, 0)
             const errNode = findAll(list, n => n.objectName === "blockText" && String(n.text) === "Lỗi thử", [], [], false)[0]
             const ntcNode = findAll(list, n => n.objectName === "blockText" && String(n.text) === "Thông báo thử", [], [], false)[0]
             verify(errNode && ntcNode)
-            compare(colorHex(errNode.color), data.fg)
-            compare(colorHex(errNode.parent.color), data.card)
-            compare(colorHex(errNode.parent.border.color), data.line)
-            compare(colorHex(ntcNode.color), data.sub)
+            compare(colorHex(errNode.color), drawn.error)
+            compare(colorHex(errNode.parent.color), drawn.errTint)
+            verify(errNode.parent.border.width === 0
+                || (errNode.parent.border.width === 1 && String(errNode.parent.border.color) === "#000000"),
+                "Error strip must draw no border")
+            compare(colorHex(ntcNode.color), drawn.secondary)
             compare(ntcNode.lineHeightMode, Text.FixedHeight, "Notice lineHeightMode must be FixedHeight")
             verify(Math.abs(ntcNode.lineHeight - ntcNode.font.pixelSize * 1.5) < 0.01, "Notice lineHeight must be 1.5 * pixelSize, got " + ntcNode.lineHeight)
-            compare(colorHex(ntcNode.parent.color), data.card)
-            compare(colorHex(ntcNode.parent.border.color), data.line)
 
             const copyCode = findAll(list, n => n.objectName === "copyCode", [], [], false)
             compare(copyCode.length, 1, "code block must keep copyCode button")
@@ -2060,8 +2057,8 @@ Item {
             }, true)
             waitForPolish(popupLayout)
             wait(50)
-            labels = findAll(list, n => n instanceof Text && n.text === "✦ Gemini", [], [], false)
-            compare(labels.length, 3, "Expected '✦ Gemini' labels on diff, table and streaming preview rows")
+            labels = findAll(list, n => n.objectName === "assistantLabel", [], [], false)
+            compare(labels.length, 3, "Expected assistantLabel on diff, table and streaming preview rows")
             compare(findAll(panel, n => n instanceof Rectangle && n.rotation === 45 && n.width === 6 && n.height === 6, [], [], false).length, 0)
             const copyDiff = findAll(list, n => n.objectName === "copyDiff", [], [], false)
             compare(copyDiff.length, 1, "diff block must keep copyDiff button")
@@ -2105,7 +2102,7 @@ Item {
                         { ID: 1, Conversation: 1, Role: "user", Kind: "text", Text: "Q1", Language: "" },
                         { ID: 2, Conversation: 1, Role: "assistant", Kind: "text", Text: "P1", Language: "" }
                     ],
-                    nextTarget: () => findAll(list, n => n instanceof Text && n.text === "✦ Gemini", [], [], false)[0]
+                    nextTarget: () => findAll(list, n => n.objectName === "assistantLabel", [], [], false)[0]
                 },
                 {
                     name: "user->code",
@@ -2113,7 +2110,7 @@ Item {
                         { ID: 1, Conversation: 1, Role: "user", Kind: "text", Text: "Q1", Language: "" },
                         { ID: 2, Conversation: 1, Role: "assistant", Kind: "code", Text: "x := 1", Language: "go" }
                     ],
-                    nextTarget: () => findAll(list, n => n instanceof Text && n.text === "✦ Gemini", [], [], false)[0]
+                    nextTarget: () => findAll(list, n => n.objectName === "assistantLabel", [], [], false)[0]
                 },
                 {
                     name: "user->error",
@@ -2121,7 +2118,7 @@ Item {
                         { ID: 1, Conversation: 1, Role: "user", Kind: "text", Text: "Q1", Language: "" },
                         { ID: 2, Conversation: 1, Role: "assistant", Kind: "error", Text: "E1", Language: "" }
                     ],
-                    nextTarget: () => findAll(list, n => n instanceof Text && n.text === "✦ Gemini", [], [], false)[0]
+                    nextTarget: () => findAll(list, n => n.objectName === "assistantLabel", [], [], false)[0]
                 },
                 {
                     name: "user->notice",
@@ -2133,6 +2130,7 @@ Item {
                 }
             ]
             for (let i = 0; i < cases.length; ++i) {
+                panel.notice = ""
                 panel.showNotice("")
                 chat.acceptPage({ State: "ready", Model: "gemini", Used: 1, Next: "2:0", More: false, Delta: "", Blocks: cases[i].blocks }, true)
                 waitForPolish(popupLayout)
@@ -2145,6 +2143,7 @@ Item {
             }
 
             // user->streaming preview footer
+            panel.notice = ""
             panel.showNotice("")
             chat.acceptPage({
                 State: "streaming", Model: "gemini", Used: 1, Next: "1:6", More: false, Delta: "stream",
@@ -2153,7 +2152,7 @@ Item {
             waitForPolish(popupLayout)
             wait(30)
             let ub = findAll(list, n => n.objectName === "blockText" && n.text === "Q1", [], [], false)[0].parent
-            let prevLbl = findAll(list.footerItem, n => n instanceof Text && n.text === "✦ Gemini", [], [], false)[0]
+            let prevLbl = findAll(list.footerItem, n => n.objectName === "assistantLabel", [], [], false)[0]
             verify(ub && prevLbl)
             verify(Math.abs((rectIn(prevLbl, panel).y - rectIn(ub, panel).b) - 12) <= 0.5,
                 "user->preview gap must be 12 px, got " + (rectIn(prevLbl, panel).y - rectIn(ub, panel).b))
@@ -2263,49 +2262,19 @@ Item {
             wait(60)
 
             const list = findByName(panel, "transcript", [], false)
-            const gLabel = findAll(list, n => n instanceof Text && n.text === "✦ Gemini", [], [], false)[0]
+            const gLabel = findAll(list, n => n.objectName === "assistantLabel", [], [], false)[0]
             verify(gLabel)
-
-            // Reference ratios measured from Firefox rendering standalone mockup-dark.html
-            // (threshold 35% of peak fg-bg distance, matching inkClustersIn below) at the same
-            // scale (1x, 1.5x, 2x via CSS zoom, because headless Firefox --screenshot keeps
-            // 1x backing scale regardless of layout.css.devPixelsPerPx) with "Noto Sans Symbols 2"
-            // after system-ui so U+2726 compares the same glyph family as QML/Fedora 43 guest
-            // instead of host Adwaita Mono fallback:
-            //   1x:   gem ✦/G=11/10
-            //   1.5x: gem ✦/G=17/15
-            //   2x:   gem ✦/G=22/21
-            const refsByScale = {
-                "1": { gemStar: 11 / 10 },
-                "1.5": { gemStar: 17 / 15 },
-                "2": { gemStar: 22 / 21 }
-            }
-
-            const dpr = scene.Screen.devicePixelRatio || 1
-            const refs = dpr >= 1.75 ? refsByScale["2"] : (dpr >= 1.25 ? refsByScale["1.5"] : refsByScale["1"])
-            sampleGrab(chat, function(pxAt) {
-                const bg = chat.theme.bg
-                function clusters(item, padY, refBg) {
-                    const r = rectIn(item, chat)
-                    return inkClustersIn(pxAt, (r.x - 1) * dpr, (r.y - padY) * dpr, (r.w + 2) * dpr, (r.h + 2 * padY) * dpr, refBg, 0.35)
-                }
-
-                const cGem = clusters(gLabel, 2, bg)
-                verify(cGem.length >= 2, "Expected ✦ and Gemini clusters in assistantLabel")
-                const rGemStar = cGem[0].h / cGem[1].h
-
-                const checks = [
-                    ["assistant ✦/G", rGemStar, refs.gemStar, cGem[0].h, cGem[1].h]
-                ]
-                const failures = []
-                for (let i = 0; i < checks.length; ++i) {
-                    const name = checks[i][0], got = checks[i][1], ref = checks[i][2], gh = checks[i][3], ch = checks[i][4]
-                    const relErr = Math.abs(got - ref) / ref
-                    if (relErr > 0.15)
-                        failures.push(name + " ratio=" + got.toFixed(3) + " (" + gh + "/" + ch + ") vs mockup " + ref.toFixed(3) + " (err=" + (relErr * 100).toFixed(1) + "%)")
-                }
-                verify(failures.length === 0, "Symbol ink ratios outside +/-15% of mockup: " + failures.join("; "))
-            }, dpr)
+            const gIcon = findByName(gLabel, "aiGlyph", [], false)
+            const gText = findByName(gLabel, "assistantLabelText", [], false)
+            verify(gIcon && gText)
+            compare(gIcon.name, "spark")
+            compare(gIcon.width, 16)
+            compare(gIcon.height, 16)
+            compare(colorHex(gIcon.color), Drawing.tokens.dark.accent)
+            compare(gText.text, "Gemini")
+            verify(Math.abs((gIcon.y + gIcon.height / 2) - (gText.y + gText.height / 2)) <= 0.5,
+                "spark icon must stay vertically centred beside Gemini text")
+            verify(gText.x - (gIcon.x + gIcon.width) === 4, "4 px gap between spark icon and Gemini text")
         }
 
         function test_mockup_line_height_and_bubble_height() {
@@ -2338,10 +2307,10 @@ Item {
             compare(aNode.lineCount, 2, "Mockup reply must wrap onto 2 lines at panel width 522")
 
             const errs = []
-            if (Math.abs(uBubble.height - 60) > 2)
-                errs.push("userBubble.height=" + uBubble.height + " (expected 60 +/- 2)")
+            if (Math.abs(uBubble.height - 58) > 2)
+                errs.push("userBubble.height=" + uBubble.height + " (expected 58 +/- 2)")
             sampleGrab(uBubble, function(bpx) {
-                const bands = inkLineBandsIn(bpx, 8, 4, uBubble.width - 16, uBubble.height - 8, chat.theme.card, 0.25)
+                const bands = inkLineBandsIn(bpx, 8, 4, uBubble.width - 16, uBubble.height - 8, Qt.color(Drawing.tokens.dark.bubble), 0.25)
                 if (bands.length !== 2)
                     errs.push("userBubble bands=" + bands.length)
                 else {
@@ -2352,7 +2321,7 @@ Item {
             })
             sampleGrab(chat, function(cpx) {
                 const ra = rectIn(aNode, chat)
-                const bands = inkLineBandsIn(cpx, ra.x, ra.y, ra.w, ra.h, chat.theme.bg, 0.25)
+                const bands = inkLineBandsIn(cpx, ra.x, ra.y, ra.w, ra.h, Qt.color(Drawing.tokens.dark.panel), 0.25)
                 if (bands.length !== 2)
                     errs.push("prose bands=" + bands.length)
                 else {
@@ -3222,6 +3191,419 @@ Item {
                     check(findByName(row, "aiMentionLocation", [], false), "location" + i)
                 })
             }
+        }
+
+        // ---- The conversation area, as drawn ----
+
+        function test_conversation_matches_drawing_data() {
+            return drawnData(["empty", "conversation", "streaming", "stopped", "error"])
+        }
+        function test_conversation_matches_drawing(d) {
+            failOnWarning(/Binding loop|TypeError|ReferenceError|QQmlVMEMetaObject|Cannot read|Cannot assign/)
+            const state = d.of + d.suffix
+            const drawn = Drawing.states[state]
+            const tokens = Drawing.tokens[d.theme]
+            loadDrawn(d)
+            wait(30)
+            scene.holdReplies = true
+            chat.used = 2
+            chat.phase = "ready"
+            const panel = findAgentPanel(chat, [])
+            const list = findByName(panel, "transcript", [], false)
+            verify(panel && list, "Expected AgentPanel and transcript")
+            const found = []
+            const check = (item, name) => {
+                const difference = drawing.differences(item, state, name)
+                if (difference)
+                    found.push(difference)
+            }
+            const byName = (root, name) => findByName(root, name, [], false)
+            const checkTopNotice = () => {
+                check(byName(list.headerItem, "aiTopNotice"), "notice")
+                check(byName(list.headerItem, "aiTopNoticeIcon"), "noticeIcon")
+                check(byName(list.headerItem, "aiTopNoticeText"), "noticeText")
+            }
+
+            if (d.of === "empty") {
+                waitForPolish(popupLayout)
+                wait(40)
+                checkTopNotice()
+                check(byName(panel, "aiEmptyTitle"), "centerTitle")
+                check(byName(panel, "aiEmptyText"), "centerText")
+            } else if (d.of === "conversation") {
+                const blocks = [
+                    { ID: 1, Conversation: 1, Role: "user", Kind: "text", Text: drawn.question0.text, Language: "" },
+                    { ID: 2, Conversation: 1, Role: "assistant", Kind: "text", Text: drawn.reply0.text, Language: "" },
+                    { ID: 3, Conversation: 1, Role: "user", Kind: "text", Text: drawn.question1.text, Language: "" }
+                ]
+                if (d.w >= 520)
+                    blocks.push({ ID: 4, Conversation: 1, Role: "assistant", Kind: "text", Text: drawn.lead.text, Language: "" })
+                blocks.push(
+                    { ID: 4, Conversation: 1, Role: "assistant", Kind: "list", Text: "Dùng <b>set</b> để bỏ các tên trùng nhau.", Language: "" },
+                    { ID: 4, Conversation: 1, Role: "assistant", Kind: "list", Text: "Dùng <b>sorted</b> để xếp tên theo thứ tự.", Language: "" },
+                    { ID: 4, Conversation: 1, Role: "assistant", Kind: "code", Text: drawn.codeText.text, Language: drawn.codeLang.text }
+                )
+                if (d.w >= 520)
+                    blocks.push({ ID: 4, Conversation: 1, Role: "assistant", Kind: "text", Text: drawn.tail.text, Language: "" })
+                chat.acceptPage({ State: "ready", Model: "gemini-4-hydrogen-medium", Used: 2, Next: blocks.length + ":0", More: false, Delta: "", Blocks: blocks }, true)
+                waitForPolish(popupLayout)
+                wait(60)
+                list.positionViewAtEnd()
+                waitForPolish(popupLayout)
+                wait(20)
+                // The action row under the last answer (32 px) is not built yet; on narrow 366 the drawing also adds 8 px after .previous.
+                drawnPanel.y = d.w < 520 ? 40 : 32
+                const bubbles = shownNamed(list, "userBubble", [], []).sort((a, b) => a.mapToItem(panel, 0, 0).y - b.mapToItem(panel, 0, 0).y)
+                verify(bubbles.length >= 1, "Expected visible userBubble for question1")
+                if (d.w < 520) {
+                    // Without the 32 px action row under the answer, question1 sits at y=55 (inside viewport) instead of y=15 (clipped).
+                    compare(drawing.differences(bubbles[bubbles.length - 1], state, "question1"),
+                        state + " question1: not cut off, the drawing cuts it off")
+                } else {
+                    check(bubbles[bubbles.length - 1], "question1")
+                }
+
+                drawnPanel.y = 32
+                const gRows = shownNamed(list, "assistantLabel", [], []).sort((a, b) => a.mapToItem(panel, 0, 0).y - b.mapToItem(panel, 0, 0).y)
+                verify(gRows.length >= 1, "Expected visible assistantLabel for gemini1")
+                const g1 = gRows[gRows.length - 1]
+                check(g1, "gemini1")
+                check(byName(g1, "aiGlyph"), "geminiIcon1")
+                const listTexts = findAll(list, n => n.objectName === "blockText" && (String(n.text).indexOf("set") !== -1 || String(n.text).indexOf("sorted") !== -1) && !(n instanceof TextEdit), [], [], false)
+                compare(listTexts.length, 2, "Expected 2 list item texts")
+                check(listTexts[0], "listItem0")
+                check(listTexts[1], "listItem1")
+                if (d.w >= 520) {
+                    check(findAll(list, n => n.objectName === "blockText" && String(n.text) === drawn.lead.text, [], [], false)[0], "lead")
+                    check(findAll(list, n => n.objectName === "blockText" && String(n.text) === drawn.tail.text, [], [], false)[0], "tail")
+                }
+                check(byName(list, "codeBlock"), "code")
+                check(byName(list, "codeBar"), "codeBar")
+                check(byName(list, "codeLang"), "codeLang")
+                check(byName(list, "copyCode"), "codeCopy")
+                check(byName(list, "codeText"), "codeText")
+
+                drawnPanel.y = 0
+                const thumb = byName(panel, "aiScrollThumb")
+                verify(thumb !== null, "Expected visible aiScrollThumb")
+                const tRect = thumb.mapToItem(chat, 0, 0, thumb.width, thumb.height)
+                if (Math.abs(tRect.x - drawn.thumb.x) > 1)
+                    found.push(state + " thumb x expected " + drawn.thumb.x + ", got " + tRect.x)
+                if (Math.abs(tRect.width - drawn.thumb.w) > 1)
+                    found.push(state + " thumb width expected " + drawn.thumb.w + ", got " + tRect.width)
+                if (String(thumb.color) !== drawn.thumb.bg)
+                    found.push(state + " thumb color expected " + drawn.thumb.bg + ", got " + thumb.color)
+                if (Math.abs(tRect.y + tRect.height - (drawn.thumb.y + drawn.thumb.h)) > 1)
+                    found.push(state + " thumb bottom expected " + (drawn.thumb.y + drawn.thumb.h) + ", got " + (tRect.y + tRect.height))
+            } else if (d.of === "streaming") {
+                chat.acceptPage({
+                    State: "streaming", Model: "gemini-4-hydrogen-medium", Used: 2,
+                    Next: "1:" + drawn.reply0.text.length, More: false, Delta: drawn.reply0.text,
+                    Blocks: [{ ID: 1, Conversation: 1, Role: "user", Kind: "text", Text: drawn.question0.text, Language: "" }]
+                }, true)
+                waitForPolish(popupLayout)
+                wait(60)
+                checkTopNotice()
+                check(byName(list, "userBubble"), "question0")
+                const g0 = byName(list.footerItem, "assistantLabel")
+                check(g0, "gemini0")
+                check(byName(g0, "aiGlyph"), "geminiIcon0")
+                check(byName(g0, "assistantLabelText"), "geminiText0")
+                check(byName(g0, "assistantStatus"), "status")
+                const preview = byName(list.footerItem, "previewBody")
+                check(preview ? findAll(preview, n => n instanceof Text && n.text === drawn.reply0.text, [], [], false)[0] : null, "reply0")
+            } else if (d.of === "stopped") {
+                // The action row under the answer is not built yet; compare only the rest.
+                chat.acceptPage({
+                    State: "ready", Model: "gemini-4-hydrogen-medium", Used: 2, Next: "2:0", More: false, Delta: "",
+                    Blocks: [
+                        { ID: 1, Conversation: 1, Role: "user", Kind: "text", Text: drawn.question0.text, Language: "" },
+                        { ID: 2, Conversation: 1, Role: "assistant", Kind: "text", Text: drawn.reply0.text, Language: "", Status: "stopped" }
+                    ]
+                }, true)
+                waitForPolish(popupLayout)
+                wait(60)
+                checkTopNotice()
+                check(byName(list, "userBubble"), "question0")
+                const g0 = byName(list, "assistantLabel")
+                check(g0, "gemini0")
+                check(byName(g0, "aiGlyph"), "geminiIcon0")
+                check(byName(g0, "assistantLabelText"), "geminiText0")
+                check(byName(g0, "assistantStatus"), "status")
+                check(findAll(list, n => n.objectName === "blockText" && String(n.text) === drawn.reply0.text, [], [], false)[0], "reply0")
+            } else if (d.of === "error") {
+                findComposer(chat, []).text = drawn.draft.text
+                panel.errorNotice = drawn.stripText.text
+                panel.errorActions = [{ text: drawn.stripAction0.text, run: () => {} }]
+                waitForPolish(popupLayout)
+                wait(60)
+                const strip = byName(list.footerItem, "liveNotice")
+                verify(strip !== null, "Expected visible liveNotice AiStrip")
+                const action = byName(strip, "aiStripAction")
+                verify(action !== null, "Expected visible aiStripAction")
+                action.forceActiveFocus(Qt.TabFocusReason)
+                wait(20)
+                checkTopNotice()
+                check(strip, "strip")
+                check(byName(strip, "aiStripIcon"), "stripIcon")
+                check(byName(strip, "liveNoticeText"), "stripText")
+                check(action, "stripAction0")
+            }
+            verify(found.length === 0, found.join("\n"))
+        }
+
+        function test_thumb_is_honest() {
+            failOnWarning(/Binding loop|TypeError|ReferenceError|QQmlVMEMetaObject|Cannot read|Cannot assign/)
+            loadDrawn({ w: 366, h: 350, theme: "light" })
+            wait(30)
+            scene.holdReplies = true
+            chat.phase = "ready"
+            const panel = findAgentPanel(chat, [])
+            const list = findByName(panel, "transcript", [], false)
+            verify(panel && list)
+
+            // Hidden when nothing scrolls.
+            const thumb = findByName(panel, "aiScrollThumb", [], true)
+            verify(thumb !== null, "Expected aiScrollThumb in AgentPanel")
+            compare(thumb.visible, false, "thumb must be hidden when empty")
+            chat.acceptPage({
+                State: "ready", Model: "gemini", Used: 1, Next: "2:0", More: false, Delta: "",
+                Blocks: [
+                    { ID: 1, Conversation: 1, Role: "user", Kind: "text", Text: "Chào", Language: "" },
+                    { ID: 2, Conversation: 1, Role: "assistant", Kind: "text", Text: "Chào bạn.", Language: "" }
+                ]
+            }, true)
+            waitForPolish(popupLayout)
+            wait(40)
+            compare(thumb.visible, false, "thumb must be hidden when content fits")
+
+            // Honest height = max(32, round(viewport^2 / content)).
+            const medium = []
+            for (let i = 1; i <= 14; ++i)
+                medium.push({ ID: i, Conversation: 1, Role: i % 2 ? "user" : "assistant", Kind: "text", Text: "Dòng kiểm tra con trượt số " + i, Language: "" })
+            chat.acceptPage({ State: "ready", Model: "gemini", Used: 2, Next: "14:0", More: false, Delta: "", Blocks: medium }, true)
+            waitForPolish(popupLayout)
+            wait(60)
+            verify(list.contentHeight > list.height + 1, "medium conversation must scroll")
+            compare(thumb.visible, true, "thumb must be visible when content overflows")
+            const expectedH = Math.max(32, Math.round(list.height * list.height / list.contentHeight))
+            compare(thumb.width, 6, "unhovered thumb width must be 6")
+            compare(colorHex(thumb.color), Drawing.tokens.light.outline, "unhovered thumb color")
+            fuzzyCompare(thumb.height, expectedH, 1, "thumb height = viewport^2 / content")
+            // Scroll up as a user does (wheel ticks settle ListView's originY estimate).
+            for (let s = 0; s < 30 && list.contentY > list.originY + 1; ++s) {
+                mouseWheel(list, list.width / 2, list.height / 2, 0, 240)
+                wait(25)
+                tryVerify(() => !list.moving, 1000)
+            }
+            verify(list.contentY <= list.originY + 1, "scroll up to top: contentY=" + list.contentY + " originY=" + list.originY + " followTail=" + panel.followTail + " tailRunning=" + findByName(panel, "tailLayout", [], true).running)
+            waitForPolish(popupLayout)
+            fuzzyCompare(thumb.y, 0, 1, "thumb at top")
+            panel.scrollToLatest()
+            waitForPolish(popupLayout)
+            tryVerify(() => list.atYEnd, 500)
+            fuzzyCompare(thumb.y + thumb.height, list.height, 1, "thumb at bottom")
+
+            // Minimum height 32 for very long conversations.
+            const longBlocks = []
+            for (let i = 1; i <= 80; ++i)
+                longBlocks.push({ ID: i, Conversation: 1, Role: i % 2 ? "user" : "assistant", Kind: "text", Text: "Nội dung dài để kiểm tra độ cao tối thiểu của con trượt " + i, Language: "" })
+            chat.acceptPage({ State: "ready", Model: "gemini", Used: 3, Next: "80:0", More: false, Delta: "", Blocks: longBlocks }, true)
+            waitForPolish(popupLayout)
+            wait(60)
+            verify(list.height * list.height / list.contentHeight < 32, "long conversation must shrink ratio below 32")
+            compare(thumb.height, 32, "thumb minimum height must be 32")
+
+            // Hovering the 12 px gutter widens the thumb to 8 px and changes colour to secondary.
+            const frame = findByName(panel, "scrollFrame", [], false)
+            verify(frame !== null, "Expected scrollFrame")
+            compare(frame.width, 12)
+            mouseMove(frame, frame.width / 2, thumb.y + thumb.height / 2)
+            tryCompare(thumb, "width", 8, 500)
+            compare(colorHex(thumb.color), Drawing.tokens.light.secondary, "hovered thumb color")
+        }
+
+        function test_notice_shows_once() {
+            failOnWarning(/Binding loop|TypeError|ReferenceError|QQmlVMEMetaObject|Cannot read|Cannot assign/)
+            loadDrawn({ w: 366, h: 350, theme: "light" })
+            wait(30)
+            scene.holdReplies = true
+            chat.phase = "ready"
+            const panel = findAgentPanel(chat, [])
+            const list = findByName(panel, "transcript", [], false)
+            verify(panel && list)
+            const expectedText = Drawing.states["empty-light-366"].noticeText.text
+
+            // Appears once at the top when empty.
+            let hits = findAll(chat, n => n instanceof Text && String(n.text) === expectedText, [], [], false)
+            compare(hits.length, 1, "notice must appear once when empty")
+            verify(rectIn(hits[0], list).y < 24, "notice must sit at the top of the transcript")
+
+            // Scrolls away at the bottom of a long conversation and never repeats.
+            const blocks = []
+            for (let i = 1; i <= 16; ++i)
+                blocks.push({ ID: i, Conversation: 1, Role: i % 2 ? "user" : "assistant", Kind: "text", Text: "Tin nhắn dài để cuộn qua thông báo đầu " + i, Language: "" })
+            chat.acceptPage({ State: "ready", Model: "gemini", Used: 2, Next: "16:0", More: false, Delta: "", Blocks: blocks }, true)
+            waitForPolish(popupLayout)
+            wait(60)
+            list.positionViewAtEnd()
+            waitForPolish(popupLayout)
+            wait(20)
+            const topNotice = findByName(list.headerItem, "aiTopNotice", [], true)
+            verify(topNotice !== null, "Expected aiTopNotice in transcript.header")
+            verify(rectIn(topNotice, list).b <= 0, "top notice must scroll off above viewport")
+            hits = findAll(chat, n => n instanceof Text && String(n.text) === expectedText, [], [], true)
+            compare(hits.length, 1, "notice must exist exactly once in the whole panel")
+
+            // Scrolling back to the top brings it back into view.
+            for (let s = 0; s < 30 && list.contentY > list.originY + 1; ++s) {
+                mouseWheel(list, list.width / 2, list.height / 2, 0, 240)
+                wait(25)
+                tryVerify(() => !list.moving, 1000)
+            }
+            verify(list.contentY <= list.originY + 1, "scroll up to top")
+            waitForPolish(popupLayout)
+            verify(rectIn(topNotice, list).y >= -0.5 && rectIn(topNotice, list).y < 1, "top notice must return to top on scroll up")
+        }
+
+        function test_header_line_only_when_scrolled() {
+            failOnWarning(/Binding loop|TypeError|ReferenceError|QQmlVMEMetaObject|Cannot read|Cannot assign/)
+            loadDrawn({ w: 366, h: 350, theme: "light" })
+            wait(30)
+            scene.holdReplies = true
+            chat.phase = "ready"
+            const panel = findAgentPanel(chat, [])
+            const list = findByName(panel, "transcript", [], false)
+            const header = headerBar()
+            const line = findByName(header, "aiHeaderLine", [], true)
+            verify(panel && list && line !== null, "Expected aiHeaderLine inside AiHeader")
+
+            // Hidden when empty and when nothing scrolls.
+            compare(line.visible, false, "header line must be hidden when empty")
+            chat.acceptPage({
+                State: "ready", Model: "gemini", Used: 1, Next: "2:0", More: false, Delta: "",
+                Blocks: [
+                    { ID: 1, Conversation: 1, Role: "user", Kind: "text", Text: "Câu hỏi ngắn", Language: "" },
+                    { ID: 2, Conversation: 1, Role: "assistant", Kind: "text", Text: "Câu trả lời ngắn", Language: "" }
+                ]
+            }, true)
+            waitForPolish(popupLayout)
+            wait(40)
+            compare(line.visible, false, "header line must be hidden when nothing scrolls")
+
+            // Shown when scrolled down.
+            const blocks = []
+            for (let i = 1; i <= 16; ++i)
+                blocks.push({ ID: i, Conversation: 1, Role: i % 2 ? "user" : "assistant", Kind: "text", Text: "Dòng nội dung để cuộn qua tiêu đề " + i, Language: "" })
+            chat.acceptPage({ State: "ready", Model: "gemini", Used: 2, Next: "16:0", More: false, Delta: "", Blocks: blocks }, true)
+            waitForPolish(popupLayout)
+            wait(60)
+            list.positionViewAtEnd()
+            waitForPolish(popupLayout)
+            wait(20)
+            compare(line.visible, true, "header line must show when scrolled down")
+            compare(line.height, 1)
+            compare(colorHex(line.color), Drawing.tokens.light.hairline, "header line color must be hairline")
+            fuzzyCompare(rectIn(line, header).y, header.height, 0.5, "header line sits directly under header")
+            fuzzyCompare(line.width, header.width, 0.5, "header line spans header width")
+
+            // Hidden again once scrolled back to the top.
+            for (let s = 0; s < 30 && list.contentY > list.originY + 1; ++s) {
+                mouseWheel(list, list.width / 2, list.height / 2, 0, 240)
+                wait(25)
+                tryVerify(() => !list.moving, 1000)
+            }
+            verify(list.contentY <= list.originY + 1, "scroll up to top")
+            waitForPolish(popupLayout)
+            compare(line.visible, false, "header line must hide again at the top")
+        }
+
+        function test_stopped_status_per_answer() {
+            failOnWarning(/Binding loop|TypeError|ReferenceError|QQmlVMEMetaObject|Cannot read|Cannot assign/)
+            loadDrawn({ w: 366, h: 480, theme: "light" })
+            wait(30)
+            scene.holdReplies = true
+            const panel = findAgentPanel(chat, [])
+            const list = findByName(panel, "transcript", [], false)
+            verify(panel && list)
+
+            const statusLabels = () => findAll(list, n => n.objectName === "assistantLabel", [], [], false)
+                .sort((a, b) => a.mapToItem(panel, 0, 0).y - b.mapToItem(panel, 0, 0).y)
+                .map(hdr => {
+                    const st = findByName(hdr, "assistantStatus", [], false)
+                    return st ? String(st.text) : ""
+                })
+
+            // Older multi-block stopped answer followed by a newer finished answer.
+            chat.acceptPage({
+                State: "ready", Model: "gemini-4-hydrogen-medium", Used: 2, Next: "5:0", More: false, Delta: "",
+                Blocks: [
+                    { ID: 1, Conversation: 1, Role: "user", Kind: "text", Text: "Q1" },
+                    { ID: 2, Conversation: 1, Role: "assistant", Kind: "text", Text: "A1 part 1" },
+                    { ID: 2, Conversation: 1, Role: "assistant", Kind: "code", Text: "x := 1", Language: "go", Status: "stopped" },
+                    { ID: 3, Conversation: 1, Role: "user", Kind: "text", Text: "Q2" },
+                    { ID: 4, Conversation: 1, Role: "assistant", Kind: "text", Text: "A2 done", Status: "done" }
+                ]
+            }, true)
+            waitForPolish(popupLayout)
+            wait(40)
+            list.positionViewAtBeginning()
+            waitForPolish(popupLayout)
+            compare(statusLabels(), ["Đã dừng.", ""], "Older stopped multi-block answer must show Đã dừng., finished answer must not")
+
+            // Disconnect/failure must never stamp Đã dừng. onto the finished answer.
+            chat.acceptPage({
+                State: "interrupted", Model: "gemini-4-hydrogen-medium", Used: 2, Next: "5:0", More: false, Delta: "",
+                Blocks: []
+            }, false)
+            waitForPolish(popupLayout)
+            wait(20)
+            compare(statusLabels(), ["Đã dừng.", ""], "interrupted state must not stamp Đã dừng. onto A2")
+
+            chat.acceptPage({
+                State: "failed", Model: "gemini-4-hydrogen-medium", Used: 2, Next: "5:0", More: false, Delta: "",
+                Blocks: []
+            }, false)
+            waitForPolish(popupLayout)
+            wait(20)
+            compare(statusLabels(), ["Đã dừng.", ""], "failed state must not stamp Đã dừng. onto A2")
+
+            // Multi-block stopped answer arriving in different polls.
+            chat.acceptPage({
+                State: "ready", Model: "gemini-4-hydrogen-medium", Used: 3, Next: "2:0", More: false, Delta: "",
+                Blocks: [
+                    { ID: 5, Conversation: 1, Role: "user", Kind: "text", Text: "Q3" },
+                    { ID: 6, Conversation: 1, Role: "assistant", Kind: "text", Text: "A3 poll 1" }
+                ]
+            }, true)
+            waitForPolish(popupLayout)
+            wait(30)
+            compare(statusLabels(), [""], "First block without Status must not show Đã dừng.")
+
+            chat.acceptPage({
+                State: "ready", Model: "gemini-4-hydrogen-medium", Used: 3, Next: "3:0", More: false, Delta: "",
+                Blocks: [
+                    { ID: 6, Conversation: 1, Role: "assistant", Kind: "text", Text: "A3 poll 2", Status: "stopped" }
+                ]
+            }, false)
+            waitForPolish(popupLayout)
+            wait(30)
+            compare(statusLabels(), ["Đã dừng."], "Second poll with Status=stopped must update first block header")
+
+            // Interrupted answer keeps its red strip and shows no Đã dừng.
+            chat.acceptPage({
+                State: "interrupted", Model: "gemini-4-hydrogen-medium", Used: 4, Next: "3:0", More: false, Delta: "",
+                Blocks: [
+                    { ID: 7, Conversation: 1, Role: "user", Kind: "text", Text: "Q4" },
+                    { ID: 8, Conversation: 1, Role: "assistant", Kind: "text", Text: "A4 cut", Status: "interrupted" },
+                    { ID: 9, Conversation: 1, Role: "notice", Kind: "error", Text: "[Lượt bị ngắt · timeout · Đã tính lượt, không tự gửi lại.]" }
+                ]
+            }, true)
+            waitForPolish(popupLayout)
+            wait(30)
+            compare(statusLabels(), [""], "Interrupted answer must not show Đã dừng.")
+            const strip = findAll(list, n => n.objectName === "blockText" && String(n.text).indexOf("Lượt bị ngắt") !== -1, [], [], false)
+            compare(strip.length, 1, "Interrupted answer must keep its red strip")
         }
     }
 }

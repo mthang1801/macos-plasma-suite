@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Layouts
 import QtQuick.Templates as T
 
-RowLayout {
+Item {
     id: header
     objectName: "aiHeader"
 
@@ -11,6 +11,7 @@ RowLayout {
     property bool showsChat: false
     property bool newEnabled: false
     property bool settingsVisible: true
+    property bool scrolled: false
     property alias settingsMenu: settings
     signal historyClicked()
     signal newClicked()
@@ -18,11 +19,17 @@ RowLayout {
     // Beside a conversation title the words stay only in a wide panel, and
     // nowhere else when the panel has no room for them.
     readonly property bool iconsOnly: showsChat && !theme.wide || width > 0 && width < (showsChat ? 80 : brand.implicitWidth)
-        + history.wordsWidth + fresh.wordsWidth + 2 * spacing + (settingsVisible ? spacing + theme.control : 0)
+        + history.wordsWidth + fresh.wordsWidth + 2 * bar.spacing + (settingsVisible ? bar.spacing + theme.control : 0)
 
-    spacing: theme.step
+    implicitWidth: bar.implicitWidth
+    implicitHeight: theme.header
     height: theme.header
     Layout.preferredHeight: theme.header
+
+    RowLayout {
+        id: bar
+        anchors.fill: parent
+        spacing: header.theme.step
 
     component HeadButton: T.AbstractButton {
         id: button
@@ -165,12 +172,24 @@ RowLayout {
         Keys.onDownPressed: if (!settings.opened) { byKey(); settings.openAt(gear) }
         onClicked: settings.opened ? settings.close() : settings.openAt(gear)
 
-        AiMenu {
-            id: settings
-            theme: header.theme
-            anchorItem: gear
-            above: false
-            menuWidth: Math.max(header.theme.settingsMenu, widest + leftPadding + rightPadding)
+            AiMenu {
+                id: settings
+                theme: header.theme
+                anchorItem: gear
+                above: false
+                menuWidth: Math.max(header.theme.settingsMenu, widest + leftPadding + rightPadding)
+            }
         }
+    }
+
+    // Sits inside the gap below the header without shifting the layout.
+    Rectangle {
+        objectName: "aiHeaderLine"
+        anchors.top: parent.bottom
+        anchors.left: parent.left
+        anchors.right: parent.right
+        height: header.theme.line
+        color: header.theme.hairline
+        visible: header.scrolled
     }
 }

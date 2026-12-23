@@ -1063,9 +1063,9 @@ Item {
             let chat = loadChat(350, false)
             chat.modelName = "Hydrogen"
             waitForPolish(popupLayout)
-            const notice = findByName(chat, "liveNoticeText", [], false)
+            const notice = findByName(chat, "aiTopNoticeText", [], false)
             verify(notice !== null)
-            compare(notice.text, "Sandbox · Không MCP")
+            compare(notice.text, "Chạy trong môi trường cách ly, không dùng công cụ.")
             const chip = findByName(chat, "aiModelChip", [], false)
             verify(chip !== null)
             const chipName = findByName(chip, "aiModelName", [], false)

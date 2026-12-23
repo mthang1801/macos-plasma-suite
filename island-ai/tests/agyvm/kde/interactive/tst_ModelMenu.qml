@@ -554,6 +554,8 @@ Item {
                 next: "1:0",
                 blocks: [{ ID: 1, Conversation: 1, Role: "user", Kind: "text", Text: "Câu cũ", Language: "" }]
             })
+            // applyReply bypasses dispatch("poll:..."), so mark the session hydrated as a real initial poll would.
+            chat.hasHydrated = true
             compare(findByName(chat, "aiStripList", [], false).count, 3)
 
             // Open by click; opens at current model (index 1); chip text turns accent while open.
@@ -607,7 +609,7 @@ Item {
             tryCompare(menu, "opened", false, 500)
             tryVerify(() => scene.sentRequests.length === 1, 500)
             compare(scene.sentRequests, ["model:gemini-4-hydrogen"])
-            finishVerb({ state: "connecting", model: "gemini-4-helium", items: threeCards() })
+            finishVerb({ state: "connecting", model: "gemini-4-helium", items: threeCards(), next: "1:0" })
             compare(chat.phase, "connecting")
             compare(composer.text, "Bản nháp giữ nguyên", "connecting after choice must keep draft")
             compare(findByName(chat, "aiStripList", [], false).count, 3, "connecting after choice must keep cards")
@@ -653,7 +655,7 @@ Item {
             keyClick(Qt.Key_Return)
             tryVerify(() => scene.sentRequests.length === 1, 500)
             compare(scene.sentRequests, ["effort:high"])
-            finishVerb({ state: "connecting", model: "gemini-4-helium", items: threeCards() })
+            finishVerb({ state: "connecting", model: "gemini-4-helium", items: threeCards(), next: "1:0" })
 
             // "Đặt lại mặc định" enqueues model:default.
             applyReply(chat, { state: "ready", model: "gemini-4-helium" })
@@ -668,7 +670,7 @@ Item {
             keyClick(Qt.Key_Return)
             tryVerify(() => scene.sentRequests.length === 1, 500)
             compare(scene.sentRequests, ["model:default"])
-            finishVerb({ state: "connecting", model: "gemini-4-helium", items: threeCards() })
+            finishVerb({ state: "connecting", model: "gemini-4-helium", items: threeCards(), next: "1:0" })
 
             // Outside click / closing tab closes menu.
             applyReply(chat, { state: "ready", model: "gemini-4-helium" })

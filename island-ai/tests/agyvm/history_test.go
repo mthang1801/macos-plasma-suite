@@ -2080,6 +2080,73 @@ func TestBlankAnswerHasTheWordsOfItsStatus(t *testing.T) {
 	}
 }
 
+func TestStoppedAnswerWithTextHasNoNotice(t *testing.T) {
+	t.Run("stored multi-block", func(t *testing.T) {
+		x := newHistHarness(t, 0, nil)
+		x.must("send:hỏi")
+		x.expect("send", "")
+		x.event("delta", "đoạn đầu\n\n```go\nx := 1\n```")
+		x.event("cancelled", "")
+		_, blocks, _ := x.read()
+		if len(blocks) < 3 {
+			t.Fatalf("expected multi-block answer, got %+v", blocks)
+		}
+		for _, b := range blocks {
+			if b.Role == "notice" && b.Text == "[Đã dừng.]" {
+				t.Fatalf("unexpected [Đã dừng.] notice row: %+v", blocks)
+			}
+		}
+		if blocks[1].Status != "" {
+			t.Fatalf("earlier block must not carry Status: %+v", blocks)
+		}
+		last := blocks[len(blocks)-1]
+		if last.Role != "assistant" || last.Status != "stopped" || last.Message == 0 {
+			t.Fatalf("last block = %+v, want assistant stopped with Message != 0", last)
+		}
+	})
+	t.Run("unsaved with text keeps stopped status and ID 0", func(t *testing.T) {
+		x := newHistHarness(t, 0, nil)
+		x.must("send:hỏi")
+		x.expect("send", "")
+		chat := x.state().Chat
+		file := chatFile(t, x.dir, chat)
+		if err := os.Chmod(file, 0o400); err != nil {
+			t.Fatal(err)
+		}
+		defer os.Chmod(file, 0o600)
+		x.event("delta", "một phần")
+		x.event("cancelled", "")
+		_, blocks, _ := x.read()
+		var answer *chatBlock
+		foundUnsaved := false
+		for i := range blocks {
+			b := &blocks[i]
+			if b.Role == "notice" && b.Text == "[Đã dừng.]" {
+				t.Fatalf("unexpected [Đã dừng.] notice row: %+v", blocks)
+			}
+			if b.Role == "assistant" {
+				answer = b
+			}
+			if b.Role == "notice" && strings.Contains(b.Text, "chưa được lưu") {
+				foundUnsaved = true
+			}
+		}
+		if answer == nil || answer.Status != "stopped" || answer.Message != 0 || !foundUnsaved {
+			t.Fatalf("unsaved stopped blocks = %+v", blocks)
+		}
+	})
+	t.Run("empty answer keeps one notice line", func(t *testing.T) {
+		x := newHistHarness(t, 0, nil)
+		x.must("send:hỏi")
+		x.expect("send", "")
+		x.event("cancelled", "")
+		_, blocks, _ := x.read()
+		if len(blocks) != 2 || blocks[1].Role != "notice" || blocks[1].Text != "[Đã dừng.]" || blocks[1].Status != "stopped" {
+			t.Fatalf("empty stopped blocks = %+v", blocks)
+		}
+	})
+}
+
 func TestSessionIDMustFitTheStore(t *testing.T) {
 	for _, c := range []struct {
 		size int

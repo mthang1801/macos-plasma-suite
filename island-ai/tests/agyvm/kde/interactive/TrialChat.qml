@@ -177,47 +177,14 @@ Item {
         closed: "Đã kết thúc"
     })
 
-    readonly property alias theme: paletteTokens
+    readonly property alias theme: aiTheme
     readonly property bool compact: width <= 400
     readonly property bool narrow: width <= 260
 
-    // The drawing's tokens. The names above them are for what is not redrawn yet.
     AiTheme {
         id: aiTheme
-        dark: paletteTokens.dark
+        dark: chat.palette.window.hslLightness < 0.5
         panelWidth: chat.width
-    }
-
-    QtObject {
-        id: paletteTokens
-        readonly property bool dark: chat.palette.window.hslLightness < 0.5
-        readonly property color bg: dark ? "#191e27" : "#f8fafc"
-        readonly property color fg: dark ? "#f5f7fc" : "#182230"
-        readonly property color sub: dark ? "#c4cedf" : "#425267"
-        readonly property color card: dark ? "#272f3c" : "#e6ecf4"
-        readonly property color accent: dark ? "#96e8da" : "#006351"
-        readonly property color line: dark ? "#8492a6" : "#68768a"
-        readonly property color accentText: bg
-
-        // Mapped onto the mockup palette for AgentPanel.qml until Task 3 and TrialChat composer until Task 2.
-        readonly property color field: bg
-        readonly property color button: card
-        readonly property color border: line
-        readonly property color text: fg
-        readonly property color muted: sub
-        readonly property color sparkle: accent
-        readonly property color chipBg: card
-        readonly property color chipBorder: line
-        readonly property color userBubble: card
-        readonly property color userBorder: line
-        readonly property color codeSurface: card
-        readonly property color codeHeader: card
-        readonly property color codeBorder: line
-        readonly property color diffSurface: card
-        readonly property color noticeSurface: card
-        readonly property color errorSurface: card
-        readonly property color errorBorder: line
-        readonly property color errorText: fg
     }
 
     function acceptPage(p, isReplay) {
@@ -1465,6 +1432,9 @@ Item {
                 }
                 if (isPoll)
                     chat.hasHydrated = true
+                // The turn was accepted, so show what was just sent. A refused one never gets here.
+                if (chat.isTurnRequest(req))
+                    panel.scrollToLatest()
                 chat.acceptPage(s, replay)
                 if (req === "rec-start") {
                     chat.recStartPending = false
@@ -1869,8 +1839,8 @@ Item {
         sourceComponent: Component {
             Rectangle {
                 id: dropOverlay
-                radius: 14
-                color: theme.card
+                radius: aiTheme.round
+                color: aiTheme.hover
 
                 Shape {
                     id: dropShape
@@ -1878,14 +1848,14 @@ Item {
                     ShapePath {
                         id: dropPath
                         readonly property real inset: 1
-                        readonly property real r: Math.max(0, Math.min(13, (Math.min(dropShape.width, dropShape.height) - 2 * inset) / 2))
+                        readonly property real r: Math.max(0, Math.min(aiTheme.round - 1, (Math.min(dropShape.width, dropShape.height) - 2 * inset) / 2))
                         readonly property real leftX: inset
                         readonly property real topY: inset
                         readonly property real rightX: Math.max(inset + 2 * r, dropShape.width - inset)
                         readonly property real botY: Math.max(inset + 2 * r, dropShape.height - inset)
                         fillColor: "transparent"
-                        strokeColor: theme.accent
-                        strokeWidth: 2
+                        strokeColor: aiTheme.accent
+                        strokeWidth: aiTheme.focus
                         strokeStyle: ShapePath.DashLine
                         dashPattern: [4, 3]
                         startX: leftX + r
@@ -1911,7 +1881,7 @@ Item {
                         width: 32
                         height: 32
                         name: "clip"
-                        color: theme.accent
+                        color: aiTheme.accent
                     }
 
                     Text {
@@ -1920,11 +1890,12 @@ Item {
                         text: "Thả tệp để đính kèm"
                         textFormat: Text.PlainText
                         wrapMode: Text.Wrap
-                        font.pixelSize: 14
-                        font.bold: true
+                        font.family: aiTheme.sansFamily
+                        font.pixelSize: aiTheme.bodySize
+                        font.weight: Font.DemiBold
                         lineHeightMode: Text.FixedHeight
-                        lineHeight: 21
-                        color: theme.fg
+                        lineHeight: aiTheme.bodyLine
+                        color: aiTheme.text
                     }
 
                     Text {
@@ -1933,10 +1904,11 @@ Item {
                         text: "Tệp sẽ được thêm vào bản nháp."
                         textFormat: Text.PlainText
                         wrapMode: Text.Wrap
-                        font.pixelSize: 13
+                        font.family: aiTheme.sansFamily
+                        font.pixelSize: aiTheme.labelSize
                         lineHeightMode: Text.FixedHeight
-                        lineHeight: 18
-                        color: theme.sub
+                        lineHeight: aiTheme.labelLine
+                        color: aiTheme.secondary
                     }
                 }
             }
@@ -1994,28 +1966,29 @@ Item {
         anchors.fill: parent
         anchors.margins: aiFrame.padding
         spacing: aiTheme.gap
-        palette.window: theme.bg
-        palette.windowText: theme.fg
-        palette.base: theme.bg
-        palette.text: theme.fg
-        palette.placeholderText: theme.sub
-        palette.button: theme.card
-        palette.buttonText: theme.fg
-        palette.highlight: theme.accent
-        palette.highlightedText: theme.accentText
-        palette.accent: theme.accent
-        palette.mid: theme.line
-        palette.dark: theme.line
-        palette.disabled.button: theme.bg
-        palette.disabled.buttonText: theme.sub
-        palette.disabled.windowText: theme.sub
-        palette.disabled.text: theme.sub
+        palette.window: aiTheme.panel
+        palette.windowText: aiTheme.text
+        palette.base: aiTheme.panel
+        palette.text: aiTheme.text
+        palette.placeholderText: aiTheme.secondary
+        palette.button: aiTheme.hover
+        palette.buttonText: aiTheme.text
+        palette.highlight: aiTheme.accent
+        palette.highlightedText: aiTheme.accentText
+        palette.accent: aiTheme.accent
+        palette.mid: aiTheme.outline
+        palette.dark: aiTheme.outline
+        palette.disabled.button: aiTheme.panel
+        palette.disabled.buttonText: aiTheme.disabled
+        palette.disabled.windowText: aiTheme.disabled
+        palette.disabled.text: aiTheme.disabled
 
         AiHeader {
             id: headerRow
             Layout.fillWidth: true
             theme: aiTheme
             settingsVisible: !chat.narrow
+            scrolled: panel.scrolledAbove
             newEnabled: chat.phase === "interrupted" && chat.used < chat.trialLimit && !chat.pending
             onNewClicked: {
                 if (newEnabled)
@@ -2056,10 +2029,12 @@ Item {
             Layout.fillHeight: true
             Layout.minimumHeight: 0
             Layout.preferredHeight: 0
-            colors: theme
-            notice: chat.note || (chat.autoDemo ? "Auto chỉ minh họa · Công cụ bị khóa" : "Sandbox · Không MCP")
+            theme: aiTheme
+            notice: chat.autoDemo ? "Auto chỉ minh họa · Công cụ bị khóa" : "Chạy trong môi trường cách ly, không dùng công cụ."
+            errorNotice: chat.note
+            placeholderTitle: chat.phase === "ready" ? "Bạn muốn hỏi gì?" : ""
             placeholderText: chat.phase === "ready"
-                ? "Nhập câu hỏi đầu tiên bên dưới."
+                ? "Nhập câu hỏi hoặc thêm tệp bên dưới."
                 : (chat.phase === "offline"
                     ? "Mở Konsole để bắt đầu hoặc nhấn Thử lại."
                     : chat.hasModelList ? "" : "Xác nhận trong Konsole và đăng nhập Google trong Firefox của máy ảo.")
@@ -2712,16 +2687,16 @@ Item {
                             // Room for the icon, so that text and icon are centred together.
                             rightPadding: 4 + aiTheme.small
                             spacing: 0
-                            palette.window: theme.bg
-                            palette.windowText: theme.fg
-                            palette.base: theme.bg
-                            palette.text: theme.fg
-                            palette.button: theme.card
-                            palette.buttonText: theme.fg
-                            palette.highlight: theme.accent
-                            palette.highlightedText: theme.accentText
-                            palette.mid: theme.line
-                            palette.dark: theme.line
+                            palette.window: aiTheme.panel
+                            palette.windowText: aiTheme.text
+                            palette.base: aiTheme.panel
+                            palette.text: aiTheme.text
+                            palette.button: aiTheme.hover
+                            palette.buttonText: aiTheme.text
+                            palette.highlight: aiTheme.accent
+                            palette.highlightedText: aiTheme.accentText
+                            palette.mid: aiTheme.outline
+                            palette.dark: aiTheme.outline
                             background: Rectangle {
                                 radius: aiTheme.button
                                 color: reviewMenu.opened ? aiTheme.bubble

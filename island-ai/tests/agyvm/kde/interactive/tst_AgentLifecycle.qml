@@ -19,35 +19,9 @@ Item {
     property int currentCycle: -1
     property var postDestroyEvents: []
 
-    QtObject {
+    AiTheme {
         id: stubTheme
-        readonly property bool dark: false
-        readonly property color bg: "#ffffff"
-        readonly property color fg: "#111418"
-        readonly property color sub: "#4b5563"
-        readonly property color card: "#f4f6f9"
-        readonly property color line: "#68707a"
-        readonly property color surface: "#f2f4f7"
-        readonly property color field: "#ffffff"
-        readonly property color button: "#e6e9ef"
-        readonly property color border: "#68707a"
-        readonly property color text: "#111418"
-        readonly property color muted: "#4b5563"
-        readonly property color accent: "#0b57d0"
-        readonly property color accentText: "#ffffff"
-        readonly property color sparkle: "#0f766e"
-        readonly property color chipBg: "#e8ecf2"
-        readonly property color chipBorder: "#b8c0cc"
-        readonly property color userBubble: "#e8f0fe"
-        readonly property color userBorder: "#b8d0fa"
-        readonly property color codeSurface: "#f4f6f9"
-        readonly property color codeHeader: "#e8ecf2"
-        readonly property color codeBorder: "#b8c0cc"
-        readonly property color diffSurface: "#f3f7f5"
-        readonly property color noticeSurface: "#eef1f5"
-        readonly property color errorSurface: "#fef2f2"
-        readonly property color errorBorder: "#b91c1c"
-        readonly property color errorText: "#991b1b"
+        dark: false
     }
 
     // Main host matching tst_TrialGeometry.qml for create/destroy and replay tests.
@@ -123,7 +97,7 @@ Item {
             readonly property int cycleId: scene.currentCycle
             width: 368
             height: 260
-            colors: stubTheme
+            theme: stubTheme
             placeholderText: "test"
             Component.onCompleted: {
                 scene.panelCreated += 1

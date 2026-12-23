@@ -357,8 +357,10 @@ func (p *trialPanel) appendAnswer(m history.Message, notice, kind, unsaved strin
 		p.number(from, m.ID)
 		last := &p.blocks[len(p.blocks)-1]
 		last.Ended, last.Millis, last.Status, last.Rating = m.At.UnixMilli(), m.Millis, m.Status, m.Rating
+	} else if len(p.blocks) > from && m.Status == "stopped" {
+		p.blocks[len(p.blocks)-1].Status = m.Status
 	}
-	if text && notice != "" {
+	if text && notice != "" && m.Status != "stopped" {
 		p.appendMessage("notice", kind, notice, "")
 	}
 	p.appendMessage("notice", "error", unsaved, "")
