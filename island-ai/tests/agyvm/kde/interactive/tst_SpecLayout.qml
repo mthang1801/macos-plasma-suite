@@ -1259,7 +1259,13 @@ Item {
             keyClick(Qt.Key_Return)
             tryCompare(chat, "pending", false, 2000)
             compare(scene.sentRequests.length, 1, "Enter must send exactly once")
-            compare(scene.sentRequests[0], "send:Gửi bằng Enter")
+            verify(scene.sentRequests[0].indexOf("turn:") === 0, "Enter must send turn:")
+            const sentTurn = JSON.parse(scene.sentRequests[0].slice(5))
+            compare(sentTurn.Text, "Gửi bằng Enter")
+            compare(sentTurn.Items, [])
+            compare(sentTurn.Confirm, false)
+            compare(sentTurn.Chat, "")
+            verify(typeof sentTurn.Token === "string" && sentTurn.Token.length > 0)
             compare(chat.phase, "streaming")
 
             // Enter while streaming must not send.
@@ -1296,36 +1302,33 @@ Item {
             const newBtn = findByName(chat, "aiHeaderNew", [], false)
             verify(newBtn !== null)
 
-            // Go broker (tests/agyvm/interactive.go) accepts "reset" ONLY when
-            // v.State == "interrupted" && v.Used < trialLimit (5).
-            const nonResetStates = ["offline", "login", "connecting", "ready", "streaming", "limit", "failed", "closed"]
+            // ＋ Cuộc mới is local: enabled in every signed-in state, disabled only in offline, login, closed.
+            const signedOutStates = ["offline", "login", "closed"]
             chat.used = 1
-            for (let i = 0; i < nonResetStates.length; ++i) {
-                chat.phase = nonResetStates[i]
-                compare(newBtn.enabled, false, "＋ Cuộc mới must be disabled in state " + nonResetStates[i])
+            for (let i = 0; i < signedOutStates.length; ++i) {
+                chat.phase = signedOutStates[i]
+                compare(newBtn.enabled, false, "＋ Cuộc mới must be disabled in state " + signedOutStates[i])
+            }
+            const signedInStates = ["interrupted", "connecting", "choose", "ready", "streaming", "limit", "failed"]
+            chat.used = 5
+            for (let i = 0; i < signedInStates.length; ++i) {
+                chat.phase = signedInStates[i]
+                compare(newBtn.enabled, true, "＋ Cuộc mới must be enabled in state " + signedInStates[i])
             }
 
+            // Clicking ＋ sends chat-new (broker resets when interrupted) and ignores duplicate clicks while pending.
             chat.phase = "interrupted"
-            chat.used = 4
-            compare(newBtn.enabled, true, "＋ Cuộc mới must be enabled when interrupted and used < 5")
-
-            chat.used = 5
-            compare(newBtn.enabled, false, "＋ Cuộc mới must be disabled when interrupted and used >= 5 (broker trialLimit)")
-
-            // Hold reply in-flight to verify pending disables ＋ Cuộc mới and prevents duplicate reset.
             chat.used = 2
-            compare(newBtn.enabled, true)
             scene.holdReplies = true
-            scene.queuedReplies = [{ isError: false, value: JSON.stringify({ State: "connecting", Model: "fixture", Used: 2 }) }]
+            scene.queuedReplies = [{ isError: false, value: JSON.stringify({ State: "connecting", Model: "fixture", Used: 2, View: 2, Access: "open" }) }]
             mouseClick(newBtn)
             compare(chat.pending, true)
-            compare(newBtn.enabled, false, "＋ Cuộc mới must be disabled while pending")
             mouseClick(newBtn)
-            compare(scene.sentRequests.length, 1, "Pending reset must not dispatch a second time")
+            compare(scene.sentRequests, ["chat-new"], "Pending chat-new must not dispatch a second time")
             scene.flushHeldReplies()
             tryCompare(chat, "pending", false, 2000)
             compare(chat.phase, "connecting")
-            compare(newBtn.enabled, false)
+            compare(newBtn.enabled, true)
         }
 
         function test_settings_menu_keyboard_and_focus_return() {
@@ -1594,8 +1597,8 @@ Item {
             mouseClick(newBtn)
             tryCompare(chat, "pending", false, 2000)
             compare(scene.sentRequests.length, 2)
-            compare(scene.sentRequests[1], "reset", "＋ Cuộc mới must dispatch reset")
-            compare(newBtn.enabled, false, "＋ Cuộc mới must disable after leaving interrupted")
+            compare(scene.sentRequests[1], "chat-new", "＋ Cuộc mới must dispatch chat-new")
+            compare(newBtn.enabled, true, "＋ Cuộc mới stays enabled while signed in")
 
             // Ready state: Đăng xuất dispatches logout.
             chat.phase = "ready"

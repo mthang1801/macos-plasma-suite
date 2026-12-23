@@ -50,8 +50,10 @@ Item {
 
     property var fakeBus: ({
         asyncCall: function(msg, resolve, reject) {
-            scene.sentRequests.push(String(msg.arguments[0]))
-            const next = scene.queuedReplies.shift()
+            const req = String(msg.arguments[0])
+            scene.sentRequests.push(req)
+            const queued = scene.queuedReplies.shift()
+            const next = queued && typeof queued.fn === "function" ? queued.fn(req) : queued
             const reply = replyObj.createObject(scene, {
                 isError: Boolean(next && next.isError),
                 value: next ? next.value : "",
@@ -198,15 +200,15 @@ Item {
             let composer = findComposer(chat, [])
             verify(composer !== null)
 
-            // AiDraft holds only text, cursor and clear().
-            compare(AiDraft.text, "")
-            compare(AiDraft.cursor, 0)
-            compare(typeof AiDraft.clear, "function")
+            // AiDraft stores drafts per conversation ("new" before an ID exists).
+            compare(AiDraft.get("new").text, "")
+            compare(AiDraft.get("new").cursor, 0)
+            compare(typeof AiDraft.clearAll, "function")
 
             composer.text = "Xin chào"
             composer.cursorPosition = 3
-            compare(AiDraft.text, "Xin chào")
-            compare(AiDraft.cursor, 3)
+            compare(AiDraft.get("new").text, "Xin chào")
+            compare(AiDraft.get("new").cursor, 3)
 
             // Destroy and recreate: draft text and cursor return without stealing focus or opening popups.
             scene.forceActiveFocus()
@@ -229,8 +231,8 @@ Item {
             chat.submit()
             tryCompare(chat, "pending", false, 2000)
             compare(composer.text, "Xin chào", "refused send must keep composer text")
-            compare(AiDraft.text, "Xin chào", "refused send must keep AiDraft.text")
-            compare(AiDraft.cursor, 3, "refused send must keep AiDraft.cursor")
+            compare(AiDraft.get("new").text, "Xin chào", "refused send must keep AiDraft text")
+            compare(AiDraft.get("new").cursor, 3, "refused send must keep AiDraft cursor")
 
             // Malformed send reply keeps the draft.
             chat.phase = "ready"
@@ -238,8 +240,20 @@ Item {
             chat.submit()
             tryCompare(chat, "pending", false, 2000)
             compare(composer.text, "Xin chào", "malformed send must keep composer text")
-            compare(AiDraft.text, "Xin chào", "malformed send must keep AiDraft.text")
-            compare(AiDraft.cursor, 3, "malformed send must keep AiDraft.cursor")
+            compare(AiDraft.get(chat.currentDraftKey()).text, "Xin chào", "malformed send must keep AiDraft text")
+            compare(AiDraft.get(chat.currentDraftKey()).cursor, 3, "malformed send must keep AiDraft cursor")
+            compare(AiDraft.get("new").text, "", "unconfirmed turn stays under its token key")
+
+            // Nothing more is sent until a good reply has settled that turn.
+            chat.phase = "ready"
+            scene.sentRequests = []
+            chat.submit()
+            compare(scene.sentRequests.length, 0, "Send must wait for the unsettled turn")
+            const settling = JSON.stringify({ State: "ready", Model: "fixture", Used: 0, View: 1, Access: "open", Next: "0:0", More: false })
+            scene.queuedReplies = [{ isError: false, value: settling }]
+            chat.pollNow()
+            tryCompare(chat, "pending", false, 2000)
+            compare(AiDraft.get("new").text, "Xin chào", "a turn the broker does not name was not sent")
 
             // Failed send (ServiceUnknown) keeps the draft.
             chat.phase = "ready"
@@ -247,18 +261,26 @@ Item {
             chat.submit()
             tryCompare(chat, "pending", false, 2000)
             compare(composer.text, "Xin chào", "failed send must keep composer text")
-            compare(AiDraft.text, "Xin chào", "failed send must keep AiDraft.text")
-            compare(AiDraft.cursor, 3, "failed send must keep AiDraft.cursor")
+            compare(AiDraft.get(chat.currentDraftKey()).text, "Xin chào", "failed send must keep AiDraft text")
+            compare(AiDraft.get(chat.currentDraftKey()).cursor, 3, "failed send must keep AiDraft cursor")
+            compare(AiDraft.get("new").text, "", "unconfirmed turn stays under its token key")
+            scene.queuedReplies = [{ isError: false, value: settling }]
+            chat.reconnect()
+            tryVerify(() => !chat.pending && chat.phase === "ready", 2000)
+            compare(composer.text, "Xin chào")
 
-            // Accepted send clears draft and reload stays empty.
+            // Accepted send (Turn.State "sent" for its own Token) clears draft and reload stays empty.
             chat.phase = "ready"
             chat.used = 0
-            scene.queuedReplies = [{ isError: false, value: JSON.stringify({ State: "streaming", Model: "fixture", Used: 1 }) }]
+            scene.queuedReplies = [{ fn: function(req) {
+                const tok = JSON.parse(req.slice(5)).Token
+                return { isError: false, value: JSON.stringify({ State: "streaming", Model: "fixture", Used: 1, Turn: { Token: tok, State: "sent" } }) }
+            } }]
             chat.submit()
             tryCompare(chat, "pending", false, 2000)
             compare(composer.text, "", "accepted send must clear composer")
-            compare(AiDraft.text, "", "accepted send must clear AiDraft.text")
-            compare(AiDraft.cursor, 0, "accepted send must clear AiDraft.cursor")
+            compare(AiDraft.get("new").text, "", "accepted send must clear AiDraft text")
+            compare(AiDraft.get("new").cursor, 0, "accepted send must clear AiDraft cursor")
             loader.setSource("")
             chat = loadChat(false)
             composer = findComposer(chat, [])
@@ -274,8 +296,8 @@ Item {
             chat.dispatch("logout")
             tryCompare(chat, "pending", false, 2000)
             compare(composer.text, "", "logout must clear composer")
-            compare(AiDraft.text, "", "logout must clear AiDraft.text")
-            compare(AiDraft.cursor, 0, "logout must clear AiDraft.cursor")
+            compare(AiDraft.get("new").text, "", "logout must clear AiDraft text")
+            compare(AiDraft.get("new").cursor, 0, "logout must clear AiDraft cursor")
             loader.setSource("")
             chat = loadChat(false)
             composer = findComposer(chat, [])
@@ -290,8 +312,8 @@ Item {
             chat.pollNow()
             tryCompare(chat, "pending", false, 2000)
             compare(composer.text, "", "closed poll must clear composer")
-            compare(AiDraft.text, "", "closed poll must clear AiDraft.text")
-            compare(AiDraft.cursor, 0, "closed poll must clear AiDraft.cursor")
+            compare(AiDraft.get("new").text, "", "closed poll must clear AiDraft text")
+            compare(AiDraft.get("new").cursor, 0, "closed poll must clear AiDraft cursor")
             loader.setSource("")
             chat = loadChat(false)
             composer = findComposer(chat, [])
@@ -301,9 +323,9 @@ Item {
         // The tab can go away between sending and the answer. What was sent must not come back as a draft.
         function test_sent_text_does_not_return_as_draft_data() {
             return [
-                { tag: "accepted", used: 2, edit: "", left: "" },
-                { tag: "not accepted", used: 1, edit: "", left: "Đã gửi" },
-                { tag: "changed since", used: 2, edit: "Câu mới", left: "Câu mới" }
+                { tag: "accepted", turnState: "sent", edit: "", left: "" },
+                { tag: "not accepted", turnState: "refused", edit: "", left: "Đã gửi" },
+                { tag: "changed since", turnState: "sent", edit: "Câu mới", left: "Câu mới" }
             ]
         }
 
@@ -314,10 +336,21 @@ Item {
                 chat.phase = "ready"
                 chat.used = 1
                 findComposer(chat, []).text = "Đã gửi"
+                let sentTok = ""
+                const makeTurnReply = function() {
+                    return data.turnState === "refused"
+                        ? { Token: sentTok, State: "refused", Reason: "history" }
+                        : { Token: sentTok, State: "sent" }
+                }
                 scene.holdReplies = true
                 scene.queuedReplies = [
-                    { isError: false, value: JSON.stringify({ State: "streaming", Model: "fixture", Used: data.used }) },
-                    { isError: false, value: pollPage("streaming", data.used) }
+                    { fn: function(req) {
+                        sentTok = JSON.parse(req.slice(5)).Token
+                        return { isError: false, value: JSON.stringify({ State: "streaming", Model: "fixture", Used: 2, Turn: makeTurnReply() }) }
+                    } },
+                    { fn: function() {
+                        return { isError: false, value: JSON.stringify({ State: "streaming", Model: "fixture", Used: 2, Next: "0:0", More: false, Blocks: null, Delta: "", Turn: makeTurnReply() }) }
+                    } }
                 ]
                 chat.submit()
                 compare(scene.heldCallbacks.length, 1)
@@ -338,7 +371,7 @@ Item {
                     chat.pollNow()
                 scene.flushHeldReplies()
                 compare(composer.text, data.left, how)
-                compare(AiDraft.text, data.left, how)
+                compare(AiDraft.get("new").text, data.left, how)
                 chat.transportEnabled = false
                 scene.heldCallbacks = []
             }
@@ -361,7 +394,7 @@ Item {
                 if (first === "poll")
                     chat.pollNow()
                 chat.enqueue("logout")
-                compare(AiDraft.text, "", first)
+                compare(AiDraft.get("new").text, "", first)
                 if (data.tag === "destroyed")
                     loader.setSource("")
                 else
@@ -407,14 +440,23 @@ Item {
             composer.text = "Gửi " + data.tag
             composer.cursorPosition = composer.text.length
             composer.forceActiveFocus()
-            scene.queuedReplies = [{ isError: false, value: JSON.stringify({ State: "streaming", Model: "fixture", Used: 1 }) }]
+            scene.queuedReplies = [{ fn: function(req) {
+                const tok = JSON.parse(req.slice(5)).Token
+                return { isError: false, value: JSON.stringify({ State: "streaming", Model: "fixture", Used: 1, Turn: { Token: tok, State: "sent" } }) }
+            } }]
             keyClick(data.key)
             tryCompare(chat, "pending", false, 2000)
             compare(scene.sentRequests.length, 1, data.tag + " must send exactly once")
-            compare(scene.sentRequests[0], "send:Gửi " + data.tag)
+            verify(scene.sentRequests[0].indexOf("turn:") === 0, "submit must send turn:")
+            const sentPayload = JSON.parse(scene.sentRequests[0].slice(5))
+            compare(sentPayload.Text, "Gửi " + data.tag)
+            compare(sentPayload.Items, [])
+            compare(sentPayload.Confirm, false)
+            compare(sentPayload.Chat, "")
+            verify(typeof sentPayload.Token === "string" && sentPayload.Token.length > 0)
             compare(chat.phase, "streaming")
             compare(composer.text, "")
-            compare(AiDraft.text, "")
+            compare(AiDraft.get("new").text, "")
         }
 
         function test_enter_while_answering_adds_nothing() {

@@ -57,8 +57,10 @@ Item {
 
     property var fakeBus: ({
         asyncCall: function(msg, resolve, reject) {
-            scene.sentRequests.push(String(msg.arguments[0]))
-            const next = scene.queuedReplies.shift()
+            const req = String(msg.arguments[0])
+            scene.sentRequests.push(req)
+            const queued = scene.queuedReplies.shift()
+            const next = queued && typeof queued.fn === "function" ? queued.fn(req) : queued
             const reply = replyObj.createObject(scene, {
                 isError: Boolean(next && next.isError),
                 value: next ? next.value : "",
@@ -851,7 +853,13 @@ Item {
             scene.flushHeldReplies()
             compare(scene.sentRequests.length, 2, "Double Enter during poll must queue turn once")
             compare(scene.sentRequests[0], "poll:0:0")
-            compare(scene.sentRequests[1], 'turn:{"Text":"","Items":["c1"],"Confirm":false}')
+            verify(scene.sentRequests[1].indexOf("turn:") === 0)
+            const p1 = JSON.parse(scene.sentRequests[1].slice(5))
+            compare(p1.Text, "")
+            compare(p1.Items, ["c1"])
+            compare(p1.Confirm, false)
+            compare(p1.Chat, "")
+            verify(typeof p1.Token === "string" && p1.Token.length > 0)
 
             // ConsentRequired opens aiShareNotice with exact copy and keeps draft and items.
             scene.flushHeldReplies()
@@ -896,11 +904,15 @@ Item {
             tryVerify(() => findByName(chat, "aiShareNotice", [], false) !== null, 2000)
             clickWhenSettled(findByName(chat, "aiShareConfirm", [], false))
             tryVerify(() => scene.sentRequests.length === 3 && !chat.pending, 2000)
-            compare(scene.sentRequests, [
-                'turn:{"Text":"Kiểm tra giúp","Items":["c1"],"Confirm":false}',
-                "share-accept",
-                'turn:{"Text":"Kiểm tra giúp","Items":["c1"],"Confirm":false}'
-            ])
+            const p2 = JSON.parse(scene.sentRequests[0].slice(5))
+            const p2Retry = JSON.parse(scene.sentRequests[2].slice(5))
+            compare(p2.Text, "Kiểm tra giúp")
+            compare(p2.Items, ["c1"])
+            compare(p2.Confirm, false)
+            compare(p2.Chat, "")
+            verify(typeof p2.Token === "string" && p2.Token.length > 0)
+            compare(scene.sentRequests[1], "share-accept")
+            compare(p2Retry, p2)
             compare(composer.text, "Kiểm tra giúp", "Draft must stay until turn is accepted")
 
             // Secret notice asks with file name and "Vẫn gửi" sends Confirm:true for this turn only.
@@ -925,7 +937,10 @@ Item {
             scene.sentRequests = []
             scene.queuedReplies = [
                 { isError: true, value: "", error: { name: "org.example.SecretWarning" } },
-                { isError: false, value: JSON.stringify({ State: "streaming", Model: "gemini-4-hydrogen-medium", Used: 1, Items: [] }) },
+                { fn: function(req) {
+                    const tok = JSON.parse(req.slice(5)).Token
+                    return { isError: false, value: JSON.stringify({ State: "streaming", Model: "gemini-4-hydrogen-medium", Used: 1, Items: [], Turn: { Token: tok, State: "sent" } }) }
+                } },
                 { isError: false, value: pollReply("ready", 1, []) } // ends the 40 ms polls of streaming
             ]
             chat.submit()
@@ -933,10 +948,18 @@ Item {
             clickWhenSettled(findByName(chat, "aiShareConfirm", [], false))
             tryVerify(() => scene.sentRequests.length === 3 && !chat.pending, 2000)
             verify(scene.sentRequests[2].startsWith("poll:"))
-            compare(scene.sentRequests.slice(0, 2), [
-                'turn:{"Text":"Kiểm tra giúp","Items":["c2"],"Confirm":false}',
-                'turn:{"Text":"Kiểm tra giúp","Items":["c2"],"Confirm":true}'
-            ])
+            const p3 = JSON.parse(scene.sentRequests[0].slice(5))
+            const p3Confirm = JSON.parse(scene.sentRequests[1].slice(5))
+            compare(p3.Text, "Kiểm tra giúp")
+            compare(p3.Items, ["c2"])
+            compare(p3.Confirm, false)
+            compare(p3.Chat, "")
+            verify(typeof p3.Token === "string" && p3.Token.length > 0)
+            compare(p3Confirm.Text, "Kiểm tra giúp")
+            compare(p3Confirm.Items, ["c2"])
+            compare(p3Confirm.Confirm, true)
+            compare(p3Confirm.Token, p3.Token)
+            compare(p3Confirm.Chat, "")
             compare(composer.text, "", "Accepted turn must clear draft")
             compare(findByName(chat, "aiStrip", [], false), null, "Accepted turn must clear strip")
 
@@ -947,7 +970,13 @@ Item {
             scene.queuedReplies = [{ isError: true, value: "", error: { name: "org.example.SecretWarning" } }]
             chat.submit()
             tryCompare(chat, "pending", false, 2000)
-            compare(scene.sentRequests, ['turn:{"Text":"","Items":["c3"],"Confirm":false}'])
+            compare(scene.sentRequests.length, 1)
+            const p4 = JSON.parse(scene.sentRequests[0].slice(5))
+            compare(p4.Text, "")
+            compare(p4.Items, ["c3"])
+            compare(p4.Confirm, false)
+            compare(p4.Chat, "")
+            verify(typeof p4.Token === "string" && p4.Token.length > 0)
             // Losing tab closes open notice and keeps draft and items.
             composer.text = "Giữ lại"
             host.visible = false

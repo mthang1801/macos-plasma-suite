@@ -1531,9 +1531,18 @@ Item {
             compare(verbs(), ["rec-check", "rec-check"])
             compare(send.enabled, false)
             answer(view({ Audio: true, CanRecord: true }))
-            waitForRequest("send:Chào")
+            waitForRequest("turn:")
             answer(view({ State: "streaming", Used: 1, Audio: true, CanRecord: true }))
-            compare(verbs(), ["rec-check", "rec-check", "send:Chào"])
+            const seen = verbs()
+            compare(seen.length, 3)
+            compare(seen.slice(0, 2), ["rec-check", "rec-check"])
+            verify(seen[2].indexOf("turn:") === 0)
+            const payload = JSON.parse(seen[2].slice(5))
+            compare(payload.Text, "Chào")
+            compare(payload.Items, [])
+            compare(payload.Confirm, false)
+            compare(payload.Chat, "")
+            verify(typeof payload.Token === "string" && payload.Token.length > 0)
         }
 
         function test_check_again_when_reopened_at_a_later_cursor() {
@@ -1684,7 +1693,7 @@ Item {
             apply(chat, view({ CanRecord: true }))
             composerOf(chat).text = "Chào"
             chat.submit()
-            waitForRequest("send:")
+            waitForRequest("turn:")
             refuse("org.example.ConsentRequired")
             chat.openShareNotice("consent", { Text: "Chào", Items: [], Confirm: false })
             chat.acceptShareNotice()
@@ -1693,7 +1702,16 @@ Item {
             refuse("org.example.InvalidAction")
             compare(chat.queuedCount, 0)
             compare(byName(chat, "aiMic").enabled, true)
-            compare(verbs(), ["send:Chào", "share-accept"])
+            const seen = verbs()
+            compare(seen.length, 2)
+            verify(seen[0].indexOf("turn:") === 0)
+            const payload = JSON.parse(seen[0].slice(5))
+            compare(payload.Text, "Chào")
+            compare(payload.Items, [])
+            compare(payload.Confirm, false)
+            compare(payload.Chat, "")
+            verify(typeof payload.Token === "string" && payload.Token.length > 0)
+            compare(seen[1], "share-accept")
         }
 
         // ---- a narrow panel ----

@@ -486,8 +486,8 @@ Item {
             const effLbl = findByName(chip, "aiModelEffort", [], false)
             const caretLbl = findByName(chip, "aiModelCaret", [], false)
             verify(nameLbl && effLbl && caretLbl)
-            // The wide panel has room for the whole name.
-            const family = data.w >= 520 ? "Gemini 4 " : ""
+            // Full name stays while it fits (368 without mic and 600); shared prefix drops first when it does not (348).
+            const family = data.w >= 368 ? "Gemini 4 " : ""
             compare(nameLbl.text, family + "Hydrogen")
             compare(effLbl.text, " · High")
             compare(caretLbl.name, "caret")
@@ -512,7 +512,8 @@ Item {
                 efforts: threeEfforts("medium")
             })
             waitForPolish(popupLayout)
-            compare(nameLbl.text, family + "Helium Flash Preview 12-2026")
+            // Does not fit even at 600 px, so the shared prefix drops before eliding the end.
+            compare(nameLbl.text, "Helium Flash Preview 12-2026")
             compare(nameLbl.elide, Text.ElideRight)
             if (data.w < 600)
                 compare(nameLbl.truncated, true, "long model name must elide at " + data.w)

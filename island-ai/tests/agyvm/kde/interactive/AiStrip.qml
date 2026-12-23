@@ -13,6 +13,15 @@ Rectangle {
     // [{ text, primary, danger, run }]
     property var actions: []
     readonly property var actionList: actions && actions.length ? actions : []
+    readonly property int actionCount: actionList.length
+
+    function containsItem(item) {
+        for (let p = item; p; p = p.parent) {
+            if (p === strip)
+                return true
+        }
+        return false
+    }
 
     readonly property bool oneRow: kind === "info"
     readonly property color ink: kind === "error" ? theme.error : kind === "warning" ? theme.warning : theme.text

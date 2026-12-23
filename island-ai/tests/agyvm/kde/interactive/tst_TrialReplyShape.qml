@@ -29,8 +29,10 @@ Item {
 
     property var fakeBus: ({
         asyncCall: function(msg, resolve, reject) {
-            scene.sentRequests.push(String(msg.arguments[0]))
-            const next = scene.queuedReplies.shift()
+            const req = String(msg.arguments[0])
+            scene.sentRequests.push(req)
+            const queued = scene.queuedReplies.shift()
+            const next = queued && typeof queued.fn === "function" ? queued.fn(req) : queued
             const reply = replyObj.createObject(scene, {
                 isError: Boolean(next && next.isError),
                 value: next ? next.value : "",
@@ -273,7 +275,13 @@ Item {
             compare(panel.blockCount, 1, "transcript must be kept")
             compare(panel.countText("Tin cũ"), 1)
             compare(scene.sentRequests.length, 1, "must not auto-resend prompt")
-            compare(scene.sentRequests[0], "send:Câu hỏi chưa gửi được")
+            verify(scene.sentRequests[0].indexOf("turn:") === 0)
+            const sentTurn = JSON.parse(scene.sentRequests[0].slice(5))
+            compare(sentTurn.Text, "Câu hỏi chưa gửi được")
+            compare(sentTurn.Items, [])
+            compare(sentTurn.Confirm, false)
+            compare(sentTurn.Chat, "")
+            verify(typeof sentTurn.Token === "string" && sentTurn.Token.length > 0)
 
             wait(100)
             compare(scene.sentRequests.length, 1)
@@ -319,8 +327,10 @@ Item {
             composer.text = "Hỏi thử"
 
             scene.queuedReplies = [{
-                isError: false,
-                value: JSON.stringify({ State: "streaming", Model: "fixture", Used: 2 })
+                fn: function(req) {
+                    const tok = JSON.parse(req.slice(5)).Token
+                    return { isError: false, value: JSON.stringify({ State: "streaming", Model: "fixture", Used: 2, Turn: { Token: tok, State: "sent" } }) }
+                }
             }]
             chat.submit()
             tryCompare(chat, "pending", false, 2000)

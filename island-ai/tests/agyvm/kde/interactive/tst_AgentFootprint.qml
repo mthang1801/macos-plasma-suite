@@ -1760,10 +1760,12 @@ Item {
             const test = this
             return {
                 asyncCall: function(msg, resolve, reject) {
-                    test.sent.push(String(msg.arguments[0]))
-                    const next = test.replies.shift()
-                    if (!next)
+                    const req = String(msg.arguments[0])
+                    test.sent.push(req)
+                    const queued = test.replies.shift()
+                    if (!queued)
                         return
+                    const next = typeof queued.fn === "function" ? queued.fn(req) : queued
                     const reply = replyObj.createObject(scene, next)
                     Qt.callLater(() => reply.isError ? reject(reply) : resolve(reply))
                 }
@@ -1771,7 +1773,10 @@ Item {
         }
 
         function test_sending_while_scrolled_up_data() {
-            const ok = { value: JSON.stringify({ State: "streaming", Model: "gemini", Used: 2 }) }
+            const ok = { fn: function(req) {
+                const tok = JSON.parse(req.slice(5)).Token
+                return { value: JSON.stringify({ State: "streaming", Model: "gemini", Used: 2, Turn: { Token: tok, State: "sent" } }) }
+            } }
             return [
                 { tag: "sent", reply: ok, goes: true },
                 { tag: "consent", reply: { isError: true, error: { name: "org.example.ConsentRequired" } }, goes: false },
@@ -1795,7 +1800,13 @@ Item {
             chat.submit()
             tryCompare(chat, "pending", false, 500)
             wait(80)
-            compare(sent[0], "send:Gửi khi đang đọc lại")
+            verify(sent[0].indexOf("turn:") === 0, "submit must send turn:")
+            const payload = JSON.parse(sent[0].slice(5))
+            compare(payload.Text, "Gửi khi đang đọc lại")
+            compare(payload.Items, [])
+            compare(payload.Confirm, false)
+            compare(payload.Chat, "")
+            verify(typeof payload.Token === "string" && payload.Token.length > 0)
             if (d.goes) {
                 tryVerify(() => distanceToEnd(v) <= 0.5 && v.panel.followTail, 500, "A sent turn must bring the list to its end")
             } else {
