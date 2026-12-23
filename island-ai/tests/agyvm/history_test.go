@@ -17,9 +17,11 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/godbus/dbus/v5"
 	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/acp"
@@ -59,8 +61,7 @@ type chatUI struct {
 	tokens  int
 }
 
-func (u *chatUI) call(req string) (chatReply, string) {
-	u.t.Helper()
+func (u *chatUI) dispatchTimed(req string) (string, *dbus.Error, error) {
 	var raw string
 	var derr *dbus.Error
 	returned := make(chan struct{})
@@ -71,22 +72,42 @@ func (u *chatUI) call(req string) (chatReply, string) {
 	select {
 	case <-returned:
 	case <-time.After(3 * time.Second):
-		u.t.Fatalf("%.40s: Dispatch did not return", req)
+		return "", nil, fmt.Errorf("%.40s: Dispatch did not return", req)
 	}
-	var reply chatReply
 	if derr != nil {
-		return reply, strings.TrimPrefix(derr.Name, "org.example.")
+		return "", derr, nil
+	}
+	if len(raw) > trialOutput {
+		return "", nil, fmt.Errorf("%.20s: reply of %d bytes > %d", req, len(raw), trialOutput)
+	}
+	return raw, nil, nil
+}
+
+func (u *chatUI) callErr(req string) (chatReply, string, error) {
+	var reply chatReply
+	raw, derr, err := u.dispatchTimed(req)
+	if err != nil {
+		return reply, "", err
+	}
+	if derr != nil {
+		return reply, strings.TrimPrefix(derr.Name, "org.example."), nil
 	}
 	u.mu.Lock()
 	u.replies = append(u.replies, raw)
 	u.mu.Unlock()
-	if len(raw) > trialOutput {
-		u.t.Fatalf("%.20s: reply of %d bytes", req, len(raw))
-	}
 	if err := json.Unmarshal([]byte(raw), &reply); err != nil {
-		u.t.Fatalf("%.20s: %v", req, err)
+		return reply, "", fmt.Errorf("%.20s: %v", req, err)
 	}
-	return reply, ""
+	return reply, "", nil
+}
+
+func (u *chatUI) call(req string) (chatReply, string) {
+	u.t.Helper()
+	reply, errName, err := u.callErr(req)
+	if err != nil {
+		u.t.Fatal(err)
+	}
+	return reply, errName
 }
 
 func (u *chatUI) must(req string) chatReply {
@@ -3187,6 +3208,7 @@ type hookedStore struct {
 	histStore
 	onRead       func(chat string) (history.Meta, []history.Message, error)
 	onMeta       func(chat string) (history.Meta, error)
+	onRate       func(chat string, msg int, value string) error
 	onSetArchive func(chats []string, on bool) error
 	onDelete     func(chats []string) error
 	onDeleteAll  func() error
@@ -3204,6 +3226,13 @@ func (s *hookedStore) Meta(chat string) (history.Meta, error) {
 		return s.onMeta(chat)
 	}
 	return s.histStore.Meta(chat)
+}
+
+func (s *hookedStore) Rate(chat string, msg int, value string) error {
+	if s.onRate != nil {
+		return s.onRate(chat, msg, value)
+	}
+	return s.histStore.Rate(chat, msg, value)
 }
 
 func (s *hookedStore) SetArchived(chats []string, on bool) error {
@@ -4251,5 +4280,828 @@ func TestInFlightClipDroppedWhenReadTokenRemoved(t *testing.T) {
 	x.tr.mu.Unlock()
 	if items != 0 || rec != nil || readsAfter != 0 {
 		t.Fatalf("after dropped clip: items=%d rec=%v reads=%d", items, rec, readsAfter)
+	}
+}
+
+type answerResp struct {
+	Text   string
+	Offset int
+	More   bool
+}
+
+func rateReq(chat string, msg int, val string) string {
+	body, _ := json.Marshal(map[string]any{"Chat": chat, "Message": msg, "Value": val})
+	return "rate:" + string(body)
+}
+
+func msgRating(t *testing.T, msgs []history.Message, id int) string {
+	t.Helper()
+	for _, m := range msgs {
+		if m.ID == id {
+			return m.Rating
+		}
+	}
+	t.Fatalf("message %d not found in %+v", id, msgs)
+	return ""
+}
+
+func (u *chatUI) callAnswerErr(chat string, msg, offset int) (answerResp, string, error) {
+	body, _ := json.Marshal(map[string]any{"Chat": chat, "Message": msg, "Offset": offset})
+	raw, derr, err := u.dispatchTimed("answer:" + string(body))
+	var resp answerResp
+	if err != nil {
+		return resp, "", err
+	}
+	if derr != nil {
+		return resp, strings.TrimPrefix(derr.Name, "org.example."), nil
+	}
+	if err := json.Unmarshal([]byte(raw), &resp); err != nil {
+		return resp, "", fmt.Errorf("answer: %v", err)
+	}
+	return resp, "", nil
+}
+
+func (u *chatUI) callAnswer(chat string, msg, offset int) (answerResp, string) {
+	u.t.Helper()
+	resp, errName, err := u.callAnswerErr(chat, msg, offset)
+	if err != nil {
+		u.t.Fatal(err)
+	}
+	return resp, errName
+}
+
+func (u *chatUI) readAllAnswerErr(chat string, msg int) (string, []answerResp, error) {
+	var full strings.Builder
+	var parts []answerResp
+	offset := 0
+	for {
+		part, errName, err := u.callAnswerErr(chat, msg, offset)
+		if err != nil {
+			return "", nil, err
+		}
+		if errName != "" {
+			return "", nil, fmt.Errorf("answer(offset=%d): %s", offset, errName)
+		}
+		if !utf8.ValidString(part.Text) {
+			return "", nil, fmt.Errorf("part %d is not valid UTF-8", len(parts))
+		}
+		if len(part.Text) > 16<<10 {
+			return "", nil, fmt.Errorf("part %d has %d bytes > 16 KiB", len(parts), len(part.Text))
+		}
+		if part.Offset != offset+len(part.Text) {
+			return "", nil, fmt.Errorf("part %d offset=%d, want %d", len(parts), part.Offset, offset+len(part.Text))
+		}
+		if part.More && len(part.Text) == 0 {
+			return "", nil, fmt.Errorf("part %d returned empty text with More=true", len(parts))
+		}
+		full.WriteString(part.Text)
+		parts = append(parts, part)
+		if !part.More {
+			return full.String(), parts, nil
+		}
+		offset = part.Offset
+	}
+}
+
+func (u *chatUI) readAllAnswer(chat string, msg int) (string, []answerResp) {
+	u.t.Helper()
+	full, parts, err := u.readAllAnswerErr(chat, msg)
+	if err != nil {
+		u.t.Fatal(err)
+	}
+	return full, parts
+}
+
+func (u *chatUI) oldExact(worker, session, question, answer string) (string, int, int) {
+	u.t.Helper()
+	chat, q, err := u.tr.hist.BeginTurn("", "gemini-4-hydrogen", "medium", question, nil)
+	if err != nil {
+		u.t.Fatal(err)
+	}
+	a, err := u.tr.hist.EndTurn(chat, history.Message{Text: answer, Status: "done"})
+	if err != nil {
+		u.t.Fatal(err)
+	}
+	if session != "" {
+		if err := u.tr.hist.SetSession(chat, history.Session{Worker: worker, ACP: session}); err != nil {
+			u.t.Fatal(err)
+		}
+	}
+	return chat, q, a
+}
+
+func TestAnswerReturnsOriginalMarkdown(t *testing.T) {
+	const partLimit = 16 << 10
+	// Place a 4-byte emoji across byte 16384 so cutting must back up to a rune boundary.
+	prefix := "  \n# Tiêu đề tiếng Việt\n\n```go\nfmt.Println(\"<ok>&\\\"\")\n```\n"
+	pad := strings.Repeat("á", 100) + "😀"
+	var b strings.Builder
+	b.WriteString(prefix)
+	for b.Len()+len(pad) < partLimit-2 {
+		b.WriteString(pad)
+	}
+	for b.Len() < partLimit-2 {
+		b.WriteByte('x')
+	}
+	b.WriteString("😀") // bytes 16382..16385
+	tail := "\nTiếng Việt có dấu: ăâđêôơư ệồử 😀🚀\n```md\n# Giữ nguyên khoảng trắng   \n```\n"
+	for b.Len()+len(tail) < 32<<10 {
+		b.WriteString(tail)
+	}
+	for b.Len() < 32<<10 {
+		b.WriteByte(' ')
+	}
+	full32k := b.String()
+	if len(full32k) != 32<<10 || !utf8.ValidString(full32k) {
+		t.Fatalf("fixture len=%d valid=%v", len(full32k), utf8.ValidString(full32k))
+	}
+
+	exact16k := strings.Repeat("a", partLimit)
+	over16k := strings.Repeat("a", partLimit) + "z"
+	escaped16k := strings.Repeat("\x01", partLimit) // 6 bytes each in JSON
+	// 5461 * 3 = 16383 bytes; JSON escapes each U+2028 to 6 bytes and halving lands at byte 8191.
+	escapedUTF8 := strings.Repeat("\u2028", 5461)
+
+	cases := []struct {
+		name     string
+		text     string
+		minParts int
+		maxParts int
+	}{
+		{"32 KiB Vietnamese emoji code", full32k, 3, 3},
+		{"exact 16 KiB", exact16k, 1, 1},
+		{"16 KiB plus 1", over16k, 2, 2},
+		{"16 KiB control chars within trialOutput", escaped16k, 2, 8},
+		{"16 KiB U+2028 straddling shrink", escapedUTF8, 2, 2},
+	}
+
+	x := newHistHarness(t, 0, nil)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			u := &chatUI{t: t, tr: x.tr, dir: x.dir}
+			chat, _, msg := u.oldExact(x.tr.worker, "s1", "hỏi", tc.text)
+			got, parts := u.readAllAnswer(chat, msg)
+			if got != tc.text {
+				t.Fatalf("joined len=%d, want %d (equal=%v)", len(got), len(tc.text), got == tc.text)
+			}
+			if len(parts) < tc.minParts || len(parts) > tc.maxParts {
+				t.Fatalf("got %d parts, want [%d,%d]", len(parts), tc.minParts, tc.maxParts)
+			}
+			if tc.name == "32 KiB Vietnamese emoji code" && parts[0].Offset != partLimit-2 {
+				t.Fatalf("first part offset=%d, want %d (cut before straddling emoji)", parts[0].Offset, partLimit-2)
+			}
+			// Offset at the exact end returns empty text with More=false.
+			end, errName := u.callAnswer(chat, msg, len(tc.text))
+			if errName != "" || end.Text != "" || end.Offset != len(tc.text) || end.More {
+				t.Fatalf("at end: %+v err=%q", end, errName)
+			}
+		})
+	}
+}
+
+func TestRatingIsStoredAndExclusive(t *testing.T) {
+	x := newHistHarness(t, 0, nil)
+	multi := "Đoạn mở đầu\n\n```go\nreturn 1\n```\n\n" + strings.Repeat("dòng cuối ", 10)
+	chat, _, msg := x.oldExact(x.tr.worker, "s1", "hỏi", multi)
+	opened := x.must("chat-open:" + chat)
+	rev := opened.Rev
+
+	// Keep one copy of poll blocks before rating to verify only the last block changes.
+	_, beforeBlocks, _ := x.read()
+	var answerIdxs []int
+	for i, bl := range beforeBlocks {
+		if bl.Role == "assistant" && bl.Message == msg {
+			answerIdxs = append(answerIdxs, i)
+		}
+	}
+	if len(answerIdxs) < 2 {
+		t.Fatalf("expected multi-block answer, got blocks: %+v", beforeBlocks)
+	}
+	lastIdx := answerIdxs[len(answerIdxs)-1]
+
+	for _, val := range []string{"up", "down", ""} {
+		req, _ := json.Marshal(map[string]any{"Chat": chat, "Message": msg, "Value": val})
+		got := x.must("rate:" + string(req))
+		if got.Rev != rev || got.Chat != chat || got.View != opened.View || got.Access != opened.Access {
+			t.Fatalf("rate(%q) view reply=%+v, want rev=%d chat=%s view=%d", val, got, rev, chat, opened.View)
+		}
+		polled, blocks, _ := x.read()
+		if polled.Rev != rev {
+			t.Fatalf("poll rev=%d after rate(%q), want %d", polled.Rev, val, rev)
+		}
+		for _, idx := range answerIdxs {
+			want := ""
+			if idx == lastIdx {
+				want = val
+			}
+			if blocks[idx].Rating != want {
+				t.Fatalf("rate(%q) block %d rating=%q, want %q", val, idx, blocks[idx].Rating, want)
+			}
+		}
+		_, msgs := x.stored(chat)
+		if msgs[1].Rating != val {
+			t.Fatalf("stored rating=%q, want %q", msgs[1].Rating, val)
+		}
+	}
+
+	// Rate again and verify persistence after reopening the store.
+	req, _ := json.Marshal(map[string]any{"Chat": chat, "Message": msg, "Value": "down"})
+	if got := x.must("rate:" + string(req)); got.Rev != rev {
+		t.Fatalf("rate(down) rev=%d, want %d", got.Rev, rev)
+	}
+	x.tr.closeHistory()
+	reopened, err := history.Open(x.dir, time.Now)
+	if err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	defer reopened.Close()
+	_, msgs, err := reopened.Read(chat)
+	if err != nil {
+		t.Fatalf("reopened read: %v", err)
+	}
+	if msgs[1].Rating != "down" {
+		t.Fatalf("reopened rating=%q, want down", msgs[1].Rating)
+	}
+}
+
+func TestAnswerAndRateRefusedAndErrors(t *testing.T) {
+	t.Run("refused requests and no leaks", func(t *testing.T) {
+		var chat string
+		output := captureVoiceOutput(t, func() {
+			x := newHistHarness(t, 0, nil)
+			var q, a int
+			chat, q, a = x.oldExact(x.tr.worker, "s1", "Bí mật hỏi", "Bí mật đáp 😀")
+			unknown := strings.Repeat("0", 32)
+			bad := []string{
+				"answer:null",
+				"answer:[]",
+				`answer:{"Chat":"` + chat + `","Message":` + fmt.Sprint(a) + `,"Offset":0,"Extra":1}`,
+				`answer:{"Chat":"` + chat + `","Message":` + fmt.Sprint(a) + `,"Offset":0}{}`,
+				"answer:" + string([]byte{'{', '"', 0xff, '"', '}'}),
+				`answer:{"Chat":"` + chat + `","Message":` + fmt.Sprint(a) + `,"Offset":0}` + strings.Repeat(" ", 300),
+				`answer:{"Chat":"bad","Message":` + fmt.Sprint(a) + `,"Offset":0}`,
+				`answer:{"Chat":"` + unknown + `","Message":` + fmt.Sprint(a) + `,"Offset":0}`,
+				`answer:{"Chat":"` + chat + `","Offset":0}`,
+				`answer:{"Chat":"` + chat + `","Message":0,"Offset":0}`,
+				`answer:{"Chat":"` + chat + `","Message":-1,"Offset":0}`,
+				`answer:{"Chat":"` + chat + `","Message":` + fmt.Sprint(q) + `,"Offset":0}`,
+				`answer:{"Chat":"` + chat + `","Message":99,"Offset":0}`,
+				`answer:{"Chat":"` + chat + `","Message":` + fmt.Sprint(a) + `,"Offset":-1}`,
+				`answer:{"Chat":"` + chat + `","Message":` + fmt.Sprint(a) + `,"Offset":999}`,
+				`answer:{"Chat":"` + chat + `","Message":` + fmt.Sprint(a) + `,"Offset":2}`, // inside "í"
+				"rate:null",
+				"rate:[]",
+				`rate:{"Chat":"` + chat + `","Message":` + fmt.Sprint(a) + `,"Value":"up","Extra":1}`,
+				`rate:{"Chat":"` + chat + `","Message":` + fmt.Sprint(a) + `,"Value":"up"}{}`,
+				"rate:" + string([]byte{'{', '"', 0xff, '"', '}'}),
+				`rate:{"Chat":"` + chat + `","Message":` + fmt.Sprint(a) + `,"Value":"up"}` + strings.Repeat(" ", 300),
+				`rate:{"Chat":"bad","Message":` + fmt.Sprint(a) + `,"Value":"up"}`,
+				`rate:{"Chat":"` + unknown + `","Message":` + fmt.Sprint(a) + `,"Value":"up"}`,
+				`rate:{"Chat":"` + chat + `","Value":"up"}`,
+				`rate:{"Chat":"` + chat + `","Message":0,"Value":"up"}`,
+				`rate:{"Chat":"` + chat + `","Message":-1,"Value":"up"}`,
+				`rate:{"Chat":"` + chat + `","Message":` + fmt.Sprint(q) + `,"Value":"up"}`,
+				`rate:{"Chat":"` + chat + `","Message":99,"Value":"up"}`,
+				`rate:{"Chat":"` + chat + `","Message":` + fmt.Sprint(a) + `}`,
+				`rate:{"Chat":"` + chat + `","Message":` + fmt.Sprint(a) + `,"Value":null}`,
+				`rate:{"Chat":"` + chat + `","Message":` + fmt.Sprint(a) + `,"Value":"meh"}`,
+			}
+			for _, req := range bad {
+				_, derr := x.tr.Dispatch(":1.ui", req)
+				if derr == nil || derr.Name != "org.example.InvalidAction" || len(derr.Body) != 0 {
+					t.Errorf("%.50s: got %v, want InvalidAction with empty body", req, derr)
+				}
+			}
+			// Valid calls must not log text, title or ID either.
+			x.readAllAnswer(chat, a)
+			okRate, _ := json.Marshal(map[string]any{"Chat": chat, "Message": a, "Value": "up"})
+			x.must("rate:" + string(okRate))
+		})
+		for _, needle := range []string{"Bí mật hỏi", "Bí mật đáp", chat} {
+			if strings.Contains(output, needle) {
+				t.Fatalf("%q leaked into output:\n%s", needle, output)
+			}
+		}
+	})
+
+	t.Run("before sign-in and locked after sign-out", func(t *testing.T) {
+		h := newComposeHarness(t, "login", 0)
+		dir := filepath.Join(t.TempDir(), "history")
+		h.tr.openHistory(dir, time.Now)
+		t.Cleanup(func() { h.tr.closeHistory() })
+		u := &chatUI{t: t, tr: h.tr, dir: dir}
+		dummy := strings.Repeat("a", 32)
+		reqs := []string{
+			`answer:{"Chat":"` + dummy + `","Message":3,"Offset":0}`,
+			`rate:{"Chat":"` + dummy + `","Message":3,"Value":"up"}`,
+		}
+		for _, req := range reqs {
+			if _, errName := u.call(req); errName != "InvalidAction" {
+				t.Fatalf("login %s: %q", req, errName)
+			}
+		}
+		h.tr.event(trialEvent{"ready", "fixture"})
+		chat, _, msg := u.oldExact(h.tr.worker, "s1", "một", "đáp")
+		u.must("logout")
+		signedOutReqs := []string{
+			`answer:{"Chat":"` + chat + `","Message":` + fmt.Sprint(msg) + `,"Offset":0}`,
+			`rate:{"Chat":"` + chat + `","Message":` + fmt.Sprint(msg) + `,"Value":"up"}`,
+		}
+		for _, req := range signedOutReqs {
+			if _, errName := u.call(req); errName != "InvalidAction" {
+				t.Fatalf("signed-out %s: %q", req, errName)
+			}
+		}
+	})
+
+	t.Run("allowed when failed or at limit", func(t *testing.T) {
+		t.Run("failed", func(t *testing.T) {
+			a := newScriptAgent(t)
+			r := newChatRig(t, a)
+			chat := r.answered("một").Chat
+			_, msgs := r.stored(chat)
+			r.kill()
+			r.ended()
+			got, _ := r.readAllAnswer(chat, msgs[1].ID)
+			if got != msgs[1].Text {
+				t.Fatalf("answer when failed: %q, want %q", got, msgs[1].Text)
+			}
+			req, _ := json.Marshal(map[string]any{"Chat": chat, "Message": msgs[1].ID, "Value": "up"})
+			r.must("rate:" + string(req))
+		})
+		t.Run("limit", func(t *testing.T) {
+			a := newScriptAgent(t)
+			r := newChatRigUsed(t, a, trialLimit-1)
+			r.turn("câu cuối")
+			chat := r.until("limit", func(c chatReply) bool { return c.State == "limit" }).Chat
+			r.ended()
+			_, msgs := r.stored(chat)
+			got, _ := r.readAllAnswer(chat, msgs[1].ID)
+			if got != msgs[1].Text {
+				t.Fatalf("answer at limit: %q, want %q", got, msgs[1].Text)
+			}
+			req, _ := json.Marshal(map[string]any{"Chat": chat, "Message": msgs[1].ID, "Value": "down"})
+			r.must("rate:" + string(req))
+		})
+	})
+
+	t.Run("store failures", func(t *testing.T) {
+		x := newHistHarness(t, 0, nil)
+		chat, _, msg := x.oldExact(x.tr.worker, "s1", "hỏi", "đáp")
+		x.must("chat-open:" + chat)
+		rev := x.state().Rev
+		file := chatFile(t, x.dir, chat)
+		if err := os.Chmod(file, 0o400); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(file, 0o600) })
+
+		rateReq, _ := json.Marshal(map[string]any{"Chat": chat, "Message": msg, "Value": "up"})
+		if _, derr := x.tr.Dispatch(":1.ui", "rate:"+string(rateReq)); derr == nil || derr.Name != "org.example.HistoryError" || len(derr.Body) != 0 {
+			t.Fatalf("read-only rate: %v", derr)
+		}
+		polled, blocks, _ := x.read()
+		if polled.Rev != rev || blocks[len(blocks)-1].Rating != "" {
+			t.Fatalf("after failed rate: rev=%d (want %d) rating=%q", polled.Rev, rev, blocks[len(blocks)-1].Rating)
+		}
+		if err := os.Chmod(file, 0); err != nil {
+			t.Fatal(err)
+		}
+		if _, derr := x.tr.Dispatch(":1.ui", fmt.Sprintf(`answer:{"Chat":%q,"Message":%d,"Offset":0}`, chat, msg)); derr == nil || derr.Name != "org.example.HistoryError" || len(derr.Body) != 0 {
+			t.Fatalf("unreadable answer: %v", derr)
+		}
+	})
+
+	t.Run("rate failure syncs page from store", func(t *testing.T) {
+		x := newHistHarness(t, 0, nil)
+		chat, _, msg := x.oldExact(x.tr.worker, "s1", "hỏi", "đáp")
+		x.must("chat-open:" + chat)
+		rev := x.state().Rev
+		base := x.tr.hist
+		x.tr.mu.Lock()
+		x.tr.hist = &hookedStore{
+			histStore: base,
+			onRate: func(c string, m int, value string) error {
+				if err := base.Rate(c, m, value); err != nil {
+					return err
+				}
+				return errors.New("sync failed")
+			},
+		}
+		x.tr.mu.Unlock()
+		rateReq, _ := json.Marshal(map[string]any{"Chat": chat, "Message": msg, "Value": "down"})
+		if _, errName := x.call("rate:" + string(rateReq)); errName != "HistoryError" {
+			t.Fatalf("got %q, want HistoryError", errName)
+		}
+		polled, blocks, _ := x.read()
+		if polled.Rev != rev || blocks[len(blocks)-1].Rating != "down" {
+			t.Fatalf("after write-then-fail rate: rev=%d (want %d) rating=%q (want down)", polled.Rev, rev, blocks[len(blocks)-1].Rating)
+		}
+	})
+}
+
+func runGatedPair(t *testing.T, x *histHarness, setup func(hs *hookedStore, base histStore, gate func()), firstReq, secondReq string) (string, string) {
+	t.Helper()
+	entered, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	gate := func() {
+		once.Do(func() { close(entered) })
+		<-release
+	}
+	base := x.tr.hist
+	hs := &hookedStore{histStore: base}
+	setup(hs, base, gate)
+	x.tr.mu.Lock()
+	x.tr.hist = hs
+	x.tr.mu.Unlock()
+
+	type res struct {
+		errName string
+		err     error
+	}
+	firstDone, secondDone := make(chan res, 1), make(chan res, 1)
+	go func() {
+		_, e, err := x.callErr(firstReq)
+		firstDone <- res{e, err}
+	}()
+	select {
+	case <-entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("store hook never entered")
+	}
+	go func() {
+		_, e, err := x.callErr(secondReq)
+		secondDone <- res{e, err}
+	}()
+	time.Sleep(15 * time.Millisecond)
+	close(release)
+	r1, r2 := <-firstDone, <-secondDone
+	if r1.err != nil {
+		t.Fatalf("%s: %v", firstReq, r1.err)
+	}
+	if r2.err != nil {
+		t.Fatalf("%s: %v", secondReq, r2.err)
+	}
+	return r1.errName, r2.errName
+}
+
+func TestAnswerAndRateConcurrentOps(t *testing.T) {
+	t.Run("logout mid-call", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			req  func(chat string, msg int) string
+			hook func(hs *hookedStore, base histStore, gate func())
+		}{
+			{
+				name: "answer",
+				req: func(chat string, msg int) string {
+					return fmt.Sprintf(`answer:{"Chat":%q,"Message":%d,"Offset":0}`, chat, msg)
+				},
+				hook: func(hs *hookedStore, base histStore, gate func()) {
+					hs.onRead = func(c string) (history.Meta, []history.Message, error) {
+						gate()
+						return base.Read(c)
+					}
+				},
+			},
+			{
+				name: "rate",
+				req:  func(chat string, msg int) string { return rateReq(chat, msg, "up") },
+				hook: func(hs *hookedStore, base histStore, gate func()) {
+					hs.onRate = func(c string, m int, value string) error {
+						gate()
+						return base.Rate(c, m, value)
+					}
+				},
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				x := newHistHarness(t, 0, nil)
+				chat, _, msg := x.oldExact(x.tr.worker, "s1", "hỏi", "Bí mật đáp")
+				x.must("chat-open:" + chat)
+				entered, release := make(chan struct{}), make(chan struct{})
+				var once sync.Once
+				base := x.tr.hist
+				hs := &hookedStore{histStore: base}
+				tc.hook(hs, base, func() {
+					once.Do(func() { close(entered) })
+					<-release
+				})
+				x.tr.mu.Lock()
+				x.tr.hist = hs
+				x.tr.mu.Unlock()
+
+				type callResult struct {
+					raw  string
+					derr *dbus.Error
+					err  error
+				}
+				opDone := make(chan callResult, 1)
+				go func() {
+					raw, derr, err := x.dispatchTimed(tc.req(chat, msg))
+					opDone <- callResult{raw, derr, err}
+				}()
+				select {
+				case <-entered:
+				case <-time.After(2 * time.Second):
+					t.Fatal("store call never entered")
+				}
+
+				type logoutResult struct {
+					reply   chatReply
+					errName string
+					err     error
+				}
+				outDone := make(chan logoutResult, 1)
+				go func() {
+					reply, errName, err := x.callErr("logout")
+					outDone <- logoutResult{reply, errName, err}
+				}()
+				for deadline := time.Now().Add(2 * time.Second); ; time.Sleep(time.Millisecond) {
+					x.tr.mu.Lock()
+					out := x.tr.signedOut
+					x.tr.mu.Unlock()
+					if out {
+						break
+					}
+					if time.Now().After(deadline) {
+						close(release)
+						t.Fatal("logout never set signedOut")
+					}
+				}
+				close(release)
+
+				op, lo := <-opDone, <-outDone
+				if op.err != nil {
+					t.Fatalf("%s: %v", tc.name, op.err)
+				}
+				if op.raw != "" || op.derr == nil || op.derr.Name != "org.example.InvalidAction" || len(op.derr.Body) != 0 {
+					t.Fatalf("%s during logout: raw=%q derr=%v, want empty raw and InvalidAction", tc.name, op.raw, op.derr)
+				}
+				if lo.err != nil || lo.errName != "" || lo.reply.State != "closed" || lo.reply.Chat != "" || len(lo.reply.Blocks) != 0 {
+					t.Fatalf("logout: %+v errName=%q err=%v", lo.reply, lo.errName, lo.err)
+				}
+				x.tr.mu.Lock()
+				chatAfter, blocksAfter := x.tr.chat, len(x.tr.panel.blocks)
+				x.tr.mu.Unlock()
+				if chatAfter != "" || blocksAfter != 0 {
+					t.Fatalf("panel leaked after logout: chat=%q blocks=%d", chatAfter, blocksAfter)
+				}
+			})
+		}
+	})
+
+	for _, tc := range []struct {
+		name  string
+		setup func(hs *hookedStore, base histStore, gate func())
+		reqs  func(x *histHarness, chatA, chatB string, msgA, msgB int) (first, second, want1, want2 string)
+		check func(t *testing.T, x *histHarness, chatA, chatB string, msgA, msgB int)
+	}{
+		{
+			name: "rate before chat-open",
+			setup: func(hs *hookedStore, base histStore, gate func()) {
+				hs.onRate = func(c string, m int, value string) error { gate(); return base.Rate(c, m, value) }
+			},
+			reqs: func(_ *histHarness, chatA, chatB string, msgA, _ int) (string, string, string, string) {
+				return rateReq(chatA, msgA, "up"), "chat-open:" + chatB, "", ""
+			},
+			check: func(t *testing.T, x *histHarness, chatA, chatB string, msgA, msgB int) {
+				polled, blocks, _ := x.read()
+				if polled.Chat != chatB {
+					t.Fatalf("chat=%q, want %q", polled.Chat, chatB)
+				}
+				for _, bl := range blocks {
+					if bl.Role == "assistant" && bl.Message == msgB && bl.Rating != "" {
+						t.Fatalf("chatB block leaked rating %q", bl.Rating)
+					}
+				}
+				if _, msgs := x.stored(chatA); msgRating(t, msgs, msgA) != "up" {
+					t.Fatalf("chatA rating=%q, want up", msgRating(t, msgs, msgA))
+				}
+				if _, msgs := x.stored(chatB); msgRating(t, msgs, msgB) != "" {
+					t.Fatalf("chatB rating=%q, want empty", msgRating(t, msgs, msgB))
+				}
+			},
+		},
+		{
+			name: "chat-open before rate",
+			setup: func(hs *hookedStore, base histStore, gate func()) {
+				hs.onRead = func(c string) (history.Meta, []history.Message, error) { gate(); return base.Read(c) }
+			},
+			reqs: func(_ *histHarness, _, chatB string, _, msgB int) (string, string, string, string) {
+				return "chat-open:" + chatB, rateReq(chatB, msgB, "down"), "", ""
+			},
+			check: func(t *testing.T, x *histHarness, _, chatB string, _, msgB int) {
+				polled, blocks, _ := x.read()
+				if polled.Chat != chatB {
+					t.Fatalf("chat=%q, want %q", polled.Chat, chatB)
+				}
+				var sawDown bool
+				for _, bl := range blocks {
+					if bl.Role == "assistant" && bl.Message == msgB {
+						if bl.Rating != "down" {
+							t.Fatalf("chatB block rating=%q, want down", bl.Rating)
+						}
+						sawDown = true
+					}
+				}
+				if !sawDown {
+					t.Fatalf("chatB answer block missing: %+v", blocks)
+				}
+				if _, msgs := x.stored(chatB); msgRating(t, msgs, msgB) != "down" {
+					t.Fatalf("chatB stored rating=%q, want down", msgRating(t, msgs, msgB))
+				}
+			},
+		},
+		{
+			name: "rate before chat-delete viewed",
+			setup: func(hs *hookedStore, base histStore, gate func()) {
+				hs.onRate = func(c string, m int, value string) error { gate(); return base.Rate(c, m, value) }
+			},
+			reqs: func(x *histHarness, chatA, _ string, msgA, _ int) (string, string, string, string) {
+				return rateReq(chatA, msgA, "down"), x.idsJSON("chat-delete:", []string{chatA}, nil), "", ""
+			},
+			check: func(t *testing.T, x *histHarness, chatA, _ string, _, _ int) {
+				if _, err := x.tr.hist.Meta(chatA); !errors.Is(err, history.ErrNotFound) {
+					t.Fatalf("chatA meta after delete: %v, want ErrNotFound", err)
+				}
+				if polled, blocks, _ := x.read(); polled.Chat != "" || len(blocks) != 0 {
+					t.Fatalf("viewed deleted chat lingered: chat=%q blocks=%d", polled.Chat, len(blocks))
+				}
+			},
+		},
+		{
+			name: "chat-delete unviewed before rate",
+			setup: func(hs *hookedStore, base histStore, gate func()) {
+				hs.onDelete = func(chats []string) error { gate(); return base.Delete(chats) }
+			},
+			reqs: func(x *histHarness, _, chatB string, _, msgB int) (string, string, string, string) {
+				return x.idsJSON("chat-delete:", []string{chatB}, nil), rateReq(chatB, msgB, "down"), "", "InvalidAction"
+			},
+			check: func(t *testing.T, x *histHarness, _, chatB string, _, _ int) {
+				if _, err := x.tr.hist.Meta(chatB); !errors.Is(err, history.ErrNotFound) {
+					t.Fatalf("chatB meta after delete: %v, want ErrNotFound", err)
+				}
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			x := newHistHarness(t, 0, nil)
+			chatA, _, msgA := x.oldExact(x.tr.worker, "sA", "hỏi A", "đáp A")
+			chatB, _, msgB := x.oldExact(x.tr.worker, "sB", "hỏi B", "đáp B")
+			if msgA != msgB {
+				t.Fatalf("expected shared message ID: A=%d B=%d", msgA, msgB)
+			}
+			x.must("chat-open:" + chatA)
+			first, second, want1, want2 := tc.reqs(x, chatA, chatB, msgA, msgB)
+			got1, got2 := runGatedPair(t, x, tc.setup, first, second)
+			if got1 != want1 || got2 != want2 {
+				t.Fatalf("errors=(%q,%q), want (%q,%q)", got1, got2, want1, want2)
+			}
+			tc.check(t, x, chatA, chatB, msgA, msgB)
+		})
+	}
+}
+
+func TestAnswerAndRateWhileAnswering(t *testing.T) {
+	a := newScriptAgent(t)
+	r := newChatRig(t, a)
+	other, _, otherMsg := r.oldExact(r.tr.worker, a.addSession(), "câu cũ", "trả lời cũ của B")
+
+	// First turn finishes inside liveChat so we also test an earlier answer in the same chat.
+	liveChat := r.answered("câu đầu của A").Chat
+	_, firstMsgs := r.stored(liveChat)
+	earlierMsg := firstMsgs[1].ID
+	if otherMsg != earlierMsg {
+		t.Fatalf("expected shared message ID: other=%d earlier=%d", otherMsg, earlierMsg)
+	}
+
+	// Start a second turn in liveChat that stays open while we copy and rate.
+	chunks := gate(a)
+	r.turn("câu đang chạy của A")
+	r.until("streaming", func(c chatReply) bool { return c.State == "streaming" })
+	r.tr.mu.Lock()
+	runningMsg := r.tr.live.msg + 1
+	r.tr.mu.Unlock()
+	rev := r.state().Rev
+
+	chunks <- "đang "
+	r.received("đang ")
+	// Snapshot after the live prompt has reached the worker and streamed back.
+	beforePosted, beforeReqs := len(r.posted()), len(a.requests())
+
+	// Running message itself is not a stored answer; rating it must not touch store.Rate.
+	var rateRunningCalls atomic.Int32
+	base := r.tr.hist
+	r.tr.mu.Lock()
+	r.tr.hist = &hookedStore{
+		histStore: base,
+		onRate: func(c string, m int, value string) error {
+			if c == liveChat && m == runningMsg {
+				rateRunningCalls.Add(1)
+				return errors.New("must not call Rate for running message")
+			}
+			return base.Rate(c, m, value)
+		},
+	}
+	r.tr.mu.Unlock()
+	if _, errName := r.callAnswer(liveChat, runningMsg, 0); errName != "InvalidAction" {
+		t.Fatalf("answer on running message: %q", errName)
+	}
+	if _, errName := r.call(rateReq(liveChat, runningMsg, "up")); errName != "InvalidAction" {
+		t.Fatalf("rate on running message: %q", errName)
+	}
+	if got := rateRunningCalls.Load(); got != 0 {
+		t.Fatalf("store.Rate called %d times for running message", got)
+	}
+	r.tr.mu.Lock()
+	r.tr.hist = base
+	r.tr.mu.Unlock()
+
+	// Copy and rate both the earlier answer of liveChat and the answer of other concurrently.
+	var wg sync.WaitGroup
+	errs := make(chan error, 4)
+	wg.Add(4)
+	go func() {
+		defer wg.Done()
+		got, _, err := r.readAllAnswerErr(other, otherMsg)
+		if err != nil {
+			errs <- fmt.Errorf("other answer: %w", err)
+		} else if got != "trả lời cũ của B" {
+			errs <- fmt.Errorf("other answer=%q", got)
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		got, _, err := r.readAllAnswerErr(liveChat, earlierMsg)
+		if err != nil {
+			errs <- fmt.Errorf("earlier answer: %w", err)
+		} else if got != firstMsgs[1].Text {
+			errs <- fmt.Errorf("earlier answer=%q", got)
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		if _, errName, err := r.callErr(rateReq(other, otherMsg, "down")); err != nil || errName != "" {
+			errs <- fmt.Errorf("rate other: errName=%q err=%v", errName, err)
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		if _, errName, err := r.callErr(rateReq(liveChat, earlierMsg, "up")); err != nil || errName != "" {
+			errs <- fmt.Errorf("rate earlier: errName=%q err=%v", errName, err)
+		}
+	}()
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatal(err)
+	}
+	if _, otherMsgs := r.stored(other); msgRating(t, otherMsgs, otherMsg) != "down" {
+		t.Fatalf("other stored rating=%q, want down", msgRating(t, otherMsgs, otherMsg))
+	}
+	if len(r.posted()) != beforePosted || len(a.requests()) != beforeReqs {
+		t.Fatalf("answer/rate contacted worker: %q %+v", r.kinds(beforePosted), a.requests()[beforeReqs:])
+	}
+	if got := r.state().Rev; got != rev {
+		t.Fatalf("rev changed while rating: %d -> %d", rev, got)
+	}
+
+	chunks <- "xong."
+	close(chunks)
+	r.idle()
+	_, blocks, _ := r.read()
+	var foundEarlier, foundLive bool
+	for _, bl := range blocks {
+		if bl.Role == "assistant" && bl.Message == earlierMsg {
+			if bl.Rating != "up" {
+				t.Fatalf("earlier block rating=%q, want up", bl.Rating)
+			}
+			foundEarlier = true
+		}
+		if bl.Role == "assistant" && bl.Message == runningMsg {
+			if bl.Text != "đang xong." || bl.Rating != "" {
+				t.Fatalf("live block=%+v", bl)
+			}
+			foundLive = true
+		}
+	}
+	if !foundEarlier || !foundLive {
+		t.Fatalf("missing blocks: earlier=%v live=%v\n%s", foundEarlier, foundLive, blockText(blocks))
+	}
+
+	// Sequentially rate the non-viewed chat sharing earlierMsg's ID: the viewed block must stay "up".
+	r.must(rateReq(other, otherMsg, ""))
+	if _, otherMsgs := r.stored(other); msgRating(t, otherMsgs, otherMsg) != "" {
+		t.Fatalf("other stored rating after clear=%q, want empty", msgRating(t, otherMsgs, otherMsg))
+	}
+	_, blocksAfter, _ := r.read()
+	for _, bl := range blocksAfter {
+		if bl.Role == "assistant" && bl.Message == earlierMsg && bl.Rating != "up" {
+			t.Fatalf("non-viewed rating overwrote viewed block: %+v", bl)
+		}
+	}
+	if _, liveMsgs := r.stored(liveChat); msgRating(t, liveMsgs, earlierMsg) != "up" {
+		t.Fatalf("liveChat stored rating=%q, want up", msgRating(t, liveMsgs, earlierMsg))
 	}
 }

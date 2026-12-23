@@ -100,6 +100,7 @@ type histStore interface {
 	SetSession(chat string, v history.Session) error
 	Rename(chat, title string) error
 	SetPinned(chat string, on bool) error
+	Rate(chat string, msg int, value string) error
 	SetArchived(chats []string, on bool) error
 	Delete(chats []string) error
 	DeleteAll() error
@@ -247,6 +248,12 @@ func (t *trial) dispatchChat(request string) (bool, string, *dbus.Error) {
 	case request == "chat-delete-all":
 		reply, derr := t.deleteChats("", true)
 		return true, reply, derr
+	case strings.HasPrefix(request, "answer:"):
+		reply, derr := t.answerText(strings.TrimPrefix(request, "answer:"))
+		return true, reply, derr
+	case strings.HasPrefix(request, "rate:"):
+		reply, derr := t.rateAnswer(strings.TrimPrefix(request, "rate:"))
+		return true, reply, derr
 	}
 	return false, "", nil
 }
@@ -362,6 +369,15 @@ func storedPanel(messages []history.Message, running int) trialPanel {
 func (p *trialPanel) number(from, message int) {
 	for i := from; i < len(p.blocks); i++ {
 		p.blocks[i].Message = message
+	}
+}
+
+func (p *trialPanel) setRating(message int, rating string) {
+	for i := len(p.blocks) - 1; i >= 0; i-- {
+		if p.blocks[i].Message == message && p.blocks[i].Role != "user" {
+			p.blocks[i].Rating = rating
+			return
+		}
 	}
 }
 
@@ -1284,6 +1300,9 @@ const (
 	maxCursorBytes     = 128
 	maxTitleInputBytes = 1024
 	maxPinReqBytes     = 256
+	maxAnswerReqBytes  = 256
+	maxRateReqBytes    = 256
+	answerPartBytes    = 16 << 10
 	maxIDListReqBytes  = 40 << 10
 )
 
@@ -1671,6 +1690,152 @@ func (t *trial) pinChat(raw string) (string, *dbus.Error) {
 		return "", historyErr(err)
 	}
 	reply, derr := t.reconcileStore(store, []string{req.ID}, false, mayHaveChanged(err, true))
+	if derr != nil {
+		return "", derr
+	}
+	if err != nil {
+		return "", historyErr(err)
+	}
+	return reply, nil
+}
+
+type answerReply struct {
+	Text   string
+	Offset int
+	More   bool
+}
+
+func marshalAnswerReply(res answerReply) []byte {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(res)
+	return bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
+}
+
+func (t *trial) answerText(raw string) (string, *dbus.Error) {
+	var req struct {
+		Chat    string
+		Message int
+		Offset  int
+	}
+	if !decodeStrictObject(raw, maxAnswerReqBytes, &req) || !validChatID(req.Chat) || req.Message <= 0 || req.Offset < 0 {
+		return "", invalidAction()
+	}
+	t.histMu.Lock()
+	defer t.histMu.Unlock()
+	t.mu.Lock()
+	allowed, store, running := t.chatsAllowedLocked(), t.hist, 0
+	if t.live != nil && t.live.chat == req.Chat {
+		running = t.live.msg + 1
+	}
+	t.mu.Unlock()
+	if !allowed || store == nil {
+		return "", invalidAction()
+	}
+	if running != 0 && req.Message == running {
+		return "", invalidAction()
+	}
+	_, messages, err := store.Read(req.Chat)
+	if err != nil {
+		return "", historyErr(err)
+	}
+	t.mu.Lock()
+	allowed = t.chatsAllowedLocked()
+	t.mu.Unlock()
+	if !allowed {
+		return "", invalidAction()
+	}
+	var text string
+	found := false
+	for _, m := range messages {
+		if m.ID == req.Message {
+			if m.Role != "assistant" {
+				return "", invalidAction()
+			}
+			text, found = m.Text, true
+			break
+		}
+	}
+	if !found || req.Offset > len(text) || (req.Offset > 0 && req.Offset < len(text) && !utf8.RuneStart(text[req.Offset])) {
+		return "", invalidAction()
+	}
+	rest := text[req.Offset:]
+	part := rest[:cutUTF8(rest, answerPartBytes)]
+	res := answerReply{Text: part, Offset: req.Offset + len(part), More: req.Offset+len(part) < len(text)}
+	data := marshalAnswerReply(res)
+	// Escaped control or quote bytes can expand a 16 KiB slice past trialOutput.
+	for len(data) > trialOutput && len(part) > 0 {
+		keep := cutUTF8(part, len(part)/2)
+		if keep <= 0 {
+			break
+		}
+		part = part[:keep]
+		res = answerReply{Text: part, Offset: req.Offset + len(part), More: true}
+		data = marshalAnswerReply(res)
+	}
+	if len(data) > trialOutput {
+		return "", dbus.NewError("org.example.HistoryError", nil)
+	}
+	return string(data), nil
+}
+
+func (t *trial) rateAnswer(raw string) (string, *dbus.Error) {
+	var req struct {
+		Chat    string
+		Message int
+		Value   *string
+	}
+	if !decodeStrictObject(raw, maxRateReqBytes, &req) || !validChatID(req.Chat) || req.Message <= 0 || req.Value == nil {
+		return "", invalidAction()
+	}
+	switch *req.Value {
+	case "", "up", "down":
+	default:
+		return "", invalidAction()
+	}
+	t.histMu.Lock()
+	defer t.histMu.Unlock()
+	t.mu.Lock()
+	allowed, store, running := t.chatsAllowedLocked(), t.hist, 0
+	if t.live != nil && t.live.chat == req.Chat {
+		running = t.live.msg + 1
+	}
+	t.mu.Unlock()
+	if !allowed || store == nil {
+		return "", invalidAction()
+	}
+	if running != 0 && req.Message == running {
+		return "", invalidAction()
+	}
+	err := store.Rate(req.Chat, req.Message, *req.Value)
+	if errors.Is(err, history.ErrInvalid) || errors.Is(err, history.ErrLocked) {
+		return "", historyErr(err)
+	}
+	rating, haveRating := *req.Value, err == nil
+	if err != nil && !errors.Is(err, history.ErrNotFound) {
+		t.mu.Lock()
+		viewing := t.chat == req.Chat
+		t.mu.Unlock()
+		if viewing {
+			if _, msgs, rerr := store.Read(req.Chat); rerr == nil {
+				for _, m := range msgs {
+					if m.ID == req.Message && m.Role == "assistant" {
+						rating, haveRating = m.Rating, true
+						break
+					}
+				}
+			}
+		}
+	}
+	if haveRating {
+		t.mu.Lock()
+		if t.chatsAllowedLocked() && t.chat == req.Chat {
+			t.panel.setRating(req.Message, rating)
+		}
+		t.mu.Unlock()
+	}
+	reply, derr := t.reconcileStore(store, []string{req.Chat}, false, false)
 	if derr != nil {
 		return "", derr
 	}
