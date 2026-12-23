@@ -11,7 +11,7 @@ Measures total **`plasmashell` private memory (`Private_Dirty`, fallback `Anonym
 - An `ISLAND43` guest raw disk image built by `../../../baseline/render/prepare43.sh` (used with `snapshot=on`, never modified).
 - A writable staging directory `WORK_DIR` (created per run).
 
-`prep-cycles` stages the plasmoid from this repository, copies `TrialChat.qml`, `AgentPanel.qml`, `AiDraft.js` and any `Ai*.qml` files from `../interactive/` (override with `--qml-dir` / `QML_DIR`), and builds the guest broker binary from `island-ai/tests/agyvm` using the `guestcycle` build tag (`guest_panel_test.go`, `TestGuestPanel`). It fails loudly if any of those named files is missing.
+`prep-cycles` stages the plasmoid from this repository, copies `TrialChat.qml`, `AgentPanel.qml`, and all `Ai*.qml` and `Ai*.js` files from `../interactive/` (override with `--qml-dir` / `QML_DIR`), and builds the guest broker binary from `island-ai/tests/agyvm` using the `guestcycle` build tag (`guest_panel_test.go`, `TestGuestPanel`). It fails loudly if any of those named files is missing.
 
 ## Commands
 

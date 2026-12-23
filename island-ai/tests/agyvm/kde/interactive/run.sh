@@ -47,7 +47,7 @@ for req in TrialChat.qml AgentPanel.qml AiDraft.js; do
 done
 (
     shopt -s nullglob
-    for f in "$here"/Ai*.qml; do
+    for f in "$here"/Ai*.{qml,js}; do
         if [[ -f "$f" ]]; then cp -- "$f" "$ui/"; fi
     done
 )

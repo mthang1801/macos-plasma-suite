@@ -50,6 +50,10 @@ Item {
         errorNotice = text === undefined || text === null ? "" : String(text)
     }
 
+    function focusTranscript() {
+        transcriptHost.forceActiveFocus(Qt.TabFocusReason)
+    }
+
     component AssistantHeader: Item {
         id: hdr
         objectName: "assistantLabel"

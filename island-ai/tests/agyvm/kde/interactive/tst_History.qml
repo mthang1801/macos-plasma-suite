@@ -4085,5 +4085,1448 @@ Item {
             compare(AiDraft.get("chat-a").text, "")
             compare(AiDraft.sent, null)
         }
+
+        function hexId(n) {
+            return ("00000000000000000000000000000000" + Number(n).toString(16)).slice(-32)
+        }
+
+        function historyRowObj(n, title, group, opts) {
+            const o = opts || {}
+            return {
+                ID: hexId(n),
+                Title: title,
+                Model: o.model !== undefined ? o.model : "Hydrogen",
+                Time: o.time !== undefined ? o.time : "14:32",
+                Group: group,
+                Pinned: Boolean(o.pinned),
+                State: o.state !== undefined ? o.state : ""
+            }
+        }
+
+        function historyListJson(rows, opts) {
+            const o = opts || {}
+            return JSON.stringify({
+                Rows: rows,
+                Next: o.next !== undefined ? o.next : "",
+                Archived: o.archived !== undefined ? o.archived : 0,
+                Total: o.total !== undefined ? o.total : rows.length,
+                Rev: o.rev !== undefined ? o.rev : 0
+            })
+        }
+
+        function findTimers(node, out, seen) {
+            if (!node || seen.indexOf(node) !== -1)
+                return out
+            seen.push(node)
+            if (node instanceof T.ScrollBar)
+                return out
+            if (node instanceof Timer)
+                out.push(node)
+            if (node.contentItem)
+                findTimers(node.contentItem, out, seen)
+            if (node.footerItem)
+                findTimers(node.footerItem, out, seen)
+            for (let i = 0; node.data && i < node.data.length; ++i)
+                findTimers(node.data[i], out, seen)
+            for (let i = 0; node.children && i < node.children.length; ++i)
+                findTimers(node.children[i], out, seen)
+            return out
+        }
+
+        function collectHistoryPage(chat) {
+            return findByName(chat, "aiHistoryPage", [], true)
+        }
+
+        function collectHistoryLoader(chat) {
+            return findByName(chat, "aiHistoryLoader", [], true)
+        }
+
+        function test_history_page_open_row_back_and_esc() {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            const composer = findComposer(chat, [])
+            const transcriptPanel = findAgentPanel(chat, [])
+            const idA = hexId(1)
+            const idB = hexId(2)
+            const rows = [
+                historyRowObj(1, "Cuộc trò chuyện A", "today", { state: "current" }),
+                historyRowObj(2, "Cuộc trò chuyện B", "today")
+            ]
+
+            scene.queuedReplies = [{ isError: false, value: pollViewReply("ready", 1, idA, "24:0", longBlocks("A", 24), { Title: "Cuộc trò chuyện A", Rev: 3 }) }]
+            chat.pollNow()
+            tryCompare(chat, "pending", false, 2000)
+            waitForPolish(popupLayout)
+            const transcript = findByName(transcriptPanel, "transcript", [], false)
+            verify(transcript !== null)
+            tryVerify(() => transcript.contentHeight > transcript.height, 1000)
+            transcript.contentY = transcript.originY + 42
+            const keptY = transcript.contentY
+            composer.text = "Bản nháp giữ nguyên"
+            composer.cursorPosition = 8
+
+            // Opening "Lịch sử" creates the page under the same header and hides conversation.
+            const histBtn = findByName(chat, "aiHeaderHistory", [], false)
+            verify(histBtn !== null)
+            verify(collectHistoryLoader(chat) !== null, "TrialChat must have aiHistoryLoader")
+            compare(collectHistoryLoader(chat).active, false, "history page must not exist before opening")
+
+            scene.queuedReplies = [{ isError: false, value: historyListJson(rows, { rev: 3 }) }]
+            mouseClick(histBtn)
+            tryVerify(() => collectHistoryLoader(chat).active && collectHistoryPage(chat) !== null, 1000, "clicking Lịch sử must create AiHistory")
+            const page = collectHistoryPage(chat)
+            tryCompare(findByName(page, "aiHistorySearchInput", [], false), "activeFocus", true, 500)
+            compare(composer.activeFocus, false, "composer must lose focus when history opens")
+            compare(transcriptPanel.visible, false, "history page must replace conversation")
+            compare(findByName(chat, "aiComposer", [], true).visible, false, "history page must hide composer")
+            compare(page.rev, 3, "rev must be bound")
+            compare(page.access, "open", "access must be bound")
+            compare(page.phase, "ready", "phase must be bound")
+            compare(page.viewedChat, idA, "viewedChat must be bound")
+            compare(page.liveChat, "", "liveChat must be bound")
+            tryVerify(() => page.rowCount === 2, 2000)
+
+            // Back returns to the conversation at the same scroll position with its draft and destroys the page.
+            const backBtn = findByName(chat, "aiHeaderBack", [], false)
+            verify(backBtn !== null, "aiHeaderBack must be visible in history header")
+            mouseClick(backBtn)
+            tryVerify(() => !collectHistoryLoader(chat).active && collectHistoryLoader(chat).item === null, 1000, "Back must destroy AiHistory")
+            tryCompare(histBtn, "activeFocus", true, 500)
+            compare(transcriptPanel.visible, true)
+            fuzzyCompare(transcript.contentY, keptY, 1, "Back must keep scroll position")
+            compare(composer.text, "Bản nháp giữ nguyên")
+            compare(composer.cursorPosition, 8)
+
+            // Reopen and press Esc without manually focusing search: returns focus to Lịch sử and destroys page.
+            scene.queuedReplies = [{ isError: false, value: historyListJson(rows, { rev: 3 }) }]
+            mouseClick(histBtn)
+            tryVerify(() => collectHistoryPage(chat) !== null && collectHistoryPage(chat).rowCount === 2, 2000)
+            tryCompare(findByName(collectHistoryPage(chat), "aiHistorySearchInput", [], false), "activeFocus", true, 500)
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => !collectHistoryLoader(chat).active && collectHistoryLoader(chat).item === null, 1000, "Esc must close and destroy AiHistory")
+            tryCompare(histBtn, "activeFocus", true, 500)
+            fuzzyCompare(transcript.contentY, keptY, 1)
+            compare(composer.text, "Bản nháp giữ nguyên")
+
+            // Clicking a row opens that conversation (chat-open:<id>), closes the page, and focuses the composer.
+            scene.sentRequests = []
+            scene.queuedReplies = [
+                { isError: false, value: historyListJson(rows, { rev: 3 }) },
+                { isError: false, value: viewReply("ready", 2, idB, { Title: "Cuộc trò chuyện B", Rev: 3 }) },
+                { isError: false, value: pollViewReply("ready", 2, idB, "1:0", longBlocks("B", 1), { Title: "Cuộc trò chuyện B", Rev: 3 }) }
+            ]
+            mouseClick(histBtn)
+            tryVerify(() => collectHistoryPage(chat) !== null && collectHistoryPage(chat).rowCount === 2, 2000)
+            const rowItems = []
+            const gatherRows = (node, seen) => {
+                if (!node || seen.indexOf(node) !== -1) return
+                seen.push(node)
+                if (node.objectName === "aiHistoryRow" && node.visible) rowItems.push(node)
+                if (node.contentItem) gatherRows(node.contentItem, seen)
+                for (let i = 0; node.data && i < node.data.length; ++i) gatherRows(node.data[i], seen)
+                for (let i = 0; node.children && i < node.children.length; ++i) gatherRows(node.children[i], seen)
+            }
+            waitForPolish(popupLayout)
+            gatherRows(collectHistoryPage(chat), [])
+            rowItems.sort((a, b) => a.mapToItem(chat, 0, 0).y - b.mapToItem(chat, 0, 0).y)
+            verify(rowItems.length >= 2, "must render both history rows")
+            mouseClick(rowItems[1], 40, rowItems[1].height / 2)
+            tryVerify(() => !collectHistoryLoader(chat).active && !chat.pending && chat.viewedChat === idB, 2000)
+            verify(scene.sentRequests.indexOf("chat-open:" + idB) !== -1, "row click must send chat-open:<id>")
+            tryCompare(composer, "activeFocus", true, 500)
+
+            // Opening "Cuộc mới" from the empty history page sends chat-new, closes the page, and focuses the composer.
+            scene.sentRequests = []
+            scene.queuedReplies = [
+                { isError: false, value: historyListJson([], { rev: 3 }) },
+                { isError: false, value: viewReply("ready", 3, "", { Rev: 3 }) },
+                { isError: false, value: pollViewReply("ready", 3, "", "0:0", null, { Rev: 3 }) }
+            ]
+            mouseClick(histBtn)
+            tryVerify(() => collectHistoryPage(chat) !== null && collectHistoryPage(chat).shown.loaded, 2000)
+            const newAction = findByName(collectHistoryPage(chat), "aiHistoryNewChatAction", [], false)
+            verify(newAction !== null, "empty history must show Bắt đầu cuộc mới")
+            mouseClick(newAction)
+            tryVerify(() => !collectHistoryLoader(chat).active && !chat.pending && chat.viewedChat === "", 2000)
+            verify(scene.sentRequests.indexOf("chat-new") !== -1, "Bắt đầu cuộc mới from history must send chat-new")
+            tryCompare(composer, "activeFocus", true, 500)
+        }
+
+        function test_history_matches_drawing_data() {
+            return drawnStates([
+                "history", "history-older", "history-search", "no-results",
+                "history-empty", "loading", "history-error", "history-menu",
+                "archive", "archive-menu", "elsewhere"
+            ])
+        }
+
+        function test_history_matches_drawing(d) {
+            const state = d.of + d.suffix
+            const drawn = Drawing.states[state]
+            const chat = loadDrawn(d)
+            const byName = name => findByName(chat, name, [], false)
+            chat.transportEnabled = true
+            let extra = Object.assign({ Title: "Lịch sử", Rev: 1 }, sampleCatalog())
+            let replyState = "ready"
+            if (d.of === "elsewhere") {
+                replyState = "streaming"
+                extra.Live = hexId(99)
+                extra.Access = "open"
+            }
+            scene.queuedReplies = [{ isError: false, value: pollViewReply(replyState, 2, hexId(1), "0:0", null, extra) }]
+            chat.pollNow()
+            tryCompare(chat, "pending", false, 2000)
+            if (d.of === "elsewhere") {
+                const pt = findTimers(chat, [], []).find(t => t.objectName === "aiPollTimer")
+                if (pt)
+                    pt.stop()
+            }
+
+            const sampleRows = [
+                historyRowObj(2, "Lịch đi Đà Lạt cuối tuần", "pinned", { time: "20:48", pinned: true }),
+                historyRowObj(1, "Lọc tên trùng trong Python", "today", { time: "14:32", state: "current" })
+            ]
+            if (d.of === "loading") {
+                scene.holdReplies = true
+                scene.queuedReplies = [{ isError: false, value: historyListJson(sampleRows, { rev: 1 }) }]
+            } else if (d.of === "history-error") {
+                scene.queuedReplies = [{ isError: true, value: "", error: { name: "org.example.HistoryError" } }]
+            } else if (d.of === "history-empty") {
+                scene.queuedReplies = [{ isError: false, value: historyListJson([], { rev: 1 }) }]
+            } else {
+                scene.queuedReplies = [{ isError: false, value: historyListJson(sampleRows, { rev: 1, archived: 1 }) }]
+            }
+
+            const histBtn = byName("aiHeaderHistory")
+            verify(histBtn !== null)
+            mouseClick(histBtn)
+            tryVerify(() => collectHistoryLoader(chat).active && collectHistoryPage(chat) !== null, 1000, "history page must open")
+            const page = collectHistoryPage(chat)
+            if (d.of !== "loading")
+                tryVerify(() => !page.busy && (page.shown.loaded || page.hasError), 2000)
+
+            const isArchive = d.of === "archive" || d.of === "archive-menu"
+            if (isArchive) {
+                scene.queuedReplies = [{ isError: false, value: historyListJson(sampleRows, { rev: 1, archived: 1 }) }]
+                page.setArchived(true)
+                tryVerify(() => !page.busy && page.shown.archived, 2000)
+            }
+            if (d.of === "history-menu") {
+                const more = byName("aiHeaderMore")
+                verify(more !== null, "aiHeaderMore must exist on main history page")
+                mouseClick(more)
+                tryCompare(page, "historyMenuOpen", true, 1000)
+            }
+            waitForPolish(popupLayout)
+            wait(30)
+
+            const found = []
+            const check = (item, name) => {
+                const diff = drawing.differences(item, state, name)
+                if (diff)
+                    found.push(diff)
+            }
+            check(byName("aiFrame"), "panel")
+            check(byName("aiHeader"), "head")
+            check(byName("aiHeaderBack"), "back")
+            compare(byName("aiHeaderBack").Accessible.name, isArchive ? "Quay lại lịch sử" : "Quay lại")
+            check(byName("aiHeaderBrand"), "title")
+            check(byName("aiHeaderTitle"), "titleText")
+            if (drawn.more) {
+                const moreBtn = byName("aiHeaderMore")
+                verify(moreBtn !== null, state + ": aiHeaderMore must be visible")
+                compare(moreBtn.Accessible.name, "Tùy chọn lịch sử")
+                check(moreBtn, "more")
+            } else {
+                compare(byName("aiHeaderMore"), null, state + ": aiHeaderMore must be hidden in archive")
+            }
+            if (d.of === "elsewhere") {
+                verify(chat.waitingStripSpec !== undefined && chat.waitingStripSpec !== null, "waitingStripSpec must exist for elsewhere")
+                const strip = createTemporaryObject(stripComponent, drawnPanel, {
+                    x: drawn.strip.x,
+                    y: drawn.strip.y,
+                    width: drawn.strip.w,
+                    theme: chat.theme,
+                    kind: chat.waitingStripSpec.kind,
+                    text: chat.waitingStripSpec.text,
+                    actions: chat.waitingStripSpec.actions
+                })
+                verify(strip !== null)
+                waitForPolish(strip)
+                wait(20)
+                check(strip, "strip")
+                check(findByName(strip, "aiStripText", [], false), "stripText")
+                const acts = []
+                for (let i = 0; i < strip.children.length; ++i) {
+                    const c = strip.children[i]
+                    for (let j = 0; c.children && j < c.children.length; ++j)
+                        if (c.children[j].objectName === "aiStripAction")
+                            acts.push(c.children[j])
+                }
+                compare(acts.length, 2, "elsewhere strip must have Quay lại and Dừng")
+                check(acts[0], "stripAction0")
+                check(acts[1], "stripAction1")
+                strip.destroy()
+            }
+            if (d.of === "history-menu")
+                page.closeMenus()
+            if (d.of === "loading") {
+                scene.holdReplies = false
+                scene.flushHeldReplies()
+            }
+            verify(found.length === 0, found.join("\n"))
+        }
+
+        function test_history_queue_is_slow_and_serial_lifecycle() {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            // isSlow keeps mutating history requests; read-only list requests stay off the queue.
+            for (const req of [
+                'chat-rename:{"ID":"' + hexId(1) + '","Title":"A"}',
+                'chat-pin:{"ID":"' + hexId(1) + '","On":true}',
+                'chat-archive:{"IDs":["' + hexId(1) + '"],"On":true}',
+                'chat-delete:{"IDs":["' + hexId(1) + '"]}',
+                "chat-delete-all"
+            ])
+                verify(chat.isSlow(req), "isSlow must recognize " + req)
+            verify(!chat.isSlow('history:{"Search":"","Archived":false,"Cursor":""}'),
+                "isSlow must not include read-only history: list requests")
+
+            scene.queuedReplies = [{ isError: false, value: pollViewReply("streaming", 1, hexId(1), "0:0", null, { Live: hexId(1), Rev: 1 }) }]
+            chat.pollNow()
+            tryCompare(chat, "pending", false, 2000)
+
+            // Opening history while a poll is in flight sends history: on its own slot, never queuing it.
+            scene.holdReplies = true
+            scene.sentRequests = []
+            scene.queuedReplies = [
+                { isError: false, value: pollViewReply("streaming", 1, hexId(1), "0:0", null, { Live: hexId(1), Rev: 1 }) },
+                { isError: false, value: historyListJson([historyRowObj(1, "A", "today")], { rev: 1 }) }
+            ]
+            chat.pollNow()
+            mouseClick(findByName(chat, "aiHeaderHistory", [], false))
+            tryVerify(() => collectHistoryPage(chat) !== null && scene.sentRequests.some(r => r.indexOf("history:") === 0), 1000)
+            compare(chat.requestQueue.filter(r => r.indexOf("history:") === 0).length, 0, "history: must never enter requestQueue")
+            compare(chat.inFlightRequest.indexOf("poll:"), 0, "history: must not overwrite inFlightRequest")
+
+            // Closing while history: is in flight drops the late reply cleanly.
+            collectHistoryPage(chat).close()
+            tryVerify(() => !collectHistoryLoader(chat).active, 1000)
+            scene.holdReplies = false
+            scene.flushHeldReplies()
+            tryCompare(chat, "pending", false, 2000)
+            compare(chat.phase, "streaming")
+
+            // Logout closes history and drops any unanswered history: reply.
+            scene.sentRequests = []
+            scene.holdReplies = true
+            scene.queuedReplies = [
+                { isError: false, value: historyListJson([historyRowObj(1, "A", "today")], { rev: 1 }) },
+                { isError: false, value: JSON.stringify({ State: "closed", Model: "", Used: 0 }) }
+            ]
+            chat.phase = "ready"
+            mouseClick(findByName(chat, "aiHeaderHistory", [], false))
+            tryVerify(() => collectHistoryPage(chat) !== null && scene.sentRequests.some(r => r.indexOf("history:") === 0), 1000)
+            verify(chat.enqueue("logout"))
+            verify(scene.sentRequests.indexOf("logout") !== -1, "logout must send immediately while history: is in flight")
+            compare(collectHistoryLoader(chat).active, false, "logout must close history page")
+            scene.holdReplies = false
+            scene.flushHeldReplies()
+            tryVerify(() => !chat.pending && chat.phase === "closed", 2000)
+
+            // Reconnect and poll so brokerConnected is true again.
+            scene.queuedReplies = [{ isError: false, value: pollViewReply("ready", 2, hexId(1), "0:0", null, { Rev: 2 }) }]
+            chat.reconnect()
+            tryVerify(() => !chat.pending && chat.phase === "ready", 2000)
+
+            // org.example.HistoryError turns into page error without disconnecting chat.
+            scene.queuedReplies = [{ isError: true, value: "", error: { name: "org.example.HistoryError" } }]
+            mouseClick(findByName(chat, "aiHeaderHistory", [], false))
+            tryVerify(() => collectHistoryPage(chat) !== null && collectHistoryPage(chat).hasError, 2000)
+            compare(chat.phase, "ready", "HistoryError must not disconnect conversation")
+
+            // Non-org.example.* D-Bus error on history: is a page error only; it must not disconnect the tab.
+            scene.queuedReplies = [{ isError: true, value: "", error: { name: "org.freedesktop.DBus.Error.ServiceUnknown" } }]
+            collectHistoryPage(chat).retry()
+            tryVerify(() => !collectHistoryPage(chat).busy && collectHistoryPage(chat).hasError, 2000)
+            compare(chat.phase, "ready", "failed list call must not mark tab offline")
+        }
+
+        function test_parse_reply_validates_history_list() {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            const goodRow = historyRowObj(1, "Tiêu đề", "today", { model: "Hydrogen", time: "09:05", pinned: true, state: "live" })
+            const good = { Rows: [goodRow], Next: "cur-1", Archived: 2, Total: 5, Rev: 4 }
+            verify(chat.parseReply(JSON.stringify(good), false, true) !== null, "valid history list reply must pass")
+            compare(chat.parseReply(JSON.stringify(good), false), null, "poll/view parseReply must reject history list reply")
+            verify(chat.parseReply(historyListJson([], { rev: 0 }), false, true) !== null, "empty valid history list must pass")
+            verify(chat.parseReply(JSON.stringify({ Rows: [historyRowObj(2, "Cũ", "2026-11", { state: "current" })], Next: "", Archived: 0, Total: 1, Rev: 1 }), false, true) !== null)
+
+            const mutations = [
+                ["missing Rows", o => delete o.Rows],
+                ["null Rows", o => { o.Rows = null }],
+                ["non-array Rows", o => { o.Rows = {} }],
+                ["51 Rows", o => { o.Rows = Array.from({ length: 51 }, (_, i) => historyRowObj(i + 1, "x", "today")) }],
+                ["missing Next", o => delete o.Next],
+                ["non-string Next", o => { o.Next = 1 }],
+                ["NUL Next", o => { o.Next = "a\u0000b" }],
+                ["too long Next", o => { o.Next = "x".repeat(129) }],
+                ["missing Archived", o => delete o.Archived],
+                ["negative Archived", o => { o.Archived = -1 }],
+                ["float Archived", o => { o.Archived = 1.5 }],
+                ["missing Total", o => delete o.Total],
+                ["string Total", o => { o.Total = "5" }],
+                ["missing Rev", o => delete o.Rev],
+                ["negative Rev", o => { o.Rev = -1 }],
+                ["null row", o => { o.Rows = [null] }],
+                ["bad ID short", o => { o.Rows[0].ID = "chat-a" }],
+                ["bad ID uppercase", o => { o.Rows[0].ID = hexId(10).toUpperCase() }],
+                ["missing Title", o => delete o.Rows[0].Title],
+                ["non-string Model", o => { o.Rows[0].Model = 42 }],
+                ["bad Time hour", o => { o.Rows[0].Time = "25:00" }],
+                ["bad Time format", o => { o.Rows[0].Time = "9:05" }],
+                ["bad Group name", o => { o.Rows[0].Group = "old" }],
+                ["bad Group month", o => { o.Rows[0].Group = "2026-13" }],
+                ["non-bool Pinned", o => { o.Rows[0].Pinned = 1 }],
+                ["bad State", o => { o.Rows[0].State = "running" }]
+            ]
+            for (const [label, mutate] of mutations) {
+                const copy = JSON.parse(JSON.stringify(good))
+                mutate(copy)
+                compare(chat.parseReply(JSON.stringify(copy), false, true), null, "must reject: " + label)
+            }
+
+            // Over the bus, a malformed history reply turns into an error for the page without failing the chat.
+            scene.queuedReplies = [{ isError: false, value: pollViewReply("ready", 1, hexId(1), "0:0", null, { Rev: 1 }) }]
+            chat.pollNow()
+            tryCompare(chat, "pending", false, 2000)
+            scene.queuedReplies = [{ isError: false, value: JSON.stringify({ Rows: [{ ID: "bad" }], Next: "", Archived: 0, Total: 1, Rev: 1 }) }]
+            mouseClick(findByName(chat, "aiHeaderHistory", [], false))
+            tryVerify(() => collectHistoryPage(chat) !== null && collectHistoryPage(chat).hasError, 2000)
+            compare(chat.phase, "ready", "malformed history reply must not call protocolError on chat")
+            compare(collectHistoryPage(chat).hasError, true, "malformed history reply must become page error")
+        }
+
+        function test_history_works_in_failed_limit_ended_and_background_conversation() {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            const transcriptPanel = findAgentPanel(chat, [])
+            const composer = findComposer(chat, [])
+            const idA = hexId(1)
+            const rows = [historyRowObj(1, "A", "today", { state: "current" })]
+
+            scene.queuedReplies = [{ isError: false, value: pollViewReply("ready", 1, idA, "0:0", null, { Rev: 1 }) }]
+            chat.pollNow()
+            tryCompare(chat, "pending", false, 2000)
+
+            // Works in failed, limit, and ended (including while a failed poll is in flight).
+            for (const st of [
+                { tag: "failed", phase: "failed", used: 1, access: "open" },
+                { tag: "limit", phase: "limit", used: 5, access: "open" },
+                { tag: "ended", phase: "ready", used: 2, access: "ended" }
+            ]) {
+                chat.phase = st.phase
+                chat.used = st.used
+                chat.setChatAccess(st.access)
+                scene.queuedReplies = [{ isError: false, value: historyListJson(rows, { rev: 1 }) }]
+                mouseClick(findByName(chat, "aiHeaderHistory", [], false))
+                tryVerify(() => collectHistoryPage(chat) !== null && collectHistoryPage(chat).rowCount === 1,
+                    2000, "history must work in " + st.tag)
+                if (st.tag === "failed") {
+                    scene.sentRequests = []
+                    scene.holdReplies = true
+                    scene.queuedReplies = [
+                        { isError: false, value: pollViewReply("failed", 1, idA, "0:0", null, { Rev: 1 }) },
+                        { isError: false, value: historyListJson(rows, { rev: 1 }) }
+                    ]
+                    chat.pollNow()
+                    collectHistoryPage(chat).retry()
+                    scene.holdReplies = false
+                    scene.flushHeldReplies()
+                    tryVerify(() => !chat.pending && !collectHistoryPage(chat).busy, 2000)
+                    verify(scene.sentRequests.indexOf('history:{"Search":"","Archived":false,"Cursor":""}') !== -1,
+                        "history: must work while poll in failed phase is in flight")
+                }
+                mouseClick(findByName(chat, "aiHeaderBack", [], false))
+                tryVerify(() => !collectHistoryLoader(chat).active, 1000)
+            }
+
+            // Conversation behind history goes on (streaming, draft, phase update) and shows right state on return.
+            chat.phase = "ready"
+            chat.used = 0
+            chat.setChatAccess("open")
+            const startBlock = [{ ID: 1, Conversation: 1, Role: "user", Kind: "text", Text: "Hỏi trực tiếp", Language: "" }]
+            scene.queuedReplies = [{ isError: false, value: pollViewReply("streaming", 3, idA, "1:0", startBlock, { Live: idA, Rev: 2 }) }]
+            chat.pollNow()
+            tryCompare(chat, "pending", false, 2000)
+            composer.text = "Nháp đang soạn"
+            scene.queuedReplies = [{ isError: false, value: historyListJson(rows, { rev: 2 }) }]
+            mouseClick(findByName(chat, "aiHeaderHistory", [], false))
+            tryVerify(() => collectHistoryPage(chat) !== null && collectHistoryPage(chat).shown.loaded, 2000)
+            const doneBlocks = [
+                { ID: 1, Conversation: 1, Role: "user", Kind: "text", Text: "Hỏi trực tiếp", Language: "" },
+                { ID: 2, Conversation: 1, Role: "assistant", Kind: "text", Text: "Trả lời xong khi ở lịch sử", Language: "", Status: "done" }
+            ]
+            scene.queuedReplies = [{ isError: false, value: pollViewReply("ready", 3, idA, "2:0", doneBlocks, { Rev: 3 }) }]
+            chat.pollNow()
+            tryVerify(() => !chat.pending && chat.phase === "ready", 2000)
+            mouseClick(findByName(chat, "aiHeaderBack", [], false))
+            tryVerify(() => !collectHistoryLoader(chat).active, 1000)
+            compare(chat.phase, "ready")
+            compare(composer.text, "Nháp đang soạn")
+            compare(transcriptPanel.countText("Trả lời xong khi ở lịch sử"), 1, "background answer must appear after returning")
+
+            // A share notice closes an open history page and keeps it closed while open.
+            scene.queuedReplies = [{ isError: false, value: historyListJson(rows, { rev: 3 }) }]
+            mouseClick(findByName(chat, "aiHeaderHistory", [], false))
+            tryVerify(() => collectHistoryPage(chat) !== null && collectHistoryPage(chat).shown.loaded, 2000)
+            chat.openShareNotice("consent", { Text: "x", Items: [], Confirm: false })
+            tryVerify(() => !collectHistoryLoader(chat).active && chat.shareNoticeOpen, 1000, "share notice must close history page")
+            chat.openHistory()
+            compare(collectHistoryLoader(chat).active, false, "share notice must keep history page closed")
+        }
+
+        function test_one_menu_across_tab_and_history() {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            const cat = sampleCatalog()
+            scene.queuedReplies = [{ isError: false, value: pollViewReply("ready", 1, hexId(1), "0:0", null, Object.assign({ Rev: 1 }, cat)) }]
+            chat.pollNow()
+            tryCompare(chat, "pending", false, 2000)
+
+            // Conversation menu open -> opening history closes it.
+            const gear = findByName(chat, "aiHeaderSettings", [], false)
+            mouseClick(gear)
+            tryCompare(findByName(chat, "aiSettingsMenu", [], true), "opened", true, 1000)
+            mouseClick(findByName(chat, "aiHeaderHistory", [], false))
+            tryVerify(() => collectHistoryPage(chat) !== null, 1000)
+            compare(findByName(chat, "aiSettingsMenu", [], true).opened, false, "opening history must close settingsMenu")
+
+            const page = collectHistoryPage(chat)
+            scene.queuedReplies = [{ isError: false, value: historyListJson([historyRowObj(1, "Row 1", "today")], { rev: 1 }) }]
+            page.refresh()
+            tryVerify(() => !chat.pending && page.rowCount === 1, 2000)
+
+            // History menu opens, second click closes without reopening, Esc restores focus to more button.
+            const more = findByName(chat, "aiHeaderMore", [], false)
+            verify(more !== null)
+            mouseClick(more)
+            tryCompare(page, "historyMenuOpen", true, 1000)
+            mouseClick(more)
+            tryCompare(page, "historyMenuOpen", false, 1000)
+            wait(40)
+            compare(page.historyMenuOpen, false, "second click on more must not reopen historyMenu")
+
+            more.forceActiveFocus(Qt.TabFocusReason)
+            keyClick(Qt.Key_Space)
+            tryCompare(page, "historyMenuOpen", true, 1000)
+            keyClick(Qt.Key_Escape)
+            tryCompare(page, "historyMenuOpen", false, 1000)
+            tryCompare(more, "activeFocus", true, 1000)
+
+            // Opening a conversation menu via closeMenus closes historyMenu.
+            mouseClick(more)
+            tryCompare(page, "historyMenuOpen", true, 1000)
+            chat.closeMenus(findByName(chat, "aiAttachMenu", [], true))
+            tryCompare(page, "historyMenuOpen", false, 1000)
+        }
+
+        function test_history_100_open_close_leave_no_objects() {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            scene.queuedReplies = [{ isError: false, value: pollViewReply("ready", 1, hexId(1), "0:0", null, { Rev: 1 }) }]
+            chat.pollNow()
+            tryCompare(chat, "pending", false, 2000)
+            let destroyed = 0
+            for (let i = 0; i < 100; ++i) {
+                scene.holdReplies = (i % 3 === 0)
+                scene.queuedReplies = [{ isError: false, value: historyListJson([historyRowObj(1, "Item " + i, "today")], { rev: 1 }) }]
+                chat.openHistory()
+                verify(collectHistoryLoader(chat).active && collectHistoryLoader(chat).item !== null)
+                const page = collectHistoryLoader(chat).item
+                page.Component.destruction.connect(() => { destroyed += 1 })
+                if (!scene.holdReplies) {
+                    wait(0)
+                    if (i % 5 === 0)
+                        page.openHistoryMenu(findByName(chat, "aiHeaderMore", [], false))
+                }
+                chat.closeHistory(false)
+                verify(!collectHistoryLoader(chat).active && collectHistoryLoader(chat).item === null)
+                scene.holdReplies = false
+                scene.flushHeldReplies()
+            }
+            gc()
+            wait(20)
+            compare(destroyed, 100, "all 100 AiHistory instances must be destroyed")
+            compare(chat.queuedCount, 0, "no history request may remain queued")
+            compare(findByName(chat, "aiDeferredHistoryTimer", [], true), null, "deferredHistoryTimer must be removed")
+            const timers = findTimers(chat, [], [])
+            for (let i = 0; i < timers.length; ++i)
+                verify(!timers[i].running, "no timer may keep running: " + timers[i].objectName)
+            // Destroying the tab on the tick after closeHistory(true) must not throw a null-context TypeError.
+            scene.queuedReplies = [{ isError: false, value: historyListJson([historyRowObj(1, "Last", "today")], { rev: 1 }) }]
+            chat.openHistory()
+            chat.closeHistory(true)
+            loader.setSource("")
+            wait(20)
+        }
+
+        function test_history_hides_and_deactivates_dock_focus_ime_dialogs_and_recording() {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            const composer = findComposer(chat, [])
+            const idA = hexId(1)
+            const rows = [historyRowObj(1, "A", "today", { state: "current" })]
+            scene.queuedReplies = [{ isError: false, value: pollViewReply("ready", 1, idA, "0:0", null, { Rev: 1, CanRecord: true }) }]
+            chat.pollNow()
+            tryCompare(chat, "pending", false, 2000)
+
+            // 1. Focus moves from composer into search; typing and Enter change and send nothing.
+            composer.text = "Giữ nguyên"
+            composer.forceActiveFocus()
+            tryCompare(composer, "activeFocus", true, 500)
+            scene.sentRequests = []
+            scene.queuedReplies = [{ isError: false, value: historyListJson(rows, { rev: 1 }) }]
+            mouseClick(findByName(chat, "aiHeaderHistory", [], false))
+            tryVerify(() => collectHistoryPage(chat) !== null && collectHistoryPage(chat).rowCount === 1, 2000)
+            const page = collectHistoryPage(chat)
+            const searchInput = findByName(page, "aiHistorySearchInput", [], false)
+            verify(searchInput !== null)
+            tryCompare(searchInput, "activeFocus", true, 500)
+            compare(composer.activeFocus, false, "composer must not hold focus behind history")
+            keyClick(Qt.Key_X)
+            keyClick(Qt.Key_Return)
+            wait(20)
+            compare(composer.text, "Giữ nguyên", "typing with history open must not change draft")
+            compare(scene.sentRequests.filter(r => r.indexOf("turn:") === 0).length, 0, "Enter with history open must send nothing")
+
+            // 2. focusComposer() while open leaves composer unfocused; typing/Enter send nothing.
+            chat.focusComposer()
+            compare(composer.activeFocus, false, "focusComposer must do nothing while history is open")
+            chat.resumeMention()
+            compare(composer.activeFocus, false, "resumeMention must not focus composer while history is open")
+            chat.restoreFocusFromStrip()
+            compare(composer.activeFocus, false, "restoreFocusFromStrip must not focus composer while history is open")
+            keyClick(Qt.Key_Return)
+            compare(scene.sentRequests.filter(r => r.indexOf("turn:") === 0).length, 0)
+            mouseClick(findByName(chat, "aiHeaderBack", [], false))
+            tryVerify(() => !collectHistoryLoader(chat).active, 1000)
+
+            // 3. Pending IME sendWanted is cleared on open and never fires behind history.
+            chat.composing = true
+            chat.sendWanted = chat.screenPicture()
+            scene.sentRequests = []
+            scene.queuedReplies = [{ isError: false, value: historyListJson(rows, { rev: 1 }) }]
+            chat.openHistory()
+            compare(chat.sendWanted, "", "openHistory must clear pending sendWanted")
+            chat.composing = false
+            wait(20)
+            compare(scene.sentRequests.filter(r => r.indexOf("turn:") === 0).length, 0, "ending IME behind history must not send turn")
+            chat.closeHistory(false)
+            tryVerify(() => !collectHistoryLoader(chat).active, 1000)
+
+            // 4. Recording running while history opens sends rec-stop, keeps Esc for history, and never steals focus.
+            scene.queuedReplies = [{ isError: false, value: viewReply("ready", 1, idA, { Rev: 1, CanRecord: true, Recording: { Seconds: 2, Level: 0.2 } }) }]
+            chat.startRecording()
+            tryVerify(() => chat.recording === true && !chat.pending, 2000)
+            scene.sentRequests = []
+            scene.holdReplies = true
+            scene.queuedReplies = [
+                { fn: req => ({ isError: false, value: req.indexOf("history:") === 0
+                    ? historyListJson(rows, { rev: 1 })
+                    : viewReply("ready", 1, idA, { Rev: 1, CanRecord: true }) }) },
+                { fn: req => ({ isError: false, value: req.indexOf("history:") === 0
+                    ? historyListJson(rows, { rev: 1 })
+                    : viewReply("ready", 1, idA, { Rev: 1, CanRecord: true }) }) }
+            ]
+            chat.openHistory()
+            verify(scene.sentRequests.indexOf("rec-stop") !== -1, "opening history while recording must send rec-stop")
+            compare(scene.sentRequests.indexOf("rec-cancel"), -1, "opening history must keep clip (rec-stop, not rec-cancel)")
+            const pageRec = collectHistoryPage(chat)
+            const searchRec = findByName(pageRec, "aiHistorySearchInput", [], false)
+            tryCompare(searchRec, "activeFocus", true, 500)
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => !collectHistoryLoader(chat).active, 1000, "Esc while rec-stop is in flight must close history")
+            compare(scene.sentRequests.indexOf("rec-cancel"), -1, "Esc shortcut must not hijack history page to send rec-cancel")
+            scene.holdReplies = false
+            scene.flushHeldReplies()
+            tryVerify(() => !chat.pending && !chat.recording, 2000)
+
+            // 5. dragActive, dialogs, and mentionAwaitsFolder close on open; drops are rejected.
+            chat.dragActive = true
+            chat.mentionAwaitsFolder = true
+            chat.openFileDialog()
+            chat.openHistory()
+            compare(chat.dragActive, false, "openHistory must clear dragActive")
+            compare(chat.mentionAwaitsFolder, false, "openHistory must clear mentionAwaitsFolder")
+            compare(findByName(chat, "aiFileDialogLoader", [], true).active, false, "openHistory must close file dialog")
+            compare(findByName(chat, "aiFolderDialogLoader", [], true).active, false, "openHistory must close folder dialog")
+            const dropEv = { hasUrls: true, urls: ["file:///tmp/a.txt"], accepted: true, accept: function() { this.accepted = true } }
+            const dropArea = findByName(chat, "aiDropArea", [], true)
+            dropArea.handleDragEnter(dropEv)
+            compare(dropEv.accepted, false, "drag enter must be refused while history is open")
+            compare(chat.dragActive, false)
+            chat.closeHistory(false)
+            tryVerify(() => !collectHistoryLoader(chat).active, 1000)
+        }
+
+        function test_history_dedicated_slot_unblocks_stop_turn_open_logout_and_double_reply() {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            const idA = hexId(1)
+            const idB = hexId(2)
+            const composer = findComposer(chat, [])
+            const rows = [historyRowObj(1, "A", "today", { state: "current" }), historyRowObj(2, "B", "today")]
+
+            scene.queuedReplies = [{ isError: false, value: pollViewReply("streaming", 1, idA, "0:0", null, { Live: idA, Rev: 1 }) }]
+            chat.pollNow()
+            tryCompare(chat, "pending", false, 2000)
+
+            // Hold history: unanswered and verify Stop works immediately.
+            let heldHistoryDeliver = null
+            let heldHistoryReply = null
+            const baseBus = scene.fakeBus
+            chat.sessionBus = ({
+                asyncCall: function(msg, resolve, reject) {
+                    const req = String(msg.arguments[0])
+                    if (req.indexOf("history:") === 0) {
+                        scene.sentRequests.push(req)
+                        const r = replyObj.createObject(scene, { isError: false, value: historyListJson(rows, { rev: 1 }) })
+                        heldHistoryReply = r
+                        heldHistoryDeliver = () => resolve(r)
+                        return
+                    }
+                    baseBus.asyncCall(msg, resolve, reject)
+                }
+            })
+
+            scene.sentRequests = []
+            chat.openHistory()
+            tryVerify(() => heldHistoryDeliver !== null, 1000, "history: must be dispatched")
+            compare(chat.pending, false, "unanswered history: must not set pending")
+            compare(chat.sendLocked, false, "unanswered history: must not lock send")
+            scene.queuedReplies = [{ isError: false, value: viewReply("ready", 1, idA, { Rev: 1 }) }]
+            verify(chat.requestStop() || scene.sentRequests.indexOf(chat.stopCommand) !== -1, "Stop must run while history: is unanswered")
+            verify(scene.sentRequests.indexOf(chat.stopCommand) !== -1, "Stop must go out while history: is unanswered")
+            tryCompare(chat, "pending", false, 2000)
+
+            // A turn sends immediately while history: stays unanswered.
+            composer.text = "Tin nhắn khi history treo"
+            scene.sentRequests = []
+            scene.queuedReplies = [{ isError: false, value: viewReply("streaming", 1, idA, { Rev: 1, Live: idA }) }]
+            // Close history briefly just so submit() is allowed by dockActive, keeping history call unanswered?
+            // No: test direct enqueue/send path while history: stays unanswered on the wire via openChat first, then close and send turn.
+            scene.queuedReplies = [{ isError: false, value: viewReply("ready", 2, idB, { Rev: 1 }) }]
+            verify(chat.openChat(idB), "openChat must run while history: is unanswered")
+            verify(scene.sentRequests.indexOf("chat-open:" + idB) !== -1, "chat-open: must go out while history: is unanswered")
+            tryVerify(() => !chat.pending && !collectHistoryLoader(chat).active, 2000)
+
+            // Reopen with a new unanswered history: call, close page, then send turn via submit().
+            heldHistoryDeliver = null
+            scene.sentRequests = []
+            chat.openHistory()
+            tryVerify(() => heldHistoryDeliver !== null, 1000)
+            chat.closeHistory(false)
+            scene.queuedReplies = [{ isError: false, value: viewReply("streaming", 2, idB, { Rev: 1, Live: idB, Turn: { Token: "t1", State: "sent" } }) }]
+            composer.text = "Gửi lượt"
+            chat.submit()
+            verify(scene.sentRequests.some(r => r.indexOf("turn:") === 0), "turn: must go out while history: stays unanswered")
+            heldHistoryDeliver()
+            tryCompare(chat, "pending", false, 2000)
+
+            // Logout while history: stays unanswered closes page and drops late reply.
+            heldHistoryDeliver = null
+            chat.phase = "ready"
+            scene.sentRequests = []
+            chat.openHistory()
+            tryVerify(() => heldHistoryDeliver !== null, 1000)
+            scene.queuedReplies = [{ isError: false, value: JSON.stringify({ State: "closed", Model: "", Used: 0 }) }]
+            verify(chat.enqueue("logout"))
+            verify(scene.sentRequests.indexOf("logout") !== -1)
+            compare(collectHistoryLoader(chat).active, false)
+            heldHistoryDeliver()
+            tryVerify(() => !chat.pending && chat.phase === "closed", 2000)
+
+            // Double-answered history: call drops the second reply (even an error) without going offline.
+            let cbResolve = null
+            let cbReject = null
+            let replyObj1 = null
+            let replyObj2 = null
+            chat.sessionBus = ({
+                asyncCall: function(msg, resolve, reject) {
+                    const req = String(msg.arguments[0])
+                    if (req.indexOf("history:") === 0) {
+                        scene.sentRequests.push(req)
+                        replyObj1 = replyObj.createObject(scene, { isError: false, value: historyListJson(rows, { rev: 2 }) })
+                        replyObj2 = replyObj.createObject(scene, { isError: true, value: "", error: { name: "org.freedesktop.DBus.Error.ServiceUnknown" } })
+                        cbResolve = resolve
+                        cbReject = reject
+                        return
+                    }
+                    baseBus.asyncCall(msg, resolve, reject)
+                }
+            })
+            scene.queuedReplies = [{ isError: false, value: pollViewReply("ready", 3, idA, "0:0", null, { Rev: 2 }) }]
+            chat.reconnect()
+            tryVerify(() => !chat.pending && chat.phase === "ready", 2000)
+            chat.openHistory()
+            tryVerify(() => cbResolve !== null, 1000)
+            cbResolve(replyObj1)
+            compare(collectHistoryPage(chat).rowCount, 2)
+            cbReject(replyObj2)
+            compare(chat.phase, "ready", "second reply error on history: must be ignored")
+            compare(collectHistoryPage(chat).hasError, false, "second reply error must not flip page to error")
+            chat.sessionBus = baseBus
+        }
+
+        function test_history_polling_continues_in_failed_and_after_action() {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            const idA = hexId(1)
+            const idB = hexId(2)
+            const rows = [historyRowObj(1, "A", "today"), historyRowObj(2, "B", "today")]
+
+            // Part A: failed + morePending keeps polling while history: is held in flight.
+            const baseBus = scene.fakeBus
+            let releaseHistory = null
+            chat.sessionBus = ({
+                asyncCall: function(msg, resolve, reject) {
+                    const req = String(msg.arguments[0])
+                    if (req.indexOf("history:") === 0) {
+                        scene.sentRequests.push(req)
+                        const r = replyObj.createObject(scene, { isError: false, value: historyListJson(rows, { rev: 1 }) })
+                        releaseHistory = () => resolve(r)
+                        return
+                    }
+                    baseBus.asyncCall(msg, resolve, reject)
+                }
+            })
+            scene.queuedReplies = [
+                { isError: false, value: pollViewReply("failed", 1, idA, "1:0", longBlocks("A", 1), { More: true, Rev: 1 }) }
+            ]
+            chat.pollNow()
+            tryVerify(() => !chat.pending && chat.phase === "failed" && chat.morePending, 2000)
+            scene.sentRequests = []
+            scene.queuedReplies = [
+                { isError: false, value: pollViewReply("failed", 1, idA, "2:0", longBlocks("A", 2), { More: false, Rev: 1 }) }
+            ]
+            chat.openHistory()
+            tryVerify(() => releaseHistory !== null, 1000)
+            tryVerify(() => scene.sentRequests.some(r => r.indexOf("poll:") === 0), 1000,
+                "pollTimer in failed+morePending must fire while history: is in flight")
+            tryCompare(chat, "morePending", false, 1000)
+            releaseHistory()
+
+            // Part B: post-action poll after chat-open: fires while history: is in flight.
+            chat.closeHistory(false)
+            releaseHistory = null
+            chat.phase = "ready"
+            scene.sentRequests = []
+            chat.openHistory()
+            tryVerify(() => releaseHistory !== null, 1000)
+            scene.queuedReplies = [
+                { isError: false, value: viewReply("ready", 2, idB, { Rev: 1 }) },
+                { isError: false, value: pollViewReply("ready", 2, idB, "1:0", longBlocks("B", 1), { Rev: 1 }) }
+            ]
+            verify(chat.openChat(idB))
+            tryVerify(() => scene.sentRequests.some(r => r.indexOf("poll:") === 0), 1000,
+                "post-action poll after chat-open: must fire while history: is in flight")
+            releaseHistory()
+            chat.sessionBus = baseBus
+        }
+
+        function test_history_open_waits_for_broker_refusal_same_row_and_second_click() {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            const composer = findComposer(chat, [])
+            const transcriptPanel = findAgentPanel(chat, [])
+            const idA = hexId(1)
+            const idB = hexId(2)
+            const rows = [
+                historyRowObj(1, "Cuộc A", "today", { state: "current" }),
+                historyRowObj(2, "Cuộc B", "today")
+            ]
+            scene.queuedReplies = [{ isError: false, value: pollViewReply("ready", 1, idA, "0:0", null, { Rev: 1 }) }]
+            chat.pollNow()
+            tryCompare(chat, "pending", false, 2000)
+
+            // Hold chat-open:idB -> page stays open; second click (other row / same row / newChat) does nothing.
+            scene.queuedReplies = [{ isError: false, value: historyListJson(rows, { rev: 1 }) }]
+            mouseClick(findByName(chat, "aiHeaderHistory", [], false))
+            tryVerify(() => collectHistoryPage(chat) !== null && collectHistoryPage(chat).rowCount === 2, 2000)
+            const page = collectHistoryPage(chat)
+            scene.sentRequests = []
+            scene.holdReplies = true
+            scene.queuedReplies = [
+                { isError: true, value: "", error: { name: "org.example.InvalidAction" } },
+                { isError: false, value: historyListJson([rows[0]], { rev: 2 }) }
+            ]
+            page.open(idB)
+            compare(collectHistoryLoader(chat).active, true, "history page must stay open until broker switches view")
+            page.open(idA)
+            page.open(idB)
+            page.newChatRequested()
+            compare(scene.sentRequests.filter(r => r.indexOf("chat-open:") === 0 || r === "chat-new").length, 1,
+                "second click while opening is in flight must do nothing")
+            // Broker refuses opening -> page stays open and refreshes list.
+            scene.holdReplies = false
+            scene.flushHeldReplies()
+            tryVerify(() => scene.sentRequests.some(r => r.indexOf("history:") === 0) && page.rowCount === 1, 2000,
+                "refused chat-open: must keep page open and refresh list")
+            compare(collectHistoryLoader(chat).active, true, "refused chat-open: must keep page open")
+
+            // Clicking the already-shown row closes at once with no chat-open: and focuses composer (editable).
+            scene.sentRequests = []
+            page.open(idA)
+            compare(collectHistoryLoader(chat).active, false, "choosing already-shown chat must close immediately")
+            compare(scene.sentRequests.filter(r => r.indexOf("chat-open:") === 0).length, 0)
+            tryCompare(composer, "activeFocus", true, 500)
+
+            // Queue full -> enqueue refuses -> page stays open.
+            scene.queuedReplies = [{ isError: false, value: historyListJson(rows, { rev: 2 }) }]
+            mouseClick(findByName(chat, "aiHeaderHistory", [], false))
+            tryVerify(() => collectHistoryPage(chat) !== null && collectHistoryPage(chat).rowCount === 2, 2000)
+            const page2 = collectHistoryPage(chat)
+            chat.setQueue(["a", "b", "c", "d", "e", "f", "g", "h"])
+            page2.open(idB)
+            compare(collectHistoryLoader(chat).active, true, "refused enqueue must keep history page open")
+            chat.clearQueue()
+
+            // Opening a read-only conversation closes page on view change and focuses transcriptFocus with its ring.
+            scene.queuedReplies = [
+                { isError: false, value: viewReply("ready", 2, idB, { Access: "ended", Rev: 2 }) },
+                { isError: false, value: pollViewReply("ready", 2, idB, "0:0", null, { Access: "ended", Rev: 2 }) }
+            ]
+            page2.open(idB)
+            tryVerify(() => !collectHistoryLoader(chat).active && chat.viewedChat === idB, 2000)
+            const transcriptFocus = findByName(transcriptPanel, "transcriptFocus", [], false)
+            const transcriptOutline = findByName(transcriptPanel, "transcriptFocusOutline", [], true)
+            verify(transcriptFocus !== null && transcriptOutline !== null)
+            tryCompare(transcriptFocus, "activeFocus", true, 500)
+            compare(transcriptOutline.visible, true, "read-only transcript focus ring must be visible")
+            compare(composer.activeFocus, false, "read-only chat must not focus composer")
+            // Tab advances from transcriptFocus to the strip action or dock, never backwards to aiHeaderHistory.
+            keyClick(Qt.Key_Tab)
+            const histBtn = findByName(chat, "aiHeaderHistory", [], false)
+            verify(histBtn !== null)
+            compare(histBtn.activeFocus, false, "Tab from read-only transcript must not jump back to Lịch sử")
+            const win = chat.Window.window
+            verify(win && win.activeFocusItem !== null && win.activeFocusItem.visible)
+            compare(win.activeFocusItem.objectName, "aiStripAction", "Tab from ended chat transcript must reach strip action")
+
+            // Clicking already-shown read-only row closes at once and focuses transcriptFocus with its ring.
+            scene.queuedReplies = [{ isError: false, value: historyListJson(rows, { rev: 2 }) }]
+            mouseClick(histBtn)
+            tryVerify(() => collectHistoryPage(chat) !== null && collectHistoryPage(chat).rowCount === 2, 2000)
+            collectHistoryPage(chat).open(idB)
+            compare(collectHistoryLoader(chat).active, false)
+            tryCompare(transcriptFocus, "activeFocus", true, 500)
+            compare(transcriptOutline.visible, true, "already-shown read-only chat must show transcript focus ring")
+
+            // Damaged read-only chat has no strip action, so Tab advances from transcriptFocus to the dock.
+            scene.queuedReplies = [{ isError: false, value: historyListJson(rows, { rev: 2 }) }]
+            mouseClick(histBtn)
+            tryVerify(() => collectHistoryPage(chat) !== null && collectHistoryPage(chat).rowCount === 2, 2000)
+            scene.queuedReplies = [
+                { isError: false, value: viewReply("ready", 3, idA, { Access: "damaged", Rev: 2 }) },
+                { isError: false, value: pollViewReply("ready", 3, idA, "0:0", null, { Access: "damaged", Rev: 2 }) }
+            ]
+            collectHistoryPage(chat).open(idA)
+            tryVerify(() => !collectHistoryLoader(chat).active && chat.viewedChat === idA, 2000)
+            tryCompare(transcriptFocus, "activeFocus", true, 500)
+            compare(transcriptOutline.visible, true, "damaged read-only chat must show transcript focus ring")
+            keyClick(Qt.Key_Tab)
+            compare(histBtn.activeFocus, false, "Tab from damaged chat transcript must not jump back to Lịch sử")
+            compare(composer.activeFocus, true, "Tab from damaged chat transcript must advance to the dock")
+        }
+
+        function test_history_disconnect_reconnect_offline_and_hidden_lifecycle() {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            const idA = hexId(1)
+            const rows = [historyRowObj(1, "A", "today", { state: "current" })]
+            scene.queuedReplies = [{ isError: false, value: pollViewReply("ready", 1, idA, "0:0", null, { Rev: 3 }) }]
+            chat.pollNow()
+            tryCompare(chat, "pending", false, 2000)
+
+            // disconnected() with chatRev > 0 and history: in flight closes page without retry.
+            scene.holdReplies = true
+            scene.sentRequests = []
+            scene.queuedReplies = [{ isError: false, value: historyListJson(rows, { rev: 3 }) }]
+            chat.openHistory()
+            tryVerify(() => scene.sentRequests.filter(r => r.indexOf("history:") === 0).length === 1, 1000)
+            chat.disconnected()
+            compare(collectHistoryLoader(chat).active, false, "disconnected must close history page")
+            scene.holdReplies = false
+            scene.flushHeldReplies()
+            wait(20)
+            compare(scene.sentRequests.filter(r => r.indexOf("history:") === 0).length, 1,
+                "disconnected with chatRev > 0 must not trigger a retry history: request")
+
+            // reconnect() from empty chat (viewNo === 1, viewedChat === "") closes history page.
+            scene.queuedReplies = [{ isError: false, value: pollViewReply("ready", 1, "", "0:0", null, { Rev: 1 }) }]
+            chat.reconnect()
+            tryVerify(() => !chat.pending && chat.phase === "ready" && chat.viewNo === 1 && chat.viewedChat === "", 2000)
+            scene.queuedReplies = [{ isError: false, value: historyListJson(rows, { rev: 1 }) }]
+            chat.openHistory()
+            verify(collectHistoryLoader(chat).active)
+            scene.queuedReplies = [{ isError: false, value: pollViewReply("ready", 1, "", "0:0", null, { Rev: 1 }) }]
+            chat.reconnect()
+            compare(collectHistoryLoader(chat).active, false, "reconnect from empty chat must close history page")
+            tryVerify(() => !chat.pending && chat.phase === "ready", 2000)
+
+            // phase === "offline" closes open history page.
+            scene.queuedReplies = [{ isError: false, value: historyListJson(rows, { rev: 1 }) }]
+            chat.openHistory()
+            verify(collectHistoryLoader(chat).active)
+            chat.phase = "offline"
+            compare(collectHistoryLoader(chat).active, false, "offline phase must close history page")
+
+            // No list request while tab is hidden or broker is not connected.
+            chat.phase = "ready"
+            scene.queuedReplies = [{ isError: false, value: historyListJson(rows, { rev: 1 }) }]
+            chat.openHistory()
+            tryVerify(() => collectHistoryPage(chat) !== null && collectHistoryPage(chat).rowCount === 1, 2000)
+            scene.sentRequests = []
+            host.visible = false
+            tryCompare(chat, "isShown", false, 500)
+            collectHistoryPage(chat).refresh()
+            wait(20)
+            compare(scene.sentRequests.filter(r => r.indexOf("history:") === 0).length, 0, "no history: while hidden")
+            host.visible = true
+            tryCompare(chat, "isShown", true, 500)
+            scene.sentRequests = []
+            chat.brokerConnected = false
+            compare(collectHistoryLoader(chat).active, false, "brokerConnected=false must close history page")
+            compare(collectHistoryPage(chat), null)
+            wait(20)
+            compare(scene.sentRequests.filter(r => r.indexOf("history:") === 0).length, 0, "no history: while broker disconnected")
+        }
+
+        function test_history_protocol_error_closes_and_recovers() {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            const idA = hexId(1)
+            const rows = [historyRowObj(1, "A", "today", { state: "current" })]
+            scene.queuedReplies = [{ isError: false, value: pollViewReply("ready", 1, idA, "0:0", null, { Rev: 1 }) }]
+            chat.pollNow()
+            tryCompare(chat, "pending", false, 2000)
+
+            const baseBus = scene.fakeBus
+            let heldDeliver = null
+            chat.sessionBus = ({
+                asyncCall: function(msg, resolve, reject) {
+                    const req = String(msg.arguments[0])
+                    if (req.indexOf("history:") === 0) {
+                        scene.sentRequests.push(req)
+                        const r = replyObj.createObject(scene, { isError: false, value: historyListJson(rows, { rev: 1 }) })
+                        heldDeliver = () => resolve(r)
+                        return
+                    }
+                    baseBus.asyncCall(msg, resolve, reject)
+                }
+            })
+
+            scene.sentRequests = []
+            chat.openHistory()
+            tryVerify(() => heldDeliver !== null, 1000)
+            chat.protocolError()
+            compare(collectHistoryLoader(chat).active, false, "protocolError must close history page")
+            compare(chat.note, chat.protocolErrorNote, "protocolErrorNote must be visible after closing history")
+            heldDeliver()
+            wait(20)
+            compare(collectHistoryLoader(chat).active, false)
+
+            // Setting protocolErrorNote directly also closes history via historyAllowed.
+            chat.sessionBus = baseBus
+            scene.queuedReplies = [{ isError: false, value: pollViewReply("ready", 2, idA, "0:0", null, { Rev: 1 }) }]
+            chat.reconnect()
+            tryVerify(() => !chat.pending && chat.brokerConnected && chat.note === "", 2000)
+            scene.queuedReplies = [{ isError: false, value: historyListJson(rows, { rev: 1 }) }]
+            chat.openHistory()
+            tryVerify(() => collectHistoryPage(chat) !== null && collectHistoryPage(chat).rowCount === 1, 2000)
+            chat.note = chat.protocolErrorNote
+            compare(collectHistoryLoader(chat).active, false, "protocolErrorNote must close history page")
+
+            // Recovery lets the next list request work cleanly.
+            scene.queuedReplies = [{ isError: false, value: pollViewReply("ready", 3, idA, "0:0", null, { Rev: 1 }) }]
+            chat.reconnect()
+            tryVerify(() => !chat.pending && chat.brokerConnected && chat.note === "", 2000)
+            scene.queuedReplies = [{ isError: false, value: historyListJson(rows, { rev: 1 }) }]
+            chat.openHistory()
+            tryVerify(() => collectHistoryPage(chat) !== null && !collectHistoryPage(chat).busy && collectHistoryPage(chat).rowCount === 1, 2000)
+        }
+
+        function test_history_header_buttons_and_archive_focus() {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            const header = findByName(chat, "aiHeader", [], true)
+            const backBtn = findByName(header, "aiHeaderBack", [], true)
+            const histBtn = findByName(header, "aiHeaderHistory", [], true)
+            const newBtn = findByName(header, "aiHeaderNew", [], true)
+            const moreBtn = findByName(header, "aiHeaderMore", [], true)
+            const gearBtn = findByName(header, "aiHeaderSettings", [], true)
+            verify(backBtn && histBtn && newBtn && moreBtn && gearBtn)
+
+            function checkHeaderEnabled(label) {
+                compare(backBtn.enabled, backBtn.visible, label + ": back enabled follows visible")
+                compare(histBtn.enabled, histBtn.visible, label + ": history enabled follows visible")
+                compare(newBtn.enabled, newBtn.visible && header.newEnabled, label + ": new enabled follows visible && newEnabled")
+                compare(moreBtn.enabled, moreBtn.visible, label + ": more enabled follows visible")
+                compare(gearBtn.enabled, gearBtn.visible, label + ": gear enabled follows visible")
+            }
+
+            checkHeaderEnabled("offline")
+            const idA = hexId(1)
+            const rows = [historyRowObj(1, "A", "today", { state: "current" })]
+            scene.queuedReplies = [{ isError: false, value: pollViewReply("ready", 1, idA, "0:0", null, { Rev: 1 }) }]
+            chat.pollNow()
+            tryCompare(chat, "pending", false, 2000)
+            checkHeaderEnabled("ready")
+
+            scene.queuedReplies = [{ isError: false, value: historyListJson(rows, { rev: 1, archived: 1 }) }]
+            mouseClick(histBtn)
+            tryVerify(() => collectHistoryPage(chat) !== null && collectHistoryPage(chat).rowCount === 1, 2000)
+            const page = collectHistoryPage(chat)
+            const searchInput = findByName(page, "aiHistorySearchInput", [], false)
+            checkHeaderEnabled("history")
+
+            // Enter Archive from historyMenu using the keyboard.
+            moreBtn.forceActiveFocus(Qt.TabFocusReason)
+            keyClick(Qt.Key_Space)
+            tryCompare(page, "historyMenuOpen", true, 1000)
+            scene.queuedReplies = [{ isError: false, value: historyListJson(rows, { rev: 1, archived: 1 }) }]
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => page.archived === true && !page.busy, 2000)
+            checkHeaderEnabled("archive")
+            compare(moreBtn.visible, false, "more button must be hidden in archive")
+            compare(moreBtn.enabled, false, "more button must be disabled when hidden in archive")
+            compare(moreBtn.activeFocus, false, "hidden more button must not keep activeFocus")
+            tryCompare(searchInput, "activeFocus", true, 500)
+
+            // Pressing Return/Down and emitting historyMoreClicked in Archive must not open historyMenu.
+            keyClick(Qt.Key_Return)
+            keyClick(Qt.Key_Down)
+            header.historyMoreClicked(moreBtn)
+            wait(20)
+            compare(page.historyMenuOpen, false, "historyMenu must not open inside Archive")
+
+            // Leave Archive via Back: focus returns to search field and more is enabled again.
+            scene.queuedReplies = [{ isError: false, value: historyListJson(rows, { rev: 1, archived: 1 }) }]
+            mouseClick(backBtn)
+            tryVerify(() => page.archived === false && !page.busy, 2000)
+            checkHeaderEnabled("history-after-archive-back")
+            tryCompare(searchInput, "activeFocus", true, 500)
+
+            // Re-enter and leave Archive via Esc: focus stays in search field.
+            moreBtn.forceActiveFocus(Qt.TabFocusReason)
+            keyClick(Qt.Key_Space)
+            tryCompare(page, "historyMenuOpen", true, 1000)
+            scene.queuedReplies = [{ isError: false, value: historyListJson(rows, { rev: 1, archived: 1 }) }]
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => page.archived === true && !page.busy, 2000)
+            tryCompare(searchInput, "activeFocus", true, 500)
+            scene.queuedReplies = [{ isError: false, value: historyListJson(rows, { rev: 1, archived: 1 }) }]
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => page.archived === false && !page.busy, 2000)
+            tryCompare(searchInput, "activeFocus", true, 500)
+        }
+
+        function test_history_view_change_starts_no_list_request() {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            const idA = hexId(1)
+            const idB = hexId(2)
+            const rows = [
+                historyRowObj(1, "A", "today", { state: "current" }),
+                historyRowObj(2, "B", "today")
+            ]
+            scene.queuedReplies = [{ isError: false, value: pollViewReply("ready", 1, idA, "0:0", null, { Rev: 1 }) }]
+            chat.pollNow()
+            tryCompare(chat, "pending", false, 2000)
+
+            scene.queuedReplies = [{ isError: false, value: historyListJson(rows, { rev: 1 }) }]
+            chat.openHistory()
+            tryVerify(() => collectHistoryPage(chat) !== null && collectHistoryPage(chat).rowCount === 2, 2000)
+
+            // A poll that changes View and grows Rev must close history without starting any history: request.
+            scene.sentRequests = []
+            scene.queuedReplies = [{ isError: false, value: pollViewReply("ready", 2, idB, "0:0", null, { Rev: 5 }) }]
+            chat.pollNow()
+            tryVerify(() => !chat.pending && !collectHistoryLoader(chat).active && chat.viewedChat === idB, 2000)
+            compare(scene.sentRequests.filter(r => r.indexOf("history:") === 0).length, 0,
+                "view change with higher Rev must start no history: request")
+
+            // A same-view login reply with higher Rev also closes history without starting any history: request.
+            scene.queuedReplies = [{ isError: false, value: historyListJson(rows, { rev: 5 }) }]
+            chat.openHistory()
+            tryVerify(() => collectHistoryPage(chat) !== null && collectHistoryPage(chat).rowCount === 2, 2000)
+            scene.sentRequests = []
+            scene.queuedReplies = [{ isError: false, value: pollViewReply("login", 2, idB, "0:0", null, { Rev: 8 }) }]
+            chat.pollNow()
+            tryVerify(() => !chat.pending && !collectHistoryLoader(chat).active && chat.phase === "login", 2000)
+            compare(scene.sentRequests.filter(r => r.indexOf("history:") === 0).length, 0,
+                "login reply with higher Rev must start no history: request")
+        }
+
+        function test_history_refused_new_chat_closes_and_shows_dock_notice() {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            const idA = hexId(1)
+            const rows = [historyRowObj(1, "A", "today", { state: "current" })]
+            scene.queuedReplies = [{ isError: false, value: pollViewReply("ready", 1, idA, "0:0", null, { Rev: 1 }) }]
+            chat.pollNow()
+            tryCompare(chat, "pending", false, 2000)
+
+            scene.queuedReplies = [{ isError: false, value: historyListJson(rows, { rev: 1 }) }]
+            chat.openHistory()
+            tryVerify(() => collectHistoryPage(chat) !== null && collectHistoryPage(chat).rowCount === 1, 2000)
+            const page = collectHistoryPage(chat)
+
+            scene.queuedReplies = [{ isError: true, value: "", error: { name: "org.example.InvalidAction" } }]
+            page.newChatRequested()
+            tryVerify(() => !chat.pending && !collectHistoryLoader(chat).active, 2000,
+                "refused chat-new must close history page")
+            const notice = findByName(chat, "aiDockNotice", [], false)
+            verify(notice !== null, "refused chat-new notice must be visible in the dock")
+            compare(chat.dockNoticeLines[0], "Thao tác không hợp lệ.")
+            tryCompare(findByName(chat, "aiHeaderHistory", [], false), "activeFocus", true, 500)
+        }
+
+        function test_history_all_ways_out_data() {
+            return [
+                { tag: "back", stayOpen: false, focus: "aiHeaderHistory" },
+                { tag: "esc", stayOpen: false, focus: "aiHeaderHistory" },
+                { tag: "row", stayOpen: false, focus: "composer" },
+                { tag: "row-readonly", stayOpen: false, focus: "transcriptFocus", ring: true },
+                { tag: "current-row", stayOpen: false, focus: "composer" },
+                { tag: "current-row-readonly", stayOpen: false, focus: "transcriptFocus", ring: true },
+                { tag: "new-chat", stayOpen: false, focus: "composer" },
+                { tag: "refused-open", stayOpen: true, focus: "aiHistorySearchInput" },
+                { tag: "refused-new-chat", stayOpen: false, focus: "aiHeaderHistory", notice: "Thao tác không hợp lệ." },
+                { tag: "sign-out", stayOpen: false, focus: "aiHeaderHistory" },
+                { tag: "offline", stayOpen: false, focus: "aiHeaderHistory" },
+                { tag: "offline-phase", stayOpen: false, focus: "aiHeaderHistory" },
+                { tag: "login-phase", stayOpen: false, focus: "aiHeaderHistory" },
+                { tag: "protocol-error", stayOpen: false, focus: "aiHeaderHistory" },
+                { tag: "reconnect", stayOpen: false, focus: "aiHeaderHistory" },
+                { tag: "share-notice", stayOpen: false, focus: "aiShareCancel" },
+                { tag: "transport-off", stayOpen: false, focus: "aiHeaderHistory" },
+                { tag: "tab-hidden-shown", stayOpen: true, focus: "aiHistorySearchInput" }
+            ]
+        }
+
+        function test_history_all_ways_out(d) {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            const composer = findComposer(chat, [])
+            const transcriptPanel = findAgentPanel(chat, [])
+            const idA = hexId(1)
+            const idB = hexId(2)
+            const rows = [
+                historyRowObj(1, "Cuộc A", "today", { state: "current" }),
+                historyRowObj(2, "Cuộc B", "today")
+            ]
+            const startAccess = d.tag === "current-row-readonly" ? "ended" : "open"
+            scene.queuedReplies = [{ isError: false, value: pollViewReply("ready", 1, idA, "0:0", null, { Rev: 1, Access: startAccess }) }]
+            chat.pollNow()
+            tryCompare(chat, "pending", false, 2000)
+
+            const baseBus = scene.fakeBus
+            const heldList = []
+            let listMode = "normal"
+            let listReplyRev = 1
+            chat.sessionBus = ({
+                asyncCall: function(msg, resolve, reject) {
+                    const req = String(msg.arguments[0])
+                    if (req.indexOf("history:") === 0) {
+                        scene.sentRequests.push(req)
+                        const r = replyObj.createObject(scene, { isError: false, value: historyListJson(rows, { rev: listReplyRev }) })
+                        if (listMode === "hold") {
+                            heldList.push(() => resolve(r))
+                        } else {
+                            Qt.callLater(() => resolve(r))
+                        }
+                        return
+                    }
+                    baseBus.asyncCall(msg, resolve, reject)
+                }
+            })
+
+            const histBtn = findByName(chat, "aiHeaderHistory", [], false)
+            mouseClick(histBtn)
+            tryVerify(() => collectHistoryPage(chat) !== null && collectHistoryPage(chat).rowCount === 2, 2000)
+            const page = collectHistoryPage(chat)
+            const searchInput = findByName(page, "aiHistorySearchInput", [], false)
+            tryCompare(searchInput, "activeFocus", true, 500)
+
+            // Leave a history: request open in flight before triggering the exit (except refused-open where reply feeds refresh).
+            if (d.tag !== "refused-open") {
+                listMode = "hold"
+                page.refresh()
+                tryVerify(() => heldList.length === 1 && page.busy, 1000)
+            }
+            listMode = "normal"
+            scene.sentRequests = []
+
+            switch (d.tag) {
+            case "back":
+                mouseClick(findByName(chat, "aiHeaderBack", [], false))
+                break
+            case "esc":
+                keyClick(Qt.Key_Escape)
+                break
+            case "row":
+                scene.queuedReplies = [
+                    { isError: false, value: viewReply("ready", 2, idB, { Rev: 1, Access: "open" }) },
+                    { isError: false, value: pollViewReply("ready", 2, idB, "0:0", null, { Rev: 1, Access: "open" }) }
+                ]
+                page.open(idB)
+                break
+            case "row-readonly":
+                scene.queuedReplies = [
+                    { isError: false, value: viewReply("ready", 2, idB, { Rev: 1, Access: "ended" }) },
+                    { isError: false, value: pollViewReply("ready", 2, idB, "0:0", null, { Rev: 1, Access: "ended" }) }
+                ]
+                page.open(idB)
+                break
+            case "current-row":
+            case "current-row-readonly":
+                page.open(idA)
+                break
+            case "new-chat":
+                scene.queuedReplies = [
+                    { isError: false, value: viewReply("ready", 2, "", { Rev: 1 }) },
+                    { isError: false, value: pollViewReply("ready", 2, "", "0:0", null, { Rev: 1 }) }
+                ]
+                page.newChatRequested()
+                break
+            case "refused-open":
+                scene.queuedReplies = [{ isError: true, value: "", error: { name: "org.example.InvalidAction" } }]
+                page.open(idB)
+                break
+            case "refused-new-chat":
+                scene.queuedReplies = [{ isError: true, value: "", error: { name: "org.example.InvalidAction" } }]
+                page.newChatRequested()
+                break
+            case "sign-out":
+                scene.queuedReplies = [{ isError: false, value: JSON.stringify({ State: "closed", Model: "", Used: 0 }) }]
+                verify(chat.enqueue("logout"))
+                break
+            case "offline":
+                chat.disconnected()
+                break
+            case "offline-phase":
+                chat.phase = "offline"
+                break
+            case "login-phase":
+                chat.phase = "login"
+                break
+            case "protocol-error":
+                chat.protocolError()
+                break
+            case "reconnect":
+                scene.queuedReplies = [{ isError: false, value: pollViewReply("ready", 2, idA, "0:0", null, { Rev: 1 }) }]
+                chat.reconnect()
+                break
+            case "share-notice":
+                chat.openShareNotice("consent", { Text: "x", Items: [], Confirm: false })
+                break
+            case "transport-off":
+                chat.transportEnabled = false
+                break
+            case "tab-hidden-shown":
+                host.visible = false
+                tryCompare(chat, "isShown", false, 500)
+                scene.queuedReplies = [{ isError: false, value: pollViewReply("ready", 1, idA, "0:0", null, { Rev: 1 }) }]
+                host.visible = true
+                tryCompare(chat, "isShown", true, 500)
+                break
+            }
+
+            // Deliver any held pre-exit list call and wait for async state to settle.
+            while (heldList.length > 0)
+                heldList.shift()()
+            if (d.stayOpen) {
+                tryVerify(() => collectHistoryLoader(chat).active && collectHistoryPage(chat) !== null
+                    && !collectHistoryPage(chat).busy && !chat.pending, 2000)
+            } else {
+                tryVerify(() => !collectHistoryLoader(chat).active && !chat.pending, 2000)
+            }
+            wait(20)
+
+            compare(collectHistoryLoader(chat).active, d.stayOpen, d.tag + ": open/closed state")
+            const win = chat.Window.window
+            verify(win && win.activeFocusItem !== null, d.tag + ": activeFocusItem must not be null")
+            verify(win.activeFocusItem !== collectHistoryLoader(chat), d.tag + ": hidden aiHistoryLoader must not hold focus")
+            compare(win.activeFocusItem.visible, true, d.tag + ": focused item must be visible, got " + win.activeFocusItem.objectName)
+            if (d.focus === "composer") {
+                compare(composer.activeFocus, true, d.tag + ": focus must be on composer")
+            } else if (d.focus === "transcriptFocus") {
+                const tf = findByName(transcriptPanel, "transcriptFocus", [], false)
+                const outline = findByName(transcriptPanel, "transcriptFocusOutline", [], true)
+                compare(tf.activeFocus, true, d.tag + ": focus must be on transcriptFocus")
+                if (d.ring)
+                    compare(outline.visible, true, d.tag + ": transcriptFocus ring must be visible")
+            } else {
+                compare(win.activeFocusItem.objectName, d.focus, d.tag + ": unexpected focus item")
+            }
+            if (d.notice) {
+                verify(findByName(chat, "aiDockNotice", [], false) !== null, d.tag + ": dock notice must be visible")
+                compare(chat.dockNoticeLines[0], d.notice, d.tag + ": dock notice text")
+            }
+            if (d.stayOpen) {
+                compare(collectHistoryPage(chat).busy, false, d.tag + ": no list call may remain open")
+            } else {
+                compare(collectHistoryPage(chat), null, d.tag + ": closed page must be destroyed")
+            }
+
+            // Recover where needed and verify the next list request works.
+            if (d.tag === "transport-off") {
+                chat.transportEnabled = true
+            } else if (d.tag === "share-notice") {
+                chat.closeShareNotice(false)
+            } else if (d.tag === "offline-phase" || d.tag === "login-phase") {
+                chat.phase = "ready"
+            } else if (d.tag === "sign-out" || d.tag === "offline" || d.tag === "protocol-error") {
+                scene.queuedReplies = [{ isError: false, value: pollViewReply("ready", 3, idA, "0:0", null, { Rev: 2 }) }]
+                chat.reconnect()
+                tryVerify(() => !chat.pending && chat.brokerConnected && chat.phase === "ready", 2000)
+            }
+            scene.sentRequests = []
+            listReplyRev = 2
+            if (!collectHistoryLoader(chat).active)
+                mouseClick(findByName(chat, "aiHeaderHistory", [], false))
+            else
+                collectHistoryPage(chat).refresh()
+            tryVerify(() => scene.sentRequests.some(r => r.indexOf("history:") === 0)
+                && collectHistoryPage(chat) !== null && !collectHistoryPage(chat).busy
+                && !collectHistoryPage(chat).hasError && collectHistoryPage(chat).rowCount === 2, 2000,
+                d.tag + ": next list request must work")
+            chat.sessionBus = baseBus
+        }
+
+        function test_end_composing_before_preedit_cleared_sends_once_data() {
+            return [
+                { tag: "at-end", text: "xin ", at: 4, preedit: "chào", want: "xin chào" },
+                { tag: "in-middle", text: "xin  nhé", at: 4, preedit: "chào", want: "xin chào nhé" }
+            ]
+        }
+
+        function test_end_composing_before_preedit_cleared_sends_once(d) {
+            const chat = composingChat(d.text, d.preedit)
+            const composer = findComposer(chat, [])
+            composer.cursorPosition = d.at
+            mouseClick(findByName(chat, "aiSend", [], false))
+            compare(turnsSent(), [], "nothing goes while composing")
+            // End composing BEFORE clearing preedit.
+            composer.text = d.want
+            chat.composing = false
+            chat.preedit = ""
+            tryVerify(() => !chat.pending, 2000)
+            compare(turnsSent(), [d.want], "ending composing before clearing preedit must send once with the word once")
+        }
     }
 }

@@ -9,12 +9,19 @@ Item {
     property AiTheme theme
     property string title: "Island AI"
     property bool showsChat: false
+    property bool historyOpen: false
+    property bool historyArchived: false
+    property bool historyMenuOpen: false
     property bool newEnabled: false
     property bool settingsVisible: true
     property bool scrolled: false
     property alias settingsMenu: settings
+    readonly property alias historyButton: history
+    readonly property alias historyMoreButton: moreBtn
     signal historyClicked()
     signal newClicked()
+    signal backClicked()
+    signal historyMoreClicked(Item anchor)
 
     // Beside a conversation title the words stay only in a wide panel, and
     // nowhere else when the panel has no room for them.
@@ -30,6 +37,16 @@ Item {
         id: bar
         anchors.fill: parent
         spacing: header.theme.step
+
+        HeadButton {
+            id: backBtn
+            objectName: "aiHeaderBack"
+            visible: header.historyOpen
+            theme: header.theme
+            glyph: "back"
+            Accessible.name: header.historyArchived ? "Quay lại lịch sử" : "Quay lại"
+            onClicked: header.backClicked()
+        }
 
     component HeadButton: T.AbstractButton {
         id: button
@@ -47,6 +64,7 @@ Item {
         implicitWidth: iconOnly || words.length === 0 ? theme.control : wordsWidth
         implicitHeight: theme.control
         Layout.alignment: Qt.AlignVCenter
+        enabled: visible
         focusPolicy: Qt.StrongFocus
         hoverEnabled: true
         padding: 0
@@ -104,11 +122,12 @@ Item {
         Item {
             id: brand
             objectName: "aiHeaderBrand"
-            implicitWidth: 24 + Math.ceil(titleText.implicitWidth)
+            implicitWidth: (header.historyOpen ? 0 : 24) + Math.ceil(titleText.implicitWidth)
             width: Math.min(implicitWidth, parent.width)
             height: header.theme.titleLine
 
             AiGlyph {
+                visible: !header.historyOpen
                 y: 2
                 width: 20
                 name: "spark"
@@ -118,7 +137,7 @@ Item {
             Text {
                 id: titleText
                 objectName: "aiHeaderTitle"
-                x: 24
+                x: header.historyOpen ? 0 : 24
                 width: Math.max(0, brand.width - x)
                 text: header.title
                 textFormat: Text.PlainText
@@ -137,6 +156,7 @@ Item {
     HeadButton {
         id: history
         objectName: "aiHeaderHistory"
+        visible: !header.historyOpen
         theme: header.theme
         glyph: "history"
         words: "Lịch sử"
@@ -149,15 +169,29 @@ Item {
     HeadButton {
         id: fresh
         objectName: "aiHeaderNew"
+        visible: !header.historyOpen
         theme: header.theme
         glyph: "plus"
         words: "Cuộc mới"
         wordsName: "aiHeaderNewText"
         iconOnly: header.iconsOnly
-        enabled: header.newEnabled
+        enabled: visible && header.newEnabled
         Accessible.name: words
         Accessible.description: "Mở phiên mới · không gửi lại câu cũ"
         onClicked: header.newClicked()
+    }
+
+    HeadButton {
+        id: moreBtn
+        objectName: "aiHeaderMore"
+        visible: header.historyOpen && !header.historyArchived
+        theme: header.theme
+        glyph: "more"
+        active: header.historyMenuOpen
+        Accessible.name: "Tùy chọn lịch sử"
+        Accessible.role: Accessible.ButtonMenu
+        Keys.onDownPressed: if (!header.historyMenuOpen) { byKey(); header.historyMoreClicked(moreBtn) }
+        onClicked: header.historyMoreClicked(moreBtn)
     }
 
     HeadButton {
@@ -165,7 +199,7 @@ Item {
         objectName: "aiHeaderSettings"
         theme: header.theme
         glyph: "gear"
-        visible: header.settingsVisible
+        visible: !header.historyOpen && header.settingsVisible
         active: settings.opened
         Accessible.name: "Cài đặt"
         Accessible.role: Accessible.ButtonMenu

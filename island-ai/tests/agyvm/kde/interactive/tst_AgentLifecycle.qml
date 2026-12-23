@@ -173,7 +173,7 @@ Item {
 
         function findPollTimer(chat) {
             for (let i = 0; chat && chat.data && i < chat.data.length; ++i) {
-                if (chat.data[i] instanceof Timer)
+                if (chat.data[i].objectName === "aiPollTimer")
                     return chat.data[i]
             }
             return null

@@ -49,7 +49,17 @@ Item {
     property int chatRev: 0
     property string turnState: ""
     property string refusedReason: ""
+    property bool historyOpen: false
+    property int historyCallToken: 0
+    readonly property bool dockActive: isShown && !historyOpen && !shareNoticeOpen
+    readonly property alias historyPage: historyLoader.item
     readonly property bool chatsAllowed: phase !== "offline" && phase !== "login" && phase !== "closed"
+    readonly property bool historyAllowed: transportActive && brokerConnected && chatsAllowed && note !== protocolErrorNote
+        && inFlightRequest !== "logout" && requestQueue.indexOf("logout") === -1
+    onHistoryAllowedChanged: {
+        if (!historyAllowed && historyOpen)
+            closeHistory(false)
+    }
     readonly property bool showingChatTitle: viewedChat.length > 0 && chatTitle.length > 0
     readonly property bool chatReadOnly: chatAccess === "ended" || chatAccess === "damaged" || chatAccess === "failed"
     readonly property bool liveTurnActive: phase === "connecting" || phase === "streaming"
@@ -68,6 +78,15 @@ Item {
             return true
         return pendingNewTurnKey.length > 0 && pendingNewTurnKey !== shownDraftKey
     }
+    readonly property var waitingStripSpec: {
+        if (!waitingElsewhere)
+            return null
+        const acts = []
+        if (liveChat.length > 0)
+            acts.push({ text: "Quay lại", run: () => chat.openChat(chat.liveChat) })
+        acts.push({ text: "Dừng", danger: true, run: () => chat.requestStop() })
+        return { kind: "info", text: "Gemini đang trả lời ở cuộc khác", actions: acts }
+    }
     readonly property var stripSpec: {
         const startNew = [{ text: "Bắt đầu cuộc mới", primary: true, run: () => chat.newChat(true) }]
         if (chatAccess === "damaged")
@@ -82,14 +101,7 @@ Item {
             return { kind: "error", text: "Lịch sử đã đầy 50 MiB. Tải xuống hoặc xóa bớt cuộc cũ rồi gửi lại.", actions: [] }
         if (refusedReason === "worker")
             return { kind: "warning", text: "Phiên cũ đã kết thúc. Bạn vẫn đọc được cuộc trò chuyện này.", actions: startNew }
-        if (waitingElsewhere) {
-            const acts = []
-            if (liveChat.length > 0)
-                acts.push({ text: "Quay lại", run: () => chat.openChat(chat.liveChat) })
-            acts.push({ text: "Dừng", danger: true, run: () => chat.requestStop() })
-            return { kind: "info", text: "Gemini đang trả lời ở cuộc khác", actions: acts }
-        }
-        return null
+        return waitingStripSpec
     }
     property bool morePending: false
     property bool hasHydrated: false
@@ -115,7 +127,7 @@ Item {
         chat.showDraft(AiDraft.applyFinishComposing())
         const wanted = sendWanted
         sendWanted = ""
-        if (wanted && wanted === screenPicture())
+        if (wanted && dockActive && wanted === screenPicture())
             submit()
     }
 
@@ -151,8 +163,8 @@ Item {
     property bool recStartPending: false
     property bool recEndRequested: false
     readonly property bool recordingActive: recording || recStartPending
-    readonly property bool micUsable: !chatReadOnly && canRecord && phase === "ready" && stagedCount < 5
-        && !sendBlockedByPending && queuedCount === 0 && !recordingActive && !shareNoticeOpen
+    readonly property bool micUsable: dockActive && !chatReadOnly && canRecord && phase === "ready" && stagedCount < 5
+        && !sendBlockedByPending && queuedCount === 0 && !recordingActive
     readonly property bool hasModelList: Array.isArray(modelList) && modelList.length > 0
     readonly property bool modelLocked: hasModelList && !chatReadOnly && (phase === "streaming" || phase === "connecting" || phase === "limit")
     readonly property bool modelCanOpen: !chatReadOnly && hasModelList && !recordingActive && (phase === "ready" || phase === "choose")
@@ -238,7 +250,7 @@ Item {
     property string pendingFolderFocus: ""
     property int pendingFolderRemoveIndex: -1
     readonly property int stagedCount: itemsModel.count
-    readonly property bool canAttach: !chatReadOnly && !recordingActive && !shareNoticeOpen && (phase === "ready" || phase === "streaming" || phase === "interrupted")
+    readonly property bool canAttach: dockActive && !chatReadOnly && !recordingActive && (phase === "ready" || phase === "streaming" || phase === "interrupted")
     readonly property bool folderDialogOpen: folderDialogLoader.item !== null && folderDialogLoader.item.visible === true
     readonly property bool fileDialogOpen: (fileDialogLoader.item !== null && fileDialogLoader.item.visible === true)
         || folderDialogOpen
@@ -358,12 +370,12 @@ Item {
     }
 
     function focusComposer() {
-        if (!disposed && isShown && !shareNoticeOpen)
+        if (!disposed && dockActive)
             composer.forceActiveFocus()
     }
 
     function focusRecorder() {
-        if (!disposed && isShown && recording && !recEndRequested)
+        if (!disposed && dockActive && recording && !recEndRequested)
             recorder.focusInitial()
     }
 
@@ -469,16 +481,105 @@ Item {
             if (menu !== except && (menu.visible || menu.opened))
                 menu.close()
         }
+        if (historyLoader.item && except !== historyLoader.item.historyMenuItem && except !== historyLoader.item.rowMenuItem)
+            historyLoader.item.closeMenus()
+    }
+
+    function openHistory() {
+        if (disposed || !historyAllowed || !dockActive)
+            return
+        sendWanted = ""
+        dragActive = false
+        fileDialogLoader.active = false
+        folderDialogLoader.active = false
+        mentionAwaitsFolder = false
+        closeMenus(null)
+        historyOpen = true
+        endRecording("rec-stop")
+        if (historyLoader.item)
+            historyLoader.item.focusSearch()
+    }
+
+    function closeHistory(restoreFocus) {
+        const wasOpen = historyOpen
+        historyCallToken += 1
+        if (historyLoader.item)
+            historyLoader.item.closeMenus()
+        historyLoader.focus = false
+        historyOpen = false
+        if (wasOpen && !disposed)
+            Qt.callLater(() => {
+                if (!chat || chat.disposed || !chat.dockActive)
+                    return
+                if (restoreFocus) {
+                    headerRow.historyButton.forceActiveFocus(Qt.ShortcutFocusReason)
+                    return
+                }
+                const win = chat.Window.window
+                const cur = win ? win.activeFocusItem : null
+                if (chat.isAncestorOrSelf(cur) || cur === mainLayout || cur === historyLoader || !cur.visible)
+                    headerRow.historyButton.forceActiveFocus(Qt.ShortcutFocusReason)
+            })
+    }
+
+    function focusAfterHistoryClose() {
+        if (disposed || !dockActive)
+            return
+        if (chatReadOnly)
+            panel.focusTranscript()
+        else
+            composer.forceActiveFocus(Qt.TabFocusReason)
+    }
+
+    function answerHistory(serial, data, error) {
+        if (serial && historyLoader.item && !disposed)
+            historyLoader.item.reply(serial, data, error)
+    }
+
+    // List calls stay off the turn queue: read-only, single slot, answered once.
+    function requestHistory(serial, verb) {
+        const req = String(verb || "")
+        if (disposed || !historyAllowed || !isShown || !historyOpen || !isHistoryList(req)) {
+            answerHistory(serial, null, "unavailable")
+            return false
+        }
+        const token = ++historyCallToken
+        let settled = false
+        function received(call) {
+            try {
+                if (settled || !chat || chat.disposed || token !== chat.historyCallToken)
+                    return
+                settled = true
+                if (!chat.historyOpen || !chat.isShown)
+                    return
+                if (!chat.historyAllowed) {
+                    chat.answerHistory(serial, null, "unavailable")
+                    return
+                }
+                if (call.isError) {
+                    const errName = call.error && call.error.name !== undefined ? String(call.error.name) : ""
+                    chat.answerHistory(serial, null, errName || "error")
+                    return
+                }
+                const list = chat.parseReply(call.value, false, true)
+                chat.answerHistory(serial, list, list ? "" : "malformed")
+            } finally {
+                if (call)
+                    call.destroy()
+            }
+        }
+        sessionBus.asyncCall(serviceCall(req), received, received)
+        return true
     }
 
     function closeModelMenu(restoreFocus) {
         modelMenu.closeSilently()
-        if (restoreFocus && !disposed && isShown && modelInteractive)
+        if (restoreFocus && !disposed && dockActive && modelInteractive)
             modelChip.forceActiveFocus()
     }
 
     function activateModelChip() {
-        if (disposed)
+        if (disposed || !dockActive)
             return
         closeMenus(modelMenu)
         if (modelLocked) {
@@ -706,6 +807,7 @@ Item {
     }
 
     function openShareNotice(mode, turnObj) {
+        chat.closeHistory(false)
         closeMention(false)
         closeFolderPopup(false)
         closeModelMenu(false)
@@ -729,7 +831,7 @@ Item {
         const wasOpen = shareNoticeMode.length > 0
         shareNoticeMode = ""
         pendingShareTurn = null
-        if (wasOpen && restoreFocus && !disposed && isShown)
+        if (wasOpen && restoreFocus && !disposed && dockActive)
             composer.forceActiveFocus()
     }
 
@@ -916,7 +1018,7 @@ Item {
         if (!draftReady || disposed || pickingMention)
             return
         mentionPopup.composing = Boolean(composing)
-        if (!canAttach || !transportActive || !isShown || shareNoticeOpen || folderPopup.opened || attachMenu.opened || modelMenu.opened) {
+        if (!canAttach || !transportActive || folderPopup.opened || attachMenu.opened || modelMenu.opened) {
             if (mentionOpen)
                 closeMention(false)
             return
@@ -959,6 +1061,8 @@ Item {
     // The dialogs leave the composer usable, so either can be asked for while one
     // is open. Only a new dialog is sure to come to the front.
     function openFolderDialog(forMention) {
+        if (disposed || !dockActive)
+            return
         fileDialogLoader.active = false
         folderDialogLoader.active = false
         mentionAwaitsFolder = forMention
@@ -966,6 +1070,8 @@ Item {
     }
 
     function openFileDialog() {
+        if (disposed || !dockActive)
+            return
         folderDialogLoader.active = false
         mentionAwaitsFolder = false
         fileDialogLoader.active = false
@@ -976,7 +1082,8 @@ Item {
         if (!mentionAwaitsFolder)
             return
         mentionAwaitsFolder = false
-        composer.forceActiveFocus()
+        if (!disposed && dockActive)
+            composer.forceActiveFocus()
         closeMention(false) // what is shown was searched without the new folder
         updateMention(composer.inputMethodComposing)
     }
@@ -1043,7 +1150,7 @@ Item {
         pendingFolderFocus = ""
         pendingFolderRemoveIndex = -1
         folderPopup.closeSilently()
-        if (restoreFocus && !disposed && isShown)
+        if (restoreFocus && !disposed && dockActive)
             attachBtn.forceActiveFocus()
     }
 
@@ -1088,7 +1195,7 @@ Item {
     }
 
     function restoreFocusFromStrip() {
-        if (disposed || !isShown || shareNoticeOpen)
+        if (disposed || !dockActive)
             return
         const win = Window.window
         const cur = win ? win.activeFocusItem : null
@@ -1172,6 +1279,10 @@ Item {
         return typeof req === "string" && (req.indexOf("chat-open:") === 0 || req === "chat-new" || req === "chat-carry")
     }
 
+    function isHistoryList(req) {
+        return typeof req === "string" && req.indexOf("history:") === 0
+    }
+
     function openChat(id) {
         if (disposed || !transportActive || !chatsAllowed)
             return false
@@ -1199,7 +1310,9 @@ Item {
     }
 
     // One place handles non-draft resets when moving to another broker view.
-    function handleViewChanged(s) {
+    function handleViewChanged(s, keepHistory) {
+        if (!keepHistory)
+            closeHistory(false)
         panel.clearAll()
         closeMenus(null)
         closeShareNotice(false)
@@ -1277,9 +1390,9 @@ Item {
         return true
     }
 
-    // These read files or search, for seconds at worst. Stop and sign-out do not wait for them.
+    // These read files, search or change history, for seconds at worst. Stop and sign-out do not wait for them.
     function isSlow(req) {
-        return /^(attach:|mention:|find:|folder-add:|paste$)/.test(req)
+        return /^(attach:|mention:|find:|folder-add:|paste$|chat-rename:|chat-pin:|chat-archive:|chat-delete:|chat-delete-all$)/.test(req)
     }
 
     function enqueue(request) {
@@ -1294,6 +1407,7 @@ Item {
         if (req === "logout") {
             if (inFlightRequest === "logout" || requestQueue.indexOf("logout") !== -1)
                 return false
+            closeHistory(false)
             clearAllDrafts()
             if (!pending || isSlow(inFlightRequest)) {
                 pending = false
@@ -1433,7 +1547,38 @@ Item {
         note = protocolErrorNote
     }
 
-    function parseReply(raw, requirePage) {
+    function parseHistoryReply(s) {
+        const nonNegInt = v => typeof v === "number" && isFinite(v) && Math.floor(v) === v && v >= 0
+        if (!Array.isArray(s.Rows) || s.Rows.length > 50)
+            return null
+        if (typeof s.Next !== "string" || s.Next.length > 128 || s.Next.indexOf("\0") !== -1)
+            return null
+        if (!nonNegInt(s.Archived) || !nonNegInt(s.Total) || !nonNegInt(s.Rev))
+            return null
+        const groupOk = g => ["pinned", "today", "yesterday", "week", "month"].indexOf(g) !== -1
+            || /^\d{4}-(0[1-9]|1[0-2])$/.test(g)
+        const timeOk = t => /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(t)
+        for (let i = 0; i < s.Rows.length; ++i) {
+            const r = s.Rows[i]
+            if (!r || typeof r !== "object" || Array.isArray(r))
+                return null
+            if (typeof r.ID !== "string" || !/^[0-9a-f]{32}$/.test(r.ID))
+                return null
+            if (typeof r.Title !== "string" || typeof r.Model !== "string")
+                return null
+            if (typeof r.Time !== "string" || !timeOk(r.Time))
+                return null
+            if (typeof r.Group !== "string" || !groupOk(r.Group))
+                return null
+            if (typeof r.Pinned !== "boolean")
+                return null
+            if (typeof r.State !== "string" || ["", "current", "live"].indexOf(r.State) === -1)
+                return null
+        }
+        return s
+    }
+
+    function parseReply(raw, requirePage, isHistory) {
         if (raw === null || raw === undefined)
             return null
         let s
@@ -1444,6 +1589,8 @@ Item {
         }
         if (!s || typeof s !== "object" || Array.isArray(s))
             return null
+        if (isHistory)
+            return parseHistoryReply(s)
         if (typeof s.State !== "string" || !Object.prototype.hasOwnProperty.call(statusLabels, s.State))
             return null
         if (typeof s.Used !== "number" || !isFinite(s.Used) || Math.floor(s.Used) !== s.Used || s.Used < 0)
@@ -1707,7 +1854,7 @@ Item {
                         chat.recEndRequested = false
                         chat.showDockNotice([errName === "org.example.NoRoom"
                             ? chat.rejectionSentence("Ghi âm.wav", "total") : "Thao tác không hợp lệ."], false)
-                        if (chat.micUsable && chat.isShown)
+                        if (chat.micUsable)
                             micBtn.forceActiveFocus(Qt.TabFocusReason)
                         else
                             chat.focusComposer()
@@ -1731,7 +1878,13 @@ Item {
                         }
                         if (req.indexOf("model:") === 0 || req.indexOf("effort:") === 0)
                             chat.requestedModelName = ""
-                        chat.showDockNotice(["Thao tác không hợp lệ."], false)
+                        if (req.indexOf("chat-open:") === 0 && chat.historyOpen && historyLoader.item) {
+                            historyLoader.item.refresh()
+                        } else {
+                            if (req === "chat-new" && chat.historyOpen)
+                                chat.closeHistory(true)
+                            chat.showDockNotice(["Thao tác không hợp lệ."], false)
+                        }
                         if (chat.drainQueue())
                             return
                         chat.schedulePoll()
@@ -1766,6 +1919,7 @@ Item {
                 if (chat.note === chat.protocolErrorNote)
                     chat.note = ""
                 let pageReplay = replay
+                let closedHistory = false
                 const isLogoutOrClosed = req === "logout" || s.State === "closed"
                 if (isLogoutOrClosed) {
                     AiDraft.voiceNotice = ""
@@ -1773,21 +1927,23 @@ Item {
                     if (draftRes.loadComposer)
                         chat.loadDraft(draftRes.composerKey)
                 } else {
-                    if (hasView) {
-                        chat.brokerConnected = true
-                        chat.chatTitle = s.Title !== undefined ? String(s.Title) : ""
-                        chat.liveChat = s.Live !== undefined ? String(s.Live) : ""
-                        chat.chatRev = s.Rev !== undefined ? Number(s.Rev) : 0
-                        chat.turnState = s.Turn && s.Turn.State ? String(s.Turn.State) : ""
-                    }
+                    const keepHistory = isFirstReply && hasView
+                        && chat.viewNo === s.View && chat.viewedChat === String(s.Chat || "")
                     if (draftRes.viewChanged) {
-                        chat.handleViewChanged(s)
+                        closedHistory = !keepHistory && chat.historyOpen
+                        chat.handleViewChanged(s, keepHistory)
                         if (isPoll)
                             pageReplay = true
                     } else if (hasView) {
                         const reqView = chat.parsePollView(req)
                         if (isPoll && reqView >= 0 && reqView !== s.View)
                             pageReplay = true
+                    }
+                    if (hasView) {
+                        chat.brokerConnected = true
+                        chat.chatTitle = s.Title !== undefined ? String(s.Title) : ""
+                        chat.liveChat = s.Live !== undefined ? String(s.Live) : ""
+                        chat.turnState = s.Turn && s.Turn.State ? String(s.Turn.State) : ""
                     }
                     chat.syncDraftState()
                     if (hasView)
@@ -1810,8 +1966,12 @@ Item {
                 if (isPoll)
                     chat.hasHydrated = true
                 chat.acceptPage(s, pageReplay)
+                if (!isLogoutOrClosed && hasView)
+                    chat.chatRev = s.Rev !== undefined ? Number(s.Rev) : 0
                 if (shouldScroll)
                     panel.scrollToLatest()
+                if (closedHistory)
+                    chat.focusAfterHistoryClose()
                 if (req === "rec-start") {
                     chat.recStartPending = false
                     // The broker answered but could not open the microphone.
@@ -1859,7 +2019,7 @@ Item {
                 if (req.indexOf("detach:") === 0 && chat.pendingFocusIndex >= 0) {
                     const targetIdx = chat.pendingFocusIndex
                     chat.pendingFocusIndex = -1
-                    if (!chat.disposed && chat.isShown) {
+                    if (!chat.disposed && chat.dockActive) {
                         if (itemsModel.count > 0)
                             attachStrip.focusRemoveAt(targetIdx)
                         else
@@ -1963,12 +2123,15 @@ Item {
     // the text with the composed word in its place.
     function screenPicture() {
         const at = composer.cursorPosition
+        const word = composing ? preedit : ""
         return JSON.stringify([viewNo, composerDraftKey, stagedIds(),
-                               composer.text.slice(0, at) + preedit + composer.text.slice(at)])
+                               composer.text.slice(0, at) + word + composer.text.slice(at)])
     }
 
     // Nothing but what was pressed on is sent.
     function pressSend(on) {
+        if (!dockActive)
+            return
         if (composing) {
             // Set first: a commit may end the composition before it returns.
             sendWanted = on
@@ -1979,7 +2142,7 @@ Item {
     }
 
     function submit() {
-        if (!transportActive || phase !== "ready" || chatReadOnly || waitingElsewhere
+        if (!transportActive || !dockActive || phase !== "ready" || chatReadOnly || waitingElsewhere
                 || (chatAccess !== "" && chatAccess !== "open") || morePending || sendLocked || recordingActive
                 || composing || requestQueue.length >= maxQueueSize)
             return
@@ -2020,6 +2183,7 @@ Item {
         dragActive = false
         clearQueue()
         clearDockNotice()
+        closeHistory(false)
         closeShareNotice(false)
         closeMention(false)
         closeFolderPopup(false)
@@ -2099,6 +2263,8 @@ Item {
             reviewModeBox.popup.close()
         if (narrow && (attachMenu.visible || attachMenu.opened))
             attachMenu.close()
+        if (narrow && historyLoader.item)
+            historyLoader.item.closeMenus()
     }
 
     onIsShownChanged: {
@@ -2109,6 +2275,9 @@ Item {
         if (!isShown && (reviewModeBox.popup.visible || reviewModeBox.popup.opened))
             reviewModeBox.popup.close()
         if (!isShown) {
+            historyCallToken += 1
+            if (historyLoader.item)
+                historyLoader.item.closeMenus()
             sendWanted = ""
             dragActive = false
             closeShareNotice(false)
@@ -2143,7 +2312,7 @@ Item {
         sequence: "Escape"
         context: Qt.WindowShortcut
         autoRepeat: false
-        enabled: chat.recordingActive && chat.isShown
+        enabled: chat.recordingActive && chat.dockActive
         onActivated: chat.endRecording("rec-cancel")
     }
 
@@ -2165,12 +2334,12 @@ Item {
                 onAccepted: {
                     chat.attachUrls(selectedFiles)
                     chat.closeFileDialog()
-                    if (!chat.disposed && chat.isShown)
+                    if (!chat.disposed && chat.dockActive)
                         attachBtn.forceActiveFocus()
                 }
                 onRejected: {
                     chat.closeFileDialog()
-                    if (!chat.disposed && chat.isShown)
+                    if (!chat.disposed && chat.dockActive)
                         attachBtn.forceActiveFocus()
                 }
                 Component.onCompleted: open()
@@ -2198,17 +2367,17 @@ Item {
                     else
                         chat.mentionAwaitsFolder = false
                     chat.closeFolderDialog()
-                    if (!chat.disposed && chat.isShown && folderPopup.opened)
+                    if (!chat.disposed && chat.dockActive && folderPopup.opened)
                         folderPopup.focusAdd()
                 }
                 onRejected: {
                     chat.closeFolderDialog()
                     if (chat.mentionAwaitsFolder) {
                         chat.mentionAwaitsFolder = false
-                        if (!chat.disposed && chat.isShown)
+                        if (!chat.disposed && chat.dockActive)
                             composer.forceActiveFocus()
                     }
-                    if (!chat.disposed && chat.isShown && folderPopup.opened)
+                    if (!chat.disposed && chat.dockActive && folderPopup.opened)
                         folderPopup.focusAdd()
                 }
                 Component.onCompleted: open()
@@ -2221,6 +2390,7 @@ Item {
         id: aiDropArea
         objectName: "aiDropArea"
         anchors.fill: parent
+        enabled: chat.dockActive
         z: 10
         function handleDragEnter(drag) {
             if (!chat.canAttach || !drag || !drag.hasUrls) {
@@ -2261,7 +2431,7 @@ Item {
     Loader {
         id: dropOverlayLoader
         objectName: "aiDropOverlayLoader"
-        active: chat.dragActive
+        active: chat.dragActive && chat.dockActive
         x: mainLayout.x + panel.x
         y: mainLayout.y + panel.y
         width: panel.width
@@ -2417,13 +2587,35 @@ Item {
         AiHeader {
             id: headerRow
             Layout.fillWidth: true
+            Layout.alignment: Qt.AlignTop
             theme: aiTheme
-            title: chat.showingChatTitle ? chat.chatTitle : "Island AI"
+            title: chat.historyOpen
+                ? (historyLoader.item ? historyLoader.item.pageTitle : "Lịch sử")
+                : (chat.showingChatTitle ? chat.chatTitle : "Island AI")
             showsChat: chat.showingChatTitle
+            historyOpen: chat.historyOpen
+            historyArchived: historyLoader.item !== null && historyLoader.item.archived
+            historyMenuOpen: historyLoader.item !== null && historyLoader.item.historyMenuOpen
             settingsVisible: !chat.narrow
-            scrolled: panel.scrolledAbove
+            scrolled: !chat.historyOpen && panel.scrolledAbove
             newEnabled: chat.chatsAllowed
+            onHistoryClicked: chat.openHistory()
             onNewClicked: chat.newChat(false)
+            onBackClicked: {
+                if (historyLoader.item && historyLoader.item.archived)
+                    historyLoader.item.setArchived(false)
+                else
+                    chat.closeHistory(true)
+            }
+            onHistoryMoreClicked: anchor => {
+                if (historyLoader.item && !historyLoader.item.archived)
+                    historyLoader.item.openHistoryMenu(anchor)
+            }
+            Keys.onEscapePressed: event => {
+                if (chat.historyOpen && historyLoader.item && !historyLoader.item.historyMenuOpen
+                        && !historyLoader.item.rowMenuOpen)
+                    event.accepted = historyLoader.item.handleEscape()
+            }
 
             settingsMenu.objectName: "aiSettingsMenu"
             settingsMenu.panel: chat
@@ -2453,8 +2645,16 @@ Item {
             ]
         }
 
+        Item {
+            visible: chat.historyOpen
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+        }
+
         AgentPanel {
             id: panel
+            visible: !chat.historyOpen
+            enabled: !chat.historyOpen
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.minimumHeight: 0
@@ -2472,6 +2672,8 @@ Item {
 
         ColumnLayout {
             id: dockLayout
+            visible: !chat.historyOpen
+            enabled: !chat.historyOpen
             Layout.fillWidth: true
             Layout.minimumWidth: 0
             Layout.minimumHeight: 0
@@ -2622,7 +2824,7 @@ Item {
                 onActionCountChanged: {
                     if (actionCount < chat.prevStripActions && chat.stripHadFocus) {
                         Qt.callLater(() => {
-                            if (chat.disposed || !chat.isShown || chat.shareNoticeOpen)
+                            if (chat.disposed || !chat.dockActive)
                                 return
                             const win = chat.Window.window
                             const cur = win ? win.activeFocusItem : null
@@ -2830,6 +3032,10 @@ Item {
                                 return false
                             }
                             property var handleEnter: function (event, composing) {
+                                if (!chat.dockActive) {
+                                    event.accepted = true
+                                    return
+                                }
                                 if (composing) {
                                     event.accepted = false
                                     return
@@ -3439,6 +3645,56 @@ Item {
                         id: swapGuardTimer
                         interval: Qt.styleHints.mouseDoubleClickInterval
                     }
+                }
+            }
+        }
+    }
+
+    Loader {
+        id: historyLoader
+        objectName: "aiHistoryLoader"
+        active: chat.historyOpen
+        visible: chat.historyOpen && chat.isShown
+        x: aiTheme.pad
+        y: aiTheme.pad + aiTheme.header + aiTheme.gap
+        width: Math.max(0, chat.width - 2 * aiTheme.pad)
+        height: Math.max(0, chat.height - (aiTheme.pad + aiTheme.header + aiTheme.gap) - (aiTheme.wide ? aiTheme.pad : 0))
+        z: 5
+        sourceComponent: Component {
+            AiHistory {
+                theme: aiTheme
+                wide: aiTheme.wide
+                rev: chat.chatRev
+                access: chat.chatAccess
+                phase: chat.phase
+                liveChat: chat.liveChat
+                viewedChat: chat.viewedChat
+                panel: chat
+                historyMenuAnchor: headerRow.historyMoreButton
+                onRequest: (serial, verb) => chat.requestHistory(serial, verb)
+                onOpen: id => {
+                    if (chat.switchQueued || chat.isHistoryNav(chat.inFlightRequest))
+                        return
+                    if (id.length > 0 && id === chat.viewedChat) {
+                        chat.closeHistory(false)
+                        chat.focusAfterHistoryClose()
+                        return
+                    }
+                    chat.openChat(id)
+                }
+                onClose: chat.closeHistory(true)
+                onMenuRequested: menu => chat.closeMenus(menu)
+                onNewChatRequested: {
+                    if (chat.switchQueued || chat.isHistoryNav(chat.inFlightRequest))
+                        return
+                    chat.newChat(false)
+                }
+                onArchivedChanged: {
+                    if (chat.historyOpen && chat.isShown)
+                        Qt.callLater(() => {
+                            if (chat && !chat.disposed && chat.historyOpen && chat.isShown && chat.historyPage)
+                                chat.historyPage.focusSearch()
+                        })
                 }
             }
         }

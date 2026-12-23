@@ -300,7 +300,7 @@ Item {
         }
 
         function pollTimer(chat) {
-            return walk(chat, n => n instanceof Timer, [], [], true).filter(t => t.parent === chat || t.objectName === "aiPollTimer")[0]
+            return walk(chat, n => n.objectName === "aiPollTimer", [], [], true)[0]
         }
 
         function colorHex(c) {
