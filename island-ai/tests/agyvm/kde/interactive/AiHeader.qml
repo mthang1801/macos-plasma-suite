@@ -1,0 +1,176 @@
+import QtQuick
+import QtQuick.Layouts
+import QtQuick.Templates as T
+
+RowLayout {
+    id: header
+    objectName: "aiHeader"
+
+    property AiTheme theme
+    property string title: "Island AI"
+    property bool showsChat: false
+    property bool newEnabled: false
+    property bool settingsVisible: true
+    property alias settingsMenu: settings
+    signal historyClicked()
+    signal newClicked()
+
+    // Beside a conversation title the words stay only in a wide panel, and
+    // nowhere else when the panel has no room for them.
+    readonly property bool iconsOnly: showsChat && !theme.wide || width > 0 && width < (showsChat ? 80 : brand.implicitWidth)
+        + history.wordsWidth + fresh.wordsWidth + 2 * spacing + (settingsVisible ? spacing + theme.control : 0)
+
+    spacing: theme.step
+    height: theme.header
+    Layout.preferredHeight: theme.header
+
+    component HeadButton: T.AbstractButton {
+        id: button
+
+        property AiTheme theme
+        property string glyph
+        property string words
+        property string wordsName
+        property bool iconOnly: false
+        property bool active: false
+        // Down to whole pixels: a layout would round up and take it from the title.
+        readonly property real wordsWidth: Math.max(theme.control, Math.floor(theme.icon + 4 + word.implicitWidth + 16))
+        readonly property color ink: !enabled ? theme.disabled : active ? theme.accent : theme.secondary
+
+        implicitWidth: iconOnly || words.length === 0 ? theme.control : wordsWidth
+        implicitHeight: theme.control
+        Layout.alignment: Qt.AlignVCenter
+        focusPolicy: Qt.StrongFocus
+        hoverEnabled: true
+        padding: 0
+        // A key makes the ring show, and what it opens, even after a click.
+        function byKey() {
+            focusReason = Qt.ShortcutFocusReason
+        }
+        Keys.onReturnPressed: { byKey(); clicked() }
+        Keys.onEnterPressed: { byKey(); clicked() }
+        Keys.onSpacePressed: event => { byKey(); event.accepted = false }
+
+        contentItem: Item {
+            Row {
+                anchors.centerIn: parent
+                spacing: 4
+
+                AiGlyph {
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: button.theme.icon
+                    name: button.glyph
+                    color: button.ink
+                }
+
+                Text {
+                    id: word
+                    objectName: button.wordsName
+                    visible: !button.iconOnly && button.words.length > 0
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: button.words
+                    textFormat: Text.PlainText
+                    font.family: button.theme.sansFamily
+                    font.pixelSize: button.theme.labelSize
+                    font.weight: Font.Medium
+                    color: button.ink
+                }
+            }
+        }
+
+        background: Rectangle {
+            radius: button.theme.button
+            color: button.active ? button.theme.bubble
+                : button.enabled && (button.hovered || button.down) ? button.theme.hover : "transparent"
+            border.width: button.visualFocus ? button.theme.focus : 0
+            border.color: button.theme.accent
+        }
+    }
+
+    Item {
+        Layout.fillWidth: true
+        Layout.preferredWidth: 0
+        Layout.minimumWidth: 0
+        Layout.alignment: Qt.AlignVCenter
+        implicitHeight: header.theme.titleLine
+
+        Item {
+            id: brand
+            objectName: "aiHeaderBrand"
+            implicitWidth: 24 + Math.ceil(titleText.implicitWidth)
+            width: Math.min(implicitWidth, parent.width)
+            height: header.theme.titleLine
+
+            AiGlyph {
+                y: 2
+                width: 20
+                name: "spark"
+                color: header.theme.accent
+            }
+
+            Text {
+                id: titleText
+                objectName: "aiHeaderTitle"
+                x: 24
+                width: Math.max(0, brand.width - x)
+                text: header.title
+                textFormat: Text.PlainText
+                elide: Text.ElideRight
+                maximumLineCount: 1
+                font.family: header.theme.sansFamily
+                font.pixelSize: header.theme.titleSize
+                font.weight: Font.DemiBold
+                lineHeight: header.theme.titleLine
+                lineHeightMode: Text.FixedHeight
+                color: header.theme.text
+            }
+        }
+    }
+
+    HeadButton {
+        id: history
+        objectName: "aiHeaderHistory"
+        theme: header.theme
+        glyph: "history"
+        words: "Lịch sử"
+        wordsName: "aiHeaderHistoryText"
+        iconOnly: header.iconsOnly
+        Accessible.name: words
+        onClicked: header.historyClicked()
+    }
+
+    HeadButton {
+        id: fresh
+        objectName: "aiHeaderNew"
+        theme: header.theme
+        glyph: "plus"
+        words: "Cuộc mới"
+        wordsName: "aiHeaderNewText"
+        iconOnly: header.iconsOnly
+        enabled: header.newEnabled
+        Accessible.name: words
+        Accessible.description: "Mở phiên mới · không gửi lại câu cũ"
+        onClicked: header.newClicked()
+    }
+
+    HeadButton {
+        id: gear
+        objectName: "aiHeaderSettings"
+        theme: header.theme
+        glyph: "gear"
+        visible: header.settingsVisible
+        active: settings.opened
+        Accessible.name: "Cài đặt"
+        Accessible.role: Accessible.ButtonMenu
+        Keys.onDownPressed: if (!settings.opened) { byKey(); settings.openAt(gear) }
+        onClicked: settings.opened ? settings.close() : settings.openAt(gear)
+
+        AiMenu {
+            id: settings
+            theme: header.theme
+            anchorItem: gear
+            above: false
+            menuWidth: Math.max(header.theme.settingsMenu, widest + leftPadding + rightPadding)
+        }
+    }
+}

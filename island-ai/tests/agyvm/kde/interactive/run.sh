@@ -51,19 +51,7 @@ done
         if [[ -f "$f" ]]; then cp -- "$f" "$ui/"; fi
     done
 )
-sed -i '/function isTabEnabled(tabId) {/a\        if (tabId === "ai") return true;' "$ui/main.qml"
-for item in IslandPopup IslandMorphWindow; do
-    scope=popupRoot
-    if [[ $item == IslandMorphWindow ]]; then scope=morphWin; fi
-    file="$ui/$item.qml"
-    sed -i '/return tabs;/i\        tabs.push({id:"ai",label:"AI",icon:"tools-wizard-symbolic"});' "$file"
-    sed -i '/text: tabBtn.modelData.label/a\                                        visible: tabBtn.isSelected || tabBtn.modelData.id === "ai"' "$file"
-    sed -i "/DropShelfModule {/i\\                    Loader { id: aiTrialLoader; objectName: \"aiTrialLoader\"; Layout.fillWidth: true; active: $scope.resolvedTab === \"ai\"; visible: active; source: \"TrialChat.qml\" }" "$file"
-    sed -i 's/readonly property bool fileDialogOpen: shelfModule\.fileDialogOpen/readonly property bool fileDialogOpen: shelfModule.fileDialogOpen || (aiTrialLoader.item !== null \&\& aiTrialLoader.item.fileDialogOpen === true)/' "$file"
-    grep -Fq 'readonly property bool fileDialogOpen: shelfModule.fileDialogOpen || (aiTrialLoader.item !== null && aiTrialLoader.item.fileDialogOpen === true)' "$file" || { echo "failed to patch fileDialogOpen in $file" >&2; exit 1; }
-    grep -q 'objectName: "aiTrialLoader"' "$file"
-    grep -q TrialChat "$file"
-done
+bash "$here/../overlay-ui.sh" "$ui"
 # An overlay would cover the file dialog. Step behind it until the Island gets the
 # keyboard back. "active" stays true while a dialog of this window has it.
 sed -i 's/^    LayerShell\.Window\.layer: LayerShell\.Window\.LayerOverlay$/    LayerShell.Window.layer: morphWin.fileDialogOpen \&\& morphWin.activeFocusItem === null ? LayerShell.Window.LayerBottom : LayerShell.Window.LayerOverlay/' "$ui/IslandMorphWindow.qml"

@@ -432,7 +432,8 @@ Item {
             verify(rectIn(review, box).r + gap <= rectIn(mic, box).x + 0.6, "no overlap with Ask Review")
             near(rectIn(chip, box).x - rectIn(attach, box).r, gap, "tool gap")
             if (data.w === 348)
-                near(rectIn(send, box).r - rectIn(attach, box).x, 312, "row width at 348")
+                // The panel has 12 px of padding and no outline now: 2 px less than before.
+                near(rectIn(send, box).r - rectIn(attach, box).x, 310, "row width at 348")
 
             const glyph = walk(mic, n => n.objectName === "aiGlyph", [], [], false)[0]
             compare(glyph.name, "mic")

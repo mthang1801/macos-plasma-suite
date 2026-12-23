@@ -324,12 +324,12 @@ Item {
             mouseClick(findByName(chat, "aiAttach", [], false))
             const menu = findByName(chat, "aiAttachMenu", [], true)
             tryCompare(menu, "opened", true, 1000)
-            compare(menu.height, 82)
+            compare(menu.height, 72)
             const first = findByName(menu, "aiAttachFilesItem", [], true)
-            compare(first.width, 194)
+            compare(first.width, 192)
             const at = first.mapToItem(menu.background, 0, 0)
-            compare(at.x, 7)
-            compare(at.y, 7)
+            compare(at.x, 8)
+            compare(at.y, 8)
             menu.close()
 
             stageItems(chat, [item("a", "pdf", "a.pdf"), item("b", "text", "b.env", "secret")])
@@ -478,8 +478,15 @@ Item {
             compare(scene.foldersRequestedCount, 1, "Second entry must emit foldersRequested()")
             compare(fdLoader.active, false, "Second entry must not load FileDialog")
 
-            // Clicking first entry creates FileDialog, exposes fileDialogOpen, and unloads afterwards.
+            // The folder list hangs from ＋ too, so the first click only closes it.
             chat.phase = "ready"
+            const folders = findByName(chat, "aiFolderPopup", [], true)
+            tryCompare(folders, "opened", true, 1000)
+            mouseClick(attach)
+            tryCompare(folders, "visible", false, 1000)
+            compare(menu.visible, false, "the second click opens nothing")
+
+            // Clicking first entry creates FileDialog, exposes fileDialogOpen, and unloads afterwards.
             mouseClick(attach)
             tryCompare(menu, "opened", true, 1000)
             filesItem.triggered()

@@ -4,6 +4,7 @@ import QtQuick.Layouts
 import QtQuick.Templates as T
 import QtTest
 import "AiDraft.js" as AiDraft
+import "drawing.js" as Drawing
 
 Item {
     id: scene
@@ -699,15 +700,15 @@ Item {
             compare(menu.focusedModelIndex, 1)
             keyClick(Qt.Key_Escape)
 
-            // 6 efforts wrap into 2 rows of 3 cells; Up/Down move between rows, Left/Right between cells.
+            // The drawing has four equal columns: 6 efforts wrap into 4 and 2 cells.
             applyReply(chat, { state: "ready", model: "gemini-4-hydrogen", models: twoModels(), efforts: sixEfforts("medium") })
             chip.forceActiveFocus()
             keyClick(Qt.Key_Space)
             tryCompare(menu, "opened", true, 500)
             verify(allTexts(menu).indexOf("Mức suy luận") !== -1)
             compare(menu.effortRows.length, 2, "6 efforts must wrap to 2 rows")
-            compare(menu.effortRows[0].length, 3)
-            compare(menu.effortRows[1].length, 3)
+            compare(menu.effortRows[0].length, 4)
+            compare(menu.effortRows[1].length, 2)
 
             keyClick(Qt.Key_Down) // model 1
             keyClick(Qt.Key_Down) // effort row 0 col 0 (idx 0)
@@ -715,15 +716,15 @@ Item {
             compare(menu.focusedEffortIndex, 0)
             keyClick(Qt.Key_Right) // idx 1
             compare(menu.focusedEffortIndex, 1)
-            keyClick(Qt.Key_Down) // row 1 col 1 (idx 4)
-            compare(menu.focusedEffortIndex, 4)
-            keyClick(Qt.Key_Right) // idx 5
+            keyClick(Qt.Key_Down) // row 1 col 1 (idx 5)
             compare(menu.focusedEffortIndex, 5)
             keyClick(Qt.Key_Left) // idx 4
             compare(menu.focusedEffortIndex, 4)
+            keyClick(Qt.Key_Right) // idx 5
+            compare(menu.focusedEffortIndex, 5)
             keyClick(Qt.Key_Up) // row 0 col 1 (idx 1)
             compare(menu.focusedEffortIndex, 1)
-            keyClick(Qt.Key_Down) // row 1 col 1 (idx 4)
+            keyClick(Qt.Key_Down) // row 1 col 1 (idx 5)
             keyClick(Qt.Key_Down) // reset
             compare(menu.focusZone, "reset")
             keyClick(Qt.Key_Escape)
@@ -861,7 +862,7 @@ Item {
             keyClick(Qt.Key_Space)
             tryCompare(menu, "opened", true, 500)
             verify(allTexts(menu).indexOf("Cần chọn lại mô hình.") !== -1, "missing menu must show warning line")
-            compare(menu.height, 155, "model-choose menu height must be 155")
+            compare(menu.height, 162, "model-choose menu height must be 162")
             keyClick(Qt.Key_Escape)
             tryCompare(menu, "opened", false, 500)
 
@@ -975,10 +976,40 @@ Item {
             compare(hint(), 0, "A model change is not a login")
         }
 
+        // The notice in the dock is under the menu, so the menu says it too.
+        function test_menu_says_that_the_model_did_not_change() {
+            failOnWarning(/TypeError|ReferenceError|Binding loop|Cannot read|Cannot assign/)
+            const chat = loadChat(350, false)
+            const chip = findByName(chat, "aiModelChip", [], false)
+            const menu = findByName(chat, "aiModelMenu", [], true)
+            activateWindow()
+            applyReply(chat, { state: "choose", model: "", models: twoModels("none"), efforts: [], notice: "failed" })
+            const notice = findByName(chat, "aiDockNotice", [], false)
+            verify(notice !== null, "the dock says it while the menu is closed")
+            const dockText = allTexts(notice)[0]
+            verify(/^Không đổi được sang .+\. Hãy chọn lại mô hình\.$/.test(dockText), dockText)
+            mouseClick(chip)
+            tryCompare(menu, "opened", true, 500)
+            waitForPolish(popupLayout)
+            waitForRendering(menu.background)
+            const line = findAll(menu.contentItem, n => n instanceof Text && n.text === dockText, [], [], false)[0]
+            verify(line !== undefined, "menu texts: " + allTexts(menu.contentItem))
+            compare(line.truncated, false)
+            const face = menu.background
+            const end = line.mapToItem(face, line.width, line.height)
+            verify(end.x <= face.width && end.y <= face.height, "the whole sentence is in the menu")
+            fuzzyCompare(chip.mapToItem(chat, 0, 0).y - face.mapToItem(chat, 0, face.height).y, 4, 0.5,
+                         "4 px above the chip")
+            inside(chat, menu, "model menu with the failure")
+        }
+
         function test_clicking_the_composer_closes_the_menu() {
             failOnWarning(/TypeError|ReferenceError|Binding loop|Cannot read|Cannot assign/)
             scene.holdReplies = true
-            const chat = loadChat(350, false)
+            // The menu of the drawing lies over the composer's text; only the wide panel leaves a strip of it free.
+            host.width = 600
+            const chat = loadChat(472, false)
+            loader.Layout.preferredHeight = 472
             chat.transportEnabled = true
             const chip = findByName(chat, "aiModelChip", [], false)
             const menu = findByName(chat, "aiModelMenu", [], true)
@@ -988,7 +1019,8 @@ Item {
             chip.forceActiveFocus()
             keyClick(Qt.Key_Space)
             tryCompare(menu, "opened", true, 500)
-            mouseClick(composer, 20, 8)
+            verify(composer.mapToItem(chat, 4, 8).x < menu.background.mapToItem(chat, 0, 0).x, "the strip is free")
+            mouseClick(composer, 4, 8)
             tryCompare(menu, "opened", false, 500)
             compare(composer.activeFocus, true, "The click must keep the focus in the composer")
         }
@@ -1025,16 +1057,16 @@ Item {
             tryCompare(menu, "opened", true, 500)
             waitForPolish(popupLayout)
             const list = findByName(menu, "aiModelList", [], false)
-            verify(list.height >= 26)
-            compare(list.height % 26, 0, "Only whole rows")
-            compare(list.contentY % 26, 0, "The first row is not cut")
+            verify(list.height >= 28)
+            compare(list.height % 28, 0, "Only whole rows")
+            compare(list.contentY % 28, 0, "The first row is not cut")
         }
 
         function test_menu_geometry_and_desktop_style_data() {
             return [
-                { tag: "348", w: 348, h: 350, x: 42, catX: 0, catW: 326, catH: 199, listH: 78 },
-                { tag: "368", w: 368, h: 350, x: 42, catX: 0, catW: 346, catH: 199, listH: 78 },
-                { tag: "600", w: 600, h: 472, x: 45, catX: 45, catW: 420, catH: 303, listH: 182 }
+                { tag: "348", w: 348, h: 350, pad: 12, menuW: 324, effortH: 184, simpleH: 132, catH: 212, listH: 84 },
+                { tag: "368", w: 368, h: 350, pad: 12, menuW: 342, effortH: 184, simpleH: 132, catH: 212, listH: 84 },
+                { tag: "600", w: 600, h: 472, pad: 16, menuW: 420, effortH: 200, simpleH: 144, catH: 360, listH: 224 }
             ]
         }
 
@@ -1049,49 +1081,58 @@ Item {
             const compBox = findByName(chat, "aiComposer", [], false)
             activateWindow()
 
-            // 1. model-effort: 268 x 173, left 42/45, padding 7 on all four sides, exact colors.
+            // From the chip's left edge, or as far right as the panel's padding lets it.
+            const left = () => Math.round(Math.min(chip.mapToItem(chat, 0, 0).x, data.w - data.pad - menu.width))
+            const placed = what => {
+                const at = menu.background.mapToItem(chat, 0, 0)
+                compare(Math.round(at.x), left(), what + " left edge")
+                fuzzyCompare(chip.mapToItem(chat, 0, 0).y - at.y - menu.height, 4, 0.5, what + " 4 px above the chip")
+            }
+            const drawn = Drawing.tokens[chat.theme.dark ? "dark" : "light"]
+
+            // 1. model-effort: padding 8 on all four sides, the drawing's colors.
             applyReply(chat, { state: "ready", model: "gemini-4-hydrogen", models: twoModels(), efforts: threeEfforts("medium") })
             chip.forceActiveFocus()
             keyClick(Qt.Key_Space)
             tryCompare(menu, "opened", true, 500)
             waitForPolish(popupLayout)
-            compare(menu.width, 268)
-            compare(menu.height, 173)
-            compare(menu.x, data.x)
+            compare(menu.width, data.menuW)
+            compare(menu.height, data.effortH)
+            placed("model-effort")
             compare(menu.topInset, 0)
             compare(menu.bottomInset, 0)
             compare(menu.leftInset, 0)
             compare(menu.rightInset, 0)
-            compare(colorHex(menu.background.color), colorHex(chat.theme.card))
-            compare(colorHex(menu.background.border.color), colorHex(chat.theme.line))
+            compare(colorHex(menu.background.color), drawn.raised)
+            compare(colorHex(menu.background.border.color), drawn.outline)
             compare(menu.background.border.width, 1)
-            compare(menu.background.radius, 14)
+            compare(menu.background.radius, 12)
 
             const rows = findAll(menu, n => n.objectName === "aiModelRow", [], [], false)
             compare(rows.length, 2)
             const r0At = rows[0].mapToItem(menu.background, 0, 0)
-            compare(r0At.x, 7, "left padding (1 border + 6 pad = 7)")
-            compare(r0At.y, 7 + 22, "top padding (7) + header (22)")
-            compare(menu.background.width - (r0At.x + rows[0].width), 7, "right padding 7")
-            compare(colorHex(rows[0].color), colorHex(chat.theme.bg), "focused row uses bg")
-            compare(rows[0].border.width, 2)
-            compare(colorHex(rows[0].border.color), colorHex(chat.theme.accent))
+            compare(r0At.x, 8, "left padding")
+            compare(r0At.y, 8 + 24, "top padding (8) + header (24)")
+            compare(menu.background.width - (r0At.x + rows[0].width), 8, "right padding 8")
+            compare(colorHex(rows[0].color), drawn.bubble, "the chosen model is filled")
+            compare(rows[0].border.width, 2, "walked with keys, the focused row has a ring")
+            compare(colorHex(rows[0].border.color), drawn.accent)
             const resetBtn = findByName(menu, "aiModelReset", [], false)
             verify(resetBtn !== null)
             const resetBR = resetBtn.mapToItem(menu.background, resetBtn.width, resetBtn.height)
-            compare(menu.background.width - resetBR.x, 7, "reset right padding 7")
-            compare(menu.background.height - resetBR.y, 7, "bottom padding 7")
+            compare(menu.background.width - resetBR.x, 8, "reset right padding 8")
+            compare(menu.background.height - resetBR.y, 8, "bottom padding 8")
             inside(chat, menu, "model-effort at " + data.w)
             keyClick(Qt.Key_Escape)
 
-            // 2. model-simple: 268 x 125.
+            // 2. model-simple: no efforts.
             applyReply(chat, { state: "ready", model: "gemini-4-hydrogen", models: twoModels(), efforts: [] })
             chip.forceActiveFocus()
             keyClick(Qt.Key_Space)
             tryCompare(menu, "opened", true, 500)
             waitForPolish(popupLayout)
-            compare(menu.width, 268)
-            compare(menu.height, 125)
+            compare(menu.width, data.menuW)
+            compare(menu.height, data.simpleH)
             keyClick(Qt.Key_Escape)
 
             // 3. model-many: 12 models, opens at index 9 scrolled into view, opacity rule for offscreen rows.
@@ -1101,9 +1142,9 @@ Item {
             tryCompare(menu, "opened", true, 500)
             waitForPolish(popupLayout)
             wait(20)
-            compare(menu.width, data.catW)
+            compare(menu.width, data.menuW)
             compare(menu.height, data.catH)
-            compare(menu.x, data.catX)
+            placed("model-many")
             const listView = findByName(menu, "aiModelList", [], false)
             verify(listView !== null)
             compare(listView.height, data.listH)
@@ -1119,7 +1160,7 @@ Item {
                 if (offscreen)
                     compare(mr.opacity, 0, "offscreen model row must have opacity 0 for software renderer")
             }
-            verify(allTexts(menu).indexOf("12 mục") !== -1, "catalogue must show count '12 mục'")
+            verify(allTexts(menu).indexOf("12 mục") === -1, "the drawing has no count")
             inside(chat, menu, "model-many at " + data.w)
             keyClick(Qt.Key_Escape)
 
@@ -1135,7 +1176,7 @@ Item {
                 verify(listView.contentHeight > listView.height, "model list must scroll")
                 const rReset = findByName(menu, "aiModelReset", [], false)
                 const rResetP = rReset.mapToItem(menu.background, 0, 0)
-                verify(rResetP.y + rReset.height <= menu.background.height - 6.5, "reset row must stay in view")
+                verify(rResetP.y + rReset.height <= menu.background.height - 7.5, "reset row must stay in view")
                 verify(allTexts(menu).indexOf("Mức suy luận") !== -1)
                 verify(allTexts(menu).indexOf("Turbo") !== -1)
                 keyClick(Qt.Key_Escape)

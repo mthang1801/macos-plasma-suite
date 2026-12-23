@@ -105,3 +105,5 @@ All primary `cycles-verdict` values are KiB of total `plasmashell` `Private_Dirt
 - `poller_samples`, `max_pollers_at_closed`: count of running `Timer` / `FrameAnimation` objects inside `aiTrialLoader.item` when collapsed. Must be `0` on every cycle.
 
 Run `./verdict_test.sh` to verify `cycles-verdict` against the synthetic fixtures in `testdata/`.
+
+Run `./overlay_test.sh` to verify that `../overlay-ui.sh`, the Island patches of `../interactive/run.sh` and `prep-cycles`, applies to this tree and stops with a message when an anchor is gone.

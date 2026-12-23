@@ -1,0 +1,370 @@
+import QtQuick
+import QtQuick.Controls as C
+import QtQuick.Layouts
+import QtQuick.Templates as T
+import QtTest
+import "AiDraft.js" as AiDraft
+
+// The menus of the tab as TrialChat has them: one open at a time, how each is
+// closed, and where the keys go afterwards.
+Item {
+    id: scene
+    width: 640
+    height: 520
+
+    Component {
+        id: replyObj
+        QtObject {
+            property bool isError: false
+            property var value: ""
+            property var error: ({ name: "" })
+        }
+    }
+
+    // Nothing is answered: each test sets the state it needs.
+    property var fakeBus: ({ asyncCall: function(msg, resolve, reject) {} })
+
+    T.Control {
+        id: host
+        width: 368
+        height: popupLayout.implicitHeight
+        padding: 0
+        ColumnLayout {
+            id: popupLayout
+            width: parent.width
+            Loader { id: loader; Layout.fillWidth: true }
+        }
+    }
+
+    TestCase {
+        name: "OneMenu"
+        when: windowShown
+
+        property var chat: null
+        readonly property var all: ["gear", "attach", "model", "review", "folder", "mention"]
+
+        function init() {
+            AiDraft.clear()
+            host.width = 368
+            Window.window.requestActivate()
+        }
+
+        function cleanup() {
+            loader.Layout.preferredHeight = -1
+            loader.setSource("")
+            chat = null
+            AiDraft.clear()
+        }
+
+        function load(width, height) {
+            host.width = width
+            loader.Layout.preferredHeight = height === 350 ? -1 : height
+            loader.setSource("")
+            loader.setSource("TrialChat.qml", { transportEnabled: false, sessionBus: scene.fakeBus })
+            tryVerify(() => loader.status === Loader.Ready, 2000)
+            chat = loader.item
+            chat.availableHeight = height
+            chat.transportEnabled = true
+            apply({ Items: [] })
+            tryCompare(chat, "height", height)
+        }
+
+        function apply(more) {
+            const state = Object.assign({
+                State: "ready", Model: "gemini-4-hydrogen", Used: 0,
+                Models: [{ Value: "gemini-4-hydrogen", Name: "Gemini 4 Hydrogen", Current: true },
+                         { Value: "gemini-4-helium", Name: "Gemini 4 Helium", Current: false }],
+                Efforts: [{ Value: "low", Name: "Low", Current: false },
+                          { Value: "medium", Name: "Medium", Current: true }]
+            }, more)
+            const parsed = chat.parseReply(JSON.stringify(state), false)
+            verify(parsed !== null, "the state must parse")
+            chat.acceptPage(parsed, false)
+            waitForPolish(popupLayout)
+            wait(20)
+        }
+
+        function find(node, name, seen) {
+            seen = seen || []
+            if (!node || seen.indexOf(node) !== -1)
+                return null
+            seen.push(node)
+            if (node.objectName === name)
+                return node
+            const next = [node.contentItem].concat(Array.from(node.data || []), Array.from(node.children || []))
+            for (const child of next) {
+                const hit = find(child, name, seen)
+                if (hit)
+                    return hit
+            }
+            return null
+        }
+
+        function composer() {
+            const walk = (node, seen) => {
+                if (!node || seen.indexOf(node) !== -1)
+                    return null
+                seen.push(node)
+                if (node instanceof TextEdit && !node.readOnly)
+                    return node
+                const next = [node.contentItem].concat(Array.from(node.data || []), Array.from(node.children || []))
+                for (const child of next) {
+                    const hit = walk(child, seen)
+                    if (hit)
+                        return hit
+                }
+                return null
+            }
+            return walk(chat, [])
+        }
+
+        function button(of) {
+            return find(chat, { gear: "aiHeaderSettings", attach: "aiAttach", model: "aiModelChip",
+                                review: "aiReviewMode", folder: "aiAttach" }[of])
+        }
+
+        function menu(of) {
+            if (of === "review")
+                return find(chat, "aiReviewMode").popup
+            return find(chat, { gear: "aiSettingsMenu", attach: "aiAttachMenu", model: "aiModelMenu",
+                                folder: "aiFolderPopup", mention: "aiMention" }[of])
+        }
+
+        function covered(item, x, y) {
+            const p = item.mapToItem(chat, x === undefined ? item.width / 2 : x, y === undefined ? item.height / 2 : y)
+            return all.some(of => {
+                const popup = menu(of)
+                if (!popup.visible)
+                    return false
+                const at = popup.background.mapToItem(chat, 0, 0)
+                return p.x >= at.x && p.x <= at.x + popup.background.width
+                    && p.y >= at.y && p.y <= at.y + popup.background.height
+            })
+        }
+
+        // A click where the button can be seen, else its key.
+        function press(item) {
+            if (!covered(item)) {
+                mouseClick(item)
+            } else {
+                item.forceActiveFocus(Qt.TabFocusReason)
+                keyClick(Qt.Key_Space)
+            }
+        }
+
+        function settle(of) {
+            const popup = menu(of)
+            tryCompare(popup, "opened", true, 1000, of + " opens")
+            waitForPolish(popupLayout)
+            waitForRendering(popup.background)
+        }
+
+        function open(of) {
+            if (of === "mention") {
+                const text = composer()
+                // As a user does: a click into the text, then typing.
+                const x = [4, text.width - 24].find(x => !covered(text, x, 8))
+                verify(x !== undefined, "a free end of the text")
+                mouseClick(text, x, 8)
+                tryCompare(text, "activeFocus", true, 500)
+                tryVerify(() => openOnes().length === 0, 500)
+                text.text = "@"
+                text.cursorPosition = 1
+            } else if (of === "folder") {
+                press(button("attach"))
+                if (menu("attach").visible) {
+                    settle("attach")
+                    mouseClick(find(menu("attach").contentItem, "aiAttachFoldersItem"))
+                } else {
+                    chat.foldersRequested()
+                }
+            } else {
+                // The ＋ is the folder list's button too: the first click only closes the list.
+                if (of === "attach" && menu("folder").visible) {
+                    press(button("attach"))
+                    tryCompare(menu("folder"), "visible", false, 500)
+                    compare(openOnes(), [])
+                }
+                press(button(of))
+            }
+            settle(of)
+        }
+
+        function openOnes() {
+            return all.filter(of => menu(of).visible)
+        }
+
+        function test_only_one_menu_is_open_data() {
+            const rows = []
+            for (const first of all) {
+                for (const second of all) {
+                    if (first !== second)
+                        rows.push({ tag: first + "-then-" + second, first: first, second: second })
+                }
+            }
+            return rows
+        }
+        function test_only_one_menu_is_open(d) {
+            load(600, 472)
+            open(d.first)
+            open(d.second)
+            tryVerify(() => openOnes().join() === d.second, 500, "open: " + openOnes())
+        }
+
+        function test_a_press_outside_closes_data() {
+            const rows = []
+            for (const size of [[368, 350], [600, 472]]) {
+                for (const of of ["gear", "attach", "model", "review", "folder"])
+                    rows.push({ tag: of + "-" + size[0], of: of, w: size[0], h: size[1] })
+            }
+            return rows
+        }
+        // On the composer's text, at whichever end of it the menu leaves free.
+        function test_a_press_outside_closes(d) {
+            load(d.w, d.h)
+            open(d.of)
+            const text = composer()
+            const y = 8
+            const x = [4, text.width - 24].find(x => !covered(text, x, y))
+            if (x === undefined) {
+                verify(d.of === "model" && d.w === 368, "no free end of the text for " + d.of)
+                skip("the model menu lies over the whole text of the small panel")
+            }
+            mouseClick(text, x, y)
+            tryCompare(menu(d.of), "visible", false, 500)
+            compare(text.activeFocus, true, "the focus stays where the press put it")
+        }
+
+        function test_a_press_on_the_panel_closes_data() {
+            return all.map(of => ({ tag: of, of: of }))
+        }
+        function test_a_press_on_the_panel_closes(d) {
+            load(600, 472)
+            open(d.of)
+            const transcript = find(chat, "transcript")
+            const x = [4, transcript.width - 4].find(x => !covered(transcript, x, transcript.height / 2))
+            verify(x !== undefined, "a free spot of the transcript")
+            mouseClick(transcript, x, transcript.height / 2)
+            tryCompare(menu(d.of), "visible", false, 500)
+        }
+
+        function test_a_second_click_on_its_button_closes_data() {
+            return ["gear", "attach", "model", "review", "folder"].map(of => ({ tag: of, of: of }))
+        }
+        function test_a_second_click_on_its_button_closes(d) {
+            load(600, 472)
+            open(d.of)
+            mouseClick(button(d.of))
+            tryCompare(menu(d.of), "visible", false, 500)
+            wait(60)
+            compare(openOnes(), [], "nothing opens again")
+        }
+
+        function test_escape_returns_the_focus_to_the_button_data() {
+            const rows = []
+            for (const of of ["gear", "attach", "model", "review", "folder"]) {
+                rows.push({ tag: of + "-mouse", of: of, key: false })
+                if (of !== "folder")
+                    rows.push({ tag: of + "-key", of: of, key: true })
+            }
+            return rows
+        }
+        function test_escape_returns_the_focus_to_the_button(d) {
+            load(368, 350)
+            composer().forceActiveFocus()
+            if (d.key) {
+                button(d.of).forceActiveFocus(Qt.TabFocusReason)
+                keyClick(Qt.Key_Space)
+                settle(d.of)
+            } else {
+                open(d.of)
+            }
+            keyClick(Qt.Key_Escape)
+            tryCompare(menu(d.of), "visible", false, 500)
+            tryCompare(button(d.of), "activeFocus", true, 500)
+        }
+
+        function test_a_panel_grown_narrow_does_not_move_the_focus() {
+            load(368, 350)
+            composer().forceActiveFocus()
+            open("gear")
+            host.width = 260
+            tryCompare(menu("gear"), "visible", false, 500)
+            wait(30)
+            compare(composer().activeFocus, false, "closing by itself puts the focus nowhere new")
+        }
+
+        function test_enter_takes_the_highlighted_review_row_data() {
+            return [{ tag: "return", key: Qt.Key_Return }, { tag: "enter", key: Qt.Key_Enter },
+                    { tag: "space", key: Qt.Key_Space }]
+        }
+        function test_enter_takes_the_highlighted_review_row(d) {
+            load(368, 350)
+            const box = button("review")
+            open("review")
+            const auto = find(menu("review").contentItem, "aiReviewAuto")
+            mouseMove(auto, auto.width / 2, auto.height / 2)
+            tryCompare(auto, "highlighted", true)
+            keyClick(d.key)
+            tryCompare(menu("review"), "visible", false, 500)
+            wait(30)
+            compare(menu("review").visible, false, "it stays closed")
+            compare(box.currentIndex, 1)
+            compare(chat.autoDemo, true)
+            // Opened again, the chosen row is the highlighted one.
+            keyClick(Qt.Key_Space)
+            settle("review")
+            compare(find(menu("review").contentItem, "aiReviewAuto").highlighted, true)
+        }
+
+        function test_closed_menus_ignore_the_panel() {
+            load(368, 350)
+            const watched = []
+            const seen = []
+            for (const of of all) {
+                open(of)
+                menu(of).close()
+                tryCompare(menu(of), "visible", false, 500)
+            }
+            wait(30)
+            for (const of of all) {
+                const popup = menu(of)
+                const names = ["x", "y", "width", "height", "anchorAt", "room"]
+                if (of === "model")
+                    names.push("effortLayout")
+                for (const name of names) {
+                    const note = () => seen.push(of + "." + name)
+                    popup[name + "Changed"].connect(note)
+                    watched.push([popup[name + "Changed"], note])
+                }
+            }
+            for (const width of [600, 300, 368]) {
+                host.width = width
+                loader.Layout.preferredHeight = width === 600 ? 472 : -1
+                chat.availableHeight = width === 600 ? 472 : 350
+                waitForPolish(popupLayout)
+                wait(20)
+            }
+            for (const [signal, note] of watched)
+                signal.disconnect(note)
+            compare(seen, [])
+        }
+
+        function test_model_menu_stays_in_a_very_small_panel() {
+            load(261, 200)
+            apply({ Items: [{ ID: "i1", Kind: "text", Name: "ghi-chu.txt", Bytes: 12, Warn: "", Thumb: "" }] })
+            chat.showDockNotice(["Danh sách tệp vừa thay đổi. Kiểm tra lại rồi gửi."], false)
+            waitForPolish(popupLayout)
+            wait(30)
+            const chip = button("model")
+            chip.forceActiveFocus()
+            keyClick(Qt.Key_Space)
+            settle("model")
+            const face = menu("model").background
+            const at = face.mapToItem(chat, 0, 0)
+            verify(face.height >= 44, "height " + face.height)
+            verify(at.y >= -0.5 && at.y + face.height <= chat.height + 0.5,
+                   "from " + at.y + " to " + (at.y + face.height) + " in " + chat.height)
+        }
+    }
+}

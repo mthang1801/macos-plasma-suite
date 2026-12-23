@@ -294,8 +294,8 @@ Item {
                 let frames = findAll(chat, n => n.objectName === "aiFrame", [], [])
                 compare(frames.length, 1, c.name + " expected aiFrame")
                 let pf = frames[0].mapToItem(host, 0, 0)
-                let edgeLv = contrast(img.pixel(Math.floor((pf.x + 0.5) * scale), midY), lvBg)
-                verify(edgeLv >= 3, c.name + " panel frame border contrast < 3")
+                let edge = img.pixel(Math.floor((pf.x + 0.5) * scale), midY)
+                verify(Qt.colorEqual(edge, frames[0].color), c.name + " the panel has no outline")
 
                 let compBoxes = findAll(chat, n => n.objectName === "aiComposer", [], [])
                 compare(compBoxes.length, 1, c.name + " expected aiComposer")

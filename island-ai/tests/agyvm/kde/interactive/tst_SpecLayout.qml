@@ -4,6 +4,7 @@ import QtQuick.Layouts
 import QtQuick.Templates as T
 import QtTest
 import "AiDraft.js" as AiDraft
+import "drawing.js" as Drawing
 
 Item {
     id: scene
@@ -96,7 +97,12 @@ Item {
         }
     }
 
+    // The drawing's panel, or where its panel would be if a menu were where the drawing has it.
+    Item { id: drawnPanel }
+    DrawingCheck { id: drawing; test: spec; panel: drawnPanel }
+
     TestCase {
+        id: spec
         name: "SpecLayout"
         when: windowShown
 
@@ -289,58 +295,57 @@ Item {
             // Header title, actions, and frame geometry/tokens.
             const frame = findByName(chat, "aiFrame", [], false)
             verify(frame !== null, "Expected visible aiFrame")
-            compare(frame.radius, 18, "aiFrame radius must be 18")
-            compare(frame.border.width, 1, "aiFrame border.width must be 1")
-            compare(colorHex(frame.border.color), data.line, "aiFrame border color must equal line")
-            compare(colorHex(frame.color), data.bg, "aiFrame background color must equal bg")
+            const drawn = Drawing.tokens[data.tag]
+            compare(frame.radius, 16, "aiFrame radius must be 16")
+            compare(frame.border.width, 0, "the panel has no outline")
+            compare(colorHex(frame.color), drawn.panel, "aiFrame background color must be the panel token")
 
             const title = findByName(chat, "aiHeaderTitle", [], false)
+            const brand = findByName(chat, "aiHeaderBrand", [], false)
             const hist = findByName(chat, "aiHeaderHistory", [], false)
             const newBtn = findByName(chat, "aiHeaderNew", [], false)
             const settings = findByName(chat, "aiHeaderSettings", [], false)
             verify(title !== null, "Expected visible aiHeaderTitle")
+            verify(brand !== null, "Expected visible aiHeaderBrand")
             verify(hist !== null, "Expected visible aiHeaderHistory")
             verify(newBtn !== null, "Expected visible aiHeaderNew")
             verify(settings !== null, "Expected visible aiHeaderSettings")
 
-            compare(title.text, "✦ Island AI", "Title text must match mockup")
-            compare(title.font.bold, true, "Title must be bold")
-            compare(title.font.pixelSize, 16, "Title must be 16 px at width > 400")
-            compare(colorHex(labelColor(title)), data.fg, "Title color must equal fg")
+            compare(title.text, "Island AI", "Title text must match the drawing")
+            compare(title.font.weight, Font.DemiBold)
+            compare(title.font.pixelSize, 16)
+            compare(colorHex(title.color), drawn.text, "Title color")
 
-            compare(hist.text, "Lịch sử", "History text must match mockup")
-            compare(newBtn.text, "＋ Cuộc mới", "New chat text must match mockup")
-            compare(settings.text, "⚙", "Settings text must match mockup")
-            compare(hist.font.pixelSize, 14, "History font must be 14 px")
-            compare(newBtn.font.pixelSize, 14, "New chat font must be 14 px")
-            compare(settings.font.pixelSize, 14, "Settings font must be 14 px")
-            compare(colorHex(labelColor(hist)), data.sub, "History color must equal sub")
-            compare(colorHex(labelColor(newBtn)), data.sub, "New chat color must equal sub")
-            compare(colorHex(labelColor(settings)), data.sub, "Settings color must equal sub")
-            compare(hist.opacity, 1, "Disabled History must keep full opacity so contrast stays >= 4.5")
-            compare(hist.contentItem.opacity, 1, "Disabled History label must keep full opacity")
-            compare(hist.enabled, false, "History must be disabled in trial")
+            const histText = findByName(hist, "aiHeaderHistoryText", [], false)
+            const newText = findByName(newBtn, "aiHeaderNewText", [], false)
+            compare(histText.text, "Lịch sử", "History text must match the drawing")
+            compare(newText.text, "Cuộc mới", "New chat text must match the drawing")
+            compare(histText.font.pixelSize, 13)
+            compare(newText.font.pixelSize, 13)
+            compare(colorHex(histText.color), drawn.secondary, "History ink")
+            compare(colorHex(newText.color), drawn.disabled, "New chat cannot be used yet")
+            compare(colorHex(findByName(settings, "aiGlyph", [], false).color), drawn.secondary, "Settings ink")
+            compare(hist.enabled, true)
             compare(hist.Accessible.name, "Lịch sử", "History Accessible.name mismatch")
-            compare(hist.Accessible.description, "Chưa có trong bản thử", "History Accessible.description mismatch")
             compare(newBtn.Accessible.name, "Cuộc mới", "New chat Accessible.name mismatch")
             compare(settings.Accessible.name, "Cài đặt", "Settings Accessible.name must use spec term 'Cài đặt'")
 
             const panel = findAgentPanel(chat, [])
             verify(panel !== null, "Expected AgentPanel child")
 
-            const rt = rectIn(title, frame)
+            const rt = rectIn(brand, frame)
             const rh = rectIn(hist, frame)
             const rn = rectIn(newBtn, frame)
             const rs = rectIn(settings, frame)
             const rp = rectIn(panel, frame)
-            verify(Math.abs(rt.x - 15) <= 0.5, "Left inset at width > 400 must be 15 (1 px border + 14 px padding), got " + rt.x)
-            verify(Math.abs(Math.min(rt.y, rh.y, rn.y, rs.y) - 15) <= 0.5, "Top inset at width > 400 must be 15 (1 px border + 14 px padding)")
-            verify(Math.abs((frame.width - rs.r) - 15) <= 0.5, "Right inset at width > 400 must be 15 (1 px border + 14 px padding), got " + (frame.width - rs.r))
+            verify(Math.abs(rt.x - 16) <= 0.5, "Left inset from 520 px is 16, got " + rt.x)
+            verify(Math.abs(Math.min(rt.y, rh.y, rn.y, rs.y) - 16) <= 0.5, "Top inset from 520 px is 16")
+            verify(Math.abs((frame.width - rs.r) - 16) <= 0.5, "Right inset from 520 px is 16, got " + (frame.width - rs.r))
             verify(rt.x < rh.x && rh.r <= rn.x && rn.r <= rs.x, "Header items must appear left-to-right: title, history, new, settings")
-            verify(Math.abs((rn.x - rh.r) - 12) <= 0.5, "Gap between Lịch sử and ＋ Cuộc mới must be 12, got " + (rn.x - rh.r))
-            verify(Math.abs((rs.x - rn.r) - 12) <= 0.5, "Gap between ＋ Cuộc mới and ⚙ must be 12, got " + (rs.x - rn.r))
+            verify(Math.abs((rn.x - rh.r) - 8) <= 0.5, "Gap between Lịch sử and Cuộc mới, got " + (rn.x - rh.r))
+            verify(Math.abs((rs.x - rn.r) - 8) <= 0.5, "Gap between Cuộc mới and the gear, got " + (rs.x - rn.r))
             const headerBottom = Math.max(rt.b, rh.b, rn.b, rs.b)
-            verify(Math.abs((rp.y - headerBottom) - 10) <= 0.5, "Row gap between header and transcript must be 10, got " + (rp.y - headerBottom))
+            verify(Math.abs((rp.y - headerBottom) - 8) <= 0.5, "Row gap between header and transcript must be 8, got " + (rp.y - headerBottom))
 
             // Theme tokens and WCAG contrast ratios (including rendered pixel check for disabled Lịch sử).
             verify("theme" in chat && chat.theme !== null, "TrialChat must expose theme")
@@ -364,9 +369,10 @@ Item {
             const sx = img.width / scene.width
             const sy = img.height / scene.height
             const framePos = frame.mapToItem(scene, 0, 0)
-            const bgSample = img.pixel(Math.round((framePos.x + 15 + rt.w + 20) * sx), Math.round((framePos.y + 15 + rt.h / 2) * sy))
-            compare(colorHex(bgSample), data.bg, "Rendered header background pixel must match bg")
-            verify(contrast(labelColor(hist), bgSample) >= 4.5, "Disabled Lịch sử contrast on rendered bg must be >= 4.5")
+            const bgSample = img.pixel(Math.round((framePos.x + 16 + rt.w + 20) * sx), Math.round((framePos.y + 16 + rt.h / 2) * sy))
+            compare(colorHex(bgSample), drawn.panel, "Rendered header background pixel")
+            verify(contrast(histText.color, bgSample) >= 4.5, "Lịch sử contrast on rendered bg must be >= 4.5")
+            verify(contrast(newText.color, bgSample) >= 4.5, "The disabled ink must still be read")
         }
 
         function findAll(node, pred, out, seen, includeHidden) {
@@ -478,8 +484,8 @@ Item {
             compare(colorHex(compBox.color), data.card, "aiComposer background must equal card")
             compare(colorHex(compBox.border.color), data.line, "aiComposer border color must equal line when unfocused")
             const rBox = rectIn(compBox, frame)
-            verify(Math.abs((frame.height - rBox.b) - 15) <= 0.5,
-                "Bottom inset of aiComposer inside aiFrame must be 15 (1 px border + 14 px padding), got " + (frame.height - rBox.b))
+            verify(Math.abs((frame.height - rBox.b) - 16) <= 0.5,
+                "Bottom inset of aiComposer inside aiFrame must be 16 from 520 px, got " + (frame.height - rBox.b))
 
             // Text area: placeholder, font 14 px, plain text, wrap, colors.
             compare(composer.placeholderText, "Nhập câu hỏi tiếp theo…", "Placeholder must match mockup verbatim")
@@ -605,26 +611,27 @@ Item {
 
             const frame = findByName(chat, "aiFrame", [], false)
             const title = findByName(chat, "aiHeaderTitle", [], false)
+            const brand = findByName(chat, "aiHeaderBrand", [], false)
             const hist = findByName(chat, "aiHeaderHistory", [], false)
             const newBtn = findByName(chat, "aiHeaderNew", [], false)
             const settings = findByName(chat, "aiHeaderSettings", [], true)
             const compBox = findByName(chat, "aiComposer", [], false)
             verify(frame && title && hist && newBtn && settings && compBox, "All header and composer controls must exist")
 
-            // Width 401: above <= 400 breakpoint (1 px border + 14 px padding = 15 px inset).
+            // Below 520 px the panel has 12 px of padding and no outline.
             compare(chat.compact, false, "compact must be false at width 401")
             compare(chat.narrow, false, "narrow must be false at width 401")
-            compare(frame.padding, 14, "padding must be 14 at width 401")
+            compare(frame.padding, 12, "padding must be 12 at width 401")
             compare(title.font.pixelSize, 16, "title must be 16 px at width 401")
             compare(settings.visible, true, "⚙ must be visible at width 401")
-            let rt = rectIn(title, frame), rh = rectIn(hist, frame), rn = rectIn(newBtn, frame), rs = rectIn(settings, frame)
-            verify(Math.abs(rt.x - 15) <= 0.5, "Left inset at 401 must be 15, got " + rt.x)
-            verify(Math.abs((frame.width - rs.r) - 15) <= 0.5, "Right inset at 401 must be 15, got " + (frame.width - rs.r))
-            verify(Math.abs((rn.x - rh.r) - 12) <= 0.5, "Header gap at 401 must be 12, got " + (rn.x - rh.r))
-            verify(Math.abs((rs.x - rn.r) - 12) <= 0.5, "Header gap at 401 must be 12, got " + (rs.x - rn.r))
+            let rt = rectIn(brand, frame), rh = rectIn(hist, frame), rn = rectIn(newBtn, frame), rs = rectIn(settings, frame)
+            verify(Math.abs(rt.x - 12) <= 0.5, "Left inset at 401 must be 12, got " + rt.x)
+            verify(Math.abs((frame.width - rs.r) - 12) <= 0.5, "Right inset at 401 must be 12, got " + (frame.width - rs.r))
+            verify(Math.abs((rn.x - rh.r) - 4) <= 0.5, "Header gap at 401 must be 4, got " + (rn.x - rh.r))
+            verify(Math.abs((rs.x - rn.r) - 4) <= 0.5, "Header gap at 401 must be 4, got " + (rs.x - rn.r))
             verifyToolsRow(compBox, 12, 10, 8, "w=401")
 
-            // Width 400 (inclusive <= 400 boundary) and 399: compact branch (1 px border + 10 px padding = 11 px inset).
+            // Width 400 (inclusive <= 400 boundary) and 399: the compact composer, the same header.
             const compactWidths = [400, 399]
             for (let i = 0; i < compactWidths.length; ++i) {
                 const w = compactWidths[i]
@@ -634,16 +641,17 @@ Item {
                 compare(chat.width, w)
                 compare(chat.compact, true, "compact must be true at width " + w)
                 compare(chat.narrow, false, "narrow must be false at width " + w)
-                compare(frame.padding, 10, "padding must be 10 at width " + w)
-                compare(title.font.pixelSize, 14, "title must be 14 px at width " + w)
+                compare(frame.padding, 12, "padding must be 12 at width " + w)
+                compare(title.font.pixelSize, 16, "title must be 16 px at width " + w)
                 compare(settings.visible, true, "⚙ must be visible at width " + w)
-                rt = rectIn(title, frame); rh = rectIn(hist, frame); rn = rectIn(newBtn, frame); rs = rectIn(settings, frame)
-                verify(Math.abs(rt.x - 11) <= 0.5, "Left inset at " + w + " must be 11, got " + rt.x)
-                verify(Math.abs(Math.min(rt.y, rh.y, rn.y, rs.y) - 11) <= 0.5, "Top inset at " + w + " must be 11")
-                verify(Math.abs((frame.width - rs.r) - 11) <= 0.5, "Right inset at " + w + " must be 11, got " + (frame.width - rs.r))
+                rt = rectIn(brand, frame); rh = rectIn(hist, frame); rn = rectIn(newBtn, frame); rs = rectIn(settings, frame)
+                verify(Math.abs(rt.x - 12) <= 0.5, "Left inset at " + w + " must be 12, got " + rt.x)
+                // The 28 px buttons are centred in the 32 px header.
+                verify(Math.abs(Math.min(rt.y, rh.y, rn.y, rs.y) - 14) <= 0.5, "Top inset at " + w + " must be 14")
+                verify(Math.abs((frame.width - rs.r) - 12) <= 0.5, "Right inset at " + w + " must be 12, got " + (frame.width - rs.r))
                 verify(rt.x < rh.x && rh.r <= rn.x && rn.r <= rs.x, "Header order must hold at width " + w)
-                verify(Math.abs((rn.x - rh.r) - 6) <= 0.5, "Header gap at " + w + " must be 6, got " + (rn.x - rh.r))
-                verify(Math.abs((rs.x - rn.r) - 6) <= 0.5, "Header gap at " + w + " must be 6, got " + (rs.x - rn.r))
+                verify(Math.abs((rn.x - rh.r) - 4) <= 0.5, "Header gap at " + w + " must be 4, got " + (rn.x - rh.r))
+                verify(Math.abs((rs.x - rn.r) - 4) <= 0.5, "Header gap at " + w + " must be 4, got " + (rs.x - rn.r))
                 verifyToolsRow(compBox, 12, 10, 5, "w=" + w)
             }
 
@@ -654,9 +662,9 @@ Item {
             compare(chat.compact, true)
             compare(chat.narrow, false, "narrow must be false at width 261")
             compare(settings.visible, true, "⚙ must stay visible at width 261")
-            rt = rectIn(title, frame); rh = rectIn(hist, frame); rn = rectIn(newBtn, frame); rs = rectIn(settings, frame)
-            verify(Math.abs(rt.x - 11) <= 0.5, "Left inset at 261 must be 11, got " + rt.x)
-            verify(Math.abs((frame.width - rs.r) - 11) <= 0.5, "Right inset at 261 must be 11, got " + (frame.width - rs.r))
+            rt = rectIn(brand, frame); rh = rectIn(hist, frame); rn = rectIn(newBtn, frame); rs = rectIn(settings, frame)
+            verify(Math.abs(rt.x - 12) <= 0.5, "Left inset at 261 must be 12, got " + rt.x)
+            verify(Math.abs((frame.width - rs.r) - 12) <= 0.5, "Right inset at 261 must be 12, got " + (frame.width - rs.r))
             verify(rt.r <= rh.x + 0.5 && rh.r <= rn.x + 0.5 && rn.r <= rs.x + 0.5, "Header items must not overlap at width 261")
             // Below 368 the tools row widens by 6 on each side and its gap is 3.
             verifyToolsRow(compBox, 6, 10, 3, "w=261")
@@ -668,10 +676,10 @@ Item {
             compare(chat.compact, true)
             compare(chat.narrow, true, "narrow must be true at width 260")
             compare(settings.visible, false, "⚙ must be hidden at width 260")
-            rt = rectIn(title, frame); rh = rectIn(hist, frame); rn = rectIn(newBtn, frame)
-            verify(Math.abs(rt.x - 11) <= 0.5, "Left inset at 260 must be 11, got " + rt.x)
-            verify(Math.abs((frame.width - rn.r) - 11) <= 0.5, "Right inset at 260 must be 11, got " + (frame.width - rn.r))
-            verify(Math.abs((rn.x - rh.r) - 6) <= 0.5, "Header gap at 260 must be 6, got " + (rn.x - rh.r))
+            rt = rectIn(brand, frame); rh = rectIn(hist, frame); rn = rectIn(newBtn, frame)
+            verify(Math.abs(rt.x - 12) <= 0.5, "Left inset at 260 must be 12, got " + rt.x)
+            verify(Math.abs((frame.width - rn.r) - 12) <= 0.5, "Right inset at 260 must be 12, got " + (frame.width - rn.r))
+            verify(Math.abs((rn.x - rh.r) - 4) <= 0.5, "Header gap at 260 must be 4, got " + (rn.x - rh.r))
             verifyToolsRow(compBox, 8, 8, 4, "w=260")
         }
 
@@ -875,9 +883,10 @@ Item {
             const unhlPos = unhl.mapToItem(scene, 0, 0)
             const hlBg = img.pixel(Math.round((hlPos.x + 4) * scale), Math.round((hlPos.y + hl.height / 2) * scale))
             const unhlBg = img.pixel(Math.round((unhlPos.x + 4) * scale), Math.round((unhlPos.y + unhl.height / 2) * scale))
-            compare(colorHex(unhlBg), data.bg, data.tag + " popup bg pixel must match mockup bg")
-            compare(colorHex(hlBg), data.accent, data.tag + " highlighted item bg pixel must match mockup accent")
-            compare(colorHex(bg.border.color), data.line, data.tag + " popup border color must match line")
+            const drawn = Drawing.tokens[data.tag]
+            compare(colorHex(unhlBg), drawn.raised, data.tag + " popup bg pixel")
+            compare(colorHex(hlBg), drawn.bubble, data.tag + " the chosen mode is filled")
+            compare(colorHex(bg.border.color), drawn.outline, data.tag + " popup border color")
             verify(contrast(bg.border.color, unhlBg) >= 3.0, data.tag + " popup border contrast must be >= 3.0")
             verify(contrast(labelColor(hl), hlBg) >= 4.5, data.tag + " highlighted item text contrast must be >= 4.5")
             verify(contrast(labelColor(unhl), unhlBg) >= 4.5, data.tag + " unhighlighted item text contrast must be >= 4.5")
@@ -1361,7 +1370,7 @@ Item {
             keyClick(Qt.Key_Tab)
             tryCompare(Window.window, "activeFocusItem", composer, 500)
 
-            // Keyboard open with Space + live status/action updates while open + Escape returns focus to composer.
+            // Keyboard open with Space + live status/action updates while open + Escape returns focus to the gear.
             chat.phase = "offline"
             chat.used = 1
             settings.forceActiveFocus()
@@ -1380,7 +1389,7 @@ Item {
 
             keyClick(Qt.Key_Escape)
             tryCompare(menu, "opened", false, 1000)
-            tryCompare(composer, "activeFocus", true, 500)
+            tryCompare(settings, "activeFocus", true, 500)
 
             // Keyboard open with Return -> Down -> Return triggers Đăng xuất exactly once and returns focus to composer.
             chat.phase = "ready"
@@ -1394,7 +1403,7 @@ Item {
             tryCompare(chat, "pending", false, 2000)
             compare(scene.sentRequests.length, 1, "Keyboard activation must dispatch logout exactly once")
             compare(scene.sentRequests[0], "logout")
-            tryCompare(composer, "activeFocus", true, 500)
+            tryCompare(settings, "activeFocus", true, 500)
 
             // Clicking ⚙ a second time while menu is open closes it instead of reopening.
             chat.phase = "offline"
@@ -1402,7 +1411,7 @@ Item {
             tryCompare(menu, "opened", true, 1000)
             mouseClick(settings)
             tryCompare(menu, "opened", false, 1000)
-            tryCompare(composer, "activeFocus", true, 500)
+            tryCompare(settings, "activeFocus", true, 500)
         }
 
         function test_settings_menu_pending_and_narrow() {
@@ -1468,24 +1477,22 @@ Item {
             const logoutItem = findByName(menu, "aiLogoutMenuItem", [], true)
             verify(statusItem && logoutItem)
 
-            // Sample rendered menu background inside the open popup.
-            const img = grabImage(scene)
-            verify(img && img.width > 0 && img.height > 0, "grabImage failed")
-            const sx = img.width / scene.width
-            const sy = img.height / scene.height
+            // Sample the rendered menu background. A grab of the scene holds only its top left
+            // part at a scale above 1, so the background is grabbed by itself.
             const menuBgItem = menu.background
             verify(menuBgItem !== null, "Expected menu background item")
-            const mp = menuBgItem.mapToItem(scene, 0, 0)
-            const menuBgPixel = img.pixel(Math.round((mp.x + menuBgItem.width - 6) * sx), Math.round((mp.y + 6) * sy))
+            let menuBgPixel = null
+            sampleGrab(menuBgItem, function(pxAt) { menuBgPixel = pxAt(menuBgItem.width - 8, 8) })
 
             const statusCol = labelColor(statusItem)
             const cStatus = contrast(statusCol, menuBgPixel)
             verify(cStatus >= 4.5, "Disabled status MenuItem contrast must be >= 4.5, got " + cStatus.toFixed(2)
                 + " (" + colorHex(statusCol) + " on " + colorHex(menuBgPixel) + ")")
 
-            compare(colorHex(menuBgPixel), data.bg, "Menu background must use mockup bg token, got " + colorHex(menuBgPixel))
+            const drawn = Drawing.tokens[data.tag]
+            compare(colorHex(menuBgPixel), drawn.raised, "Menu background token, got " + colorHex(menuBgPixel))
             verify(menuBgItem.border !== undefined, "Menu background must draw border")
-            compare(colorHex(menuBgItem.border.color), data.line, "Menu border must use mockup line token")
+            compare(colorHex(menuBgItem.border.color), drawn.outline, "Menu border token")
             verify(contrast(menuBgItem.border.color, menuBgPixel) >= 3.0, "Menu border contrast must be >= 3.0")
 
             const actionCol = labelColor(logoutItem)
@@ -1887,7 +1894,8 @@ Item {
             const ppInChat = panel.mapToItem(chat, 0, 0)
             sampleGrab(chat, function(cpx) {
                 const leftEdgePx = cpx(ppInChat.x + 0.5, ppInChat.y + panel.height * 0.8)
-                compare(colorHex(leftEdgePx), data.bg, "Transcript left edge must be borderless (bg), got " + colorHex(leftEdgePx))
+                compare(colorHex(leftEdgePx), Drawing.tokens[data.tag].panel,
+                        "Transcript left edge must be borderless (panel), got " + colorHex(leftEdgePx))
             })
 
             // Four corners of longBubble (transparent outside rounded arcs, card inside; guaranteed large enough for 14/14/3/14).
@@ -2258,14 +2266,11 @@ Item {
             waitForPolish(popupLayout)
             wait(60)
 
-            const title = findByName(chat, "aiHeaderTitle", [], false)
-            const newBtn = findByName(chat, "aiHeaderNew", [], false)
-            const settings = findByName(chat, "aiHeaderSettings", [], false)
             const attach = findByName(chat, "aiAttach", [], false)
             const chip = findByName(chat, "aiModelChip", [], false)
             const list = findByName(panel, "transcript", [], false)
             const gLabel = findAll(list, n => n instanceof Text && n.text === "✦ Gemini", [], [], false)[0]
-            verify(title && newBtn && settings && attach && chip && gLabel)
+            verify(attach && chip && gLabel)
 
             // Reference ratios measured from Firefox rendering standalone mockup-dark.html
             // (threshold 35% of peak fg-bg distance, matching inkClustersIn below) at the same
@@ -2273,30 +2278,21 @@ Item {
             // 1x backing scale regardless of layout.css.devPixelsPerPx) with "Noto Sans Symbols 2"
             // after system-ui so U+2726 compares the same glyph family as QML/Fedora 43 guest
             // instead of host Adwaita Mono fallback:
-            //   1x:   hdr ✦/I=13/12, hdr ＋/C=11/10, hdr ⚙/C=12/10, gem ✦/G=11/10, tool ＋/H=14/9,  tool ✦/H=10/9
-            //   1.5x: hdr ✦/I=19/17, hdr ＋/C=16/16, hdr ⚙/C=18/16, gem ✦/G=17/15, tool ＋/H=21/14, tool ✦/H=15/14
-            //   2x:   hdr ✦/I=26/23, hdr ＋/C=22/20, hdr ⚙/C=24/20, gem ✦/G=22/21, tool ＋/H=27/18, tool ✦/H=20/18
+            //   1x:   gem ✦/G=11/10, tool ＋/H=14/9,  tool ✦/H=10/9
+            //   1.5x: gem ✦/G=17/15, tool ＋/H=21/14, tool ✦/H=15/14
+            //   2x:   gem ✦/G=22/21, tool ＋/H=27/18, tool ✦/H=20/18
             const refsByScale = {
                 "1": {
-                    hdrStar: 13 / 12,
-                    hdrPlus: 11 / 10,
-                    hdrGear: 12 / 10,
                     gemStar: 11 / 10,
                     toolPlus: 14 / 9,
                     toolStar: 10 / 9
                 },
                 "1.5": {
-                    hdrStar: 19 / 17,
-                    hdrPlus: 16 / 16,
-                    hdrGear: 18 / 16,
                     gemStar: 17 / 15,
                     toolPlus: 21 / 14,
                     toolStar: 15 / 14
                 },
                 "2": {
-                    hdrStar: 26 / 23,
-                    hdrPlus: 22 / 20,
-                    hdrGear: 24 / 20,
                     gemStar: 22 / 21,
                     toolPlus: 27 / 18,
                     toolStar: 20 / 18
@@ -2313,19 +2309,6 @@ Item {
                     return inkClustersIn(pxAt, (r.x - 1) * dpr, (r.y - padY) * dpr, (r.w + 2) * dpr, (r.h + 2 * padY) * dpr, refBg, 0.35)
                 }
 
-                const cTitle = clusters(title, 2, bg)
-                verify(cTitle.length >= 2, "Expected ✦ and Island clusters in aiHeaderTitle")
-                const rHdrStar = cTitle[0].h / cTitle[1].h
-
-                const cNew = clusters(newBtn, 2, bg)
-                verify(cNew.length >= 2, "Expected ＋ and Cuộc clusters in aiHeaderNew")
-                const capC = cNew[1].h
-                const rHdrPlus = cNew[0].h / capC
-
-                const cGear = clusters(settings, 4, bg)
-                verify(cGear.length >= 1, "Expected ⚙ cluster in aiHeaderSettings")
-                const rHdrGear = cGear[0].h / capC
-
                 const cGem = clusters(gLabel, 2, bg)
                 verify(cGem.length >= 2, "Expected ✦ and Gemini clusters in assistantLabel")
                 const rGemStar = cGem[0].h / cGem[1].h
@@ -2340,9 +2323,6 @@ Item {
                 const rToolStar = cChip[0].h / capH
 
                 const checks = [
-                    ["header ✦/I", rHdrStar, refs.hdrStar, cTitle[0].h, cTitle[1].h],
-                    ["header ＋/C", rHdrPlus, refs.hdrPlus, cNew[0].h, capC],
-                    ["header ⚙/C", rHdrGear, refs.hdrGear, cGear[0].h, capC],
                     ["assistant ✦/G", rGemStar, refs.gemStar, cGem[0].h, cGem[1].h],
                     ["tools ＋/H", rToolPlus, refs.toolPlus, cAttach[0].h, capH],
                     ["tools ✦/H", rToolStar, refs.toolStar, cChip[0].h, capH]
@@ -2412,6 +2392,331 @@ Item {
                 }
             })
             verify(errs.length === 0, "Line-height metrics mismatch mockup: " + errs.join("; "))
+        }
+
+        // ---- The header and the menus, as drawn ----
+
+        readonly property var drawnSizes: [{ tag: "366", w: 366, h: 350 }, { tag: "600", w: 600, h: 472 }]
+
+        function drawnData(tags) {
+            const rows = []
+            for (const tag of tags)
+                for (const theme of ["light", "dark"])
+                    for (const size of drawnSizes)
+                        rows.push({ tag: (tag.length ? tag + "-" : "") + theme + "-" + size.tag, of: tag,
+                                    theme: theme, w: size.w, h: size.h, suffix: "-" + theme + "-" + size.tag })
+            return rows
+        }
+
+        function loadDrawn(d) {
+            host.width = d.w
+            if (d.theme === "dark")
+                applyPalette("#f2f5fa", "#161a22", "#161a22")
+            else
+                applyPalette("#141c2b", "#f5f7fa", "#f5f7fa")
+            loadChat(d.h, false)
+            loader.Layout.preferredHeight = d.h
+            chat.availableHeight = d.h
+            chat.transportEnabled = true
+            waitForPolish(popupLayout)
+            tryCompare(chat, "height", d.h)
+            tryCompare(chat, "width", d.w)
+            Window.window.requestActivate()
+            drawnPanel.parent = chat
+            drawnPanel.x = 0
+            drawnPanel.y = 0
+            drawnPanel.width = d.w
+            drawnPanel.height = d.h
+        }
+
+        // Opens one menu of the tab the way the owner does, with what the drawing shows in it.
+        function openDrawnMenu(of) {
+            chat.used = 2
+            chat.phase = "ready"
+            chat.modelList = [{ Value: "gemini-4-hydrogen", Name: "Gemini 4 Hydrogen", Current: true },
+                              { Value: "gemini-4-helium", Name: "Gemini 4 Helium", Current: false }]
+            chat.effortList = ["Low", "Medium", "High", "Extra"].map(name => ({
+                Value: name.toLowerCase(), Name: name, Current: name === "Medium" }))
+            waitForPolish(popupLayout)
+            wait(20)
+            const byName = name => findByName(chat, name, [], false)
+            let button = null, popup = null
+            if (of === "gear") {
+                button = byName("aiHeaderSettings")
+                popup = findByName(chat, "aiSettingsMenu", [], true)
+                mouseClick(button)
+            } else if (of === "plus") {
+                button = byName("aiAttach")
+                popup = findByName(chat, "aiAttachMenu", [], true)
+                mouseClick(button)
+            } else if (of === "model") {
+                button = byName("aiModelChip")
+                popup = findByName(chat, "aiModelMenu", [], true)
+                mouseClick(button)
+            } else if (of === "review") {
+                button = byName("aiReviewMode")
+                popup = button.popup
+                mouseClick(button)
+            } else if (of === "folder") {
+                button = byName("aiAttach")
+                popup = findByName(chat, "aiFolderPopup", [], true)
+                // Nothing answers here; an empty answer would end the session and close the list.
+                scene.holdReplies = true
+                chat.foldersRequested()
+            } else {
+                button = byName("aiComposer")
+                popup = findByName(chat, "aiMention", [], true)
+                popup.hasReply = true
+                popup.decoratedFolders = [{ folderId: "a", mentionLabel: "Dự án" }, { folderId: "b", mentionLabel: "Nhóm" },
+                                          { folderId: "c", mentionLabel: "Tài liệu" }]
+                popup.matches = [{ Name: "Báo cáo tháng 12.pdf", Folder: "a", Rel: "Báo cáo tháng 12.pdf" },
+                                 { Name: "Báo cáo tuần.txt", Folder: "b", Rel: "Báo cáo tuần.txt" },
+                                 { Name: "Biểu đồ báo cáo.png", Folder: "c", Rel: "Biểu đồ báo cáo.png" }]
+                popup.open()
+            }
+            tryCompare(popup, "opened", true, 1000)
+            waitForPolish(popupLayout)
+            wait(30)
+            return { button: button, popup: popup }
+        }
+
+        function test_menu_sits_4px_from_its_button_data() {
+            return drawnData(["gear", "plus", "model", "review"])
+        }
+        function test_menu_sits_4px_from_its_button(d) {
+            loadDrawn(d)
+            const open = openDrawnMenu(d.of)
+            const menu = open.popup.background
+            const m = menu.mapToItem(chat, 0, 0)
+            const b = open.button.mapToItem(chat, 0, 0)
+            const gap = d.of === "gear" ? m.y - (b.y + open.button.height) : b.y - (m.y + menu.height)
+            fuzzyCompare(gap, 4, 0.5, d.tag + " gap " + gap)
+            const pad = d.w < 520 ? 12 : 16
+            verify(m.x >= pad - 0.5 && m.x + menu.width <= chat.width - pad + 0.5,
+                   d.tag + " menu from " + m.x + " to " + (m.x + menu.width))
+            open.popup.close()
+        }
+
+        function test_mention_list_sits_4px_above_composer_data() {
+            return drawnData([""])
+        }
+        function test_mention_list_sits_4px_above_composer(d) {
+            loadDrawn(d)
+            const open = openDrawnMenu("mention")
+            const menu = open.popup.background
+            const m = menu.mapToItem(chat, 0, 0)
+            const c = open.button.mapToItem(chat, 0, 0)
+            fuzzyCompare(c.y - (m.y + menu.height), 4, 0.5, "gap")
+            fuzzyCompare(m.x, c.x, 0.5, "left edge of the composer")
+        }
+
+        function test_menus_fit_in_260x200_data() {
+            const rows = ["gear", "plus", "model", "review", "mention", "folder"].map(of => ({ tag: of, of: of }))
+            // With a notice in the dock, which pushes the composer and leaves less room.
+            for (const of of ["plus", "model", "review", "mention", "folder"])
+                rows.push({ tag: of + "-notice", of: of, notice: true })
+            return rows
+        }
+
+        // Inside the panel, with some height, and over its button only when there is no room above it.
+        function placedWell(open) {
+            const face = open.popup.background
+            const m = face.mapToItem(chat, 0, 0)
+            const b = open.button.mapToItem(chat, 0, 0)
+            verify(m.x >= -0.5 && m.x + face.width <= chat.width + 0.5, "sideways " + m.x + " + " + face.width)
+            verify(m.y >= -0.5 && m.y + face.height <= chat.height + 0.5, "outside " + m.y + " + " + face.height)
+            verify(face.height >= 44, "height " + face.height)
+            const above = m.y + face.height <= b.y - 3.5, below = m.y >= b.y + open.button.height + 3.5
+            verify(above || below || b.y - 8 < 44,
+                   "covers its button: menu " + m.y + " to " + (m.y + face.height) + ", button at " + b.y)
+        }
+
+        function test_menus_fit_in_260x200(d) {
+            host.width = 260
+            applyPalette("#141c2b", "#f5f7fa", "#f5f7fa")
+            loadChat(200, false)
+            chat.transportEnabled = true
+            tryCompare(chat, "height", 200)
+            if (d.of === "gear") {
+                // The gear is hidden at this width.
+                host.width = 261
+                waitForPolish(popupLayout)
+            }
+            if (d.notice)
+                chat.showDockNotice(["Danh sách tệp vừa thay đổi. Kiểm tra lại rồi gửi."], false)
+            placedWell(openDrawnMenu(d.of))
+        }
+
+        function test_menus_stay_placed_while_the_panel_changes_data() {
+            return ["gear", "plus", "model", "review", "mention", "folder"].map(of => ({ tag: of, of: of }))
+        }
+        function test_menus_stay_placed_while_the_panel_changes(d) {
+            host.width = 366
+            applyPalette("#141c2b", "#f5f7fa", "#f5f7fa")
+            loadChat(350, false)
+            chat.transportEnabled = true
+            const open = openDrawnMenu(d.of)
+            for (const width of [450, 600, 265]) {
+                host.width = width
+                waitForPolish(popupLayout)
+                wait(30)
+                compare(open.popup.opened, true, "still open at " + width)
+                placedWell(open)
+            }
+        }
+
+        function headerBar() {
+            const bar = findByName(chat, "aiHeader", [], false)
+            verify(bar !== null, "aiHeader")
+            return bar
+        }
+
+        function test_header_matches_drawing_data() {
+            return drawnData(["empty", "opened"])
+        }
+        function test_header_matches_drawing(d) {
+            loadDrawn(d)
+            chat.used = 2
+            // The drawing shows "Cuộc mới" in its ink; today it can only be used after a cut.
+            chat.phase = "interrupted"
+            const bar = headerBar()
+            const state = d.of + d.suffix
+            if (d.of === "opened") {
+                bar.title = Drawing.states[state].titleText.text
+                bar.showsChat = true
+            }
+            waitForPolish(popupLayout)
+            wait(30)
+            const byName = name => findByName(chat, name, [], false)
+            const brand = byName("aiHeaderBrand")
+            drawing.matches(byName("aiFrame"), state, "panel")
+            drawing.matches(bar, state, "head")
+            drawing.matches(brand, state, "title")
+            drawing.matches(findByName(brand, "aiGlyph", [], false), state, "titleIcon")
+            drawing.matches(byName("aiHeaderTitle"), state, "titleText")
+            drawing.matches(byName("aiHeaderHistory"), state, "history")
+            drawing.matches(byName("aiHeaderNew"), state, "new")
+            drawing.matches(byName("aiHeaderSettings"), state, "gear")
+            compare(String(findByName(byName("aiHeaderSettings"), "aiGlyph", [], false).color),
+                    Drawing.states[state].gear.fg)
+            const icons = d.of === "opened" && d.w < 520
+            compare(findByName(chat, "aiHeaderHistoryText", [], true).visible, !icons)
+        }
+
+        function test_long_title_is_elided_and_leaves_the_buttons() {
+            loadDrawn({ w: 366, h: 350, theme: "light" })
+            const bar = headerBar()
+            bar.title = "Một cuộc trò chuyện rất dài ".repeat(3).slice(0, 80)
+            compare(bar.title.length, 80)
+            for (const showsChat of [true, false]) {
+                bar.showsChat = showsChat
+                waitForPolish(popupLayout)
+                wait(20)
+                const title = findByName(chat, "aiHeaderTitle", [], false)
+                const history = findByName(chat, "aiHeaderHistory", [], false)
+                compare(title.truncated, true)
+                const right = title.mapToItem(chat, title.width, 0).x
+                const left = history.mapToItem(chat, 0, 0).x
+                verify(right <= left - 4 + 0.5, "title ends at " + right + ", history starts at " + left)
+                verify(title.width > 40, "a title can still be read: " + title.width)
+            }
+        }
+
+        function shownNamed(node, name, out, seen) {
+            if (!node || !node.visible || seen.indexOf(node) !== -1)
+                return out
+            seen.push(node)
+            if (node.objectName === name)
+                out.push(node)
+            if (node.contentItem)
+                shownNamed(node.contentItem, name, out, seen)
+            for (let i = 0; node.children && i < node.children.length; ++i)
+                shownNamed(node.children[i], name, out, seen)
+            return out
+        }
+
+        // The menu is measured from its own corner; where it is on the panel is checked above.
+        function placeDrawnPanel(menu, drawn) {
+            const at = menu.mapToItem(chat, 0, 0)
+            drawnPanel.x = at.x - drawn.x
+            drawnPanel.y = at.y - drawn.y
+        }
+
+        function test_menus_match_the_drawing_data() {
+            return drawnData(["settings-menu", "attach-menu", "review-menu", "model-effort", "mention-results"])
+        }
+        function test_menus_match_the_drawing(d) {
+            loadDrawn(d)
+            const of = { "settings-menu": "gear", "attach-menu": "plus", "review-menu": "review",
+                         "model-effort": "model", "mention-results": "mention" }[d.of]
+            const state = d.of + d.suffix
+            const drawn = Drawing.states[state]
+            const open = openDrawnMenu(of)
+            const popup = open.popup
+            placeDrawnPanel(popup.background, drawn.menu)
+            drawing.matches(popup, state, "menu")
+            const inMenu = name => findByName(popup.contentItem, name, [], false)
+            const all = name => shownNamed(popup.contentItem, name, [], [])
+            const check = (item, name) => drawing.matches(item, state, name)
+            if (of === "gear") {
+                check(inMenu("aiStatusMenuItem"), "menuRow0")
+                check(inMenu("aiLogoutMenuItem"), "menuRow1")
+                drawnPanel.x = 0
+                drawnPanel.y = 0
+                check(popup, "menu")
+                check(open.button, "gear")
+            } else if (of === "plus") {
+                const rows = [inMenu("aiAttachFilesItem"), inMenu("aiAttachFoldersItem")]
+                rows.forEach((row, i) => {
+                    check(row, "menuRow" + i)
+                    check(findByName(row, "aiGlyph", [], false), "menuIcon" + i)
+                })
+            } else if (of === "review") {
+                const rows = [inMenu("aiReviewAsk"), inMenu("aiReviewAuto")]
+                check(rows[0], "menuRow0")
+                check(rows[1], "menuRow1")
+                check(findByName(rows[0], "aiGlyph", [], false), "menuCheck")
+            } else if (of === "model") {
+                // The toolbar of the narrow panel already puts the chip where the drawing has it.
+                if (d.w === 366) {
+                    drawnPanel.x = 0
+                    drawnPanel.y = 0
+                    check(popup, "menu")
+                    placeDrawnPanel(popup.background, drawn.menu)
+                }
+                check(inMenu("aiModelLabel"), "menuLabel0")
+                check(inMenu("aiEffortLabel"), "menuLabel1")
+                const rows = all("aiModelRow"), cells = all("aiEffortCell")
+                compare(rows.length, 2)
+                compare(cells.length, 4)
+                rows.forEach((row, i) => check(row, "menuRow" + i))
+                cells.forEach((cell, i) => check(cell, "effort" + i))
+                // The chosen effort has a check mark before its name: not colour alone.
+                waitForRendering(popup.contentItem)
+                cells.forEach((cell, i) => {
+                    const mark = findByName(cell, "aiGlyph", [], false)
+                    compare(mark !== null && mark.visible, i === 1, "check mark on effort " + i)
+                })
+                const mark = findByName(cells[1], "aiGlyph", [], false)
+                const word = findByName(cells[1], "aiEffortName", [], false)
+                const left = mark.mapToItem(cells[1], 0, 0).x
+                compare([mark.name, mark.width], ["check", 16])
+                verify(Qt.colorEqual(mark.color, word.color), "the mark has the name's ink")
+                fuzzyCompare(word.mapToItem(cells[1], 0, 0).x - left - mark.width, 4, 1)
+                fuzzyCompare(left, cells[1].width - word.mapToItem(cells[1], word.width, 0).x, 1.5)
+                check(findByName(rows[0], "aiGlyph", [], false), "menuCheck")
+                check(inMenu("aiModelReset"), "effortReset")
+            } else {
+                check(inMenu("aiMentionLabel"), "menuLabel0")
+                const rows = all("aiMentionRow")
+                compare(rows.length, 3)
+                rows.forEach((row, i) => {
+                    check(row, "menuRow" + i)
+                    check(findByName(row, "aiGlyph", [], false), "menuIcon" + i)
+                    check(findByName(row, "aiMentionName", [], false), "menuRowText" + i)
+                    check(findByName(row, "aiMentionLocation", [], false), "location" + i)
+                })
+            }
         }
     }
 }

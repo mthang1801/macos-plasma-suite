@@ -573,7 +573,8 @@ Item {
             compare(composer.height, hAtMin.composer, "composer height must stay fixed")
             const deltaChat = chat.height - hAtMin.chat
             verify(deltaChat > 250, "TrialChat must absorb extra height, delta=" + deltaChat)
-            verify(Math.abs((transcript.height - hAtMin.transcript) - deltaChat) <= 2,
+            // From 520 px the panel's padding is 16, not 12, at the top and at the bottom.
+            verify(Math.abs((transcript.height - hAtMin.transcript) - (deltaChat - 8)) <= 2,
                 "transcript must grow by full extra height: transcriptDelta="
                 + (transcript.height - hAtMin.transcript) + " chatDelta=" + deltaChat)
             compare(fullRoot.popupCardItem.desiredWindowSize(), null)

@@ -133,7 +133,6 @@ Item {
         return chipModelText + (chipEffortText.length > 0 ? (" · " + chipEffortText) : "")
     }
     property bool dragActive: false
-    property bool attachSuppressFocus: false
     property int pendingFocusIndex: -1
     property bool mentionOpen: false
     property int mentionStart: -1
@@ -182,6 +181,13 @@ Item {
     readonly property alias theme: paletteTokens
     readonly property bool compact: width <= 400
     readonly property bool narrow: width <= 260
+
+    // The drawing's tokens. The names above them are for what is not redrawn yet.
+    AiTheme {
+        id: aiTheme
+        dark: paletteTokens.dark
+        panelWidth: chat.width
+    }
 
     QtObject {
         id: paletteTokens
@@ -234,11 +240,8 @@ Item {
             const wasOpen = modelMenu.opened || modelMenu.visible
             closeModelMenu(wasOpen)
             if (!chat.modelFailedDismissed) {
-                const failedName = chat.requestedModelName
-                    || (chat.currentModelChoice ? String(chat.currentModelChoice.Name) : "")
-                    || "mô hình đã chọn"
                 chat.showingModelFailed = true
-                chat.showDockNotice(["Không đổi được sang " + chat.shortName(failedName) + ". Hãy chọn lại mô hình."], false, "warn")
+                chat.showDockNotice([chat.modelFailedText()], false, "warn")
             }
         } else if (chat.phase === "ready") {
             chat.requestedModelName = ""
@@ -354,17 +357,7 @@ Item {
     }
 
     function closeRecordingRivals() {
-        closeMention(false)
-        closeFolderPopup(false)
-        closeModelMenu(false)
-        if (attachMenu.visible || attachMenu.opened) {
-            attachSuppressFocus = true
-            attachMenu.close()
-        }
-        if (settingsMenu.visible || settingsMenu.opened)
-            settingsMenu.close()
-        if (reviewModeBox.popup.visible || reviewModeBox.popup.opened)
-            reviewModeBox.popup.close()
+        closeMenus(null)
     }
 
     // One click, one verb, however long the answer takes.
@@ -395,6 +388,13 @@ Item {
         showingModelFailed = false
     }
 
+    function modelFailedText() {
+        const name = requestedModelName
+            || (currentModelChoice ? String(currentModelChoice.Name) : "")
+            || "mô hình đã chọn"
+        return "Không đổi được sang " + shortName(name) + ". Hãy chọn lại mô hình."
+    }
+
     function defaultModelDisplayName() {
         if (Array.isArray(modelList)) {
             for (let i = 0; i < modelList.length; ++i) {
@@ -403,6 +403,20 @@ Item {
             }
         }
         return "Gemini 4 Hydrogen"
+    }
+
+    // One menu at a time in the tab.
+    function closeMenus(except) {
+        if (except !== mentionPopup)
+            closeMention(false)
+        if (except !== folderPopup)
+            closeFolderPopup(false)
+        if (except !== modelMenu)
+            closeModelMenu(false)
+        for (const menu of [headerRow.settingsMenu, attachMenu, reviewModeBox.popup]) {
+            if (menu !== except && (menu.visible || menu.opened))
+                menu.close()
+        }
     }
 
     function closeModelMenu(restoreFocus) {
@@ -414,14 +428,7 @@ Item {
     function activateModelChip() {
         if (disposed)
             return
-        closeMention(false)
-        closeFolderPopup(false)
-        if (attachMenu.visible || attachMenu.opened) {
-            attachSuppressFocus = true
-            attachMenu.close()
-        }
-        if (settingsMenu.visible || settingsMenu.opened)
-            settingsMenu.close()
+        closeMenus(modelMenu)
         if (modelLocked) {
             closeModelMenu(false)
             showDockNotice([modelLockReason], false, "lock")
@@ -637,11 +644,10 @@ Item {
         closeFolderPopup(false)
         closeModelMenu(false)
         if (attachMenu.visible || attachMenu.opened) {
-            attachSuppressFocus = true
             attachMenu.close()
         }
-        if (settingsMenu.visible || settingsMenu.opened)
-            settingsMenu.close()
+        if (headerRow.settingsMenu.visible || headerRow.settingsMenu.opened)
+            headerRow.settingsMenu.close()
         clearDockNotice()
         pendingShareTurn = turnObj ? {
             Text: String(turnObj.Text),
@@ -950,14 +956,7 @@ Item {
     function openFolderPopup() {
         if (disposed || !canAttach)
             return
-        closeMention(false)
-        closeModelMenu(false)
-        if (attachMenu.visible || attachMenu.opened) {
-            attachSuppressFocus = true
-            attachMenu.close()
-        }
-        if (settingsMenu.visible || settingsMenu.opened)
-            settingsMenu.close()
+        closeMenus(folderPopup)
         folderRefused = false
         pendingFolderFocus = "initial"
         pendingFolderRemoveIndex = -1
@@ -1134,7 +1133,6 @@ Item {
         closeModelMenu(false)
         clearModelCatalog()
         if (attachMenu.visible || attachMenu.opened) {
-            attachSuppressFocus = true
             attachMenu.close()
         }
         fileDialogLoader.active = false
@@ -1640,10 +1638,9 @@ Item {
         fileDialogLoader.active = false
         folderDialogLoader.active = false
         pollTimer.stop()
-        if (settingsMenu.visible || settingsMenu.opened)
-            settingsMenu.close()
+        if (headerRow.settingsMenu.visible || headerRow.settingsMenu.opened)
+            headerRow.settingsMenu.close()
         if (attachMenu.visible || attachMenu.opened) {
-            attachSuppressFocus = true
             attachMenu.close()
         }
         if (reviewModeBox.popup.visible || reviewModeBox.popup.opened)
@@ -1658,7 +1655,6 @@ Item {
             closeMention(false)
             closeFolderPopup(false)
             if (attachMenu.visible || attachMenu.opened) {
-                attachSuppressFocus = true
                 attachMenu.close()
             }
         }
@@ -1697,23 +1693,19 @@ Item {
             closeFolderPopup(false)
             closeModelMenu(false)
         }
-        if (narrow && (settingsMenu.visible || settingsMenu.opened))
-            settingsMenu.close()
+        if (narrow && (headerRow.settingsMenu.visible || headerRow.settingsMenu.opened))
+            headerRow.settingsMenu.close()
         if (narrow && (reviewModeBox.popup.visible || reviewModeBox.popup.opened))
             reviewModeBox.popup.close()
-        if (narrow && (attachMenu.visible || attachMenu.opened)) {
-            attachSuppressFocus = true
+        if (narrow && (attachMenu.visible || attachMenu.opened))
             attachMenu.close()
-        }
     }
 
     onIsShownChanged: {
-        if (!isShown && (settingsMenu.visible || settingsMenu.opened))
-            settingsMenu.close()
-        if (!isShown && (attachMenu.visible || attachMenu.opened)) {
-            attachSuppressFocus = true
+        if (!isShown && (headerRow.settingsMenu.visible || headerRow.settingsMenu.opened))
+            headerRow.settingsMenu.close()
+        if (!isShown && (attachMenu.visible || attachMenu.opened))
             attachMenu.close()
-        }
         if (!isShown && (reviewModeBox.popup.visible || reviewModeBox.popup.opened))
             reviewModeBox.popup.close()
         if (!isShown) {
@@ -1985,18 +1977,17 @@ Item {
         id: aiFrame
         objectName: "aiFrame"
         anchors.fill: parent
-        readonly property real padding: chat.compact ? 10 : 14
-        radius: 18
-        color: theme.bg
-        border.width: 1
-        border.color: theme.line
+        readonly property real padding: aiTheme.pad
+        radius: aiTheme.round
+        color: aiTheme.panel
+        border.width: 0
     }
 
     ColumnLayout {
         id: mainLayout
         anchors.fill: parent
-        anchors.margins: aiFrame.border.width + aiFrame.padding
-        spacing: 10
+        anchors.margins: aiFrame.padding
+        spacing: aiTheme.gap
         palette.window: theme.bg
         palette.windowText: theme.fg
         palette.base: theme.bg
@@ -2014,264 +2005,43 @@ Item {
         palette.disabled.windowText: theme.sub
         palette.disabled.text: theme.sub
 
-        RowLayout {
+        AiHeader {
             id: headerRow
             Layout.fillWidth: true
-            spacing: chat.compact ? 6 : 12
-
-            Item {
-                Layout.fillWidth: true
-                Layout.alignment: Qt.AlignVCenter
-                implicitWidth: Math.ceil(headerTitle.implicitWidth)
-                implicitHeight: headerTitle.height
-
-                C.Label {
-                    id: headerTitle
-                    objectName: "aiHeaderTitle"
-                    x: 0
-                    y: 0
-                    height: Math.round(font.pixelSize * 1.5)
-                    text: "✦ Island AI"
-                    textFormat: Text.PlainText
-                    font.family: "Noto Sans Symbols 2"
-                    font.bold: true
-                    font.pixelSize: chat.compact ? 14 : 16
-                    lineHeightMode: Text.FixedHeight
-                    lineHeight: font.pixelSize * 1.5
-                    verticalAlignment: Text.AlignTop
-                    color: theme.fg
-                }
+            theme: aiTheme
+            settingsVisible: !chat.narrow
+            newEnabled: chat.phase === "interrupted" && chat.used < chat.trialLimit && !chat.pending
+            onNewClicked: {
+                if (newEnabled)
+                    chat.dispatch("reset")
             }
 
-            C.ToolButton {
-                id: historyBtn
-                objectName: "aiHeaderHistory"
-                Layout.alignment: Qt.AlignVCenter
-                enabled: false
-                text: "Lịch sử"
-                Accessible.name: "Lịch sử"
-                Accessible.description: "Chưa có trong bản thử"
-                padding: 0
-                horizontalPadding: 0
-                verticalPadding: 0
-                topPadding: 0
-                bottomPadding: 0
-                leftPadding: 0
-                rightPadding: 0
-                implicitWidth: contentItem.implicitWidth
-                implicitHeight: contentItem.implicitHeight
-                font.pixelSize: 14
-                background: null
-                contentItem: C.Label {
-                    text: historyBtn.text
-                    textFormat: Text.PlainText
-                    font: historyBtn.font
-                    color: theme.sub
-                    verticalAlignment: Text.AlignVCenter
-                }
-            }
-
-            C.ToolButton {
-                id: newChatBtn
-                objectName: "aiHeaderNew"
-                Layout.alignment: Qt.AlignVCenter
-                focusPolicy: Qt.StrongFocus
-                enabled: chat.phase === "interrupted" && chat.used < chat.trialLimit && !chat.pending
-                text: "＋ Cuộc mới"
-                Accessible.name: "Cuộc mới"
-                Accessible.description: "Mở phiên mới · không gửi lại câu cũ"
-                padding: 0
-                horizontalPadding: 0
-                verticalPadding: 0
-                topPadding: 0
-                bottomPadding: 0
-                leftPadding: 0
-                rightPadding: 0
-                implicitWidth: contentItem.implicitWidth
-                implicitHeight: contentItem.implicitHeight
-                font.pixelSize: 14
-                background: Rectangle {
-                    radius: 4
-                    color: newChatBtn.enabled && (newChatBtn.hovered || newChatBtn.down) ? theme.card : "transparent"
-                    border.width: newChatBtn.visualFocus ? 1 : 0
-                    border.color: theme.accent
-                }
-                contentItem: Row {
-                    readonly property color color: theme.sub
-                    spacing: 0
-
-                    C.Label {
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: "＋"
-                        textFormat: Text.PlainText
-                        font.family: "Noto Sans CJK JP"
-                        font.pixelSize: newChatBtn.font.pixelSize
-                        color: theme.sub
-                        verticalAlignment: Text.AlignVCenter
-                    }
-
-                    C.Label {
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: " Cuộc mới"
-                        textFormat: Text.PlainText
-                        font: newChatBtn.font
-                        color: theme.sub
-                        verticalAlignment: Text.AlignVCenter
+            settingsMenu.objectName: "aiSettingsMenu"
+            settingsMenu.panel: chat
+            // While recording Esc belongs to the recording.
+            settingsMenu.closePolicy: chat.recordingActive ? C.Popup.CloseOnPressOutsideParent
+                : (C.Popup.CloseOnEscape | C.Popup.CloseOnPressOutsideParent)
+            settingsMenu.onAboutToShow: chat.closeMenus(headerRow.settingsMenu)
+            settingsMenu.entries: [
+                AiMenuEntry {
+                    objectName: "aiStatusMenuItem"
+                    status: true
+                    enabled: false
+                    text: chat.used + "/" + chat.trialLimit + "  ·  " + (chat.statusLabels[chat.phase] || "")
+                },
+                AiMenuEntry {
+                    objectName: chat.phase === "offline" ? "aiRetryMenuItem" : "aiLogoutMenuItem"
+                    text: chat.phase === "offline" ? "Thử lại" : "Đăng xuất"
+                    enabled: chat.phase === "offline" ? !chat.pending : chat.phase !== "closed"
+                    onTriggered: {
+                        if (chat.phase === "offline") {
+                            if (!chat.pending)
+                                chat.reconnect()
+                        } else if (chat.phase !== "closed")
+                            chat.enqueue("logout")
                     }
                 }
-                Keys.onReturnPressed: if (enabled) clicked()
-                Keys.onEnterPressed: if (enabled) clicked()
-                onClicked: {
-                    if (chat.phase === "interrupted" && chat.used < chat.trialLimit && !chat.pending)
-                        chat.dispatch("reset")
-                }
-            }
-
-            C.ToolButton {
-                id: settingsBtn
-                objectName: "aiHeaderSettings"
-                Layout.alignment: Qt.AlignVCenter
-                visible: !chat.narrow
-                focusPolicy: Qt.StrongFocus
-                text: "⚙"
-                Accessible.name: "Cài đặt"
-                Accessible.role: Accessible.ButtonMenu
-                padding: 0
-                horizontalPadding: 0
-                verticalPadding: 0
-                topPadding: 0
-                bottomPadding: 0
-                leftPadding: 0
-                rightPadding: 0
-                implicitWidth: contentItem.implicitWidth
-                implicitHeight: Math.round(font.pixelSize * 1.5)
-                font.family: "Noto Sans Symbols"
-                font.pixelSize: 14
-                background: Rectangle {
-                    radius: 4
-                    color: settingsBtn.hovered || settingsBtn.down ? theme.card : "transparent"
-                    border.width: settingsBtn.visualFocus ? 1 : 0
-                    border.color: theme.accent
-                }
-                contentItem: C.Label {
-                    text: settingsBtn.text
-                    textFormat: Text.PlainText
-                    font: settingsBtn.font
-                    color: theme.sub
-                    verticalAlignment: Text.AlignVCenter
-                }
-                Keys.onReturnPressed: clicked()
-                Keys.onEnterPressed: clicked()
-                Keys.onDownPressed: if (!settingsMenu.opened) settingsMenu.open()
-                onClicked: settingsMenu.opened ? settingsMenu.close() : settingsMenu.open()
-
-                C.Menu {
-                    id: settingsMenu
-                    objectName: "aiSettingsMenu"
-                    // org.kde.desktop fades out, and open() is ignored until the fade ends.
-                    enter: null
-                    exit: null
-                    x: settingsBtn.width - width
-                    y: settingsBtn.height
-                    padding: 4
-                    // While recording Esc belongs to the recording.
-                    closePolicy: chat.recordingActive ? C.Popup.CloseOnPressOutsideParent
-                        : (C.Popup.CloseOnEscape | C.Popup.CloseOnPressOutsideParent)
-                    palette.window: theme.bg
-                    palette.windowText: theme.fg
-                    palette.base: theme.bg
-                    palette.text: theme.fg
-                    palette.button: theme.card
-                    palette.buttonText: theme.fg
-                    palette.highlight: theme.accent
-                    palette.highlightedText: theme.accentText
-                    palette.mid: theme.line
-                    palette.dark: theme.line
-                    palette.disabled.windowText: theme.sub
-                    palette.disabled.text: theme.sub
-                    palette.disabled.buttonText: theme.sub
-                    background: Rectangle {
-                        implicitWidth: 176
-                        implicitHeight: 40
-                        radius: 8
-                        color: theme.bg
-                        border.width: 1
-                        border.color: theme.line
-                    }
-                    onClosed: {
-                        if (!chat.disposed && chat.isShown)
-                            composer.forceActiveFocus()
-                    }
-
-                    C.MenuItem {
-                        id: statusMenuItem
-                        objectName: "aiStatusMenuItem"
-                        enabled: false
-                        text: chat.used + "/" + chat.trialLimit + "  ·  " + (chat.statusLabels[chat.phase] || "")
-                        leftPadding: 10
-                        rightPadding: 10
-                        topPadding: 6
-                        bottomPadding: 6
-                        background: Item {
-                            implicitWidth: 168
-                            implicitHeight: 28
-                        }
-                        contentItem: C.Label {
-                            text: statusMenuItem.text
-                            textFormat: Text.PlainText
-                            font: statusMenuItem.font
-                            color: theme.sub
-                            verticalAlignment: Text.AlignVCenter
-                        }
-                    }
-                    C.MenuSeparator {
-                        padding: 0
-                        topPadding: 2
-                        bottomPadding: 2
-                        contentItem: Rectangle {
-                            implicitWidth: 168
-                            implicitHeight: 1
-                            color: theme.line
-                        }
-                    }
-                    C.MenuItem {
-                        id: actionMenuItem
-                        objectName: chat.phase === "offline" ? "aiRetryMenuItem" : "aiLogoutMenuItem"
-                        text: chat.phase === "offline" ? "Thử lại" : "Đăng xuất"
-                        enabled: chat.phase === "offline"
-                            ? !chat.pending
-                            : chat.phase !== "closed"
-                        leftPadding: 10
-                        rightPadding: 10
-                        topPadding: 6
-                        bottomPadding: 6
-                        background: Rectangle {
-                            implicitWidth: 168
-                            implicitHeight: 28
-                            radius: 4
-                            color: actionMenuItem.enabled && (actionMenuItem.highlighted || actionMenuItem.down)
-                                ? theme.accent
-                                : "transparent"
-                        }
-                        contentItem: C.Label {
-                            text: actionMenuItem.text
-                            textFormat: Text.PlainText
-                            font: actionMenuItem.font
-                            color: actionMenuItem.enabled && (actionMenuItem.highlighted || actionMenuItem.down)
-                                ? theme.accentText
-                                : (actionMenuItem.enabled ? theme.fg : theme.sub)
-                            verticalAlignment: Text.AlignVCenter
-                        }
-                        onTriggered: {
-                            if (chat.phase === "offline") {
-                                if (!chat.pending)
-                                    chat.reconnect()
-                            } else if (chat.phase !== "closed")
-                                chat.enqueue("logout")
-                        }
-                    }
-                }
-            }
+            ]
         }
 
         AgentPanel {
@@ -2400,13 +2170,7 @@ Item {
                 Layout.preferredHeight: composerInner.implicitHeight + 2 * border.width + 2 * padY
                 readonly property real padX: chat.narrow ? 8 : 12
                 readonly property real padY: chat.narrow ? 8 : 10
-                readonly property real composerBottomGap: aiFrame.border.width + aiFrame.padding
-                readonly property real topEdgeInChat: chat.height - composerBottomGap - height
-                readonly property real mentionMaxHeight: Math.max(36, topEdgeInChat - folderBottomOffset - 6 - (aiFrame.border.width + aiFrame.padding))
                 readonly property real folderBottomOffset: dockNotice.visible ? (dockNotice.height + dockLayout.spacing) : 0
-                readonly property real folderMaxHeight: Math.max(73, topEdgeInChat - folderBottomOffset - 6 - (aiFrame.border.width + aiFrame.padding))
-                readonly property real modelBottomOffset: (dockNotice.visible && chat.showingModelFailed) ? (dockNotice.height + dockLayout.spacing) : 0
-                readonly property real modelMaxHeight: Math.max(73, topEdgeInChat - modelBottomOffset - 6 - (aiFrame.border.width + aiFrame.padding))
                 radius: 14
                 color: theme.card
                 border.width: 1
@@ -2426,11 +2190,10 @@ Item {
 
                 AiMentionPopup {
                     id: mentionPopup
-                    parent: aiComposer
-                    theme: chat.theme
-                    compact: chat.compact
-                    maxWidth: aiComposer.width
-                    maxHeight: aiComposer.mentionMaxHeight
+                    onAboutToShow: chat.closeMenus(mentionPopup)
+                    theme: aiTheme
+                    panel: chat
+                    anchorItem: aiComposer
                     bottomOffset: aiComposer.folderBottomOffset
                     composing: composer.inputMethodComposing
                     matches: chat.mentionMatches
@@ -2453,11 +2216,11 @@ Item {
 
                 AiFolderPopup {
                     id: folderPopup
-                    parent: aiComposer
-                    theme: chat.theme
-                    compact: chat.compact
-                    maxWidth: aiComposer.width
-                    maxHeight: aiComposer.folderMaxHeight
+                    onAboutToShow: chat.closeMenus(folderPopup)
+                    theme: aiTheme
+                    panel: chat
+                    anchorItem: aiComposer
+                    opener: attachBtn
                     bottomOffset: aiComposer.folderBottomOffset
                     canAttach: chat.canAttach
                     refused: chat.folderRefused
@@ -2474,186 +2237,49 @@ Item {
                         if (chat.canAttach && chat.decoratedFolders.length < 8)
                             chat.openFolderDialog(false)
                     }
-                    onClosedByUser: chat.closeFolderPopup(true)
+                    onClosedByUser: chat.closeFolderPopup(false)
                 }
 
                 AiModelMenu {
                     id: modelMenu
-                    parent: aiComposer
-                    theme: chat.theme
-                    compact: chat.compact
-                    maxWidth: aiComposer.width
-                    maxHeight: aiComposer.modelMaxHeight
-                    bottomOffset: aiComposer.modelBottomOffset
+                    onAboutToShow: chat.closeMenus(modelMenu)
+                    theme: aiTheme
+                    panel: chat
+                    anchorItem: modelChip
                     modelList: chat.modelList
                     effortList: chat.effortList
                     missingNotice: chat.phase === "choose" && chat.modelNotice === "missing"
+                    failedNotice: chat.phase === "choose" && chat.modelNotice === "failed" ? chat.modelFailedText() : ""
                     onModelChosen: (value, name, isCurrent) => chat.chooseModel(value, name, isCurrent)
                     onEffortChosen: (value, name, isCurrent) => chat.chooseEffort(value, name, isCurrent)
                     onDefaultChosen: chat.chooseDefaultModel()
-                    onClosedByUser: {
-                        if (!chat.disposed && chat.isShown && chat.modelInteractive)
-                            modelChip.forceActiveFocus()
-                    }
                 }
 
-                C.Menu {
+                AiMenu {
                     id: attachMenu
                     objectName: "aiAttachMenu"
-                    parent: aiComposer
-                    focus: true
-                    enter: null
-                    // Empty, not null: org.kde.desktop reads popup.exit.running.
-                    exit: Transition {}
-                    x: 0
-                    y: -height - 6
-                    width: 208
-                    implicitHeight: 82
-                    // 1 px border and 6 px padding. org.kde.desktop sets each side itself.
-                    padding: 7
-                    topPadding: 7
-                    bottomPadding: 7
-                    leftPadding: 7
-                    rightPadding: 7
-                    topInset: 0
-                    bottomInset: 0
-                    leftInset: 0
-                    rightInset: 0
-                    closePolicy: C.Popup.CloseOnEscape | C.Popup.CloseOnPressOutsideParent
-                    palette.window: theme.card
-                    palette.windowText: theme.fg
-                    palette.base: theme.bg
-                    palette.text: theme.fg
-                    palette.button: theme.card
-                    palette.buttonText: theme.fg
-                    palette.highlight: theme.bg
-                    palette.highlightedText: theme.fg
-                    palette.mid: theme.line
-                    palette.dark: theme.line
-                    background: Rectangle {
-                        implicitWidth: 208
-                        implicitHeight: 82
-                        radius: 14
-                        color: theme.card
-                        border.width: 1
-                        border.color: theme.line
-                    }
-                    onOpened: {
-                        attachMenu.currentIndex = 0
-                        if (attachMenu.contentItem)
-                            attachMenu.contentItem.forceActiveFocus()
-                    }
-                    onClosed: {
-                        const suppress = chat.attachSuppressFocus
-                        chat.attachSuppressFocus = false
-                        if (!suppress && !chat.disposed && chat.isShown)
-                            attachBtn.forceActiveFocus()
-                    }
-
-                    C.MenuItem {
-                        id: attachFilesItem
-                        objectName: "aiAttachFilesItem"
-                        text: "Thêm tệp…"
-                        height: 34
-                        implicitHeight: 34
-                        topInset: 0
-                        bottomInset: 0
-                        leftInset: 0
-                        rightInset: 0
-                        padding: 0
-                        leftPadding: 10
-                        rightPadding: 10
-                        topPadding: 0
-                        bottomPadding: 0
-                        background: Rectangle {
-                            implicitWidth: 194
-                            implicitHeight: 34
-                            radius: 10
-                            color: (attachFilesItem.highlighted || attachFilesItem.down) ? theme.bg : "transparent"
-                            border.width: attachFilesItem.highlighted ? 2 : 0
-                            border.color: theme.accent
-                        }
-                        contentItem: RowLayout {
-                            spacing: 8
-
-                            AiGlyph {
-                                Layout.preferredWidth: 16
-                                Layout.preferredHeight: 16
-                                Layout.alignment: Qt.AlignVCenter
-                                name: "clip"
-                                color: theme.fg
+                    theme: aiTheme
+                    panel: chat
+                    anchorItem: attachBtn
+                    menuWidth: aiTheme.attachMenu
+                    onAboutToShow: chat.closeMenus(attachMenu)
+                    entries: [
+                        AiMenuEntry {
+                            objectName: "aiAttachFilesItem"
+                            text: "Thêm tệp…"
+                            icon: "file"
+                            onTriggered: {
+                                if (chat.canAttach)
+                                    chat.openFileDialog()
                             }
-
-                            C.Label {
-                                Layout.fillWidth: true
-                                Layout.alignment: Qt.AlignVCenter
-                                text: attachFilesItem.text
-                                textFormat: Text.PlainText
-                                font.pixelSize: 13
-                                lineHeightMode: Text.FixedHeight
-                                lineHeight: 18
-                                color: theme.fg
-                            }
+                        },
+                        AiMenuEntry {
+                            objectName: "aiAttachFoldersItem"
+                            text: "Thư mục cho @…"
+                            icon: "folder"
+                            onTriggered: chat.foldersRequested()
                         }
-                        onTriggered: {
-                            chat.attachSuppressFocus = true
-                            attachMenu.close()
-                            if (chat.canAttach)
-                                chat.openFileDialog()
-                        }
-                    }
-
-                    C.MenuItem {
-                        id: attachFoldersItem
-                        objectName: "aiAttachFoldersItem"
-                        text: "Thư mục cho @…"
-                        height: 34
-                        implicitHeight: 34
-                        topInset: 0
-                        bottomInset: 0
-                        leftInset: 0
-                        rightInset: 0
-                        padding: 0
-                        leftPadding: 10
-                        rightPadding: 10
-                        topPadding: 0
-                        bottomPadding: 0
-                        background: Rectangle {
-                            implicitWidth: 194
-                            implicitHeight: 34
-                            radius: 10
-                            color: (attachFoldersItem.highlighted || attachFoldersItem.down) ? theme.bg : "transparent"
-                            border.width: attachFoldersItem.highlighted ? 2 : 0
-                            border.color: theme.accent
-                        }
-                        contentItem: RowLayout {
-                            spacing: 8
-
-                            AiGlyph {
-                                Layout.preferredWidth: 16
-                                Layout.preferredHeight: 16
-                                Layout.alignment: Qt.AlignVCenter
-                                name: "folder"
-                                color: theme.fg
-                            }
-
-                            C.Label {
-                                Layout.fillWidth: true
-                                Layout.alignment: Qt.AlignVCenter
-                                text: attachFoldersItem.text
-                                textFormat: Text.PlainText
-                                font.pixelSize: 13
-                                lineHeightMode: Text.FixedHeight
-                                lineHeight: 18
-                                color: theme.fg
-                            }
-                        }
-                        onTriggered: {
-                            chat.attachSuppressFocus = true
-                            attachMenu.close()
-                            chat.foldersRequested()
-                        }
-                    }
+                    ]
                 }
 
                 ColumnLayout {
@@ -2873,10 +2499,22 @@ Item {
                                 horizontalAlignment: Text.AlignHCenter
                                 verticalAlignment: Text.AlignVCenter
                             }
-                            Keys.onReturnPressed: if (enabled) clicked()
-                            Keys.onEnterPressed: if (enabled) clicked()
-                            Keys.onDownPressed: if (enabled && !attachMenu.opened) { chat.closeMention(false); chat.closeModelMenu(false); attachMenu.open() }
-                            onClicked: { chat.closeMention(false); chat.closeModelMenu(false); attachMenu.opened ? attachMenu.close() : attachMenu.open() }
+                            function byKey() {
+                                focusReason = Qt.ShortcutFocusReason
+                            }
+                            Keys.onReturnPressed: if (enabled) { byKey(); clicked() }
+                            Keys.onEnterPressed: if (enabled) { byKey(); clicked() }
+                            Keys.onSpacePressed: event => { byKey(); event.accepted = false }
+                            Keys.onDownPressed: if (enabled && !attachMenu.opened) { byKey(); attachMenu.open() }
+                            // The folder list hangs from this button too.
+                            onClicked: {
+                                if (folderPopup.opened)
+                                    chat.closeFolderPopup(false)
+                                else if (attachMenu.opened)
+                                    attachMenu.close()
+                                else
+                                    attachMenu.open()
+                            }
                         }
 
                         C.ToolButton {
@@ -3011,23 +2649,17 @@ Item {
                                     Accessible.ignored: true
                                 }
                             }
-                            Keys.onReturnPressed: event => {
+                            function openByKey(event) {
                                 event.accepted = true
+                                focusReason = Qt.ShortcutFocusReason
                                 chat.activateModelChip()
                             }
-                            Keys.onEnterPressed: event => {
-                                event.accepted = true
-                                chat.activateModelChip()
-                            }
-                            Keys.onSpacePressed: event => {
-                                event.accepted = true
-                                chat.activateModelChip()
-                            }
+                            Keys.onReturnPressed: event => openByKey(event)
+                            Keys.onEnterPressed: event => openByKey(event)
+                            Keys.onSpacePressed: event => openByKey(event)
                             Keys.onDownPressed: event => {
-                                if (event.modifiers & Qt.AltModifier) {
-                                    event.accepted = true
-                                    chat.activateModelChip()
-                                }
+                                if (event.modifiers & Qt.AltModifier)
+                                    openByKey(event)
                             }
                             onClicked: chat.activateModelChip()
                         }
@@ -3093,67 +2725,54 @@ Item {
                                 verticalAlignment: Text.AlignTop
                                 Accessible.ignored: true
                             }
-                            delegate: C.ItemDelegate {
-                                id: modeItem
-                                required property string modelData
-                                required property int index
-                                width: ListView.view ? ListView.view.width : reviewModeBox.popup.availableWidth
-                                highlighted: reviewModeBox.highlightedIndex === index
-                                // org.kde.desktop insets the background, so the highlight misses the row edges.
-                                topInset: 0
-                                bottomInset: 0
-                                leftInset: 0
-                                rightInset: 0
-                                padding: 0
-                                leftPadding: 10
-                                rightPadding: 10
-                                topPadding: 6
-                                bottomPadding: 6
-                                contentItem: C.Label {
-                                    text: modeItem.modelData
-                                    textFormat: Text.PlainText
-                                    font: reviewModeBox.font
-                                    color: (modeItem.highlighted || modeItem.down) ? theme.accentText : theme.fg
-                                    verticalAlignment: Text.AlignVCenter
-                                }
-                                background: Rectangle {
-                                    radius: 4
-                                    color: (modeItem.highlighted || modeItem.down) ? theme.accent : "transparent"
+                            Keys.onSpacePressed: event => {
+                                focusReason = Qt.ShortcutFocusReason
+                                event.accepted = false
+                            }
+                            // The pointer highlights rows that the ComboBox does not know about.
+                            Keys.onReleased: event => {
+                                if (reviewMenu.visible && !event.isAutoRepeat && (event.key === Qt.Key_Return
+                                        || event.key === Qt.Key_Enter || event.key === Qt.Key_Space)) {
+                                    event.accepted = true
+                                    reviewMenu.activate(reviewMenu.current)
                                 }
                             }
-                            popup: C.Popup {
-                                enter: null
-                                // Empty, not null: org.kde.desktop reads popup.exit.running.
-                                exit: Transition {}
-                                x: Math.max(-reviewModeBox.x, Math.min(0, toolsRow.width - reviewModeBox.x - width))
-                                y: -height - 2
-                                width: Math.max(120, reviewModeBox.implicitWidth + 24)
-                                implicitHeight: contentItem.implicitHeight + 8
-                                padding: 4
-                                closePolicy: C.Popup.CloseOnEscape | C.Popup.CloseOnPressOutsideParent
-                                palette.window: theme.bg
-                                palette.windowText: theme.fg
-                                palette.base: theme.bg
-                                palette.text: theme.fg
-                                palette.button: theme.card
-                                palette.buttonText: theme.fg
-                                palette.highlight: theme.accent
-                                palette.highlightedText: theme.accentText
-                                palette.mid: theme.line
-                                palette.dark: theme.line
-                                contentItem: ListView {
-                                    clip: true
-                                    implicitHeight: contentHeight
-                                    model: reviewModeBox.popup.visible ? reviewModeBox.delegateModel : null
-                                    currentIndex: reviewModeBox.highlightedIndex
-                                    C.ScrollIndicator.vertical: C.ScrollIndicator {}
+                            function pick(index) {
+                                currentIndex = index
+                                activated(index)
+                            }
+                            popup: AiMenu {
+                                id: reviewMenu
+                                theme: aiTheme
+                                panel: chat
+                                anchorItem: reviewModeBox
+                                menuWidth: aiTheme.reviewMenu
+                                // The ComboBox keeps the focus and the keys.
+                                focus: false
+                                onAboutToShow: {
+                                    chat.closeMenus(reviewMenu)
+                                    current = reviewModeBox.currentIndex
                                 }
-                                background: Rectangle {
-                                    radius: 8
-                                    color: theme.bg
-                                    border.width: 1
-                                    border.color: theme.line
-                                }
+                                entries: [
+                                    AiMenuEntry {
+                                        objectName: "aiReviewAsk"
+                                        text: "Ask Review"
+                                        checked: reviewModeBox.currentIndex === 0
+                                        onTriggered: reviewModeBox.pick(0)
+                                    },
+                                    AiMenuEntry {
+                                        objectName: "aiReviewAuto"
+                                        text: "Auto"
+                                        checked: reviewModeBox.currentIndex === 1
+                                        onTriggered: reviewModeBox.pick(1)
+                                    }
+                                ]
+                            }
+                            Binding {
+                                target: reviewMenu
+                                property: "current"
+                                value: reviewModeBox.highlightedIndex
+                                restoreMode: Binding.RestoreNone
                             }
                             onActivated: index => chat.autoDemo = index === 1
                         }

@@ -5,6 +5,7 @@ import QtQuick.Layouts
 import QtQuick.Templates as T
 import QtTest
 import "AiDraft.js" as AiDraft
+import "drawing.js" as Drawing
 
 Item {
     id: scene
@@ -694,9 +695,9 @@ Item {
 
         function test_mention_states_and_geometry_data() {
             return [
-                { tag: "348", w: 348, h: 350, popupW: 326 },
-                { tag: "368", w: 368, h: 350, popupW: 346 },
-                { tag: "600", w: 600, h: 472, popupW: 382 }
+                { tag: "348", w: 348, h: 350, popupW: 324 },
+                { tag: "368", w: 368, h: 350, popupW: 342 },
+                { tag: "600", w: 600, h: 472, popupW: 384 }
             ]
         }
 
@@ -712,7 +713,7 @@ Item {
             verify(composer && mention)
             composer.forceActiveFocus()
 
-            // 1. Results (3 items) -> height 138, padding 7 on all 4 sides.
+            // 1. Results (3 items) -> height 148, padding 8 on all 4 sides.
             const folders = sampleFolders7()
             const matches = sampleMatches3()
             scene.queuedReplies = [{ isError: false, value: findReply(folders, matches, false) }]
@@ -722,25 +723,26 @@ Item {
             waitForPolish(popupLayout)
             wait(20)
             compare(mention.width, data.popupW, "mention width at " + data.w)
-            compare(mention.height, 138, "mention height with 3 results")
+            compare(mention.height, 148, "mention height with 3 results")
             const firstRow = findByName(mention, "aiMentionRow", [], false)
             verify(firstRow !== null, "first mention row must exist")
             const at = firstRow.mapToItem(mention.background, 0, 0)
-            compare(at.x, 7, "left padding (border 1 + pad 6)")
-            compare(at.y, 7 + 22, "top padding (7) + header (22)")
-            compare(colorHex(firstRow.color), colorHex(chat.theme.bg), "active row uses bg")
+            compare(at.x, 8, "left padding")
+            compare(at.y, 8 + 24, "top padding (8) + header (24)")
+            const drawn = Drawing.tokens[chat.theme.dark ? "dark" : "light"]
+            compare(colorHex(firstRow.color), drawn.bubble, "the active row is filled")
             compare(firstRow.border.width, 0, "active row has no focus border")
             const firstTexts = findAll(firstRow, n => n instanceof Text && n.visible, [], [], false)
-            compare(colorHex(firstTexts[0].color), colorHex(chat.theme.accent), "active name uses accent")
-            compare(colorHex(firstTexts[1].color), colorHex(chat.theme.accent), "active location uses accent")
+            compare(colorHex(firstTexts[0].color), drawn.accent, "active name uses accent")
+            compare(colorHex(firstTexts[1].color), drawn.secondary, "the folder stays in the secondary ink")
             compare(firstTexts[1].text, "Báo cáo · Kế toán")
             compare(firstTexts[0].elide, Text.ElideRight)
-            // Verify bottom and right padding match border(1) + pad(6) = 7 on all sides.
+            // Bottom and right padding are 8 too.
             const botRight = firstRow.mapToItem(mention.background, firstRow.width, firstRow.height)
-            compare(mention.background.width - botRight.x, 7, "right padding 7")
-            compare(mention.background.height - (at.y + 3 * 34), 7, "bottom padding 7")
+            compare(mention.background.width - botRight.x, 8, "right padding 8")
+            compare(mention.background.height - (at.y + 3 * 36), 8, "bottom padding 8")
 
-            // 2. Partial (3 items) -> height 173, warn glyph & copy.
+            // 2. Partial (3 items) -> height 183, warn glyph & copy.
             scene.sentRequests = []
             scene.queuedReplies = [{ isError: false, value: findReply(folders, matches, true) }]
             setDraft(composer, "@bao c", 6)
@@ -748,10 +750,10 @@ Item {
             scene.flushOneReply()
             waitForPolish(popupLayout)
             wait(20)
-            compare(mention.height, 173, "mention height with 3 results + partial footer")
+            compare(mention.height, 183, "mention height with 3 results + partial footer")
             verify(allTexts(mention).indexOf("Mới tìm trong một phần thư mục") !== -1)
 
-            // 3. Empty -> height 66, find glyph & copy.
+            // 3. Empty -> height 70, find glyph & copy.
             scene.sentRequests = []
             scene.queuedReplies = [{ isError: false, value: findReply(folders, [], false) }]
             setDraft(composer, "@phu luc", 8)
@@ -759,12 +761,12 @@ Item {
             scene.flushOneReply()
             waitForPolish(popupLayout)
             wait(20)
-            compare(mention.height, 66, "mention height when empty")
+            compare(mention.height, 70, "mention height when empty")
             verify(allTexts(mention).indexOf("Không tìm thấy tệp.") !== -1)
             const glyphs = findAll(mention, n => n.objectName === "aiGlyph", [], [], false).map(g => g.name)
             verify(glyphs.indexOf("find") !== -1, "empty state must use find glyph")
 
-            // 4. No folder -> height 100, copy, Enter opens the folder chooser.
+            // 4. No folder -> height 106, copy, Enter opens the folder chooser.
             scene.sentRequests = []
             scene.queuedReplies = [{ isError: false, value: findReply([], [], false) }]
             setDraft(composer, "@", 1)
@@ -772,7 +774,7 @@ Item {
             scene.flushOneReply()
             waitForPolish(popupLayout)
             wait(20)
-            compare(mention.height, 100, "mention height with no folder")
+            compare(mention.height, 106, "mention height with no folder")
             verify(allTexts(mention).indexOf("Bạn chưa thêm thư mục.") !== -1)
             verify(allTexts(mention).indexOf("Chọn thư mục…") !== -1)
             keyClick(Qt.Key_Return)
@@ -836,9 +838,9 @@ Item {
 
         function test_folder_popup_crud_focus_and_refused_data() {
             return [
-                { tag: "348", w: 348, h: 350, popupW: 326, listH: 128, refusedListH: 64, popupH: 201, refusedH: 137 },
-                { tag: "368", w: 368, h: 350, popupW: 346, listH: 128, refusedListH: 64, popupH: 201, refusedH: 137 },
-                { tag: "600", w: 600, h: 472, popupW: 382, listH: 192, refusedListH: 160, popupH: 265, refusedH: 233 }
+                { tag: "348", w: 348, h: 350, popupW: 324, listH: 128, refusedListH: 64, popupH: 207, refusedH: 143 },
+                { tag: "368", w: 368, h: 350, popupW: 342, listH: 128, refusedListH: 64, popupH: 207, refusedH: 143 },
+                { tag: "600", w: 600, h: 472, popupW: 384, listH: 192, refusedListH: 160, popupH: 275, refusedH: 243 }
             ]
         }
 
@@ -881,12 +883,12 @@ Item {
             compare(folderList.height, data.listH)
             const firstRow = findByName(folderPopup, "aiFolderRow", [], false)
             const at = firstRow.mapToItem(folderPopup.background, 0, 0)
-            compare(at.x, 7, "folder popup left padding 7")
-            compare(at.y, 7 + 22, "folder popup top padding 7 + header 22")
+            compare(at.x, 8, "folder popup left padding 8")
+            compare(at.y, 8 + 24, "folder popup top padding 8 + header 24")
             const fAdd = findByName(folderPopup, "aiFolderAdd", [], false)
             const fAddBotRight = fAdd.mapToItem(folderPopup.background, fAdd.width, fAdd.height)
-            compare(folderPopup.background.width - fAddBotRight.x, 7, "folder popup right padding 7")
-            compare(folderPopup.background.height - fAddBotRight.y, 7, "folder popup bottom padding 7")
+            compare(folderPopup.background.width - fAddBotRight.x, 8, "folder popup right padding 8")
+            compare(folderPopup.background.height - fAddBotRight.y, 8, "folder popup bottom padding 8")
             verify(allTexts(folderPopup).indexOf("7 / 8") !== -1)
             verify(allTexts(folderPopup).indexOf("· Kế toán (1)") !== -1, "duplicate name+parent must get number 1")
             verify(allTexts(folderPopup).indexOf("· Kế toán (2)") !== -1, "duplicate name+parent must get number 2")

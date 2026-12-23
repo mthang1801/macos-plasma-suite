@@ -14,6 +14,8 @@ TestCase {
 
     AiTheme { id: theme }
     Component { id: glyphComponent; AiGlyph { width: 48; color: "#123456" } }
+    // As wide as a tab of the Island.
+    Component { id: pillComponent; AiTabPill { width: 58; height: 30 } }
     DrawingCheck { id: drawing; test: test; panel: panel }
 
     // Stands for the drawing's panel, away from the corner of the window.
@@ -261,6 +263,55 @@ TestCase {
         return item.data.find(part => part.strokeWidth !== undefined)
     }
 
+    function test_ai_tab_pill_data() {
+        return [{ tag: "light", dark: false, shine: 0.56 }, { tag: "dark", dark: true, shine: 0.28 }]
+    }
+    function test_ai_tab_pill(d) {
+        const pill = createTemporaryObject(pillComponent, test, { dark: d.dark })
+        verify(pill !== null)
+        const drawn = Drawing.tokens[d.tag]
+        const face = findChild(pill, "aiTabPillFace")
+        verify(Qt.colorEqual(face.color, drawn.tabAI), "fill " + face.color)
+        compare(face.color.a, 1)
+        compare(face.radius, 15)
+        compare([face.width, face.height], [58, 30])
+        const shine = findChild(pill, "aiTabPillShine")
+        compare([shine.y, shine.height, shine.radius], [1, 30, 15])
+        fuzzyCompare(shine.color.a, d.shine, 0.01)
+
+        const word = findChild(pill, "aiTabPillText")
+        compare(word.text, "AI")
+        verify(Qt.colorEqual(word.color, drawn.tabInk))
+        compare([word.font.pixelSize, word.font.weight, word.lineHeight], [12, Font.DemiBold, 18])
+        const wand = findChild(pill, "aiGlyph")
+        compare([wand.name, wand.width, wand.height], ["wand", 16, 16])
+        verify(Qt.colorEqual(wand.color, drawn.tabInk))
+        // Icon and word are centred together, 4 px apart.
+        waitForRendering(pill)
+        const at = wand.mapToItem(pill, 0, 0), end = word.mapToItem(pill, word.width, 0)
+        fuzzyCompare(word.mapToItem(pill, 0, 0).x - at.x - 16, 4, 0.01)
+        fuzzyCompare(at.x, 58 - end.x, 1)
+    }
+
+    function luminance(c) {
+        const part = v => v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4)
+        return 0.2126 * part(c.r) + 0.7152 * part(c.g) + 0.0722 * part(c.b)
+    }
+    function test_ai_tab_pill_shows_the_pointer_and_stays_readable() {
+        const pill = createTemporaryObject(pillComponent, test)
+        const word = findChild(pill, "aiTabPillText")
+        compare(word.font.family, theme.sansFamily)
+        waitForRendering(pill)
+        const still = grabImage(pill).pixel(8, 15)
+        verify(pill.hovered !== undefined, "the tab tells the pill about the pointer")
+        pill.hovered = true
+        waitForRendering(pill)
+        const under = grabImage(pill).pixel(8, 15)
+        verify(!Qt.colorEqual(under, still), "a tint under the pointer: " + under)
+        const ratio = (luminance(Qt.color("#ffffff")) + 0.05) / (luminance(under) + 0.05)
+        verify(ratio >= 4.5, "white text on " + under + " is " + ratio)
+    }
+
     function test_every_icon_of_the_drawing_exists() {
         const paths = glyph("plus").paths
         for (const name of ["archive", "arrow", "back", "caret", "checkboxOff", "checkboxOn", "copy", "download",
@@ -297,6 +348,13 @@ TestCase {
         compare(paths.warn, paths.warning)
         compare(paths.clip, "M9 14L17 6A2 2 0 0 1 20 9L10 19A4 4 0 0 1 4 13L14 3M8 15L16 7")
         compare(paths.play, "M8 5V19L19 12Z")
+    }
+
+    // The drawing's folder has a plus and belongs to the entry that adds folders.
+    function test_a_folder_that_is_there_has_no_plus() {
+        const paths = glyph("plus").paths
+        compare(paths.folderPlain, "M2 5H10L12 7H22V20H2ZM2 10H22")
+        verify(paths.folderPlain !== paths.folder)
     }
 
     function test_icons_are_stroked_and_filled_as_drawn() {
