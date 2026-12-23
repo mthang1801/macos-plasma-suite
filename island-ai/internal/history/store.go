@@ -609,6 +609,17 @@ func (s *Store) SetSession(chat string, v Session) error {
 	return nil
 }
 
+// Meta returns a conversation's summary from memory without reading its file.
+func (s *Store) Meta(chat string) (Meta, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e, err := s.entryOf(chat)
+	if err != nil {
+		return Meta{}, err
+	}
+	return e.meta(chat), nil
+}
+
 // Session returns the zero value for a conversation that never had one.
 func (s *Store) Session(chat string) (Session, error) {
 	s.mu.Lock()

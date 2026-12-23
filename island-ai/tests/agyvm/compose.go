@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -193,6 +194,48 @@ func (t *trial) draftLocked(chat string) []internalStaged {
 	return t.drafts[chat]
 }
 
+func (t *trial) beginReadLocked(chat string) uint64 {
+	t.readSeq++
+	tok := t.readSeq
+	if t.reads == nil {
+		t.reads = map[uint64]string{}
+	}
+	t.reads[tok] = chat
+	return tok
+}
+
+func (t *trial) hasReadLocked(tok uint64) bool {
+	_, ok := t.reads[tok]
+	return ok
+}
+
+func (t *trial) endReadLocked(tok uint64) {
+	delete(t.reads, tok)
+	if len(t.reads) == 0 {
+		t.reads = nil
+	}
+}
+
+func (t *trial) endRead(tok uint64) {
+	t.mu.Lock()
+	t.endReadLocked(tok)
+	t.mu.Unlock()
+}
+
+// dropReadsLocked removes in-flight read tokens for conversations being deleted.
+// New-chat reads ("") survive delete-all. If the delete then fails for a
+// conversation, its dropped reads are lost while its draft stays.
+func (t *trial) dropReadsLocked(ids []string, deleteAll bool) {
+	for tok, chat := range t.reads {
+		if chat != "" && (deleteAll || slices.Contains(ids, chat)) {
+			delete(t.reads, tok)
+		}
+	}
+	if len(t.reads) == 0 {
+		t.reads = nil
+	}
+}
+
 // stagedBytesLocked counts every conversation's items: the limit is on memory.
 func (t *trial) stagedBytesLocked() int {
 	total := 0
@@ -210,6 +253,7 @@ func (t *trial) stagedBytesLocked() int {
 // endStagingLocked stops voice and rejects what is still being read.
 func (t *trial) endStagingLocked() {
 	t.gen++
+	t.reads = nil
 	t.hasAudioCap = false
 	t.view.CanRecord = false
 	t.view.Recording = nil
@@ -381,7 +425,7 @@ func (t *trial) ensureStageDir(startGen uint64) (string, bool) {
 	return dir, true
 }
 
-func (t *trial) commitItem(startGen uint64, chat string, item attach.Item, rejectName string) (dropped bool, rej *rejectedItem) {
+func (t *trial) commitItem(startGen uint64, chat string, readTok uint64, item attach.Item, rejectName string) (dropped bool, rej *rejectedItem) {
 	id := rand.Text()
 	var dir, thumbPath, thumbURL string
 	if len(item.Thumb) > 0 {
@@ -410,6 +454,13 @@ func (t *trial) commitItem(startGen uint64, chat string, item attach.Item, rejec
 	if t.gen != startGen {
 		t.mu.Unlock()
 		removeStageFiles(dir, []string{thumbPath})
+		return true, nil
+	}
+	if !t.hasReadLocked(readTok) {
+		t.mu.Unlock()
+		if thumbPath != "" {
+			_ = os.Remove(thumbPath)
+		}
 		return true, nil
 	}
 	slots, total := len(t.draftLocked(chat)), t.stagedBytesLocked()
@@ -732,13 +783,15 @@ func (t *trial) handleAttach(raw string) (string, *dbus.Error) {
 		return "", dbus.NewError("org.example.InvalidAction", nil)
 	}
 	t.mu.Lock()
-	if !composeAllowedState(t.view.State) || t.view.Recording != nil {
+	if !composeAllowedState(t.view.State) || t.view.Recording != nil || t.isMutatingLocked(t.chat) {
 		t.mu.Unlock()
 		return "", dbus.NewError("org.example.InvalidAction", nil)
 	}
 	t.view.VoiceNotice = ""
 	startGen, chat := t.gen, t.chat
+	readTok := t.beginReadLocked(chat)
 	t.mu.Unlock()
+	defer t.endRead(readTok)
 
 	rejected := []rejectedItem{}
 	for _, u := range urls {
@@ -750,7 +803,7 @@ func (t *trial) handleAttach(raw string) (string, *dbus.Error) {
 		base := cleanDisplayName(filepath.Base(p), "file")
 
 		t.mu.Lock()
-		if t.gen != startGen {
+		if t.gen != startGen || !t.hasReadLocked(readTok) {
 			t.mu.Unlock()
 			break
 		}
@@ -773,7 +826,7 @@ func (t *trial) handleAttach(raw string) (string, *dbus.Error) {
 			rejected = append(rejected, rejectedItem{Name: base, Reason: attachErrReason(lerr)})
 			continue
 		}
-		dropped, rej := t.commitItem(startGen, chat, item, base)
+		dropped, rej := t.commitItem(startGen, chat, readTok, item, base)
 		if dropped {
 			break
 		}
@@ -790,23 +843,25 @@ func (t *trial) handleMention(raw string) (string, *dbus.Error) {
 	if json.Unmarshal([]byte(raw), &req) != nil || req.Folder == "" || req.Rel == "" {
 		return "", dbus.NewError("org.example.InvalidAction", nil)
 	}
+	base := cleanDisplayName(path.Base(req.Rel), "file")
+	rejected := []rejectedItem{}
 	t.mu.Lock()
-	if !composeAllowedState(t.view.State) || t.view.Recording != nil {
+	if !composeAllowedState(t.view.State) || t.view.Recording != nil || t.isMutatingLocked(t.chat) {
 		t.mu.Unlock()
 		return "", dbus.NewError("org.example.InvalidAction", nil)
 	}
 	t.view.VoiceNotice = ""
 	startGen, chat := t.gen, t.chat
-	atLimit := len(t.staged) >= maxTurnItems
-	t.mu.Unlock()
-
-	base := cleanDisplayName(path.Base(req.Rel), "file")
-	rejected := []rejectedItem{}
-	if atLimit {
+	if len(t.staged) >= maxTurnItems {
+		t.mu.Unlock()
 		rejected = append(rejected, rejectedItem{Name: base, Reason: "count"})
 		data, _ := json.Marshal(attachReply{trialView: t.snapshotView(), Rejected: rejected})
 		return string(data), nil
 	}
+	readTok := t.beginReadLocked(chat)
+	t.mu.Unlock()
+	defer t.endRead(readTok)
+
 	f, err := t.folders.Open(req.Folder, req.Rel)
 	if err != nil {
 		rejected = append(rejected, rejectedItem{Name: base, Reason: "unreadable"})
@@ -817,7 +872,7 @@ func (t *trial) handleMention(raw string) (string, *dbus.Error) {
 	_ = f.Close()
 	if lerr != nil {
 		rejected = append(rejected, rejectedItem{Name: base, Reason: attachErrReason(lerr)})
-	} else if _, rej := t.commitItem(startGen, chat, item, base); rej != nil {
+	} else if _, rej := t.commitItem(startGen, chat, readTok, item, base); rej != nil {
 		rejected = append(rejected, *rej)
 	}
 	data, _ := json.Marshal(attachReply{trialView: t.snapshotView(), Rejected: rejected})
@@ -825,23 +880,24 @@ func (t *trial) handleMention(raw string) (string, *dbus.Error) {
 }
 
 func (t *trial) handlePaste() (string, *dbus.Error) {
+	rejected := []rejectedItem{}
 	t.mu.Lock()
-	if !composeAllowedState(t.view.State) || t.view.Recording != nil {
+	if !composeAllowedState(t.view.State) || t.view.Recording != nil || t.isMutatingLocked(t.chat) {
 		t.mu.Unlock()
 		return "", dbus.NewError("org.example.InvalidAction", nil)
 	}
 	t.view.VoiceNotice = ""
 	startGen, chat := t.gen, t.chat
-	atLimit := len(t.staged) >= maxTurnItems
 	pasteFn := t.pasteCmd
-	t.mu.Unlock()
-
-	rejected := []rejectedItem{}
-	if atLimit {
+	if len(t.staged) >= maxTurnItems {
+		t.mu.Unlock()
 		rejected = append(rejected, rejectedItem{Name: "clipboard", Reason: "count"})
 		data, _ := json.Marshal(attachReply{trialView: t.snapshotView(), Rejected: rejected})
 		return string(data), nil
 	}
+	readTok := t.beginReadLocked(chat)
+	t.mu.Unlock()
+	defer t.endRead(readTok)
 	if pasteFn == nil {
 		pasteFn = runPaste
 	}
@@ -869,7 +925,7 @@ func (t *trial) handlePaste() (string, *dbus.Error) {
 	item, ierr := fromImageWithDecodeLock(raw, name)
 	if ierr != nil {
 		rejected = append(rejected, rejectedItem{Name: name, Reason: attachErrReason(ierr)})
-	} else if _, rej := t.commitItem(startGen, chat, item, name); rej != nil {
+	} else if _, rej := t.commitItem(startGen, chat, readTok, item, name); rej != nil {
 		rejected = append(rejected, *rej)
 	}
 	data, _ := json.Marshal(attachReply{trialView: t.snapshotView(), Rejected: rejected})
@@ -1258,7 +1314,7 @@ func (t *trial) handleVoice(request string) (string, *dbus.Error) {
 
 func (t *trial) startRecording() (string, *dbus.Error) {
 	t.mu.Lock()
-	if t.view.State != "ready" || !t.view.CanRecord || t.screenLocked || t.view.Recording != nil || len(t.staged) >= maxTurnItems {
+	if t.view.State != "ready" || !t.view.CanRecord || t.screenLocked || t.view.Recording != nil || len(t.staged) >= maxTurnItems || t.isMutatingLocked(t.chat) {
 		t.mu.Unlock()
 		return "", dbus.NewError("org.example.InvalidAction", nil)
 	}
@@ -1267,6 +1323,7 @@ func (t *trial) startRecording() (string, *dbus.Error) {
 		return "", dbus.NewError("org.example.NoRoom", nil)
 	}
 	gen := t.gen
+	readTok := t.beginReadLocked(t.chat)
 	t.view.VoiceNotice = ""
 	t.view.Playing = ""
 	t.unseenClip = ""
@@ -1278,6 +1335,7 @@ func (t *trial) startRecording() (string, *dbus.Error) {
 	err := r.Start(t.voiceCtx, t.microphone())
 	t.mu.Lock()
 	if err != nil {
+		t.endReadLocked(readTok)
 		if gen == t.gen {
 			t.view.Recording = nil
 			t.loseMicrophoneLocked()
@@ -1285,7 +1343,7 @@ func (t *trial) startRecording() (string, *dbus.Error) {
 	} else {
 		t.recDone = make(chan struct{})
 		t.discardClip = false
-		go t.collectRecording(gen, r, r.Done())
+		go t.collectRecording(gen, readTok, r, r.Done())
 	}
 	v := t.copyView()
 	t.mu.Unlock()
@@ -1301,12 +1359,13 @@ func (t *trial) loseMicrophoneLocked() {
 
 // The sole collector publishes the item and releases the reservation in
 // the same critical section, even if Stop races the last sample.
-func (t *trial) collectRecording(gen uint64, r *voice.Recorder, done <-chan struct{}) {
+func (t *trial) collectRecording(gen, readTok uint64, r *voice.Recorder, done <-chan struct{}) {
 	<-done
 	att, info, err := r.Stop()
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	defer close(t.recDone)
+	defer t.endReadLocked(readTok)
 	t.recDone = nil
 	if t.gen != gen {
 		return
@@ -1317,10 +1376,12 @@ func (t *trial) collectRecording(gen uint64, r *voice.Recorder, done <-chan stru
 	}
 	if info.Reason == "microphone" {
 		t.loseMicrophoneLocked()
+	} else if !t.hasReadLocked(readTok) {
+		return
 	} else if err == voice.ErrTooShort {
 		t.view.VoiceNotice = "short"
 	}
-	if err != nil {
+	if err != nil || !t.hasReadLocked(readTok) {
 		return
 	}
 	t.recCount++

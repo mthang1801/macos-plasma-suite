@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,6 +24,7 @@ import (
 	"github.com/godbus/dbus/v5"
 	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/acp"
 	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/history"
+	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/voice"
 	"golang.org/x/sys/unix"
 )
 
@@ -2537,5 +2539,1717 @@ func TestNoTurnOnceTheWorkerIsGone(t *testing.T) {
 	x.silent()
 	if now := x.state(); now.Used != 0 || len(x.chats()) != 0 {
 		t.Fatalf("used %d, chats %v", now.Used, x.chats())
+	}
+}
+
+// ---- Listing and managing conversations ----
+
+type histListRow struct {
+	ID, Title, Model, Time, Group, State string
+	Pinned                               bool
+}
+
+type histListReply struct {
+	Rows     []histListRow
+	Next     string
+	Archived int
+	Total    int
+	Rev      int
+}
+
+func (u *chatUI) listRaw(query any) (string, histListReply, string) {
+	u.t.Helper()
+	var body string
+	switch v := query.(type) {
+	case string:
+		body = v
+	default:
+		b, err := json.Marshal(v)
+		if err != nil {
+			u.t.Fatal(err)
+		}
+		body = string(b)
+	}
+	raw, derr := u.tr.Dispatch(":1.ui", "history:"+body)
+	if derr != nil {
+		return "", histListReply{}, strings.TrimPrefix(derr.Name, "org.example.")
+	}
+	u.mu.Lock()
+	u.replies = append(u.replies, raw)
+	u.mu.Unlock()
+	if len(raw) > trialOutput {
+		u.t.Fatalf("history reply of %d bytes", len(raw))
+	}
+	var out histListReply
+	if err := json.Unmarshal([]byte(raw), &out); err != nil {
+		u.t.Fatalf("history JSON: %v", err)
+	}
+	return raw, out, ""
+}
+
+func (u *chatUI) mustList(search string, archived bool, cursor string) (string, histListReply) {
+	u.t.Helper()
+	raw, out, errName := u.listRaw(map[string]any{"Search": search, "Archived": archived, "Cursor": cursor})
+	if errName != "" {
+		u.t.Fatalf("history: %s", errName)
+	}
+	return raw, out
+}
+
+func (u *chatUI) idsJSON(req string, ids []string, extra map[string]any) string {
+	m := map[string]any{"IDs": ids}
+	for k, v := range extra {
+		m[k] = v
+	}
+	b, err := json.Marshal(m)
+	if err != nil {
+		u.t.Fatal(err)
+	}
+	return req + string(b)
+}
+
+func (u *chatUI) addAt(cur *time.Time, when time.Time, model, question, answer string) string {
+	u.t.Helper()
+	*cur = when
+	chat, _, err := u.tr.hist.BeginTurn("", model, "medium", question, nil)
+	if err == nil {
+		_, err = u.tr.hist.EndTurn(chat, history.Message{Text: answer, At: when.UTC(), Status: "done"})
+	}
+	if err != nil {
+		u.t.Fatal(err)
+	}
+	return chat
+}
+
+func TestHistoryPagesFitTheReply(t *testing.T) {
+	ict := time.FixedZone("ICT", 7*3600)
+	now := time.Date(2026, 12, 23, 14, 32, 0, 0, ict)
+	cur := now
+	x := newHistHarness(t, 0, func() time.Time { return cur })
+
+	emoji := strings.Repeat("😀", 80)
+	var ids []string
+	for i := range 55 {
+		when := now.Add(-time.Duration(i) * time.Hour)
+		if i == 54 {
+			when = time.Date(2026, 11, 10, 9, 5, 0, 0, ict)
+		} else if i == 53 {
+			when = now.AddDate(0, 0, -20)
+		} else if i == 52 {
+			when = now.AddDate(0, 0, -5)
+		} else if i == 51 {
+			when = now.AddDate(0, 0, -1)
+		}
+		id := x.addAt(&cur, when, "gemini-4-hydrogen", emoji, "đáp")
+		ids = append(ids, id)
+	}
+	cur = now
+	if err := x.tr.hist.SetPinned(ids[54], true); err != nil {
+		t.Fatal(err)
+	}
+	if err := x.tr.hist.SetArchived([]string{ids[53]}, true); err != nil {
+		t.Fatal(err)
+	}
+	x.must("chat-open:" + ids[0])
+
+	raw1, p1 := x.mustList("", false, "")
+	if len(raw1) > trialOutput {
+		t.Fatalf("page 1 size %d > %d", len(raw1), trialOutput)
+	}
+	if len(p1.Rows) != 50 || p1.Next == "" || p1.Total != 55 || p1.Archived != 1 {
+		t.Fatalf("page 1: len=%d next=%q total=%d archived=%d", len(p1.Rows), p1.Next, p1.Total, p1.Archived)
+	}
+	// First row is the pinned November chat; in the open list its group is "pinned".
+	if p1.Rows[0].ID != ids[54] || !p1.Rows[0].Pinned || p1.Rows[0].Group != "pinned" || p1.Rows[0].Model != "Hydrogen" || p1.Rows[0].Time != "09:05" {
+		t.Fatalf("pinned row: %+v", p1.Rows[0])
+	}
+	if p1.Rows[1].ID != ids[0] || p1.Rows[1].State != "current" || p1.Rows[1].Group != "today" || p1.Rows[1].Time != "14:32" {
+		t.Fatalf("current row: %+v", p1.Rows[1])
+	}
+	_, p2 := x.mustList("", false, p1.Next)
+	if len(p2.Rows) != 4 || p2.Next != "" || p2.Total != 55 || p2.Archived != 1 {
+		t.Fatalf("page 2: len=%d next=%q total=%d archived=%d", len(p2.Rows), p2.Next, p2.Total, p2.Archived)
+	}
+	foundYesterday := false
+	for _, row := range p1.Rows {
+		if row.ID == ids[51] {
+			foundYesterday = true
+			if row.Group != "yesterday" {
+				t.Fatalf("yesterday row: %+v", row)
+			}
+		}
+	}
+	if !foundYesterday {
+		t.Fatalf("yesterday chat %s not in page 1", ids[51])
+	}
+	if p2.Rows[3].ID != ids[52] || p2.Rows[3].Group != "week" {
+		t.Fatalf("week row: %+v", p2.Rows[3])
+	}
+	// Archived list uses date group, never "pinned".
+	if err := x.tr.hist.SetPinned(ids[53], true); err != nil {
+		t.Fatal(err)
+	}
+	_, pa := x.mustList("", true, "")
+	if len(pa.Rows) != 1 || pa.Rows[0].ID != ids[53] || pa.Rows[0].Group != "month" {
+		t.Fatalf("archived row: %+v", pa.Rows)
+	}
+	// Pinning off turns November back into its YYYY-MM group.
+	if err := x.tr.hist.SetPinned(ids[54], false); err != nil {
+		t.Fatal(err)
+	}
+	_, p1 = x.mustList("", false, "")
+	if p1.Rev != x.state().Rev {
+		t.Fatalf("p1.Rev = %d, want %d", p1.Rev, x.state().Rev)
+	}
+	_, p2 = x.mustList("", false, p1.Next)
+	if p2.Rev != p1.Rev {
+		t.Fatalf("p2.Rev = %d, want %d", p2.Rev, p1.Rev)
+	}
+	if p2.Rows[len(p2.Rows)-1].ID != ids[54] || p2.Rows[len(p2.Rows)-1].Group != "2026-11" {
+		t.Fatalf("november row: %+v", p2.Rows[len(p2.Rows)-1])
+	}
+}
+
+func TestHistoryRevCatalogAndLargePage(t *testing.T) {
+	ict := time.FixedZone("ICT", 7*3600)
+	now := time.Date(2026, 12, 23, 14, 32, 0, 0, ict)
+	cur := now
+	x := newHistHarness(t, 0, func() time.Time { return cur })
+	longModel := strings.Repeat("M", 500)
+	x.tr.mu.Lock()
+	x.tr.view.Models = []acp.Choice{
+		{Value: "gemini-4-custom", Name: "Gemini 3.5 Turbo"},
+		{Value: "gemini-9-wide", Name: "Gemini 4 " + longModel},
+	}
+	x.tr.mu.Unlock()
+	emoji := strings.Repeat("😀", 80)
+	want := make(map[string]bool, 55)
+	var firstID string
+	for i := range 55 {
+		model := "gemini-9-wide"
+		if i == 0 {
+			model = "gemini-4-custom"
+		}
+		id := x.addAt(&cur, now.Add(-time.Duration(i)*time.Minute), model, emoji, "đáp")
+		want[id] = true
+		if i == 0 {
+			firstID = id
+		}
+	}
+	// Rev matches state and rises after mutation.
+	ren, _ := json.Marshal(map[string]any{"ID": firstID, "Title": emoji})
+	afterRen := x.must("chat-rename:" + string(ren))
+	if afterRen.Rev == 0 {
+		t.Fatalf("expected non-zero rev after rename: %+v", afterRen)
+	}
+	seen := make(map[string]bool, len(want))
+	cursor := ""
+	pages := 0
+	for {
+		raw, p := x.mustList("", false, cursor)
+		pages++
+		if len(raw) > trialOutput {
+			t.Fatalf("page %d size %d > %d", pages, len(raw), trialOutput)
+		}
+		if p.Rev != afterRen.Rev {
+			t.Fatalf("page %d Rev = %d, want %d", pages, p.Rev, afterRen.Rev)
+		}
+		if pages == 1 && len(p.Rows) >= 50 {
+			t.Fatalf("page 1 was not shrunk under 32 KiB: %d rows, %d bytes", len(p.Rows), len(raw))
+		}
+		for _, row := range p.Rows {
+			if seen[row.ID] {
+				t.Fatalf("duplicate row %s on page %d", row.ID, pages)
+			}
+			seen[row.ID] = true
+			if row.ID == firstID {
+				if row.Model != "Turbo" {
+					t.Fatalf("catalog model for %s = %q, want Turbo", firstID, row.Model)
+				}
+			} else if row.Model != longModel {
+				t.Fatalf("catalog model len = %d, want %d", len(row.Model), len(longModel))
+			}
+		}
+		if p.Next == "" {
+			break
+		}
+		cursor = p.Next
+	}
+	if pages < 2 || len(seen) != len(want) {
+		t.Fatalf("pages=%d seen=%d want=%d", pages, len(seen), len(want))
+	}
+}
+
+func TestLiveChatCannotBeArchivedOrDeleted(t *testing.T) {
+	a := newScriptAgent(t)
+	chunks := gate(a)
+	r := newChatRig(t, a)
+	other := r.old(r.tr.worker, a.addSession(), "khác", "đáp")
+	pinned := r.old(r.tr.worker, a.addSession(), "ghim", "đáp")
+	archived := r.old(r.tr.worker, a.addSession(), "lưu trữ", "đáp")
+	if err := r.tr.hist.SetPinned(pinned, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.tr.hist.SetArchived([]string{archived}, true); err != nil {
+		t.Fatal(err)
+	}
+
+	r.turn("đang chạy")
+	live := r.until("streaming", func(c chatReply) bool { return c.State == "streaming" })
+	rev := live.Rev
+
+	// Alone, in a selection, and via delete-all: all refused with ChatBusy.
+	for _, req := range []string{
+		r.idsJSON("chat-archive:", []string{live.Chat}, map[string]any{"On": true}),
+		r.idsJSON("chat-archive:", []string{other, live.Chat}, map[string]any{"On": true}),
+		r.idsJSON("chat-delete:", []string{live.Chat}, nil),
+		r.idsJSON("chat-delete:", []string{other, live.Chat}, nil),
+		"chat-delete-all",
+	} {
+		if _, errName := r.call(req); errName != "ChatBusy" {
+			t.Fatalf("%s: got %q, want ChatBusy", req, errName)
+		}
+	}
+	if got := r.state(); got.Rev != rev {
+		t.Fatalf("rev changed on refused ops: %d -> %d", rev, got.Rev)
+	}
+	_, openList := r.mustList("", false, "")
+	if openList.Total != 4 || openList.Archived != 1 || len(openList.Rows) != 3 {
+		t.Fatalf("chats changed: %+v", openList)
+	}
+	for _, row := range openList.Rows {
+		if row.ID == other && row.Pinned {
+			t.Fatalf("other chat changed unexpectedly: %+v", row)
+		}
+	}
+	// Viewing a new conversation keeps live marked and still refuses archive/delete.
+	r.must("chat-new")
+	_, list := r.mustList("", false, "")
+	foundLive := false
+	for _, row := range list.Rows {
+		if row.ID == live.Chat {
+			foundLive = true
+			if row.State != "live" {
+				t.Fatalf("live row state = %q", row.State)
+			}
+		}
+	}
+	if !foundLive {
+		t.Fatal("live chat missing from list")
+	}
+	if _, errName := r.call(r.idsJSON("chat-archive:", []string{live.Chat}, map[string]any{"On": true})); errName != "ChatBusy" {
+		t.Fatalf("archive live while viewing another: %q", errName)
+	}
+	if _, errName := r.call(r.idsJSON("chat-delete:", []string{live.Chat}, nil)); errName != "ChatBusy" {
+		t.Fatalf("delete live while viewing another: %q", errName)
+	}
+	// Live chat can still be renamed and pinned.
+	ren, _ := json.Marshal(map[string]any{"ID": live.Chat, "Title": "Tên mới"})
+	if got := r.must("chat-rename:" + string(ren)); got.Rev != rev+1 {
+		t.Fatalf("rename live: %+v", got)
+	}
+	pin, _ := json.Marshal(map[string]any{"ID": live.Chat, "On": true})
+	if got := r.must("chat-pin:" + string(pin)); got.Rev != rev+2 {
+		t.Fatalf("pin live: %+v", got)
+	}
+	close(chunks)
+	r.idle()
+	// A pending opening turn also refuses archive, delete and delete-all.
+	x := newHistHarness(t, 0, nil)
+	pendingChat := x.old(x.tr.worker, "sess-pend", "chờ", "đáp")
+	x.must("chat-open:" + pendingChat)
+	x.turn("mở lại")
+	x.expect("open", "sess-pend")
+	for _, req := range []string{
+		x.idsJSON("chat-archive:", []string{pendingChat}, map[string]any{"On": true}),
+		x.idsJSON("chat-delete:", []string{pendingChat}, nil),
+		"chat-delete-all",
+	} {
+		if _, errName := x.call(req); errName != "ChatBusy" {
+			t.Fatalf("pending %s: got %q, want ChatBusy", req, errName)
+		}
+	}
+	x.must("cancel")
+	x.event("opened", "sess-pend")
+	x.until("cancelled", func(c chatReply) bool { return c.Turn.State == "refused" })
+	// After finishing, archive and delete-all work.
+	r.must(r.idsJSON("chat-archive:", []string{live.Chat}, map[string]any{"On": true}))
+	r.must("chat-delete-all")
+	_, afterDel := r.mustList("", true, "")
+	if afterDel.Total != 0 || afterDel.Archived != 0 || len(afterDel.Rows) != 0 {
+		t.Fatalf("delete-all left chats: %+v", afterDel)
+	}
+}
+
+func TestDeletingTheOpenChatShowsAnEmptyOne(t *testing.T) {
+	x := newHistHarness(t, 0, nil)
+	first := x.old(x.tr.worker, "s1", "câu một", "đáp một")
+	second := x.old(x.tr.worker, "s2", "câu hai", "đáp hai")
+
+	opened := x.must("chat-open:" + first)
+	// Archiving the viewed conversation leaves it open.
+	arch := x.must(x.idsJSON("chat-archive:", []string{first}, map[string]any{"On": true}))
+	if arch.View != opened.View || arch.Chat != first || arch.Title != "câu một" || arch.Rev != opened.Rev+1 {
+		t.Fatalf("archive viewed: %+v", arch)
+	}
+	if _, blocks, _ := x.read(); len(blocks) != 2 {
+		t.Fatalf("blocks after archive: %+v", blocks)
+	}
+	// Deleting the viewed conversation opens a new empty one with a new View.
+	del := x.must(x.idsJSON("chat-delete:", []string{first}, nil))
+	if del.View <= opened.View || del.Chat != "" || del.Title != "" || del.Rev != arch.Rev+1 {
+		t.Fatalf("delete viewed: %+v", del)
+	}
+	if _, blocks, delta := x.read(); len(blocks) != 0 || delta != "" {
+		t.Fatalf("blocks after delete: %+v %q", blocks, delta)
+	}
+	// Opening the second and calling delete-all also shows a new empty one.
+	opened2 := x.must("chat-open:" + second)
+	delAll := x.must("chat-delete-all")
+	if delAll.View <= opened2.View || delAll.Chat != "" || delAll.Title != "" || delAll.Rev != opened2.Rev+1 {
+		t.Fatalf("delete-all viewed: %+v", delAll)
+	}
+	if len(x.chats()) != 0 {
+		t.Fatalf("remaining: %+v", x.chats())
+	}
+}
+
+func TestDeleteFreesStagedItemsAndThumbnails(t *testing.T) {
+	thumbOf := func(t *testing.T, items []stagedItem) string {
+		t.Helper()
+		if len(items) == 0 || items[0].Thumb == "" {
+			t.Fatalf("missing thumbnail: %+v", items)
+		}
+		p, ok := parseFileURL(items[0].Thumb)
+		if !ok {
+			t.Fatalf("bad thumb url: %q", items[0].Thumb)
+		}
+		return p
+	}
+	x := newHistHarness(t, 0, nil)
+	chatA := x.old(x.tr.worker, "sA", "A", "đáp")
+	chatB := x.old(x.tr.worker, "sB", "B", "đáp")
+	chatC := x.old(x.tr.worker, "sC", "C", "đáp")
+
+	x.must("chat-open:" + chatA)
+	thumbA := thumbOf(t, x.attach(mustWriteFile(t, t.TempDir(), "a.png", testPNG(t, 8, 8))).Items)
+	x.must("chat-open:" + chatB)
+	thumbB := thumbOf(t, x.attach(mustWriteFile(t, t.TempDir(), "b.png", testPNG(t, 8, 8))).Items)
+	x.must("chat-open:" + chatC)
+	thumbC := thumbOf(t, x.attach(mustWriteFile(t, t.TempDir(), "c.png", testPNG(t, 8, 8))).Items)
+	x.must("chat-open:" + chatA)
+
+	// Delete unviewed B: B's thumb and draft go, A and C stay.
+	x.must(x.idsJSON("chat-delete:", []string{chatB}, nil))
+	if _, err := os.Stat(thumbB); !os.IsNotExist(err) {
+		t.Fatalf("thumbB still exists: %v", err)
+	}
+	if _, err := os.Stat(thumbA); err != nil {
+		t.Fatalf("thumbA removed: %v", err)
+	}
+	if _, err := os.Stat(thumbC); err != nil {
+		t.Fatalf("thumbC removed: %v", err)
+	}
+	// Delete viewed A: A's thumb and Items go, C stays.
+	afterA := x.must(x.idsJSON("chat-delete:", []string{chatA}, nil))
+	if len(afterA.Items) != 0 || afterA.Chat != "" {
+		t.Fatalf("after deleting A: %+v", afterA)
+	}
+	if _, err := os.Stat(thumbA); !os.IsNotExist(err) {
+		t.Fatalf("thumbA still exists: %v", err)
+	}
+	if _, err := os.Stat(thumbC); err != nil {
+		t.Fatalf("thumbC removed: %v", err)
+	}
+	// Delete-all frees C's thumb and draft too.
+	x.must("chat-delete-all")
+	if _, err := os.Stat(thumbC); !os.IsNotExist(err) {
+		t.Fatalf("thumbC still exists: %v", err)
+	}
+	x.tr.mu.Lock()
+	defer x.tr.mu.Unlock()
+	if len(x.tr.drafts) != 0 || x.tr.stagedBytesLocked() != 0 {
+		t.Fatalf("drafts left: %d, bytes: %d", len(x.tr.drafts), x.tr.stagedBytesLocked())
+	}
+}
+
+func TestHistoryWorksWhenFailedOrAtTheLimit(t *testing.T) {
+	t.Run("before sign-in and after sign-out", func(t *testing.T) {
+		h := newComposeHarness(t, "login", 0)
+		dir := filepath.Join(t.TempDir(), "history")
+		h.tr.openHistory(dir, time.Now)
+		t.Cleanup(func() { h.tr.closeHistory() })
+		u := &chatUI{t: t, tr: h.tr, dir: dir}
+		dummy := strings.Repeat("a", 32)
+		blockedReqs := []string{
+			`history:{}`,
+			`chat-rename:{"ID":"` + dummy + `","Title":"x"}`,
+			`chat-pin:{"ID":"` + dummy + `","On":true}`,
+			`chat-archive:{"IDs":["` + dummy + `"],"On":true}`,
+			`chat-delete:{"IDs":["` + dummy + `"]}`,
+			"chat-delete-all",
+		}
+		for _, req := range blockedReqs {
+			if _, errName := u.call(req); errName != "InvalidAction" {
+				t.Fatalf("login %s: %q", req, errName)
+			}
+		}
+		h.tr.event(trialEvent{"ready", "fixture"})
+		u.old(h.tr.worker, "s1", "một", "đáp")
+		u.must("logout")
+		for _, req := range blockedReqs {
+			if _, errName := u.call(req); errName != "InvalidAction" {
+				t.Fatalf("signed-out %s: %q", req, errName)
+			}
+		}
+	})
+	t.Run("failed during login stays readable", func(t *testing.T) {
+		h := newComposeHarness(t, "login", 0)
+		dir := filepath.Join(t.TempDir(), "history")
+		h.tr.openHistory(dir, time.Now)
+		t.Cleanup(func() { h.tr.closeHistory() })
+		u := &chatUI{t: t, tr: h.tr, dir: dir}
+		chat := u.old("prev", "s1", "một", "đáp")
+		h.tr.failSession("transport")
+		_, list := u.mustList("", false, "")
+		if len(list.Rows) != 1 || list.Rows[0].ID != chat {
+			t.Fatalf("list: %+v", list)
+		}
+	})
+	t.Run("failed after worker crash", func(t *testing.T) {
+		a := newScriptAgent(t)
+		r := newChatRig(t, a)
+		chat := r.answered("một").Chat
+		r.kill()
+		r.ended()
+		if got := r.state(); got.State != "failed" || got.Access != "ended" {
+			t.Fatalf("state: %+v", got)
+		}
+		_, list := r.mustList("", false, "")
+		if len(list.Rows) != 1 || list.Rows[0].ID != chat {
+			t.Fatalf("list: %+v", list)
+		}
+		ren, _ := json.Marshal(map[string]any{"ID": chat, "Title": "đổi"})
+		r.must("chat-rename:" + string(ren))
+		pin, _ := json.Marshal(map[string]any{"ID": chat, "On": true})
+		r.must("chat-pin:" + string(pin))
+		r.must(r.idsJSON("chat-archive:", []string{chat}, map[string]any{"On": true}))
+		r.must("chat-delete-all")
+		_, empty := r.mustList("", true, "")
+		if empty.Total != 0 {
+			t.Fatalf("left: %+v", empty)
+		}
+	})
+	t.Run("at turn limit", func(t *testing.T) {
+		a := newScriptAgent(t)
+		r := newChatRigUsed(t, a, trialLimit-1)
+		r.turn("câu cuối")
+		chat := r.until("limit", func(c chatReply) bool { return c.State == "limit" }).Chat
+		r.ended()
+		_, list := r.mustList("", false, "")
+		if len(list.Rows) != 1 || list.Rows[0].ID != chat {
+			t.Fatalf("list: %+v", list)
+		}
+		r.must(r.idsJSON("chat-delete:", []string{chat}, nil))
+		_, empty := r.mustList("", false, "")
+		if empty.Total != 0 {
+			t.Fatalf("left: %+v", empty)
+		}
+	})
+}
+
+func TestHistoryStartsNoProcess(t *testing.T) {
+	a := newScriptAgent(t)
+	chunks := gate(a)
+	r := newChatRig(t, a)
+	chat := r.old(r.tr.worker, a.addSession(), "cũ", "đáp")
+	// Unreadable file proves history: reads no file.
+	file := chatFile(t, r.dir, chat)
+	if err := os.Chmod(file, 0); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(file, 0o600)
+
+	// An answer is blocked in the worker; list must not wait for it.
+	r.turn("đang chạy")
+	r.until("streaming", func(c chatReply) bool { return c.State == "streaming" })
+	before, reqs := len(r.posted()), len(a.requests())
+	_, list := r.mustList("", false, "")
+	if len(list.Rows) != 2 {
+		t.Fatalf("rows: %+v", list.Rows)
+	}
+	if err := os.Chmod(file, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ren, _ := json.Marshal(map[string]any{"ID": chat, "Title": "mới"})
+	r.must("chat-rename:" + string(ren))
+	pin, _ := json.Marshal(map[string]any{"ID": chat, "On": true})
+	r.must("chat-pin:" + string(pin))
+	r.must(r.idsJSON("chat-archive:", []string{chat}, map[string]any{"On": true}))
+	r.must(r.idsJSON("chat-delete:", []string{chat}, nil))
+	if len(r.posted()) != before || len(a.requests()) != reqs {
+		t.Fatalf("history contacted worker: %q %+v", r.kinds(before), a.requests()[reqs:])
+	}
+	close(chunks)
+	r.idle()
+}
+
+func TestHistoryInputValidationAndNoLeaks(t *testing.T) {
+	var id string
+	output := captureVoiceOutput(t, func() {
+		x := newHistHarness(t, 0, nil)
+		id = x.old(x.tr.worker, "s1", "Bí mật Tiếng Việt", "đáp")
+		unknown := strings.Repeat("0", 32)
+		many := make([]string, 1001)
+		for i := range many {
+			many[i] = unknown
+		}
+		bad := []string{
+			"history:null",
+			"history:[]",
+			`history:{"Extra":1}`,
+			`history:{}{}`,
+			`history:{"Cursor":"bad"}`,
+			`chat-rename:{"ID":"` + id + `","Title":"   \u202e\n\t  "}`,
+			`chat-rename:{"ID":"` + id + `","Title":"` + strings.Repeat("a", 81) + `"}`,
+			`chat-rename:{"ID":"bad","Title":"ok"}`,
+			`chat-rename:{"ID":"` + id + `","Title":"ok","Extra":1}`,
+			`chat-rename:{"ID":"` + unknown + `","Title":"ok"}`,
+			`chat-pin:{"ID":"` + id + `"}`,
+			`chat-pin:{"ID":"bad","On":true}`,
+			`chat-pin:{"ID":"` + unknown + `","On":true}`,
+			`chat-archive:{"IDs":["` + id + `"]}`,
+			`chat-archive:{"IDs":[],"On":true}`,
+			`chat-archive:{"IDs":["bad"],"On":true}`,
+			x.idsJSON("chat-archive:", many, map[string]any{"On": true}),
+			`chat-delete:{"IDs":[]}`,
+			`chat-delete:{"IDs":["bad"]}`,
+			x.idsJSON("chat-delete:", many, nil),
+			"chat-delete-all:extra",
+		}
+		for _, req := range bad {
+			if _, errName := x.call(req); errName != "InvalidAction" {
+				t.Errorf("%.40s: got %q, want InvalidAction", req, errName)
+			}
+		}
+		// Rename cleans the title and updates the viewed title.
+		opened := x.must("chat-open:" + id)
+		cleanReq, _ := json.Marshal(map[string]any{"ID": id, "Title": "  Bí mật \u202eTiếng Việt\t "})
+		renamed := x.must("chat-rename:" + string(cleanReq))
+		if renamed.Title != "Bí mật Tiếng Việt" || renamed.Rev != opened.Rev+1 {
+			t.Fatalf("rename clean: %+v", renamed)
+		}
+		emojiReq, _ := json.Marshal(map[string]any{"ID": id, "Title": strings.Repeat("😀", 80)})
+		x.must("chat-rename:" + string(emojiReq))
+		restoreReq, _ := json.Marshal(map[string]any{"ID": id, "Title": "Bí mật Tiếng Việt"})
+		x.must("chat-rename:" + string(restoreReq))
+		// Search ignores case and Vietnamese accents.
+		_, found := x.mustList("tieng viet", false, "")
+		if len(found.Rows) != 1 || found.Rows[0].ID != id {
+			t.Fatalf("search: %+v", found.Rows)
+		}
+		// Unknown ID in a list is skipped cleanly; all-unknown archive leaves Rev alone.
+		beforeRev := x.state().Rev
+		noop := x.must(x.idsJSON("chat-archive:", []string{unknown}, map[string]any{"On": true}))
+		if noop.Rev != beforeRev {
+			t.Fatalf("all-unknown archive bumped rev: %d -> %d", beforeRev, noop.Rev)
+		}
+		// Read-only chat file yields HistoryError with no body.
+		file := chatFile(t, x.dir, id)
+		if err := os.Chmod(file, 0o400); err != nil {
+			t.Fatal(err)
+		}
+		if _, derr := x.tr.Dispatch(":1.ui", `chat-pin:{"ID":"`+id+`","On":true}`); derr == nil || derr.Name != "org.example.HistoryError" || len(derr.Body) != 0 {
+			_ = os.Chmod(file, 0o600)
+			t.Fatalf("read-only pin: %v", derr)
+		}
+		if err := os.Chmod(file, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		x.must(x.idsJSON("chat-archive:", []string{unknown, id}, map[string]any{"On": true}))
+		x.must(x.idsJSON("chat-delete:", []string{unknown, id}, nil))
+		// Errors carry no body.
+		for _, req := range bad {
+			if _, derr := x.tr.Dispatch(":1.ui", req); derr == nil || len(derr.Body) != 0 {
+				t.Errorf("%.40s: error body leaked: %v", req, derr)
+			}
+		}
+		_ = x.replies
+	})
+	for _, needle := range []string{"Bí mật Tiếng Việt", "tieng viet", id} {
+		if strings.Contains(output, needle) {
+			t.Fatalf("%q leaked into output:\n%s", needle, output)
+		}
+	}
+}
+
+type hookedStore struct {
+	histStore
+	onRead       func(chat string) (history.Meta, []history.Message, error)
+	onMeta       func(chat string) (history.Meta, error)
+	onSetArchive func(chats []string, on bool) error
+	onDelete     func(chats []string) error
+	onDeleteAll  func() error
+}
+
+func (s *hookedStore) Read(chat string) (history.Meta, []history.Message, error) {
+	if s.onRead != nil {
+		return s.onRead(chat)
+	}
+	return s.histStore.Read(chat)
+}
+
+func (s *hookedStore) Meta(chat string) (history.Meta, error) {
+	if s.onMeta != nil {
+		return s.onMeta(chat)
+	}
+	return s.histStore.Meta(chat)
+}
+
+func (s *hookedStore) SetArchived(chats []string, on bool) error {
+	if s.onSetArchive != nil {
+		return s.onSetArchive(chats, on)
+	}
+	return s.histStore.SetArchived(chats, on)
+}
+
+func (s *hookedStore) Delete(chats []string) error {
+	if s.onDelete != nil {
+		return s.onDelete(chats)
+	}
+	return s.histStore.Delete(chats)
+}
+
+func (s *hookedStore) DeleteAll() error {
+	if s.onDeleteAll != nil {
+		return s.onDeleteAll()
+	}
+	return s.histStore.DeleteAll()
+}
+
+func thumbPathOf(t *testing.T, item stagedItem) string {
+	t.Helper()
+	p, ok := parseFileURL(item.Thumb)
+	if !ok {
+		t.Fatalf("bad thumb url: %q", item.Thumb)
+	}
+	return p
+}
+
+func TestDeletingViewedChatRestoresNewChatDraft(t *testing.T) {
+	for _, deleteAll := range []bool{false, true} {
+		name := "delete"
+		if deleteAll {
+			name = "delete-all"
+		}
+		t.Run(name, func(t *testing.T) {
+			x := newHistHarness(t, 0, nil)
+			chatA := x.old(x.tr.worker, "sA", "A", "đáp")
+			n1 := mustWriteFile(t, t.TempDir(), "n1.png", testPNG(t, 8, 8))
+			n2 := mustWriteFile(t, t.TempDir(), "n2.png", testPNG(t, 8, 8))
+			attached := x.attach(n1, n2)
+			thumb1 := thumbPathOf(t, attached.Items[0])
+			thumb2 := thumbPathOf(t, attached.Items[1])
+			x.must("chat-open:" + chatA)
+			thumbA := thumbPathOf(t, x.attach(mustWriteFile(t, t.TempDir(), "a.png", testPNG(t, 8, 8))).Items[0])
+
+			var del chatReply
+			if deleteAll {
+				del = x.must("chat-delete-all")
+			} else {
+				del = x.must(x.idsJSON("chat-delete:", []string{chatA}, nil))
+			}
+			if del.Chat != "" || len(del.Items) != 2 {
+				t.Fatalf("after %s: chat=%q items=%d, want empty chat with 2 new-chat draft items", name, del.Chat, len(del.Items))
+			}
+			x.tr.mu.Lock()
+			_, hasEmpty := x.tr.drafts[""]
+			draftCount := len(x.tr.drafts)
+			x.tr.mu.Unlock()
+			if hasEmpty || draftCount != 0 {
+				t.Fatalf("t.drafts invariant broken: hasEmpty=%v count=%d", hasEmpty, draftCount)
+			}
+			if _, err := os.Stat(thumbA); !os.IsNotExist(err) {
+				t.Fatalf("thumbA still exists: %v", err)
+			}
+			for _, p := range []string{thumb1, thumb2} {
+				if _, err := os.Stat(p); err != nil {
+					t.Fatalf("new-chat thumb %s missing: %v", p, err)
+				}
+			}
+			// Adding 4 more files must keep total at maxTurnItems (5) and reject the 4th.
+			more := make([]string, 4)
+			for i := range more {
+				more[i] = mustWriteFile(t, t.TempDir(), fmt.Sprintf("m%d.txt", i), []byte("hello"))
+			}
+			urls := make([]string, len(more))
+			for i, f := range more {
+				urls[i] = fileURL(f)
+			}
+			b, _ := json.Marshal(urls)
+			raw, derr := x.tr.Dispatch(":1.ui", "attach:"+string(b))
+			if derr != nil {
+				t.Fatalf("attach: %v", derr)
+			}
+			var ar attachReply
+			if err := json.Unmarshal([]byte(raw), &ar); err != nil {
+				t.Fatal(err)
+			}
+			if len(ar.Items) != 5 || len(ar.Rejected) != 1 || ar.Rejected[0].Reason != "count" {
+				t.Fatalf("attach after delete: items=%d rejected=%+v", len(ar.Items), ar.Rejected)
+			}
+		})
+	}
+}
+
+func TestPartialDeleteCleansBrokerAndRaisesRev(t *testing.T) {
+	t.Run("partial delete", func(t *testing.T) {
+		x := newHistHarness(t, 0, nil)
+		chatA := x.old(x.tr.worker, "sA", "A", "đáp")
+		chatB := x.old(x.tr.worker, "sB", "B", "đáp")
+		x.must("chat-open:" + chatA)
+		thumbA := thumbPathOf(t, x.attach(mustWriteFile(t, t.TempDir(), "a.png", testPNG(t, 8, 8))).Items[0])
+		x.must("chat-open:" + chatB)
+		thumbB := thumbPathOf(t, x.attach(mustWriteFile(t, t.TempDir(), "b.png", testPNG(t, 8, 8))).Items[0])
+		x.must("chat-open:" + chatA)
+		beforeRev := x.state().Rev
+		profileDir := filepath.Dir(filepath.Dir(chatFile(t, x.dir, chatA)))
+		if err := os.Chmod(profileDir, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(profileDir, 0o700) })
+
+		if _, errName := x.call(x.idsJSON("chat-delete:", []string{chatA, chatB}, nil)); errName != "HistoryError" {
+			t.Fatalf("got %q, want HistoryError", errName)
+		}
+		got := x.state()
+		if got.Rev <= beforeRev {
+			t.Fatalf("rev did not rise on partial delete error: %d -> %d", beforeRev, got.Rev)
+		}
+		if got.Chat != "" || got.Title != "" || len(got.Items) != 0 {
+			t.Fatalf("viewed deleted chat left open: %+v", got)
+		}
+		x.tr.mu.Lock()
+		draftsLeft := len(x.tr.drafts)
+		x.tr.mu.Unlock()
+		if draftsLeft != 0 {
+			t.Fatalf("drafts left after partial delete: %d", draftsLeft)
+		}
+		for _, p := range []string{thumbA, thumbB} {
+			if _, err := os.Stat(p); !os.IsNotExist(err) {
+				t.Fatalf("thumb %s still exists: %v", p, err)
+			}
+		}
+	})
+	t.Run("delete-all partial error", func(t *testing.T) {
+		x := newHistHarness(t, 0, nil)
+		chatA := x.old(x.tr.worker, "sA", "A", "đáp")
+		chatB := x.old(x.tr.worker, "sB", "B", "đáp")
+		x.must("chat-open:" + chatA)
+		thumbA := thumbPathOf(t, x.attach(mustWriteFile(t, t.TempDir(), "a.png", testPNG(t, 8, 8))).Items[0])
+		x.must("chat-open:" + chatB)
+		thumbB := thumbPathOf(t, x.attach(mustWriteFile(t, t.TempDir(), "b.png", testPNG(t, 8, 8))).Items[0])
+		x.must("chat-open:" + chatA)
+		beforeRev := x.state().Rev
+		profileDir := filepath.Dir(filepath.Dir(chatFile(t, x.dir, chatA)))
+		if err := os.Chmod(profileDir, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(profileDir, 0o700) })
+
+		if _, errName := x.call("chat-delete-all"); errName != "HistoryError" {
+			t.Fatalf("got %q, want HistoryError", errName)
+		}
+		got := x.state()
+		if got.Rev <= beforeRev || got.Chat != "" || len(got.Items) != 0 {
+			t.Fatalf("after partial delete-all: %+v (beforeRev=%d)", got, beforeRev)
+		}
+		x.tr.mu.Lock()
+		draftsLeft := len(x.tr.drafts)
+		x.tr.mu.Unlock()
+		if draftsLeft != 0 {
+			t.Fatalf("drafts left after partial delete-all: %d", draftsLeft)
+		}
+		for _, p := range []string{thumbA, thumbB} {
+			if _, err := os.Stat(p); !os.IsNotExist(err) {
+				t.Fatalf("thumb %s still exists: %v", p, err)
+			}
+		}
+	})
+	t.Run("failed delete clears Playing and raises Rev", func(t *testing.T) {
+		x := newHistHarness(t, 0, nil)
+		chatC := x.old(x.tr.worker, "sC", "C", "đáp")
+		x.must("chat-open:" + chatC)
+		x.tr.mu.Lock()
+		x.tr.view.Playing = "clip1"
+		x.tr.mu.Unlock()
+		beforeRev := x.state().Rev
+		chatsDir := filepath.Dir(chatFile(t, x.dir, chatC))
+		if err := os.Chmod(chatsDir, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(chatsDir, 0o700) })
+
+		if _, errName := x.call(x.idsJSON("chat-delete:", []string{chatC}, nil)); errName != "HistoryError" {
+			t.Fatalf("got %q, want HistoryError", errName)
+		}
+		got := x.state()
+		x.tr.mu.Lock()
+		playing := x.tr.view.Playing
+		x.tr.mu.Unlock()
+		if playing != "" {
+			t.Fatalf("Playing still set after StopPlay: %q", playing)
+		}
+		if got.Chat != chatC {
+			t.Fatalf("surviving chat was forgotten: %q", got.Chat)
+		}
+		if got.Rev <= beforeRev {
+			t.Fatalf("rev did not rise on failed delete: %d -> %d", beforeRev, got.Rev)
+		}
+	})
+	t.Run("failed rename and pin raise Rev", func(t *testing.T) {
+		x := newHistHarness(t, 0, nil)
+		chatD := x.old(x.tr.worker, "sD", "D", "đáp")
+		file := chatFile(t, x.dir, chatD)
+		if err := os.Chmod(file, 0o400); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(file, 0o600) })
+		beforeRev := x.state().Rev
+		ren, _ := json.Marshal(map[string]any{"ID": chatD, "Title": "khác"})
+		if _, errName := x.call("chat-rename:" + string(ren)); errName != "HistoryError" {
+			t.Fatalf("rename: %q", errName)
+		}
+		revAfterRen := x.state().Rev
+		if revAfterRen <= beforeRev {
+			t.Fatalf("rev did not rise on rename error: %d -> %d", beforeRev, revAfterRen)
+		}
+		pin, _ := json.Marshal(map[string]any{"ID": chatD, "On": true})
+		if _, errName := x.call("chat-pin:" + string(pin)); errName != "HistoryError" {
+			t.Fatalf("pin: %q", errName)
+		}
+		if got := x.state().Rev; got <= revAfterRen {
+			t.Fatalf("rev did not rise on pin error: %d -> %d", revAfterRen, got)
+		}
+	})
+}
+
+func TestConcurrentSendRefusedDuringArchiveAndDelete(t *testing.T) {
+	cases := []struct {
+		name      string
+		openChat  bool
+		req       func(x *histHarness, chat string) string
+		hook      func(hs *hookedStore, entered, release chan struct{})
+		wantEmpty bool
+	}{
+		{
+			name:     "archive",
+			openChat: true,
+			req: func(x *histHarness, chat string) string {
+				return x.idsJSON("chat-archive:", []string{chat}, map[string]any{"On": true})
+			},
+			hook: func(hs *hookedStore, entered, release chan struct{}) {
+				hs.onSetArchive = func(chats []string, on bool) error {
+					close(entered)
+					<-release
+					return hs.histStore.SetArchived(chats, on)
+				}
+			},
+		},
+		{
+			name:     "delete",
+			openChat: true,
+			req:      func(x *histHarness, chat string) string { return x.idsJSON("chat-delete:", []string{chat}, nil) },
+			hook: func(hs *hookedStore, entered, release chan struct{}) {
+				hs.onDelete = func(chats []string) error {
+					close(entered)
+					<-release
+					return hs.histStore.Delete(chats)
+				}
+			},
+		},
+		{
+			name:     "delete-all",
+			openChat: false,
+			req:      func(x *histHarness, chat string) string { return "chat-delete-all" },
+			hook: func(hs *hookedStore, entered, release chan struct{}) {
+				hs.onDeleteAll = func() error {
+					close(entered)
+					<-release
+					return hs.histStore.DeleteAll()
+				}
+			},
+			wantEmpty: true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			x := newHistHarness(t, 0, nil)
+			chatA := x.old(x.tr.worker, "sA", "A", "đáp")
+			if tc.openChat {
+				x.must("chat-open:" + chatA)
+			}
+			entered, release := make(chan struct{}), make(chan struct{})
+			base := x.tr.hist
+			hs := &hookedStore{histStore: base}
+			tc.hook(hs, entered, release)
+			x.tr.mu.Lock()
+			x.tr.hist = hs
+			x.tr.mu.Unlock()
+
+			done := make(chan string, 1)
+			go func() {
+				_, errName := x.call(tc.req(x, chatA))
+				done <- errName
+			}()
+			select {
+			case <-entered:
+			case <-time.After(2 * time.Second):
+				t.Fatal("store call never entered")
+			}
+
+			target := chatA
+			if tc.wantEmpty {
+				target = ""
+			}
+			turnReq, _ := x.turnRequest("chặn", target, nil)
+			for _, sendReq := range []string{turnReq, "send:chặn"} {
+				_, errName := x.call(sendReq)
+				if errName != "InvalidTurn" {
+					close(release)
+					<-done
+					t.Fatalf("%s during %s: got %q, want InvalidTurn", sendReq, tc.name, errName)
+				}
+			}
+			close(release)
+			if errName := <-done; errName != "" {
+				t.Fatalf("%s failed: %q", tc.name, errName)
+			}
+		})
+	}
+}
+
+func TestDeleteUnviewedDoesNotWaitForVoiceOrHoldHistMu(t *testing.T) {
+	t.Run("unviewed delete skips voiceMu", func(t *testing.T) {
+		x := newHistHarness(t, 0, nil)
+		chatA := x.old(x.tr.worker, "sA", "A", "đáp")
+		chatB := x.old(x.tr.worker, "sB", "B", "đáp")
+		x.must("chat-open:" + chatA)
+
+		x.tr.voiceMu.Lock()
+		done := make(chan string, 1)
+		go func() {
+			_, derr := x.tr.Dispatch(":1.ui", x.idsJSON("chat-delete:", []string{chatB}, nil))
+			if derr != nil {
+				done <- strings.TrimPrefix(derr.Name, "org.example.")
+			} else {
+				done <- ""
+			}
+		}()
+		select {
+		case errName := <-done:
+			x.tr.voiceMu.Unlock()
+			if errName != "" {
+				t.Fatalf("delete unviewed: %q", errName)
+			}
+		case <-time.After(500 * time.Millisecond):
+			x.tr.voiceMu.Unlock()
+			<-done
+			t.Fatal("unviewed delete blocked on voiceMu")
+		}
+	})
+	t.Run("viewed delete releases histMu while stopping recording", func(t *testing.T) {
+		x := newHistHarness(t, 0, nil)
+		chatA := x.old(x.tr.worker, "sA", "A", "đáp")
+		x.must("chat-open:" + chatA)
+		recDone := make(chan struct{})
+		x.tr.mu.Lock()
+		x.tr.recDone = recDone
+		x.tr.view.Recording = &recView{}
+		x.tr.mu.Unlock()
+
+		delDone := make(chan string, 1)
+		go func() {
+			_, derr := x.tr.Dispatch(":1.ui", x.idsJSON("chat-delete:", []string{chatA}, nil))
+			if derr != nil {
+				delDone <- strings.TrimPrefix(derr.Name, "org.example.")
+			} else {
+				delDone <- ""
+			}
+		}()
+		for deadline := time.Now().Add(time.Second); ; time.Sleep(time.Millisecond) {
+			x.tr.mu.Lock()
+			waiting := x.tr.discardClip
+			x.tr.mu.Unlock()
+			if waiting {
+				break
+			}
+			if time.Now().After(deadline) {
+				close(recDone)
+				t.Fatal("delete never requested recording stop")
+			}
+		}
+		listDone := make(chan string, 1)
+		go func() {
+			_, _, errName := x.listRaw(map[string]any{})
+			listDone <- errName
+		}()
+		select {
+		case errName := <-listDone:
+			if errName != "" {
+				close(recDone)
+				t.Fatalf("history: failed: %q", errName)
+			}
+		case <-time.After(500 * time.Millisecond):
+			close(recDone)
+			<-delDone
+			<-listDone
+			t.Fatal("history: blocked on histMu while delete waited for recording stop")
+		}
+		close(recDone)
+		if errName := <-delDone; errName != "" {
+			t.Fatalf("delete viewed: %q", errName)
+		}
+	})
+}
+
+func TestRenameReadsTitleFromMemory(t *testing.T) {
+	x := newHistHarness(t, 0, nil)
+	chatA := x.old(x.tr.worker, "sA", "Cũ", "đáp")
+	x.must("chat-open:" + chatA)
+	reads := 0
+	x.tr.mu.Lock()
+	x.tr.hist = &hookedStore{
+		histStore: x.tr.hist,
+		onRead: func(chat string) (history.Meta, []history.Message, error) {
+			reads++
+			return history.Meta{}, nil, history.ErrDamaged
+		},
+	}
+	x.tr.mu.Unlock()
+	ren, _ := json.Marshal(map[string]any{"ID": chatA, "Title": "Mới"})
+	got := x.must("chat-rename:" + string(ren))
+	if reads != 0 || got.Title != "Mới" {
+		t.Fatalf("rename called Read %d times, title=%q (want 0, %q)", reads, got.Title, "Mới")
+	}
+}
+
+func stagePNGCount(t *testing.T, dir string) int {
+	t.Helper()
+	if dir == "" {
+		return 0
+	}
+	entries, err := os.ReadDir(dir)
+	if os.IsNotExist(err) {
+		return 0
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), ".png") {
+			n++
+		}
+	}
+	return n
+}
+
+func TestInFlightComposeDroppedOnChatDelete(t *testing.T) {
+	png := testPNG(t, 8, 8)
+	t.Run("paste", func(t *testing.T) {
+		x := newHistHarness(t, 0, nil)
+		chatA := x.old(x.tr.worker, "sA", "A", "đáp")
+		x.must("chat-open:" + chatA)
+		entered, release := make(chan struct{}), make(chan struct{})
+		x.tr.pasteCmd = func(ctx context.Context) ([]byte, error) {
+			close(entered)
+			<-release
+			return png, nil
+		}
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			x.call("paste")
+		}()
+		<-entered
+		x.must("chat-new")
+		x.must(x.idsJSON("chat-delete:", []string{chatA}, nil))
+		close(release)
+		<-done
+		x.tr.mu.Lock()
+		_, exists := x.tr.drafts[chatA]
+		stageDir := x.tr.stageDir
+		x.tr.mu.Unlock()
+		if exists {
+			t.Fatal("pasted item committed back into deleted chat draft")
+		}
+		if n := stagePNGCount(t, stageDir); n != 0 {
+			t.Fatalf("leftover thumbnails: %d", n)
+		}
+	})
+	t.Run("attach", func(t *testing.T) {
+		x := newHistHarness(t, 0, nil)
+		chatA := x.old(x.tr.worker, "sA", "A", "đáp")
+		x.must("chat-open:" + chatA)
+		f := mustWriteFile(t, t.TempDir(), "late.png", png)
+		body, _ := json.Marshal([]string{fileURL(f)})
+		imageDecodeMu.Lock()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			x.call("attach:" + string(body))
+		}()
+		time.Sleep(50 * time.Millisecond)
+		x.must("chat-new")
+		x.must(x.idsJSON("chat-delete:", []string{chatA}, nil))
+		imageDecodeMu.Unlock()
+		<-done
+		x.tr.mu.Lock()
+		_, exists := x.tr.drafts[chatA]
+		stageDir := x.tr.stageDir
+		x.tr.mu.Unlock()
+		if exists {
+			t.Fatal("attached item committed back into deleted chat draft")
+		}
+		if n := stagePNGCount(t, stageDir); n != 0 {
+			t.Fatalf("leftover thumbnails: %d", n)
+		}
+	})
+	t.Run("mention", func(t *testing.T) {
+		x := newHistHarness(t, 0, nil)
+		chatA := x.old(x.tr.worker, "sA", "A", "đáp")
+		dir := t.TempDir()
+		mustWriteFile(t, dir, "m.png", png)
+		x.must("chat-open:" + chatA)
+		raw, derr := x.tr.Dispatch(":1.ui", "folder-add:"+fileURL(dir))
+		if derr != nil {
+			t.Fatal(derr)
+		}
+		var fr folderReply
+		if err := json.Unmarshal([]byte(raw), &fr); err != nil {
+			t.Fatal(err)
+		}
+		req, _ := json.Marshal(map[string]string{"Folder": fr.Folders[0].ID, "Rel": "m.png"})
+		imageDecodeMu.Lock()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			x.call("mention:" + string(req))
+		}()
+		time.Sleep(50 * time.Millisecond)
+		x.must("chat-new")
+		x.must(x.idsJSON("chat-delete:", []string{chatA}, nil))
+		imageDecodeMu.Unlock()
+		<-done
+		x.tr.mu.Lock()
+		_, exists := x.tr.drafts[chatA]
+		stageDir := x.tr.stageDir
+		x.tr.mu.Unlock()
+		if exists {
+			t.Fatal("mentioned item committed back into deleted chat draft")
+		}
+		if n := stagePNGCount(t, stageDir); n != 0 {
+			t.Fatalf("leftover thumbnails: %d", n)
+		}
+	})
+	t.Run("delete-all drops in-flight paste for stored chat", func(t *testing.T) {
+		x := newHistHarness(t, 0, nil)
+		chatA := x.old(x.tr.worker, "sA", "A", "đáp")
+		x.must("chat-open:" + chatA)
+		entered, release := make(chan struct{}), make(chan struct{})
+		x.tr.pasteCmd = func(ctx context.Context) ([]byte, error) {
+			close(entered)
+			<-release
+			return png, nil
+		}
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			x.call("paste")
+		}()
+		<-entered
+		x.must("chat-new")
+		x.must("chat-delete-all")
+		close(release)
+		<-done
+		x.tr.mu.Lock()
+		_, exists := x.tr.drafts[chatA]
+		stageDir := x.tr.stageDir
+		x.tr.mu.Unlock()
+		if exists {
+			t.Fatal("pasted item committed back after delete-all")
+		}
+		if n := stagePNGCount(t, stageDir); n != 0 {
+			t.Fatalf("leftover thumbnails: %d", n)
+		}
+	})
+}
+
+func TestDeleteAllWindowDropsInFlightPaste(t *testing.T) {
+	png := testPNG(t, 8, 8)
+	x := newHistHarness(t, 0, nil)
+	chatA := x.old(x.tr.worker, "sA", "A", "đáp")
+	chatB := x.old(x.tr.worker, "sB", "B", "đáp")
+	x.must("chat-open:" + chatA)
+	enteredPaste, releasePaste := make(chan struct{}), make(chan struct{})
+	x.tr.pasteCmd = func(ctx context.Context) ([]byte, error) {
+		close(enteredPaste)
+		<-releasePaste
+		return png, nil
+	}
+	pasteDone := make(chan struct{})
+	go func() {
+		defer close(pasteDone)
+		x.tr.Dispatch(":1.ui", "paste")
+	}()
+	<-enteredPaste
+	// Switch to chatB so chatA has no draft at lock 1 while reconcileStore checks chatB.
+	x.must("chat-open:" + chatB)
+
+	base := x.tr.hist
+	var once sync.Once
+	t.Cleanup(func() {
+		once.Do(func() { close(releasePaste) })
+		<-pasteDone
+	})
+	x.tr.mu.Lock()
+	x.tr.hist = &hookedStore{
+		histStore: base,
+		onMeta: func(chat string) (history.Meta, error) {
+			if chat == chatB {
+				// Release paste strictly between lock 1 and lock 2 of reconcileStore.
+				once.Do(func() {
+					close(releasePaste)
+					<-pasteDone
+				})
+			}
+			return base.Meta(chat)
+		},
+	}
+	x.tr.mu.Unlock()
+
+	x.must("chat-delete-all")
+	x.tr.mu.Lock()
+	_, exists := x.tr.drafts[chatA]
+	stageDir := x.tr.stageDir
+	readsLeft := len(x.tr.reads)
+	x.tr.mu.Unlock()
+	if exists {
+		t.Fatal("pasted item committed into deleted chat draft during delete-all window")
+	}
+	if n := stagePNGCount(t, stageDir); n != 0 {
+		t.Fatalf("leftover thumbnails: %d", n)
+	}
+	if readsLeft != 0 {
+		t.Fatalf("reads left: %d", readsLeft)
+	}
+}
+
+func testWAV() []byte {
+	const pcmLen = 1600
+	wav := make([]byte, voice.WAVHeaderBytes+pcmLen)
+	copy(wav[0:4], "RIFF")
+	binary.LittleEndian.PutUint32(wav[4:8], uint32(36+pcmLen))
+	copy(wav[8:12], "WAVE")
+	copy(wav[12:16], "fmt ")
+	binary.LittleEndian.PutUint32(wav[16:20], 16)
+	binary.LittleEndian.PutUint16(wav[20:22], 1)
+	binary.LittleEndian.PutUint16(wav[22:24], 1)
+	binary.LittleEndian.PutUint32(wav[24:28], voice.SampleRate)
+	binary.LittleEndian.PutUint32(wav[28:32], voice.BytesPerSecond)
+	binary.LittleEndian.PutUint16(wav[32:34], 2)
+	binary.LittleEndian.PutUint16(wav[34:36], 16)
+	copy(wav[36:40], "data")
+	binary.LittleEndian.PutUint32(wav[40:44], uint32(pcmLen))
+	return wav
+}
+
+func TestDeleteDoesNotStopOtherChatRecordingOrPlayback(t *testing.T) {
+	wav := testWAV()
+	setup := func(t *testing.T) (*histHarness, string, string) {
+		t.Helper()
+		x := newHistHarness(t, 0, nil)
+		chatA := x.old(x.tr.worker, "sA", "A", "đáp")
+		chatB := x.old(x.tr.worker, "sB", "B", "đáp")
+		x.tr.mu.Lock()
+		x.tr.lockSubscribed = true
+		x.tr.hasAudioCap = true
+		x.tr.view.CanRecord = true
+		x.tr.microphoneCmd = func(context.Context, []string) string { return "mic" }
+		x.tr.recorder = voice.New(fakeVoice(t, halfSecond+voiceHold), fakeVoice(t, "cat >/dev/null"+voiceHold))
+		x.tr.mu.Unlock()
+		t.Cleanup(func() { x.tr.cancelVoice() })
+		x.must("chat-open:" + chatA)
+		return x, chatA, chatB
+	}
+	t.Run("recording kept when switched before voiceMu", func(t *testing.T) {
+		x, chatA, chatB := setup(t)
+		x.tr.turnStep = func(at string) {
+			if at != "delete-voice-wait" {
+				return
+			}
+			defer x.tr.voiceMu.Unlock()
+			x.tr.mu.Lock()
+			x.tr.switchLocked(chatB)
+			x.tr.mu.Unlock()
+			if _, derr := x.tr.startRecording(); derr != nil {
+				t.Errorf("startRecording on chatB: %v", derr)
+				return
+			}
+			eventuallyVoice(t, func() bool { return x.tr.recorder.Status().Active })
+		}
+		x.tr.voiceMu.Lock()
+		_, errName := x.call(x.idsJSON("chat-delete:", []string{chatA}, nil))
+		if errName != "" {
+			t.Fatalf("delete chatA: %q", errName)
+		}
+		x.tr.mu.Lock()
+		discard, rec := x.tr.discardClip, x.tr.view.Recording
+		x.tr.mu.Unlock()
+		if discard || rec == nil || !x.tr.recorder.Status().Active {
+			t.Fatalf("chatB recording was stopped: discard=%v rec=%v active=%v", discard, rec != nil, x.tr.recorder.Status().Active)
+		}
+	})
+	t.Run("playback kept when switched before voiceMu", func(t *testing.T) {
+		x, chatA, chatB := setup(t)
+		x.tr.turnStep = func(at string) {
+			if at != "delete-voice-wait" {
+				return
+			}
+			defer x.tr.voiceMu.Unlock()
+			x.tr.mu.Lock()
+			x.tr.switchLocked(chatB)
+			x.tr.view.Playing = "clipB"
+			x.tr.mu.Unlock()
+			if err := x.tr.recorder.Play(wav); err != nil {
+				t.Errorf("Play on chatB: %v", err)
+				return
+			}
+			eventuallyVoice(t, func() bool { return x.tr.recorder.Playing() })
+		}
+		x.tr.voiceMu.Lock()
+		_, errName := x.call(x.idsJSON("chat-delete:", []string{chatA}, nil))
+		if errName != "" {
+			t.Fatalf("delete chatA: %q", errName)
+		}
+		x.tr.mu.Lock()
+		playing := x.tr.view.Playing
+		x.tr.mu.Unlock()
+		if playing != "clipB" || !x.tr.recorder.Playing() {
+			t.Fatalf("chatB playback was stopped: view.Playing=%q active=%v", playing, x.tr.recorder.Playing())
+		}
+	})
+	t.Run("playback kept when switched before playback stop", func(t *testing.T) {
+		x, chatA, chatB := setup(t)
+		if _, errName := x.call("rec-start"); errName != "" {
+			t.Fatalf("rec-start on chatA: %q", errName)
+		}
+		eventuallyVoice(t, func() bool { return x.tr.recorder.Status().Active })
+		x.tr.turnStep = func(at string) {
+			if at != "delete-play-check" {
+				return
+			}
+			x.tr.mu.Lock()
+			x.tr.switchLocked(chatB)
+			x.tr.view.Playing = "clipB"
+			x.tr.mu.Unlock()
+			if err := x.tr.recorder.Play(wav); err != nil {
+				t.Errorf("Play on chatB: %v", err)
+				return
+			}
+			eventuallyVoice(t, func() bool { return x.tr.recorder.Playing() })
+		}
+		_, errName := x.call(x.idsJSON("chat-delete:", []string{chatA}, nil))
+		if errName != "" {
+			t.Fatalf("delete chatA: %q", errName)
+		}
+		x.tr.mu.Lock()
+		playing := x.tr.view.Playing
+		x.tr.mu.Unlock()
+		if playing != "clipB" || !x.tr.recorder.Playing() {
+			t.Fatalf("chatB playback was stopped: view.Playing=%q active=%v", playing, x.tr.recorder.Playing())
+		}
+	})
+}
+
+func TestMutatingChatRefusesNewRead(t *testing.T) {
+	png := testPNG(t, 8, 8)
+	cases := []struct {
+		name      string
+		openChat  bool
+		req       func(x *histHarness, chat string) string
+		hook      func(hs *hookedStore, entered, release chan struct{})
+		wantEmpty bool
+	}{
+		{
+			name:     "archive",
+			openChat: true,
+			req: func(x *histHarness, chat string) string {
+				return x.idsJSON("chat-archive:", []string{chat}, map[string]any{"On": true})
+			},
+			hook: func(hs *hookedStore, entered, release chan struct{}) {
+				hs.onSetArchive = func(chats []string, on bool) error {
+					close(entered)
+					<-release
+					return hs.histStore.SetArchived(chats, on)
+				}
+			},
+		},
+		{
+			name:     "delete",
+			openChat: true,
+			req:      func(x *histHarness, chat string) string { return x.idsJSON("chat-delete:", []string{chat}, nil) },
+			hook: func(hs *hookedStore, entered, release chan struct{}) {
+				hs.onDelete = func(chats []string) error {
+					close(entered)
+					<-release
+					return hs.histStore.Delete(chats)
+				}
+			},
+		},
+		{
+			name:     "delete-all",
+			openChat: false,
+			req:      func(x *histHarness, chat string) string { return "chat-delete-all" },
+			hook: func(hs *hookedStore, entered, release chan struct{}) {
+				hs.onDeleteAll = func() error {
+					close(entered)
+					<-release
+					return hs.histStore.DeleteAll()
+				}
+			},
+			wantEmpty: true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			x := newHistHarness(t, 0, nil)
+			chatA := x.old(x.tr.worker, "sA", "A", "đáp")
+			dir := t.TempDir()
+			f := mustWriteFile(t, dir, "a.png", png)
+			attachBody, _ := json.Marshal([]string{fileURL(f)})
+			x.tr.mu.Lock()
+			x.tr.lockSubscribed = true
+			x.tr.hasAudioCap = true
+			x.tr.view.CanRecord = true
+			x.tr.microphoneCmd = func(context.Context, []string) string { return "mic" }
+			x.tr.recorder = voice.New(fakeVoice(t, halfSecond+voiceHold), fakeVoice(t, voiceHold))
+			x.tr.pasteCmd = func(ctx context.Context) ([]byte, error) { return png, nil }
+			x.tr.mu.Unlock()
+			t.Cleanup(func() { x.tr.cancelVoice() })
+			if tc.openChat {
+				x.must("chat-open:" + chatA)
+			}
+			raw, derr := x.tr.Dispatch(":1.ui", "folder-add:"+fileURL(dir))
+			if derr != nil {
+				t.Fatal(derr)
+			}
+			var fr folderReply
+			if err := json.Unmarshal([]byte(raw), &fr); err != nil {
+				t.Fatal(err)
+			}
+			mentionBody, _ := json.Marshal(map[string]string{"Folder": fr.Folders[0].ID, "Rel": "a.png"})
+
+			entered, release := make(chan struct{}), make(chan struct{})
+			base := x.tr.hist
+			hs := &hookedStore{histStore: base}
+			tc.hook(hs, entered, release)
+			x.tr.mu.Lock()
+			x.tr.hist = hs
+			x.tr.mu.Unlock()
+
+			done := make(chan string, 1)
+			go func() {
+				_, errName := x.call(tc.req(x, chatA))
+				done <- errName
+			}()
+			select {
+			case <-entered:
+			case <-time.After(2 * time.Second):
+				t.Fatal("store call never entered")
+			}
+
+			reads := []string{"attach:" + string(attachBody), "mention:" + string(mentionBody), "paste"}
+			if tc.name != "delete" {
+				// Deleting the viewed chat holds voiceMu, so rec-start waits there rather than checking isMutatingLocked.
+				reads = append(reads, "rec-start")
+			}
+			for _, req := range reads {
+				_, errName := x.call(req)
+				if errName != "InvalidAction" {
+					t.Errorf("%s during %s: got %q, want InvalidAction", req, tc.name, errName)
+				}
+			}
+			close(release)
+			if errName := <-done; errName != "" {
+				t.Fatalf("%s failed: %q", tc.name, errName)
+			}
+		})
+	}
+}
+
+func TestFailedDeleteDropsInFlightReadAndKeepsDraft(t *testing.T) {
+	png := testPNG(t, 8, 8)
+	t.Run("delete", func(t *testing.T) {
+		x := newHistHarness(t, 0, nil)
+		chatA := x.old(x.tr.worker, "sA", "A", "đáp")
+		x.must("chat-open:" + chatA)
+		savedThumb := thumbPathOf(t, x.attach(mustWriteFile(t, t.TempDir(), "saved.png", png)).Items[0])
+		enteredPaste, releasePaste := make(chan struct{}), make(chan struct{})
+		x.tr.pasteCmd = func(ctx context.Context) ([]byte, error) {
+			close(enteredPaste)
+			<-releasePaste
+			return png, nil
+		}
+		pasteDone := make(chan struct{})
+		go func() {
+			defer close(pasteDone)
+			x.tr.Dispatch(":1.ui", "paste")
+		}()
+		<-enteredPaste
+		x.must("chat-new")
+
+		base := x.tr.hist
+		x.tr.mu.Lock()
+		x.tr.hist = &hookedStore{
+			histStore: base,
+			onDelete: func(chats []string) error {
+				close(releasePaste)
+				<-pasteDone
+				return errors.New("disk fault")
+			},
+		}
+		x.tr.mu.Unlock()
+
+		_, errName := x.call(x.idsJSON("chat-delete:", []string{chatA}, nil))
+		if errName != "HistoryError" {
+			t.Fatalf("got %q, want HistoryError", errName)
+		}
+		x.tr.mu.Lock()
+		gotDraft := len(x.tr.drafts[chatA])
+		stageDir := x.tr.stageDir
+		x.tr.mu.Unlock()
+		if gotDraft != 1 {
+			t.Fatalf("draft count = %d, want 1 (in-flight read lost, saved draft kept)", gotDraft)
+		}
+		if _, err := os.Stat(savedThumb); err != nil {
+			t.Fatalf("saved thumb missing: %v", err)
+		}
+		if n := stagePNGCount(t, stageDir); n != 1 {
+			t.Fatalf("stage png count = %d, want 1", n)
+		}
+	})
+	t.Run("delete-all keeps new-chat read and stored draft", func(t *testing.T) {
+		x := newHistHarness(t, 0, nil)
+		chatA := x.old(x.tr.worker, "sA", "A", "đáp")
+		x.must("chat-open:" + chatA)
+		savedThumb := thumbPathOf(t, x.attach(mustWriteFile(t, t.TempDir(), "saved.png", png)).Items[0])
+		enteredA, releaseA := make(chan struct{}), make(chan struct{})
+		x.tr.pasteCmd = func(ctx context.Context) ([]byte, error) {
+			close(enteredA)
+			<-releaseA
+			return png, nil
+		}
+		doneA := make(chan struct{})
+		go func() {
+			defer close(doneA)
+			x.tr.Dispatch(":1.ui", "paste")
+		}()
+		<-enteredA
+		x.must("chat-new")
+
+		enteredNew, releaseNew := make(chan struct{}), make(chan struct{})
+		x.tr.mu.Lock()
+		x.tr.pasteCmd = func(ctx context.Context) ([]byte, error) {
+			close(enteredNew)
+			<-releaseNew
+			return png, nil
+		}
+		x.tr.mu.Unlock()
+		doneNew := make(chan struct{})
+		go func() {
+			defer close(doneNew)
+			x.tr.Dispatch(":1.ui", "paste")
+		}()
+		<-enteredNew
+
+		base := x.tr.hist
+		x.tr.mu.Lock()
+		x.tr.hist = &hookedStore{
+			histStore: base,
+			onDeleteAll: func() error {
+				close(releaseA)
+				<-doneA
+				close(releaseNew)
+				<-doneNew
+				return errors.New("disk fault")
+			},
+		}
+		x.tr.mu.Unlock()
+
+		_, errName := x.call("chat-delete-all")
+		if errName != "HistoryError" {
+			t.Fatalf("got %q, want HistoryError", errName)
+		}
+		x.tr.mu.Lock()
+		gotDraftA := len(x.tr.drafts[chatA])
+		gotNew := len(x.tr.staged)
+		stageDir := x.tr.stageDir
+		x.tr.mu.Unlock()
+		if gotDraftA != 1 || gotNew != 1 {
+			t.Fatalf("draftA=%d new=%d, want 1 and 1", gotDraftA, gotNew)
+		}
+		if _, err := os.Stat(savedThumb); err != nil {
+			t.Fatalf("saved thumb missing: %v", err)
+		}
+		if n := stagePNGCount(t, stageDir); n != 2 {
+			t.Fatalf("stage png count = %d, want 2", n)
+		}
+		x.tr.mu.Lock()
+		readsLeft := len(x.tr.reads)
+		x.tr.mu.Unlock()
+		if readsLeft != 0 {
+			t.Fatalf("reads left: %d", readsLeft)
+		}
+	})
+}
+
+func TestInFlightClipDroppedWhenReadTokenRemoved(t *testing.T) {
+	x := newHistHarness(t, 0, nil)
+	chatA := x.old(x.tr.worker, "sA", "A", "đáp")
+	x.tr.mu.Lock()
+	x.tr.lockSubscribed = true
+	x.tr.hasAudioCap = true
+	x.tr.view.CanRecord = true
+	x.tr.microphoneCmd = func(context.Context, []string) string { return "mic" }
+	x.tr.recorder = voice.New(fakeVoice(t, halfSecond+voiceHold), fakeVoice(t, voiceHold))
+	x.tr.mu.Unlock()
+	t.Cleanup(func() { x.tr.cancelVoice() })
+	x.must("chat-open:" + chatA)
+
+	if _, errName := x.call("rec-start"); errName != "" {
+		t.Fatalf("rec-start: %q", errName)
+	}
+	eventuallyVoice(t, func() bool { return x.tr.recorder.Status().Seconds >= .5 })
+	x.tr.mu.Lock()
+	readsDuring := len(x.tr.reads)
+	var tokChat string
+	for _, c := range x.tr.reads {
+		tokChat = c
+	}
+	x.tr.dropReadsLocked([]string{chatA}, false)
+	x.tr.mu.Unlock()
+	if readsDuring != 1 || tokChat != chatA {
+		t.Fatalf("reads during clip = %d chat=%q, want 1 %q", readsDuring, tokChat, chatA)
+	}
+	if _, errName := x.call("rec-stop"); errName != "" {
+		t.Fatalf("rec-stop: %q", errName)
+	}
+	x.tr.mu.Lock()
+	items, rec, readsAfter := len(x.tr.staged), x.tr.view.Recording, len(x.tr.reads)
+	x.tr.mu.Unlock()
+	if items != 0 || rec != nil || readsAfter != 0 {
+		t.Fatalf("after dropped clip: items=%d rec=%v reads=%d", items, rec, readsAfter)
 	}
 }

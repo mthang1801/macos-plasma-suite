@@ -5,12 +5,16 @@ package main
 // or without a lock, never under mu.
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/godbus/dbus/v5"
 	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/acp"
@@ -83,6 +87,24 @@ type liveTurn struct {
 	writing   bool   // the worker may not have the message yet
 	cancelled bool   // "cancel" came during the write
 	notice    string // to show after the answer
+}
+
+// histStore is the subset of *history.Store used by the broker.
+type histStore interface {
+	Read(chat string) (history.Meta, []history.Message, error)
+	Meta(chat string) (history.Meta, error)
+	Session(chat string) (history.Session, error)
+	List(q history.Query) (history.Page, error)
+	BeginTurn(chat, model, effort, text string, items []history.Item) (string, int, error)
+	EndTurn(chat string, answer history.Message) (int, error)
+	SetSession(chat string, v history.Session) error
+	Rename(chat, title string) error
+	SetPinned(chat string, on bool) error
+	SetArchived(chats []string, on bool) error
+	Delete(chats []string) error
+	DeleteAll() error
+	LockProfile() error
+	Close() error
 }
 
 // openHistory makes the broker record conversations below dir. It comes before
@@ -175,6 +197,9 @@ func (t *trial) switchLocked(chat string) {
 	}
 	t.staged = t.drafts[chat]
 	delete(t.drafts, chat)
+	if len(t.drafts) == 0 {
+		t.drafts = nil
+	}
 	t.rebuildItemsLocked()
 	t.forgetViewLocked()
 	t.chat = chat
@@ -203,6 +228,24 @@ func (t *trial) dispatchChat(request string) (bool, string, *dbus.Error) {
 		return true, reply, derr
 	case request == "chat-new", request == "chat-carry":
 		reply, derr := t.newChat(request == "chat-carry")
+		return true, reply, derr
+	case strings.HasPrefix(request, "history:"):
+		reply, derr := t.listHistory(strings.TrimPrefix(request, "history:"))
+		return true, reply, derr
+	case strings.HasPrefix(request, "chat-rename:"):
+		reply, derr := t.renameChat(strings.TrimPrefix(request, "chat-rename:"))
+		return true, reply, derr
+	case strings.HasPrefix(request, "chat-pin:"):
+		reply, derr := t.pinChat(strings.TrimPrefix(request, "chat-pin:"))
+		return true, reply, derr
+	case strings.HasPrefix(request, "chat-archive:"):
+		reply, derr := t.archiveChats(strings.TrimPrefix(request, "chat-archive:"))
+		return true, reply, derr
+	case strings.HasPrefix(request, "chat-delete:"):
+		reply, derr := t.deleteChats(strings.TrimPrefix(request, "chat-delete:"), false)
+		return true, reply, derr
+	case request == "chat-delete-all":
+		reply, derr := t.deleteChats("", true)
 		return true, reply, derr
 	}
 	return false, "", nil
@@ -371,7 +414,43 @@ func (p *trialPanel) appendAnswer(m history.Message, notice, kind, unsaved strin
 // canSendLocked: one answer at a time, and only into a session that can go on.
 func (t *trial) canSendLocked() bool {
 	return !t.workerGone && t.view.State == "ready" && t.view.Used < trialLimit && t.view.Recording == nil &&
-		t.pending == nil && t.accessLocked() == "open"
+		t.pending == nil && t.accessLocked() == "open" && !t.isMutatingLocked(t.chat)
+}
+
+func (t *trial) isMutatingLocked(chat string) bool {
+	return t.mutatingAll > 0 || (chat != "" && t.mutating[chat] > 0)
+}
+
+func (t *trial) markMutatingLocked(ids []string, all bool) {
+	if all {
+		t.mutatingAll++
+		return
+	}
+	if t.mutating == nil {
+		t.mutating = map[string]int{}
+	}
+	for _, id := range ids {
+		t.mutating[id]++
+	}
+}
+
+func (t *trial) unmarkMutating(ids []string, all bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if all {
+		t.mutatingAll--
+		return
+	}
+	for _, id := range ids {
+		if t.mutating[id] <= 1 {
+			delete(t.mutating, id)
+		} else {
+			t.mutating[id]--
+		}
+	}
+	if len(t.mutating) == 0 {
+		t.mutating = nil
+	}
 }
 
 func (t *trial) needsOpenLocked(session history.Session) bool {
@@ -589,11 +668,23 @@ func (t *trial) runTurn(p *pendingTurn) string {
 		var err error
 		chat, msg, err = store.BeginTurn(p.chat, model, effort, p.text, stored)
 		if err != nil {
+			var meta *history.Meta
+			if p.chat != "" && mayHaveChanged(err, false) {
+				if m, merr := store.Meta(p.chat); merr == nil {
+					meta = &m
+				}
+			}
 			t.mu.Lock()
 			defer t.mu.Unlock()
 			t.refuseLocked(p, refusalOf(err))
+			if meta != nil && t.chat == p.chat {
+				t.title, t.damaged = meta.Title, meta.Damaged
+			}
 			if errors.Is(err, history.ErrDamaged) && t.chat == p.chat {
 				t.damaged = true
+			}
+			if mayHaveChanged(err, false) {
+				t.rev++
 			}
 			return t.replyLocked()
 		}
@@ -746,6 +837,7 @@ func (t *trial) writtenTurn(lt *liveTurn) {
 type storedAnswer struct {
 	message history.Message
 	unsaved string
+	changed bool
 }
 
 // storeAnswer writes the live answer. The caller holds histMu and not mu, and
@@ -760,6 +852,7 @@ func (t *trial) storeAnswer(lt *liveTurn, status string) storedAnswer {
 		return a
 	}
 	id, err := store.EndTurn(lt.chat, a.message)
+	a.changed = mayHaveChanged(err, false)
 	switch {
 	case err == nil:
 		a.message.ID = id
@@ -773,7 +866,7 @@ func (t *trial) storeAnswer(lt *liveTurn, status string) storedAnswer {
 // conversation.
 func (t *trial) showAnswerLocked(lt *liveTurn, a storedAnswer, notice, kind string) {
 	t.live = nil
-	if a.message.ID != 0 {
+	if a.message.ID != 0 || a.changed {
 		t.rev++
 	}
 	if t.view.State == "closed" {
@@ -1180,4 +1273,577 @@ func (t *trial) signOut() string {
 		cancel()
 	}
 	return reply
+}
+
+// ---- Listing and managing conversations ----
+
+const (
+	maxChatIDs         = 1000
+	maxHistoryReqBytes = 4096
+	maxSearchBytes     = 1024
+	maxCursorBytes     = 128
+	maxTitleInputBytes = 1024
+	maxPinReqBytes     = 256
+	maxIDListReqBytes  = 40 << 10
+)
+
+type historyRow struct {
+	ID     string
+	Title  string
+	Model  string
+	Time   string
+	Group  string
+	Pinned bool
+	State  string
+}
+
+type historyReply struct {
+	Rows     []historyRow
+	Next     string
+	Archived int
+	Total    int
+	Rev      int
+}
+
+func invalidAction() *dbus.Error { return dbus.NewError("org.example.InvalidAction", nil) }
+func chatBusy() *dbus.Error      { return dbus.NewError("org.example.ChatBusy", nil) }
+
+// historyErr maps store failures without exposing paths, IDs, titles or text.
+func historyErr(err error) *dbus.Error {
+	switch {
+	case errors.Is(err, history.ErrInvalid), errors.Is(err, history.ErrNotFound), errors.Is(err, history.ErrLocked):
+		return invalidAction()
+	case errors.Is(err, history.ErrFull):
+		return dbus.NewError("org.example.NoRoom", nil)
+	default:
+		return dbus.NewError("org.example.HistoryError", nil)
+	}
+}
+
+func validChatID(id string) bool {
+	if len(id) != 32 {
+		return false
+	}
+	for _, c := range []byte(id) {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+func validateIDList(ids []string) ([]string, bool) {
+	if len(ids) == 0 || len(ids) > maxChatIDs {
+		return nil, false
+	}
+	seen := make(map[string]bool, len(ids))
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if !validChatID(id) {
+			return nil, false
+		}
+		if !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	return out, true
+}
+
+func decodeStrictObject(raw string, limit int, dst any) bool {
+	if len(raw) == 0 || len(raw) > limit || !utf8.ValidString(raw) {
+		return false
+	}
+	trimmed := strings.TrimSpace(raw)
+	if !strings.HasPrefix(trimmed, "{") {
+		return false
+	}
+	dec := json.NewDecoder(strings.NewReader(trimmed))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		return false
+	}
+	return dec.Decode(&struct{}{}) == io.EOF
+}
+
+func (t *trial) liveChatLocked() string {
+	if t.live != nil {
+		return t.live.chat
+	}
+	if t.pending != nil {
+		return t.pending.chat
+	}
+	return ""
+}
+
+func (t *trial) hasLiveLocked(ids []string, deleteAll bool) bool {
+	if deleteAll {
+		return t.live != nil || t.pending != nil
+	}
+	live := t.liveChatLocked()
+	return live != "" && slices.Contains(ids, live)
+}
+
+func stripGeminiPrefix(name string) string {
+	rest, ok := strings.CutPrefix(name, "Gemini ")
+	if !ok {
+		return name
+	}
+	i := 0
+	for i < len(rest) && ((rest[i] >= '0' && rest[i] <= '9') || rest[i] == '.') {
+		i++
+	}
+	if i > 0 && i < len(rest) && rest[i] == ' ' && rest[0] != '.' {
+		rest = rest[i+1:]
+	}
+	rest = strings.TrimSpace(rest)
+	if rest == "" {
+		return name
+	}
+	return rest
+}
+
+func shortModel(model string, models []acp.Choice) string {
+	if model == "" {
+		return ""
+	}
+	for _, c := range models {
+		if c.Value == model {
+			return stripGeminiPrefix(c.Name)
+		}
+	}
+	rest, ok := strings.CutPrefix(model, "gemini-")
+	if !ok {
+		return stripGeminiPrefix(model)
+	}
+	parts := strings.Split(rest, "-")
+	if len(parts) > 1 && len(parts[0]) > 0 && parts[0][0] >= '0' && parts[0][0] <= '9' {
+		allVer := true
+		for _, b := range []byte(parts[0]) {
+			if (b < '0' || b > '9') && b != '.' {
+				allVer = false
+				break
+			}
+		}
+		if allVer {
+			parts = parts[1:]
+		}
+	}
+	for i, p := range parts {
+		if len(p) > 0 {
+			parts[i] = strings.ToUpper(p[:1]) + p[1:]
+		}
+	}
+	return strings.Join(parts, " ")
+}
+
+func marshalHistoryReply(res historyReply) []byte {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(res)
+	return bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
+}
+
+func buildHistoryReply(page history.Page, archived bool, now time.Time, currentID, liveID string, rev int, models []acp.Choice) historyReply {
+	rows := make([]historyRow, 0, len(page.Rows))
+	for _, m := range page.Rows {
+		group := history.Group(m.Updated, now)
+		if !archived && m.Pinned {
+			group = "pinned"
+		}
+		state := ""
+		switch {
+		case liveID != "" && m.ID == liveID:
+			state = "live"
+		case currentID != "" && m.ID == currentID:
+			state = "current"
+		}
+		rows = append(rows, historyRow{
+			ID:     m.ID,
+			Title:  m.Title,
+			Model:  shortModel(m.Model, models),
+			Time:   m.Updated.In(now.Location()).Format("15:04"),
+			Group:  group,
+			Pinned: m.Pinned,
+			State:  state,
+		})
+	}
+	return historyReply{
+		Rows:     rows,
+		Next:     page.Next,
+		Archived: page.Archived,
+		Total:    page.Total,
+		Rev:      rev,
+	}
+}
+
+func (t *trial) listHistory(raw string) (string, *dbus.Error) {
+	var req struct {
+		Search   string
+		Archived bool
+		Cursor   string
+	}
+	if !decodeStrictObject(raw, maxHistoryReqBytes, &req) {
+		return "", invalidAction()
+	}
+	if len(req.Search) > maxSearchBytes || strings.ContainsRune(req.Search, 0) ||
+		len(req.Cursor) > maxCursorBytes || strings.ContainsRune(req.Cursor, 0) {
+		return "", invalidAction()
+	}
+	t.histMu.Lock()
+	defer t.histMu.Unlock()
+	t.mu.Lock()
+	allowed, store := t.chatsAllowedLocked(), t.hist
+	t.mu.Unlock()
+	if !allowed || store == nil {
+		return "", invalidAction()
+	}
+	q := history.Query{Search: req.Search, Archived: req.Archived, Cursor: req.Cursor}
+	page, err := store.List(q)
+	if err != nil {
+		return "", historyErr(err)
+	}
+	t.mu.Lock()
+	if !t.chatsAllowedLocked() {
+		t.mu.Unlock()
+		return "", invalidAction()
+	}
+	currentID, liveID, rev := t.chat, t.liveChatLocked(), t.rev
+	var models []acp.Choice
+	if len(t.view.Models) > 0 {
+		models = slices.Clone(t.view.Models)
+	}
+	t.mu.Unlock()
+	now := t.clock()
+	data := marshalHistoryReply(buildHistoryReply(page, req.Archived, now, currentID, liveID, rev, models))
+	for len(data) > trialOutput && len(page.Rows) > 1 {
+		q.Limit = len(page.Rows) / 2
+		page, err = store.List(q)
+		if err != nil {
+			return "", historyErr(err)
+		}
+		data = marshalHistoryReply(buildHistoryReply(page, req.Archived, now, currentID, liveID, rev, models))
+	}
+	if len(data) > trialOutput {
+		return "", dbus.NewError("org.example.HistoryError", nil)
+	}
+	return string(data), nil
+}
+
+func mayHaveChanged(err error, ignoreNotFound bool) bool {
+	if err == nil {
+		return true
+	}
+	if errors.Is(err, history.ErrLocked) || err == history.ErrInvalid {
+		return false
+	}
+	if ignoreNotFound && errors.Is(err, history.ErrNotFound) {
+		return false
+	}
+	return true
+}
+
+// reconcileStore compares the viewed chat and drafts against store (in memory)
+// while holding histMu and not mu, drops anything gone, and raises Rev.
+func (t *trial) reconcileStore(store histStore, ids []string, deleteAll, bumpRev bool) (string, *dbus.Error) {
+	t.mu.Lock()
+	cur := t.chat
+	seen := map[string]bool{}
+	var check []string
+	addCheck := func(id string) {
+		if id != "" && !seen[id] {
+			seen[id] = true
+			check = append(check, id)
+		}
+	}
+	addCheck(cur)
+	for _, id := range ids {
+		addCheck(id)
+	}
+	if deleteAll {
+		for k := range t.drafts {
+			addCheck(k)
+		}
+	}
+	t.mu.Unlock()
+
+	gone := map[string]bool{}
+	var curMeta *history.Meta
+	for _, id := range check {
+		meta, err := store.Meta(id)
+		switch {
+		case errors.Is(err, history.ErrNotFound):
+			gone[id] = true
+		case err == nil && id == cur:
+			m := meta
+			curMeta = &m
+		}
+	}
+
+	var thumbs []string
+	t.mu.Lock()
+	if !t.chatsAllowedLocked() {
+		t.mu.Unlock()
+		return "", invalidAction()
+	}
+	changed := bumpRev
+	for id := range gone {
+		if list, ok := t.drafts[id]; ok {
+			thumbs = append(thumbs, takeThumbs(list)...)
+			delete(t.drafts, id)
+			changed = true
+		}
+	}
+	if cur != "" && t.chat == cur {
+		if gone[cur] {
+			thumbs = append(thumbs, takeThumbs(t.staged)...)
+			t.staged = nil
+			t.switchLocked("")
+			changed = true
+		} else if curMeta != nil {
+			if t.title != curMeta.Title || t.damaged != curMeta.Damaged {
+				changed = true
+			}
+			t.title, t.damaged = curMeta.Title, curMeta.Damaged
+		}
+	}
+	if len(t.drafts) == 0 {
+		t.drafts = nil
+	}
+	if changed {
+		t.rev++
+	}
+	reply := t.replyLocked()
+	t.mu.Unlock()
+	removeStageFiles("", thumbs)
+	return reply, nil
+}
+
+func (t *trial) renameChat(raw string) (string, *dbus.Error) {
+	var req struct {
+		ID    string
+		Title string
+	}
+	if !decodeStrictObject(raw, maxHistoryReqBytes, &req) || !validChatID(req.ID) || len(req.Title) > maxTitleInputBytes {
+		return "", invalidAction()
+	}
+	t.histMu.Lock()
+	defer t.histMu.Unlock()
+	t.mu.Lock()
+	allowed, store := t.chatsAllowedLocked(), t.hist
+	t.mu.Unlock()
+	if !allowed || store == nil {
+		return "", invalidAction()
+	}
+	err := store.Rename(req.ID, req.Title)
+	if err == history.ErrInvalid || errors.Is(err, history.ErrLocked) {
+		return "", historyErr(err)
+	}
+	reply, derr := t.reconcileStore(store, []string{req.ID}, false, mayHaveChanged(err, true))
+	if derr != nil {
+		return "", derr
+	}
+	if err != nil {
+		return "", historyErr(err)
+	}
+	return reply, nil
+}
+
+func (t *trial) pinChat(raw string) (string, *dbus.Error) {
+	var req struct {
+		ID string
+		On *bool
+	}
+	if !decodeStrictObject(raw, maxPinReqBytes, &req) || !validChatID(req.ID) || req.On == nil {
+		return "", invalidAction()
+	}
+	t.histMu.Lock()
+	defer t.histMu.Unlock()
+	t.mu.Lock()
+	allowed, store := t.chatsAllowedLocked(), t.hist
+	t.mu.Unlock()
+	if !allowed || store == nil {
+		return "", invalidAction()
+	}
+	err := store.SetPinned(req.ID, *req.On)
+	if err == history.ErrInvalid || errors.Is(err, history.ErrLocked) {
+		return "", historyErr(err)
+	}
+	reply, derr := t.reconcileStore(store, []string{req.ID}, false, mayHaveChanged(err, true))
+	if derr != nil {
+		return "", derr
+	}
+	if err != nil {
+		return "", historyErr(err)
+	}
+	return reply, nil
+}
+
+func (t *trial) archiveChats(raw string) (string, *dbus.Error) {
+	var req struct {
+		IDs []string
+		On  *bool
+	}
+	if !decodeStrictObject(raw, maxIDListReqBytes, &req) || req.On == nil {
+		return "", invalidAction()
+	}
+	ids, ok := validateIDList(req.IDs)
+	if !ok {
+		return "", invalidAction()
+	}
+	t.histMu.Lock()
+	defer t.histMu.Unlock()
+	t.mu.Lock()
+	allowed, store, busy := t.chatsAllowedLocked(), t.hist, t.hasLiveLocked(ids, false)
+	if !allowed || store == nil {
+		t.mu.Unlock()
+		return "", invalidAction()
+	}
+	if busy {
+		t.mu.Unlock()
+		return "", chatBusy()
+	}
+	t.markMutatingLocked(ids, false)
+	defer t.unmarkMutating(ids, false)
+	t.mu.Unlock()
+	applied := 0
+	var firstErr error
+	for _, id := range ids {
+		err := store.SetArchived([]string{id}, *req.On)
+		switch {
+		case err == nil:
+			applied++
+		case errors.Is(err, history.ErrNotFound):
+			// Another view may have deleted it already.
+		default:
+			if firstErr == nil {
+				firstErr = err
+			}
+		}
+		if firstErr != nil {
+			break
+		}
+	}
+	bump := applied > 0 || (firstErr != nil && mayHaveChanged(firstErr, true))
+	reply, derr := t.reconcileStore(store, ids, false, bump)
+	if derr != nil {
+		return "", derr
+	}
+	if firstErr != nil {
+		return "", historyErr(firstErr)
+	}
+	return reply, nil
+}
+
+func takeThumbs(list []internalStaged) []string {
+	var paths []string
+	for _, s := range list {
+		if s.thumbPath != "" {
+			paths = append(paths, s.thumbPath)
+		}
+	}
+	return paths
+}
+
+func (t *trial) viewingDeletedLocked(ids []string, deleteAll bool) bool {
+	return t.chat != "" && (deleteAll || slices.Contains(ids, t.chat))
+}
+
+func (t *trial) deleteChats(raw string, deleteAll bool) (string, *dbus.Error) {
+	var ids []string
+	if !deleteAll {
+		var req struct {
+			IDs []string
+		}
+		if !decodeStrictObject(raw, maxIDListReqBytes, &req) {
+			return "", invalidAction()
+		}
+		var ok bool
+		if ids, ok = validateIDList(req.IDs); !ok {
+			return "", invalidAction()
+		}
+	}
+	t.histMu.Lock()
+	t.mu.Lock()
+	allowed, store := t.chatsAllowedLocked(), t.hist
+	busy := t.hasLiveLocked(ids, deleteAll)
+	viewingDeleted := t.viewingDeletedLocked(ids, deleteAll)
+	if !allowed || store == nil {
+		t.mu.Unlock()
+		t.histMu.Unlock()
+		return "", invalidAction()
+	}
+	if busy {
+		t.mu.Unlock()
+		t.histMu.Unlock()
+		return "", chatBusy()
+	}
+	if viewingDeleted {
+		t.mu.Unlock()
+		t.histMu.Unlock()
+		t.step("delete-voice-wait")
+		t.voiceMu.Lock()
+		defer t.voiceMu.Unlock()
+		t.mu.Lock()
+		var recDone <-chan struct{}
+		stillViewing := t.viewingDeletedLocked(ids, deleteAll)
+		if stillViewing && t.recDone != nil {
+			t.discardClip = true
+			t.recorder.RequestStop()
+			recDone = t.recDone
+		}
+		t.mu.Unlock()
+		if recDone != nil {
+			<-recDone
+		}
+		if stillViewing && t.recorder != nil {
+			t.step("delete-play-check")
+			t.mu.Lock()
+			stopPlay := t.viewingDeletedLocked(ids, deleteAll)
+			if stopPlay {
+				t.view.Playing = ""
+			}
+			t.mu.Unlock()
+			if stopPlay {
+				t.recorder.StopPlay()
+			}
+		}
+		t.histMu.Lock()
+		t.mu.Lock()
+		allowed, store = t.chatsAllowedLocked(), t.hist
+		busy = t.hasLiveLocked(ids, deleteAll)
+		if !allowed || store == nil {
+			t.mu.Unlock()
+			t.histMu.Unlock()
+			return "", invalidAction()
+		}
+		if busy {
+			t.mu.Unlock()
+			t.histMu.Unlock()
+			return "", chatBusy()
+		}
+	}
+	defer t.histMu.Unlock()
+	t.markMutatingLocked(ids, deleteAll)
+	t.dropReadsLocked(ids, deleteAll)
+	defer t.unmarkMutating(ids, deleteAll)
+	t.mu.Unlock()
+	var err error
+	if deleteAll {
+		err = store.DeleteAll()
+	} else {
+		err = store.Delete(ids)
+	}
+	if !mayHaveChanged(err, false) {
+		return "", historyErr(err)
+	}
+	reply, derr := t.reconcileStore(store, ids, deleteAll, true)
+	if derr != nil {
+		return "", derr
+	}
+	if err != nil {
+		return "", historyErr(err)
+	}
+	return reply, nil
 }

@@ -353,8 +353,8 @@ type Query struct {
 	Limit    int    // at most 50
 }
 
-// Page is part of the list: pinned first, then the newest. The counts are of all
-// conversations, whatever was searched for.
+// Page is part of the list: pinned first unless archived, then the newest. The
+// counts are of all conversations, whatever was searched for.
 type Page struct {
 	Rows            []Meta
 	Next            string
@@ -414,6 +414,9 @@ func (s *Store) List(q Query) (Page, error) {
 		if after, err = parseCursor(q.Cursor); err != nil {
 			return Page{}, err
 		}
+		if q.Archived {
+			after.pinned = false
+		}
 	}
 	limit := q.Limit
 	if limit <= 0 || limit > maxRows {
@@ -442,7 +445,7 @@ func (s *Store) List(q Query) (Page, error) {
 				continue
 			}
 		}
-		if key := (order{e.Pinned, e.Updated, id}); q.Cursor == "" || compare(after, key) < 0 {
+		if key := (order{e.Pinned && !q.Archived, e.Updated, id}); q.Cursor == "" || compare(after, key) < 0 {
 			found = append(found, key)
 		}
 	}

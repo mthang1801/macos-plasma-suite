@@ -96,7 +96,7 @@ type trial struct {
 	// History and the viewed and live conversations (history.go).
 	histMu       sync.Mutex // held across the store and taken before mu
 	records      bool       // openHistory was called
-	hist         *history.Store
+	hist         histStore
 	histDir      string
 	now          func() time.Time
 	worker       string       // names this worker in stored sessions
@@ -119,6 +119,10 @@ type trial struct {
 	over         <-chan struct{}
 	workerGone   bool
 	signedOut    bool
+	mutatingAll  int
+	mutating     map[string]int
+	readSeq      uint64
+	reads        map[uint64]string  // active read token -> conversation ID ("" is new chat)
 	quit         context.CancelFunc // ends the broker
 }
 

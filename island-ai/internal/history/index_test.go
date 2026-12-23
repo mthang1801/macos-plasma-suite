@@ -180,6 +180,80 @@ func TestListShowsDamagedButNotUnsafeChats(t *testing.T) {
 	contents(t, filepath.Join(filepath.Dir(path), "notes.txt"))
 }
 
+func TestMetaReadsFromMemory(t *testing.T) {
+	dir, c := t.TempDir(), newClock()
+	s := open(t, dir, c)
+	chat, _ := ask(t, s, "", "trong bộ nhớ")
+	reply(t, s, chat, "đáp")
+	if err := s.Rename(chat, "tên mới"); err != nil {
+		t.Fatal(err)
+	}
+	path := chatPath(t, dir, chat)
+	if err := os.Chmod(path, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(path, 0o600) })
+	meta, err := s.Meta(chat)
+	if err != nil || meta.Title != "tên mới" || meta.ID != chat {
+		t.Fatalf("Meta = %+v, %v", meta, err)
+	}
+	if _, err := s.Meta("bad"); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("invalid Meta = %v", err)
+	}
+	if _, err := s.Meta(strings.Repeat("0", 32)); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing Meta = %v", err)
+	}
+}
+
+func TestArchivedListIgnoresPinnedForOrderAndCursor(t *testing.T) {
+	dir, c := t.TempDir(), newClock()
+	s := open(t, dir, c)
+	add := func(title string) string {
+		c.add(time.Minute)
+		id, _ := ask(t, s, "", title)
+		reply(t, s, id, "đáp")
+		return id
+	}
+	id5 := add("t5")
+	id10 := add("t10")
+	id20 := add("t20")
+	add("t30")
+	if err := s.SetPinned(id10, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetArchived([]string{id5, id10, id20}, true); err != nil {
+		t.Fatal(err)
+	}
+	got := list(t, s, Query{Archived: true})
+	wantTitles(t, got.Rows, "t20", "t10", "t5")
+	if !got.Rows[1].Pinned {
+		t.Fatalf("archived pinned row lost Pinned flag: %+v", got.Rows[1])
+	}
+	var paged []Meta
+	q := Query{Archived: true, Limit: 1}
+	for {
+		p := list(t, s, q)
+		paged = append(paged, p.Rows...)
+		if p.Next == "" {
+			break
+		}
+		if !strings.HasPrefix(p.Next, "0.") {
+			t.Fatalf("archived cursor kept pinned bit: %q", p.Next)
+		}
+		q.Cursor = p.Next
+	}
+	wantTitles(t, paged, "t20", "t10", "t5")
+	// Passing a cursor whose pinned bit is 1 must still ignore pin when Archived is true.
+	pinnedCur := "1." + strings.TrimPrefix(list(t, s, Query{Archived: true, Limit: 1}).Next, "0.")
+	after := list(t, s, Query{Archived: true, Cursor: pinnedCur})
+	wantTitles(t, after.Rows, "t10", "t5")
+	// Un-archiving keeps the pin and restores pinned-first ordering.
+	if err := s.SetArchived([]string{id10}, false); err != nil {
+		t.Fatal(err)
+	}
+	wantTitles(t, list(t, s, Query{}).Rows, "t10", "t30")
+}
+
 func TestListOrderAndPages(t *testing.T) {
 	dir, c := t.TempDir(), newClock()
 	s := open(t, dir, c)
@@ -452,8 +526,8 @@ func TestArchiveKeepsPin(t *testing.T) {
 	s = open(t, dir, c)
 	main, archive := list(t, s, Query{}), list(t, s, Query{Archived: true})
 	wantTitles(t, main.Rows, "ba")
-	wantTitles(t, archive.Rows, "một", "hai")
-	if !archive.Rows[0].Pinned || !archive.Rows[0].Archived || main.Total != 3 || main.Archived != 2 || archive.Total != 3 || archive.Archived != 2 {
+	wantTitles(t, archive.Rows, "hai", "một")
+	if !archive.Rows[1].Pinned || !archive.Rows[1].Archived || main.Total != 3 || main.Archived != 2 || archive.Total != 3 || archive.Archived != 2 {
 		t.Fatalf("main %+v, archive %+v", main, archive)
 	}
 	// One that cannot be changed does not keep the others.
