@@ -570,11 +570,14 @@ Item {
             compare(Math.round(chat.height), Math.round(aiLoader.height))
             compare(tabBar.height, hAtMin.tab, "tab bar height must stay fixed")
             compare(header.height, hAtMin.header, "header height must stay fixed")
-            compare(composer.height, hAtMin.composer, "composer height must stay fixed")
+            // From 520 px the composer's controls are 32 px, not 28.
+            compare(hAtMin.composer, 76)
+            compare(composer.height, 80)
             const deltaChat = chat.height - hAtMin.chat
             verify(deltaChat > 250, "TrialChat must absorb extra height, delta=" + deltaChat)
-            // From 520 px the panel's padding is 16, not 12, at the top and at the bottom.
-            verify(Math.abs((transcript.height - hAtMin.transcript) - (deltaChat - 8)) <= 2,
+            // From 520 px the panel's padding is 16, not 12, at the top and at the bottom,
+            // and the composer is 4 px taller.
+            verify(Math.abs((transcript.height - hAtMin.transcript) - (deltaChat - 8 - 4)) <= 2,
                 "transcript must grow by full extra height: transcriptDelta="
                 + (transcript.height - hAtMin.transcript) + " chatDelta=" + deltaChat)
             compare(fullRoot.popupCardItem.desiredWindowSize(), null)

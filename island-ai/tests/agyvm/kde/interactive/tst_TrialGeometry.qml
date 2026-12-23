@@ -131,7 +131,7 @@ Item {
             verify(initialHeight > 0 && initialHeight <= 260.1 && popupLayout.implicitHeight <= 260.1, "Initial chat must fit 260")
             let v = findViews()
             let send = findAll(chat, n => n.objectName === "aiSend", [], [])
-            compare(send.length, 1); compare(send[0].Accessible.name, "Gửi"); verify(inside(box(send[0])), "Send must be visible")
+            compare(send.length, 1); compare(send[0].Accessible.name, "Chưa thể gửi"); verify(inside(box(send[0])), "Send must be visible")
 
             let blocks = []
             for (let k = 1; k <= 24; ++k)
@@ -144,7 +144,7 @@ Item {
             compare(chat.height, initialHeight, "Long content must not resize the popup")
             chat.acceptPage({ State: "streaming", Model: "gemini", Used: 13, Next: "24:4", More: false, Blocks: [], Delta: "Đang" })
             waitForPolish(popupLayout)
-            compare(send[0].Accessible.name, "Dừng"); verify(send[0].visible); verifyNoTimers()
+            compare(send[0].Accessible.name, "Dừng trả lời"); verify(send[0].visible); verifyNoTimers()
 
             compare(chat.width, data.w)
             let bf = box(send[0]), sh = box(v.list), sc = box(v.compV)

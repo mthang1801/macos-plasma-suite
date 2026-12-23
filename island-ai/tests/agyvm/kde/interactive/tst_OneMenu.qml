@@ -57,6 +57,8 @@ Item {
         }
 
         function load(width, height) {
+            // Off every row: a test that moves onto one has then moved.
+            mouseMove(scene, scene.width - 2, scene.height - 2)
             host.width = width
             loader.Layout.preferredHeight = height === 350 ? -1 : height
             loader.setSource("")
@@ -282,6 +284,247 @@ Item {
             keyClick(Qt.Key_Escape)
             tryCompare(menu(d.of), "visible", false, 500)
             tryCompare(button(d.of), "activeFocus", true, 500)
+            if (d.key)
+                tryCompare(button(d.of), "visualFocus", true, 500, "the ring stays for the keys")
+        }
+
+        function test_a_space_in_the_review_menu_lets_the_button_go_data() {
+            return [{ tag: "return", key: Qt.Key_Return }, { tag: "enter", key: Qt.Key_Enter },
+                    { tag: "space", key: Qt.Key_Space }]
+        }
+        function test_a_space_in_the_review_menu_lets_the_button_go(d) {
+            load(368, 350)
+            const review = button("review")
+            review.forceActiveFocus(Qt.TabFocusReason)
+            keyClick(Qt.Key_Space)
+            settle("review")
+            keyClick(Qt.Key_Down)
+            keyClick(d.key)
+            tryCompare(menu("review"), "visible", false, 500)
+            compare(review.currentIndex, 1)
+            compare(review.down, false, "the button is not held down")
+            compare(review.pressed, false)
+        }
+
+        function test_keys_go_on_from_the_row_under_the_pointer() {
+            load(368, 350)
+            const review = button("review")
+            review.forceActiveFocus(Qt.TabFocusReason)
+            keyClick(Qt.Key_Space)
+            settle("review")
+            const auto = find(menu("review").contentItem, "aiReviewAuto")
+            mouseMove(auto, auto.width / 2, auto.height / 2)
+            tryCompare(menu("review"), "current", 1, 500)
+            compare(review.highlightedIndex, 1, "the ComboBox walks from the row that is shown")
+            keyClick(Qt.Key_Up)
+            compare(menu("review").current, 0)
+            keyClick(Qt.Key_Return)
+            tryCompare(menu("review"), "visible", false, 500)
+            compare(review.currentIndex, 0)
+        }
+
+        function test_a_reopened_review_menu_starts_at_the_current_mode_data() {
+            return [{ tag: "space", key: Qt.Key_Space }, { tag: "mouse", key: 0 }]
+        }
+        function test_a_reopened_review_menu_starts_at_the_current_mode(d) {
+            load(368, 350)
+            const review = button("review")
+            review.forceActiveFocus(Qt.TabFocusReason)
+            keyClick(Qt.Key_Space)
+            settle("review")
+            const auto = find(menu("review").contentItem, "aiReviewAuto")
+            mouseMove(auto, auto.width / 2, auto.height / 2)
+            tryCompare(menu("review"), "current", 1, 500)
+            mouseMove(composer(), 4, 4)
+            keyClick(Qt.Key_Escape)
+            tryCompare(menu("review"), "visible", false, 500)
+            compare(review.currentIndex, 0)
+            if (d.key)
+                keyClick(d.key)
+            else
+                mouseClick(review)
+            settle("review")
+            compare(menu("review").current, 0, "the row of the mode in use")
+            compare(review.highlightedIndex, 0, "and the ComboBox walks from it")
+            keyClick(Qt.Key_Return)
+            tryCompare(menu("review"), "visible", false, 500)
+            compare(review.currentIndex, 0)
+            compare(chat.autoDemo, false)
+        }
+
+        function row(of, name) { return find(menu(of).contentItem, name) }
+
+        function byKey(of) {
+            button(of).forceActiveFocus(Qt.TabFocusReason)
+            keyClick(Qt.Key_Space)
+            settle(of)
+            // A row under the pointer would have answered by now.
+            wait(60)
+        }
+
+        function shut(of) {
+            keyClick(Qt.Key_Escape)
+            tryCompare(menu(of), "visible", false, 500)
+        }
+
+        // The pointer is left where the second row of the menu will appear.
+        function restOnSecondRow(of, name) {
+            mouseMove(scene, scene.width - 2, scene.height - 2)
+            byKey(of)
+            const at = row(of, name).mapToItem(scene, 24, row(of, name).height / 2)
+            shut(of)
+            mouseMove(scene, at.x, at.y)
+            wait(30)
+            return at
+        }
+
+        function test_a_resting_pointer_takes_no_highlight_data() {
+            const rows = []
+            for (const [of, first, second] of [["review", "aiReviewAsk", "aiReviewAuto"],
+                                               ["attach", "aiAttachFilesItem", "aiAttachFoldersItem"]])
+                for (const then of ["return", "move", "click"])
+                    rows.push({ tag: of + "-" + then, of: of, first: first, second: second, then: then })
+            return rows
+        }
+        function test_a_resting_pointer_takes_no_highlight(d) {
+            load(368, 350)
+            const at = restOnSecondRow(d.of, d.second)
+            const taken = []
+            menu(d.of).entries[0].triggered.connect(() => taken.push(0))
+            menu(d.of).entries[1].triggered.connect(() => taken.push(1))
+            byKey(d.of)
+            compare(menu(d.of).current, 0, "the row that the keys show")
+            compare(row(d.of, d.first).highlighted, true)
+            compare(row(d.of, d.second).highlighted, false)
+            if (d.then === "move") {
+                mouseMove(scene, at.x + 3, at.y)
+                tryCompare(menu(d.of), "current", 1, 500)
+                compare(row(d.of, d.second).highlighted, true)
+                return
+            }
+            if (d.then === "return")
+                keyClick(Qt.Key_Return)
+            else
+                mouseClick(scene, at.x, at.y)
+            tryCompare(menu(d.of), "visible", false, 500)
+            // The ComboBox takes its row by itself when a key chooses it.
+            if (d.of === "review")
+                compare(chat.autoDemo, d.then === "click")
+            else
+                compare(taken, [d.then === "return" ? 0 : 1])
+        }
+
+        // Left on a row by closing with Esc, the pointer must not choose at the next opening.
+        function test_reopening_under_the_pointer_that_chose_nothing_data() {
+            return test_a_reopened_review_menu_starts_at_the_current_mode_data()
+        }
+        function test_reopening_under_the_pointer_that_chose_nothing(d) {
+            load(368, 350)
+            const review = button("review")
+            byKey("review")
+            const auto = row("review", "aiReviewAuto")
+            mouseMove(auto, auto.width / 2, auto.height / 2)
+            tryCompare(menu("review"), "current", 1, 500)
+            shut("review")
+            byKey("review")
+            compare(menu("review").current, 0)
+            compare(review.highlightedIndex, 0)
+            keyClick(Qt.Key_Return)
+            tryCompare(menu("review"), "visible", false, 500)
+            compare(chat.autoDemo, false)
+        }
+
+        function test_a_resting_pointer_fills_no_row_of_the_model_menu_data() {
+            return [{ tag: "model", name: "aiModelRow", which: 1 },
+                    { tag: "effort", name: "aiEffortCell", which: 0 },
+                    { tag: "default", name: "aiModelReset", which: 0 }]
+        }
+        function test_a_resting_pointer_fills_no_row_of_the_model_menu(d) {
+            load(368, 350)
+            mouseMove(scene, scene.width - 2, scene.height - 2)
+            const rows = () => named(menu("model").contentItem, d.name, [], [])
+                .sort((a, b) => a.mapToItem(scene, 0, 0).y - b.mapToItem(scene, 0, 0).y)
+            byKey("model")
+            // The keys start on the first model, the one in use.
+            const at = rows()[d.which].mapToItem(scene, 12, rows()[d.which].height / 2)
+            const bare = String(rows()[d.which].color)
+            shut("model")
+            mouseMove(scene, at.x, at.y)
+            wait(30)
+            byKey("model")
+            compare(String(rows()[d.which].color), bare, "nothing changes under a resting pointer")
+            mouseMove(scene, at.x + 3, at.y)
+            tryVerify(() => String(rows()[d.which].color) !== bare, 500, "a moved pointer fills the row")
+        }
+
+        function test_a_resting_pointer_fills_no_button_of_the_folder_list() {
+            load(368, 350)
+            chat.applyFolders([{ ID: "a", Name: "Tài liệu" }, { ID: "b", Name: "Ảnh" }])
+            mouseMove(scene, scene.width - 2, scene.height - 2)
+            const second = () => named(menu("folder").contentItem, "aiFolderRemove", [], [])
+                .sort((a, b) => a.mapToItem(scene, 0, 0).y - b.mapToItem(scene, 0, 0).y)[1]
+            chat.foldersRequested()
+            settle("folder")
+            wait(60)
+            const at = second().mapToItem(scene, 12, 12)
+            shut("folder")
+            mouseMove(scene, at.x, at.y)
+            wait(30)
+            chat.foldersRequested()
+            settle("folder")
+            wait(60)
+            compare(second().background.color.a, 0, "nothing changes under a resting pointer")
+            mouseMove(scene, at.x + 2, at.y)
+            tryVerify(() => second().background.color.a > 0, 500, "a moved pointer fills it")
+        }
+
+        function test_a_resting_pointer_takes_no_search_result() {
+            load(368, 350)
+            const found = [{ Folder: "a", Rel: "một.txt", Name: "một.txt" },
+                           { Folder: "a", Rel: "hai.txt", Name: "hai.txt" },
+                           { Folder: "a", Rel: "ba.txt", Name: "ba.txt" }]
+            const popup = () => menu("mention")
+            const rows = () => named(popup().contentItem, "aiMentionRow", [], [])
+                .sort((a, b) => a.index - b.index)
+            open("mention")
+            popup().hasReply = true
+            popup().matches = found
+            tryVerify(() => rows().length === 3, 500)
+            waitForRendering(popup().background)
+            const at = rows()[1].mapToItem(scene, 24, rows()[1].height / 2)
+            popup().matches = []
+            tryVerify(() => rows().length === 0, 500)
+            // The pointer comes to rest where the second result will be, and then the results come.
+            mouseMove(scene, at.x, at.y)
+            wait(30)
+            popup().matches = found.slice()
+            tryVerify(() => rows().length === 3, 500)
+            wait(60)
+            compare(popup().currentIndex, 0, "a result that appears under the pointer is not taken")
+            mouseMove(scene, at.x + 3, at.y)
+            tryCompare(popup(), "currentIndex", 1, 500)
+        }
+
+        function named(node, name, out, seen) {
+            if (!node || seen.indexOf(node) !== -1)
+                return out
+            seen.push(node)
+            if (node.objectName === name && node.visible)
+                out.push(node)
+            const next = [node.contentItem].concat(Array.from(node.data || []), Array.from(node.children || []))
+            for (const child of next)
+                named(child, name, out, seen)
+            return out
+        }
+
+        function test_watching_the_pointer_takes_no_hover_away() {
+            load(368, 350)
+            const attach = button("attach")
+            attach.hoverEnabled = true
+            mouseMove(attach, attach.width / 2, attach.height / 2)
+            tryCompare(attach, "hovered", true, 500)
+            const at = attach.mapToItem(scene, attach.width / 2, attach.height / 2)
+            fuzzyCompare(chat.pointerWatch.at.x, at.x, 1)
         }
 
         function test_a_panel_grown_narrow_does_not_move_the_focus() {

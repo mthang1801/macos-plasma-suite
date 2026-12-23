@@ -427,7 +427,7 @@ AiPopup {
                 opacity: y < modelListView.contentY + modelListView.height && y + height > modelListView.contentY ? 1 : 0
                 radius: popup.theme.button
                 color: isCurrent ? popup.theme.bubble
-                    : isFocused || rowMouse.containsMouse ? popup.theme.hover : "transparent"
+                    : isFocused || (popup.pointerMoved && rowMouse.containsMouse) ? popup.theme.hover : "transparent"
                 border.width: popup.keyboard && isFocused ? popup.theme.focus : 0
                 border.color: popup.theme.accent
 
@@ -539,7 +539,7 @@ AiPopup {
                 height: popup.rowHeight
                 radius: popup.theme.button
                 color: isCurrent ? popup.theme.bubble
-                    : isFocused || cellMouse.containsMouse ? popup.theme.hover : "transparent"
+                    : isFocused || (popup.pointerMoved && cellMouse.containsMouse) ? popup.theme.hover : "transparent"
                 border.width: popup.keyboard && isFocused ? popup.theme.focus : 0
                 border.color: popup.theme.accent
 
@@ -586,7 +586,7 @@ AiPopup {
         width: parent.width
         height: popup.rowHeight
         radius: popup.theme.button
-        color: isFocused || resetMouse.containsMouse ? popup.theme.hover : "transparent"
+        color: isFocused || (popup.pointerMoved && resetMouse.containsMouse) ? popup.theme.hover : "transparent"
         border.width: popup.keyboard && isFocused ? popup.theme.focus : 0
         border.color: popup.theme.accent
 

@@ -158,7 +158,6 @@ Item {
     readonly property bool folderDialogOpen: folderDialogLoader.item !== null && folderDialogLoader.item.visible === true
     readonly property bool fileDialogOpen: (fileDialogLoader.item !== null && fileDialogLoader.item.visible === true)
         || folderDialogOpen
-    readonly property bool hideModelSpark: width < 400
     readonly property bool turnInFlight: isTurnRequest(inFlightRequest) || turnQueued
     readonly property bool sendBlockedByPending: (pending && inFlightRequest.indexOf("poll:") !== 0 && inFlightRequest !== "rec-check") || turnInFlight
 
@@ -622,13 +621,11 @@ Item {
             return []
         const all = rejected.slice(0, 3).map(r => rejectionSentence(String(r.Name), String(r.Reason)))
         // Keep one text line of the composer. Word wrap wastes part of a line.
-        const room = mainLayout.height > 0
-            ? mainLayout.height - headerRow.implicitHeight - 2 * mainLayout.spacing - dockLayout.spacing
-                - (attachStrip.visible ? attachStrip.implicitHeight + dockLayout.spacing : 0)
-                - composerScroll.composerChromeHeight - composerScroll.minLineHeight - 18
-            : 1000
+        const free = dockLayout.room - dockLayout.composerMin - dockLayout.spacing
+        const cards = itemsModel.count > 0 && free >= aiTheme.card ? aiTheme.card + dockLayout.spacing : 0
+        const room = mainLayout.height > 0 ? free - cards - 16 : 1000
         const height = lines => lines.reduce((sum, t) =>
-            sum + 6 + 18 * Math.min(3, Math.ceil(noticeMetrics.advanceWidth(t) / (0.85 * Math.max(60, dockLayout.width - 52)))), -6)
+            sum + 6 + aiTheme.labelLine * Math.min(3, Math.ceil(noticeMetrics.advanceWidth(t) / (0.85 * Math.max(60, dockLayout.width - 48)))), -6)
         for (let shown = all.length; ; --shown) {
             const left = rejected.length - shown
             const lines = all.slice(0, shown)
@@ -1458,6 +1455,9 @@ Item {
                     AiDraft.sent = null
                 }
                 if (s.Rejected !== undefined && s.Rejected !== null) {
+                    // The notice is measured beside the cards of this same reply.
+                    if (s.Items !== undefined && s.Items !== null)
+                        chat.syncItems(s.Items)
                     if (s.Rejected.length > 0)
                         chat.showDockNotice(chat.formatRejectedLines(s.Rejected), false)
                     else if (req.indexOf("attach:") === 0 || req.indexOf("mention:") === 0 || req === "paste")
@@ -1748,7 +1748,9 @@ Item {
 
     FontMetrics {
         id: noticeMetrics
-        font.pixelSize: 13
+        font.family: aiTheme.sansFamily
+        font.pixelSize: aiTheme.labelSize
+        font.weight: Font.Medium
     }
 
     Loader {
@@ -1983,6 +1985,10 @@ Item {
         border.width: 0
     }
 
+    // One memory of the pointer for all the menus.
+    AiPointer { id: pointerPlace }
+    readonly property alias pointerWatch: pointerPlace
+
     ColumnLayout {
         id: mainLayout
         anchors.fill: parent
@@ -2064,18 +2070,31 @@ Item {
             Layout.fillWidth: true
             Layout.minimumWidth: 0
             Layout.minimumHeight: 0
-            spacing: 6
+            spacing: aiTheme.gap
+            // What is left under the header once the answer is squeezed out.
+            readonly property real room: mainLayout.height > 0
+                ? mainLayout.height - aiTheme.header - 2 * mainLayout.spacing : Infinity
+            // The composer with one line of text.
+            readonly property real composerMin: composerScroll.composerChromeHeight + composerScroll.minLineHeight
 
             AiAttachmentStrip {
                 id: attachStrip
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
-                theme: chat.theme
+                theme: aiTheme
                 itemsModel: itemsModel
-                compact: chat.compact
-                roomTaken: shareNoticeLoader.item !== null && mainLayout.height > 0
-                    && headerRow.implicitHeight + 2 * mainLayout.spacing + implicitHeight + dockLayout.spacing
-                        + shareNoticeLoader.item.implicitHeight > mainLayout.height
+                // A second row only where the answer above keeps some room, and never beside a notice.
+                maxRows: mainLayout.height > 0 && chat.dockNoticeLines.length === 0 && !chat.shareNoticeOpen
+                    && dockLayout.room - dockLayout.spacing - dockLayout.composerMin
+                    >= 2 * aiTheme.card + aiTheme.gap + 32 ? 2 : 1
+                // Files must not be sent unseen: the question and a notice scroll. The cards give way
+                // only where not even their smallest form fits beside them.
+                roomTaken: implicitHeight + dockLayout.spacing
+                    + (chat.shareNoticeOpen
+                        ? (shareNoticeLoader.item ? shareNoticeLoader.item.minimumHeight : 0)
+                        : dockLayout.composerMin
+                            + (chat.dockNoticeLines.length > 0 ? dockNotice.minimumHeight + dockLayout.spacing : 0))
+                    > dockLayout.room
                 playingId: chat.playingId
                 // The broker refuses playback while it records. canAttach is false then.
                 playEnabled: chat.canAttach || chat.phase === "choose"
@@ -2092,49 +2111,65 @@ Item {
                 visible: chat.dockNoticeLines.length > 0 && !chat.shareNoticeOpen
                 readonly property real padY: (chat.dockNoticeTight && dockLayout.width < 346) ? 5 : 8
                 readonly property real padX: 12
-                implicitHeight: visible ? (dockNoticeCol.implicitHeight + 2 * (border.width + padY)) : 0
-                radius: 12
-                color: theme.card
-                border.width: 1
-                border.color: theme.accent
+                readonly property real naturalHeight: dockNoticeCol.implicitHeight + 2 * padY
+                // One line of it, the rest scrolls.
+                readonly property real minimumHeight: aiTheme.labelLine + 2 * padY
+                // What is left once the composer has its line.
+                implicitHeight: visible ? Math.min(naturalHeight, Math.max(0, dockLayout.room - dockLayout.composerMin
+                    - dockLayout.spacing - (attachStrip.visible ? attachStrip.implicitHeight + dockLayout.spacing : 0))) : 0
+                radius: aiTheme.radius
+                color: aiTheme.warnTint
+                // Around the whole notice: on the words it would cover the icon.
+                border.width: noticeBody.activeFocus ? aiTheme.focus : 0
+                border.color: aiTheme.accent
 
-                ColumnLayout {
-                    id: dockNoticeCol
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.top: parent.top
-                    anchors.leftMargin: dockNotice.border.width + dockNotice.padX
-                    anchors.rightMargin: dockNotice.border.width + dockNotice.padX
-                    anchors.topMargin: dockNotice.border.width + dockNotice.padY
-                    spacing: 6
+                AiScrollBody {
+                    id: noticeBody
+                    objectName: "aiDockNoticeBody"
+                    theme: aiTheme
+                    anchors.fill: parent
+                    anchors.leftMargin: dockNotice.padX
+                    anchors.rightMargin: 4
+                    anchors.topMargin: dockNotice.padY
+                    anchors.bottomMargin: dockNotice.padY
+                    contentWidth: width
+                    contentHeight: dockNoticeCol.implicitHeight
 
-                    Repeater {
-                        model: chat.dockNoticeLines
-                        RowLayout {
-                            required property string modelData
-                            Layout.fillWidth: true
-                            spacing: 8
+                    ColumnLayout {
+                        id: dockNoticeCol
+                        width: noticeBody.width - (dockNotice.padX - noticeBody.anchors.rightMargin)
+                        spacing: 6
 
-                            AiGlyph {
-                                Layout.preferredWidth: 18
-                                Layout.preferredHeight: 18
-                                Layout.alignment: Qt.AlignVCenter
-                                name: chat.dockNoticeGlyph
-                                color: theme.accent
-                            }
-
-                            Text {
+                        Repeater {
+                            model: chat.dockNoticeLines
+                            RowLayout {
+                                required property string modelData
                                 Layout.fillWidth: true
-                                Layout.alignment: Qt.AlignVCenter
-                                text: modelData
-                                textFormat: Text.PlainText
-                                wrapMode: Text.Wrap
-                                maximumLineCount: 3
-                                elide: Text.ElideRight
-                                font.pixelSize: 13
-                                lineHeightMode: Text.FixedHeight
-                                lineHeight: 18
-                                color: theme.fg
+                                spacing: 8
+
+                                AiGlyph {
+                                    Layout.preferredWidth: aiTheme.icon
+                                    Layout.preferredHeight: aiTheme.icon
+                                    Layout.alignment: Qt.AlignVCenter
+                                    name: chat.dockNoticeGlyph
+                                    color: aiTheme.warning
+                                }
+
+                                Text {
+                                    Layout.fillWidth: true
+                                    Layout.alignment: Qt.AlignVCenter
+                                    text: modelData
+                                    textFormat: Text.PlainText
+                                    wrapMode: Text.Wrap
+                                    maximumLineCount: 3
+                                    elide: Text.ElideRight
+                                    font.family: aiTheme.sansFamily
+                                    font.pixelSize: aiTheme.labelSize
+                                    font.weight: Font.Medium
+                                    lineHeightMode: Text.FixedHeight
+                                    lineHeight: aiTheme.labelLine
+                                    color: aiTheme.warning
+                                }
                             }
                         }
                     }
@@ -2150,10 +2185,11 @@ Item {
                 visible: active
                 sourceComponent: Component {
                     AiShareNotice {
-                        theme: chat.theme
+                        theme: aiTheme
+                        maxHeight: Math.max(0, dockLayout.room
+                            - (attachStrip.visible ? attachStrip.implicitHeight + dockLayout.spacing : 0))
                         mode: chat.shareNoticeMode
                         secretNames: chat.secretItemNames()
-                        compact: chat.compact
                         onAccepted: chat.acceptShareNotice()
                         onCancelled: chat.closeShareNotice(true)
                     }
@@ -2167,26 +2203,14 @@ Item {
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
                 Layout.minimumHeight: 0
-                Layout.preferredHeight: composerInner.implicitHeight + 2 * border.width + 2 * padY
-                readonly property real padX: chat.narrow ? 8 : 12
-                readonly property real padY: chat.narrow ? 8 : 10
+                Layout.preferredHeight: composerInner.implicitHeight + 2 * padY
+                readonly property real padY: 8
                 readonly property real folderBottomOffset: dockNotice.visible ? (dockNotice.height + dockLayout.spacing) : 0
-                radius: 14
-                color: theme.card
-                border.width: 1
-                border.color: composer.activeFocus ? theme.accent : theme.line
+                radius: aiTheme.round
+                color: aiTheme.raised
+                border.width: composer.activeFocus ? aiTheme.focus : aiTheme.line
+                border.color: composer.activeFocus ? aiTheme.accent : aiTheme.outline
                 clip: true
-
-                Rectangle {
-                    objectName: "aiComposerFocus"
-                    anchors.fill: parent
-                    z: 1
-                    visible: composer.activeFocus
-                    radius: parent.radius
-                    color: "transparent"
-                    border.width: 2
-                    border.color: theme.accent
-                }
 
                 AiMentionPopup {
                     id: mentionPopup
@@ -2285,25 +2309,26 @@ Item {
                 ColumnLayout {
                     id: composerInner
                     anchors.fill: parent
-                    anchors.leftMargin: aiComposer.border.width + aiComposer.padX
-                    anchors.rightMargin: aiComposer.border.width + aiComposer.padX
-                    anchors.topMargin: aiComposer.border.width + aiComposer.padY
-                    anchors.bottomMargin: aiComposer.border.width + aiComposer.padY
-                    spacing: 16
+                    anchors.leftMargin: aiTheme.inset
+                    anchors.rightMargin: aiTheme.inset
+                    anchors.topMargin: aiComposer.padY
+                    anchors.bottomMargin: aiComposer.padY
+                    spacing: 8
 
                     C.ScrollView {
                         id: composerScroll
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
                         Layout.minimumHeight: 0
-                        readonly property real minLineHeight: Math.ceil(composer.font.pixelSize * 1.5)
+                        readonly property real minLineHeight: 24
                         readonly property real extraDockHeight: (attachStrip.visible ? attachStrip.implicitHeight + dockLayout.spacing : 0)
                             + (dockNotice.visible ? dockNotice.implicitHeight + dockLayout.spacing : 0)
-                        readonly property real composerChromeHeight: 2 * aiComposer.border.width + 2 * aiComposer.padY + composerInner.spacing + toolsRow.implicitHeight
+                        readonly property real composerChromeHeight: 2 * aiComposer.padY + composerInner.spacing + toolsRow.implicitHeight
                         readonly property real maxTextHeight: mainLayout.height > 0
-                            ? Math.min(64, Math.max(0, mainLayout.height - headerRow.implicitHeight - 2 * mainLayout.spacing - extraDockHeight - composerChromeHeight))
+                            ? Math.min(64, Math.max(minLineHeight, dockLayout.room - extraDockHeight - composerChromeHeight))
                             : 64
-                        Layout.preferredHeight: Math.min(maxTextHeight, Math.max(minLineHeight, Math.ceil(composer.contentHeight)))
+                        Layout.preferredHeight: Math.min(maxTextHeight,
+                            Math.max(minLineHeight, Math.ceil(composer.contentHeight + composer.topPadding + composer.bottomPadding)))
                         clip: true
                         padding: 0
                         topPadding: 0
@@ -2408,20 +2433,28 @@ Item {
                             textFormat: TextEdit.PlainText
                             wrapMode: TextEdit.Wrap
                             padding: 0
-                            topPadding: 0
-                            bottomPadding: 0
-                            leftPadding: 0
-                            rightPadding: 0
-                            font.pixelSize: 14
+                            // One line sits in the middle of 24 px.
+                            topPadding: Math.max(0, Math.floor((24 - composerMetrics.height) / 2))
+                            bottomPadding: topPadding
+                            leftPadding: 12 - aiTheme.inset
+                            rightPadding: leftPadding
+                            font.family: aiTheme.sansFamily
+                            font.pixelSize: aiTheme.bodySize
                             background: null
-                            color: theme.fg
-                            placeholderTextColor: theme.sub
+                            color: aiTheme.text
+                            placeholderTextColor: aiTheme.secondary
                             // org.kde.desktop draws the placeholder with this colour instead.
                             Kirigami.Theme.inherit: false
-                            Kirigami.Theme.disabledTextColor: theme.sub
-                            selectionColor: theme.accent
-                            selectedTextColor: theme.accentText
-                            placeholderText: "Nhập câu hỏi tiếp theo…"
+                            Kirigami.Theme.disabledTextColor: aiTheme.secondary
+                            selectionColor: aiTheme.selection
+                            selectedTextColor: aiTheme.text
+                            placeholderText: panel.blockCount === 0 && chat.phase !== "streaming"
+                                ? "Nhập câu hỏi…" : "Nhập câu hỏi tiếp theo…"
+
+                            FontMetrics {
+                                id: composerMetrics
+                                font: composer.font
+                            }
                             Keys.onPressed: event => {
                                 if (handleMentionKey(event, inputMethodComposing))
                                     return
@@ -2446,33 +2479,46 @@ Item {
                     Item {
                         id: toolsRow
                         visible: !chat.recording
-                        // Below 368 the drawing widens this row by 6 on each side.
-                        readonly property bool widened: chat.width < 368 && !chat.narrow
-                        Layout.leftMargin: widened ? -6 : 0
-                        Layout.rightMargin: widened ? -6 : 0
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
                         Layout.minimumHeight: implicitHeight
                         Layout.preferredHeight: implicitHeight
-                        readonly property real toolGap: chat.narrow ? 4 : (widened ? 3 : (chat.compact ? 5 : 8))
-                        readonly property real micRoom: chat.canRecord ? micBtn.width + toolGap : 0
-                        readonly property real maxModelW: Math.max(0, width - attachBtn.width - reviewModeBox.width - sendBtn.width - micRoom - 3 * toolGap)
-                        implicitHeight: Math.max(26, attachBtn.implicitHeight, modelChip.implicitHeight, reviewModeBox.implicitHeight)
+                        implicitHeight: aiTheme.control
+                        readonly property real toolGap: aiTheme.step
+                        readonly property real micRoom: chat.canRecord ? aiTheme.control + toolGap : 0
+                        readonly property real maxModelW: Math.max(0, width - attachBtn.width - reviewModeBox.width
+                            - sendBtn.width - micRoom - 3 * toolGap)
+
+                        // A round or square button with one icon.
+                        component ToolFace: Rectangle {
+                            property Item button
+                            property bool active: false
+                            property bool filled: false
+                            property bool round: false
+                            radius: round ? height / 2 : aiTheme.button
+                            color: filled ? aiTheme.accent
+                                // Only the round button is filled when it cannot be used.
+                                : !button.enabled ? (round ? aiTheme.panel : "transparent")
+                                : active ? aiTheme.bubble
+                                : button.hovered || button.down ? aiTheme.hover : "transparent"
+                            border.width: button.visualFocus ? aiTheme.focus : 0
+                            border.color: filled ? aiTheme.text : aiTheme.accent
+                        }
 
                         C.ToolButton {
                             id: attachBtn
                             objectName: "aiAttach"
                             x: 0
-                            anchors.verticalCenter: parent.verticalCenter
+                            width: aiTheme.control
+                            height: aiTheme.control
+                            implicitWidth: width
+                            implicitHeight: height
                             focusPolicy: Qt.StrongFocus
                             activeFocusOnTab: enabled
                             enabled: chat.canAttach
                             opacity: 1
-                            text: "＋"
-                            Accessible.name: enabled ? "Thêm" : "Chưa thể thêm"
+                            Accessible.name: "Thêm tệp"
                             Accessible.role: Accessible.ButtonMenu
-                            font.family: "Noto Sans CJK JP"
-                            font.pixelSize: 18
                             padding: 0
                             horizontalPadding: 0
                             verticalPadding: 0
@@ -2480,24 +2526,18 @@ Item {
                             bottomPadding: 0
                             leftPadding: 0
                             rightPadding: 0
-                            width: implicitWidth
-                            height: implicitHeight
-                            implicitWidth: Math.max(24, contentItem ? Math.ceil(contentItem.implicitWidth) : 0)
-                            implicitHeight: Math.max(26, contentItem ? Math.ceil(contentItem.implicitHeight) : 0)
-                            background: Rectangle {
-                                radius: attachBtn.enabled ? 10 : Math.min(width, height) / 2
-                                color: "transparent"
-                                border.width: attachBtn.enabled ? (attachBtn.visualFocus ? 2 : 0) : 1
-                                border.color: attachBtn.enabled ? theme.accent : theme.line
+                            background: ToolFace {
+                                button: attachBtn
+                                active: attachMenu.opened
                             }
-                            contentItem: C.Label {
-                                text: attachBtn.text
-                                textFormat: Text.PlainText
-                                font: attachBtn.font
-                                color: !attachBtn.enabled ? theme.sub : (attachMenu.opened ? theme.accent : theme.fg)
-                                opacity: 1
-                                horizontalAlignment: Text.AlignHCenter
-                                verticalAlignment: Text.AlignVCenter
+                            contentItem: Item {
+                                AiGlyph {
+                                    anchors.centerIn: parent
+                                    width: 20
+                                    name: "plus"
+                                    color: !attachBtn.enabled ? aiTheme.disabled
+                                        : attachMenu.opened ? aiTheme.accent : aiTheme.text
+                                }
                             }
                             function byKey() {
                                 focusReason = Qt.ShortcutFocusReason
@@ -2520,24 +2560,27 @@ Item {
                         C.ToolButton {
                             id: modelChip
                             objectName: "aiModelChip"
-                            readonly property real chipGap: chat.hideModelSpark ? 2 : 4
-                            readonly property color chipColor: chat.modelLocked ? theme.sub : (modelMenu.opened ? theme.accent : theme.fg)
-                            readonly property real leadW: chat.modelLocked ? 14 : (!chat.hideModelSpark ? Math.ceil(modelSparkLabel.implicitWidth) : 0)
-                            readonly property real leadGap: leadW > 0 ? chipGap : 0
+                            readonly property color chipColor: chat.modelLocked ? aiTheme.disabled
+                                : modelMenu.opened ? aiTheme.accent : aiTheme.text
+                            // The wide panel has room for the whole name.
+                            readonly property string shownName: aiTheme.wide && chat.currentModelChoice && chat.phase !== "choose"
+                                ? String(chat.currentModelChoice.Name) : chat.chipModelText
                             readonly property real effortW: chat.chipEffortText.length > 0 ? Math.ceil(modelEffortLabel.implicitWidth) : 0
-                            readonly property real caretW: Math.ceil(modelCaretLabel.implicitWidth)
+                            // The icon after the name, and at each side 3 px that the ring leaves free.
+                            readonly property real chrome: 2 * 3 + 4 + aiTheme.small
                             // 40 px of the name shows about four letters, enough to tell the model.
                             readonly property real nameMinW: Math.min(Math.ceil(modelNameLabel.implicitWidth), 40)
                             // The effort goes first when the chip cannot keep that much of the name.
-                            readonly property bool effortFits: leadW + leadGap + nameMinW + effortW + chipGap + caretW <= toolsRow.maxModelW
+                            readonly property bool effortFits: chrome + nameMinW + effortW <= width
                             readonly property real shownEffortW: effortFits ? effortW : 0
-                            readonly property real nameMaxW: Math.max(0, width - leadW - leadGap - shownEffortW - chipGap - caretW)
+                            readonly property real nameMaxW: Math.max(0, width - chrome - shownEffortW)
                             x: attachBtn.x + attachBtn.width + toolsRow.toolGap
-                            anchors.verticalCenter: parent.verticalCenter
-                            height: 26
-                            implicitHeight: 26
-                            implicitWidth: leadW + leadGap + Math.ceil(modelNameLabel.implicitWidth) + shownEffortW + chipGap + caretW
-                            width: Math.min(implicitWidth, toolsRow.maxModelW)
+                            // Without the microphone its place goes to the name.
+                            width: Math.min(aiTheme.modelWidth + (chat.canRecord ? 0 : aiTheme.control + toolsRow.toolGap),
+                                toolsRow.maxModelW)
+                            height: aiTheme.control
+                            implicitWidth: width
+                            implicitHeight: height
                             padding: 0
                             topPadding: 0
                             bottomPadding: 0
@@ -2545,73 +2588,46 @@ Item {
                             rightPadding: 0
                             topInset: 0
                             bottomInset: 0
-                            // The focus ring stays clear of the lock and the arrow.
-                            leftInset: -5
-                            rightInset: -5
+                            leftInset: 0
+                            rightInset: 0
                             opacity: 1
                             enabled: chat.modelInteractive
                             focusPolicy: chat.modelInteractive ? Qt.StrongFocus : Qt.NoFocus
                             activeFocusOnTab: chat.modelInteractive
                             Accessible.name: chat.chipAccessibleName
                             Accessible.role: chat.modelLocked ? Accessible.Button : Accessible.ButtonMenu
-                            font.family: "Noto Sans Symbols 2"
-                            font.pixelSize: 13
-                            baselineOffset: modelChipContent.y + modelNameLabel.y + modelNameLabel.baselineOffset
+                            font.family: aiTheme.sansFamily
+                            font.pixelSize: aiTheme.metaSize
+                            font.weight: Font.Medium
+                            baselineOffset: modelNameLabel.y + modelNameLabel.baselineOffset
                             background: Rectangle {
-                                radius: 10
-                                color: "transparent"
-                                border.width: modelChip.activeFocus ? 2 : 0
-                                border.color: theme.accent
+                                radius: aiTheme.button
+                                color: modelMenu.opened ? aiTheme.bubble
+                                    : modelChip.hovered && !chat.modelLocked ? aiTheme.hover : aiTheme.panel
+                                border.width: modelChip.activeFocus ? aiTheme.focus : 0
+                                border.color: aiTheme.accent
                             }
                             contentItem: Item {
                                 id: modelChipContent
-                                readonly property real lineH: Math.ceil(13 * 1.5)
-                                readonly property real lineY: Math.floor((height - lineH) / 2)
-
-                                AiGlyph {
-                                    objectName: "aiModelLock"
-                                    visible: chat.modelLocked
-                                    x: 0
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    width: 14
-                                    height: 14
-                                    name: "lock"
-                                    color: theme.sub
-                                }
-
-                                Text {
-                                    id: modelSparkLabel
-                                    objectName: "aiModelSpark"
-                                    visible: !chat.modelLocked && !chat.hideModelSpark
-                                    x: 0
-                                    y: modelChipContent.lineY
-                                    height: modelChipContent.lineH
-                                    text: "✦"
-                                    textFormat: Text.PlainText
-                                    font.family: "Noto Sans Symbols 2"
-                                    font.pixelSize: 13
-                                    lineHeightMode: Text.FixedHeight
-                                    lineHeight: 13 * 1.5
-                                    verticalAlignment: Text.AlignTop
-                                    color: modelChip.chipColor
-                                    Accessible.ignored: true
-                                }
+                                readonly property real wordsW: modelNameLabel.width
+                                    + (modelChip.shownEffortW > 0 ? modelChip.shownEffortW : 0)
+                                readonly property real start: Math.max(3, (width - wordsW - 4 - aiTheme.small) / 2)
 
                                 Text {
                                     id: modelNameLabel
                                     objectName: "aiModelName"
-                                    x: modelChip.leadW + modelChip.leadGap
-                                    y: modelChipContent.lineY
+                                    x: modelChipContent.start
                                     width: Math.min(Math.ceil(implicitWidth), modelChip.nameMaxW)
-                                    height: modelChipContent.lineH
-                                    text: chat.chipModelText
+                                    // Centred as the review mode is, so both round to the same pixel.
+                                    height: parent.height
+                                    verticalAlignment: Text.AlignVCenter
+                                    text: modelChip.shownName
                                     textFormat: Text.PlainText
                                     elide: Text.ElideRight
                                     maximumLineCount: 1
-                                    font.pixelSize: 13
+                                    font: modelChip.font
                                     lineHeightMode: Text.FixedHeight
-                                    lineHeight: 13 * 1.5
-                                    verticalAlignment: Text.AlignTop
+                                    lineHeight: aiTheme.metaLine
                                     color: modelChip.chipColor
                                 }
 
@@ -2620,33 +2636,39 @@ Item {
                                     objectName: "aiModelEffort"
                                     visible: chat.chipEffortText.length > 0 && modelChip.effortFits
                                     x: modelNameLabel.x + Math.min(modelNameLabel.width, Math.ceil(modelNameLabel.contentWidth))
-                                    y: modelChipContent.lineY
-                                    height: modelChipContent.lineH
+                                    height: parent.height
+                                    verticalAlignment: Text.AlignVCenter
                                     text: chat.chipEffortText.length > 0 ? (" · " + chat.chipEffortText) : ""
                                     textFormat: Text.PlainText
                                     maximumLineCount: 1
-                                    font.pixelSize: 13
+                                    font: modelChip.font
                                     lineHeightMode: Text.FixedHeight
-                                    lineHeight: 13 * 1.5
-                                    verticalAlignment: Text.AlignTop
+                                    lineHeight: aiTheme.metaLine
                                     color: modelChip.chipColor
                                 }
 
-                                Text {
-                                    id: modelCaretLabel
+                                AiGlyph {
+                                    id: modelCaret
                                     objectName: "aiModelCaret"
-                                    x: modelEffortLabel.x + modelChip.shownEffortW + modelChip.chipGap
-                                    y: modelChipContent.lineY
-                                    height: modelChipContent.lineH
-                                    text: "▾"
-                                    textFormat: Text.PlainText
-                                    font.family: "Noto Sans Symbols 2"
-                                    font.pixelSize: 13
-                                    lineHeightMode: Text.FixedHeight
-                                    lineHeight: 13 * 1.5
-                                    verticalAlignment: Text.AlignTop
+                                    visible: !chat.modelLocked
+                                    x: (modelEffortLabel.visible ? modelEffortLabel.x + modelEffortLabel.width
+                                        : modelNameLabel.x + modelNameLabel.width) + 4
+                                    y: Math.round((parent.height - height) / 2)
+                                    width: aiTheme.small
+                                    weight: 2.2
+                                    name: "caret"
                                     color: modelChip.chipColor
-                                    Accessible.ignored: true
+                                }
+
+                                AiGlyph {
+                                    objectName: "aiModelLock"
+                                    visible: chat.modelLocked
+                                    x: modelCaret.x
+                                    y: modelCaret.y
+                                    width: aiTheme.small
+                                    weight: 2.2
+                                    name: "lock"
+                                    color: modelChip.chipColor
                                 }
                             }
                             function openByKey(event) {
@@ -2668,20 +2690,28 @@ Item {
                             id: reviewModeBox
                             objectName: "aiReviewMode"
                             Accessible.name: "Chế độ duyệt"
+                            // The mode cannot change while the model cannot.
+                            readonly property bool locked: chat.phase === "streaming" || chat.modelLocked
+                            readonly property color ink: locked ? aiTheme.disabled
+                                : reviewMenu.opened ? aiTheme.accent : aiTheme.text
+                            enabled: !locked
+                            onLockedChanged: if (locked) popup.close()
                             x: modelChip.x + modelChip.width + toolsRow.toolGap
-                            anchors.verticalCenter: parent.verticalCenter
+                            width: aiTheme.reviewWidth
+                            height: aiTheme.control
+                            implicitWidth: width
+                            implicitHeight: height
                             model: ["Ask Review", "Auto"]
-                            font.pixelSize: 13
+                            font.family: aiTheme.sansFamily
+                            font.pixelSize: aiTheme.metaSize
+                            font.weight: Font.Medium
                             padding: 0
                             topPadding: 0
                             bottomPadding: 0
                             leftPadding: 0
-                            rightPadding: 0
-                            spacing: 4
-                            width: implicitWidth
-                            height: implicitHeight
-                            implicitWidth: Math.ceil((contentItem ? contentItem.implicitWidth : 0) + spacing + (indicator ? indicator.implicitWidth : 0))
-                            implicitHeight: Math.ceil(font.pixelSize * 1.5)
+                            // Room for the icon, so that text and icon are centred together.
+                            rightPadding: 4 + aiTheme.small
+                            spacing: 0
                             palette.window: theme.bg
                             palette.windowText: theme.fg
                             palette.base: theme.bg
@@ -2693,10 +2723,11 @@ Item {
                             palette.mid: theme.line
                             palette.dark: theme.line
                             background: Rectangle {
-                                radius: 4
-                                color: "transparent"
-                                border.width: reviewModeBox.visualFocus ? 1 : 0
-                                border.color: theme.accent
+                                radius: aiTheme.button
+                                color: reviewMenu.opened ? aiTheme.bubble
+                                    : reviewModeBox.hovered && !reviewModeBox.locked ? aiTheme.hover : aiTheme.panel
+                                border.width: reviewModeBox.visualFocus ? aiTheme.focus : 0
+                                border.color: aiTheme.accent
                             }
                             contentItem: C.Label {
                                 // org.kde.desktop reads these TextInput members from the contentItem.
@@ -2707,35 +2738,34 @@ Item {
                                 textFormat: Text.PlainText
                                 font: reviewModeBox.font
                                 lineHeightMode: Text.FixedHeight
-                                lineHeight: font.pixelSize * 1.5
-                                color: theme.fg
-                                verticalAlignment: Text.AlignTop
+                                lineHeight: aiTheme.metaLine
+                                color: reviewModeBox.ink
+                                horizontalAlignment: Text.AlignHCenter
+                                verticalAlignment: Text.AlignVCenter
                             }
-                            indicator: C.Label {
-                                x: reviewModeBox.width - width
-                                y: 0
-                                height: reviewModeBox.height
-                                text: "▾"
-                                textFormat: Text.PlainText
-                                font.family: "Noto Sans Symbols 2"
-                                font.pixelSize: reviewModeBox.font.pixelSize
-                                lineHeightMode: Text.FixedHeight
-                                lineHeight: font.pixelSize * 1.5
-                                color: theme.fg
-                                verticalAlignment: Text.AlignTop
-                                Accessible.ignored: true
+                            indicator: AiGlyph {
+                                objectName: reviewModeBox.locked ? "aiReviewLock" : "aiReviewCaret"
+                                x: reviewModeBox.contentItem.x
+                                    + (reviewModeBox.contentItem.width + reviewModeBox.contentItem.contentWidth) / 2 + 4
+                                y: Math.round((reviewModeBox.height - height) / 2)
+                                width: aiTheme.small
+                                weight: 2.2
+                                name: reviewModeBox.locked ? "lock" : "caret"
+                                color: reviewModeBox.ink
                             }
                             Keys.onSpacePressed: event => {
                                 focusReason = Qt.ShortcutFocusReason
                                 event.accepted = false
                             }
                             // The pointer highlights rows that the ComboBox does not know about.
-                            Keys.onReleased: event => {
-                                if (reviewMenu.visible && !event.isAutoRepeat && (event.key === Qt.Key_Return
-                                        || event.key === Qt.Key_Enter || event.key === Qt.Key_Space)) {
-                                    event.accepted = true
-                                    reviewMenu.activate(reviewMenu.current)
-                                }
+                            // It takes a key from its own row, so that row is moved along.
+                            function follow(index) {
+                                if (!popup.visible)
+                                    return
+                                while (highlightedIndex >= 0 && highlightedIndex < index)
+                                    incrementCurrentIndex()
+                                while (highlightedIndex > index)
+                                    decrementCurrentIndex()
                             }
                             function pick(index) {
                                 currentIndex = index
@@ -2747,6 +2777,7 @@ Item {
                                 panel: chat
                                 anchorItem: reviewModeBox
                                 menuWidth: aiTheme.reviewMenu
+                                onCurrentChanged: reviewModeBox.follow(current)
                                 // The ComboBox keeps the focus and the keys.
                                 focus: false
                                 onAboutToShow: {
@@ -2782,9 +2813,8 @@ Item {
                             objectName: "aiMic"
                             visible: chat.canRecord
                             x: sendBtn.x - toolsRow.toolGap - width
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: chat.canRecord ? 24 : 0
-                            height: 26
+                            width: chat.canRecord ? aiTheme.control : 0
+                            height: aiTheme.control
                             padding: 0
                             topPadding: 0
                             bottomPadding: 0
@@ -2802,19 +2832,13 @@ Item {
                                     return "Không thể ghi âm khi đang trả lời"
                                 return chat.stagedCount >= 5 ? "Không thể ghi âm khi đã đủ 5 mục" : "Ghi âm"
                             }
-                            background: Rectangle {
-                                radius: micBtn.enabled ? 10 : Math.min(width, height) / 2
-                                color: "transparent"
-                                border.width: micBtn.enabled ? (micBtn.visualFocus ? 2 : 0) : 1
-                                border.color: micBtn.enabled ? theme.accent : theme.line
-                            }
+                            background: ToolFace { button: micBtn }
                             contentItem: Item {
                                 AiGlyph {
                                     anchors.centerIn: parent
-                                    width: 18
-                                    height: 18
+                                    width: 20
                                     name: "mic"
-                                    color: micBtn.enabled ? theme.fg : theme.sub
+                                    color: micBtn.enabled ? aiTheme.text : aiTheme.disabled
                                 }
                             }
                             property var pressKey: function (event) {
@@ -2830,49 +2854,45 @@ Item {
                             id: sendBtn
                             objectName: "aiSend"
                             x: toolsRow.width - width
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: 26
-                            height: 26
-                            implicitWidth: 26
-                            implicitHeight: 26
+                            width: aiTheme.control
+                            height: aiTheme.control
+                            implicitWidth: width
+                            implicitHeight: height
                             padding: 0
                             topPadding: 0
                             bottomPadding: 0
                             leftPadding: 0
                             rightPadding: 0
-                            font.pixelSize: 13
                             opacity: 1
-                            text: chat.phase === "streaming" ? "" : "↑"
-                            Accessible.name: chat.phase === "streaming" ? "Dừng" : "Gửi"
+                            Accessible.name: chat.phase === "streaming" ? "Dừng trả lời" : enabled ? "Gửi" : "Chưa thể gửi"
                             enabled: (chat.phase === "streaming" && !chat.stopQueued)
                                 || (!chat.sendBlockedByPending && !chat.morePending && !chat.recordingActive && chat.phase === "ready"
                                     && (composer.text.trim().length > 0 || chat.stagedCount > 0))
-                            background: Rectangle {
-                                radius: 13
-                                color: sendBtn.enabled ? theme.accent : theme.card
-                                border.width: !sendBtn.enabled ? 1 : (sendBtn.visualFocus ? 2 : 0)
-                                border.color: sendBtn.enabled ? theme.fg : theme.line
+                            background: ToolFace {
+                                button: sendBtn
+                                round: true
+                                filled: sendBtn.enabled
                             }
                             contentItem: Item {
-                                C.Label {
+                                readonly property color ink: sendBtn.enabled ? aiTheme.accentText : aiTheme.disabled
+                                AiGlyph {
                                     anchors.centerIn: parent
                                     visible: chat.phase !== "streaming"
-                                    text: "↑"
-                                    textFormat: Text.PlainText
-                                    font.pixelSize: 13
-                                    font.bold: true
-                                    color: sendBtn.enabled ? theme.accentText : theme.sub
-                                    horizontalAlignment: Text.AlignHCenter
-                                    verticalAlignment: Text.AlignVCenter
+                                    width: 20
+                                    name: "arrow"
+                                    color: parent.ink
                                 }
-                                Rectangle {
+                                Item {
                                     objectName: "aiStopGlyph"
                                     anchors.centerIn: parent
                                     visible: chat.phase === "streaming"
-                                    width: 9
-                                    height: 9
-                                    radius: 1
-                                    color: sendBtn.enabled ? theme.accentText : theme.sub
+                                    width: 20
+                                    height: 20
+                                    AiGlyph {
+                                        width: 20
+                                        name: "stop"
+                                        color: parent.parent.ink
+                                    }
                                 }
                             }
                             Keys.onReturnPressed: if (enabled) clicked()
@@ -2888,10 +2908,9 @@ Item {
                         Layout.minimumWidth: 0
                         Layout.minimumHeight: toolsRow.implicitHeight
                         Layout.preferredHeight: toolsRow.implicitHeight
-                        theme: chat.theme
+                        theme: aiTheme
                         seconds: chat.recordSeconds
                         level: chat.recordLevel
-                        gap: chat.compact ? 5 : 8
                         onCancelRequested: chat.endRecording("rec-cancel")
                         onDoneRequested: chat.endRecording("rec-stop")
                     }

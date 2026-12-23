@@ -380,7 +380,7 @@ Item {
             const selected = composer.selectedText
             apply(chat, view({ CanRecord: true }))
             compare(mic.visible, true, "a later true shows the microphone")
-            compare(mic.width, 24)
+            compare(mic.width, 28)
             compare(composer.text, "Bản nháp còn nguyên")
             compare(composer.activeFocus, true)
             compare(composer.selectedText, selected)
@@ -419,31 +419,34 @@ Item {
             const box = byName(chat, "aiComposer")
             const review = byName(chat, "aiReviewMode")
             const chip = byName(chat, "aiModelChip")
-            const gap = data.w < 368 ? 3 : (data.w <= 400 ? 5 : 8)
-            const inset = data.w < 368 ? 7 : 13
+            const wide = data.w >= 520
+            const gap = wide ? 8 : 4
+            const inset = wide ? 12 : 8
+            const ink = data.dark ? { text: "#f2f5fa", accent: "#6bb4ff", disabled: "#8493a9", panel: "#161a22" }
+                : { text: "#141c2b", accent: "#005cc5", disabled: "#647084", panel: "#f5f7fa" }
 
             compare(mic.enabled, true)
             compare(mic.Accessible.name, "Ghi âm")
-            compare(mic.width, 24)
-            compare(mic.height, 26)
+            compare(mic.width, wide ? 32 : 28)
+            compare(mic.height, wide ? 32 : 28)
             near(rectIn(send, box).x - rectIn(mic, box).r, gap, "micro sits left of send")
             near(box.width - rectIn(send, box).r, inset, "send right inset")
             near(rectIn(attach, box).x, inset, "＋ left inset")
             verify(rectIn(review, box).r + gap <= rectIn(mic, box).x + 0.6, "no overlap with Ask Review")
             near(rectIn(chip, box).x - rectIn(attach, box).r, gap, "tool gap")
             if (data.w === 348)
-                // The panel has 12 px of padding and no outline now: 2 px less than before.
-                near(rectIn(send, box).r - rectIn(attach, box).x, 310, "row width at 348")
+                // 348 less 12 px of panel padding and 8 px of composer inset on each side.
+                near(rectIn(send, box).r - rectIn(attach, box).x, 308, "row width at 348")
 
             const glyph = walk(mic, n => n.objectName === "aiGlyph", [], [], false)[0]
             compare(glyph.name, "mic")
-            compare(glyph.width, 18)
-            compare(colorHex(glyph.color), colorHex(chat.theme.fg))
+            compare(glyph.width, 20)
+            compare(colorHex(glyph.color), ink.text)
             compare(mic.background.border.width, 0)
             compare(mic.topPadding + mic.bottomPadding + mic.leftPadding + mic.rightPadding, 0)
             mic.forceActiveFocus(Qt.TabFocusReason)
             compare(mic.background.border.width, 2)
-            compare(colorHex(mic.background.border.color), colorHex(chat.theme.accent))
+            compare(colorHex(mic.background.border.color), ink.accent)
             composerOf(chat).forceActiveFocus()
 
             const five = []
@@ -453,10 +456,10 @@ Item {
             compare(mic.visible, true)
             compare(mic.enabled, false, "five items leave no room for a clip")
             compare(mic.Accessible.name, "Không thể ghi âm khi đã đủ 5 mục")
-            compare(colorHex(glyph.color), colorHex(chat.theme.sub))
-            compare(mic.background.border.width, 1)
-            compare(colorHex(mic.background.border.color), colorHex(chat.theme.line))
-            compare(mic.background.radius, 12, "disabled ring is round")
+            compare(colorHex(glyph.color), ink.disabled)
+            compare(mic.background.border.width, 0)
+            compare(mic.background.color.a, 0, "only the ink says that it cannot be used")
+            compare(mic.background.radius, 8)
         }
 
         function test_mic_works_only_when_ready_and_never_hides_stop() {
@@ -530,36 +533,35 @@ Item {
             compare(send.visible, false)
             compare(mic.visible, false)
             const doneBtn = byName(chat, "aiRecordDone")
-            compare(doneBtn.height, 26)
+            compare(doneBtn.height, 28)
             near(rectIn(doneBtn, chat).y, toolsTop, "same place as the tools row")
             compare(byName(chat, "aiComposer").height, boxHeight, "the composer keeps its height")
             const done = byName(chat, "aiRecordDone")
             tryCompare(done, "activeFocus", true, 1000, "Xong gets the first focus")
 
-            const dot = byName(recorder, "aiRecordDot")
-            compare(dot.width, 10)
-            compare(dot.height, 10)
-            compare(dot.radius, 5)
-            compare(colorHex(dot.color), colorHex(chat.theme.accent))
+            const icon = walk(byName(recorder, "aiRecordState"), n => n.objectName === "aiGlyph", [], [], false)[0]
+            compare(icon.name, "mic")
+            compare(icon.width, 16)
+            compare(colorHex(icon.color), "#ff808b")
             const label = textNode(recorder, "Đang ghi")
-            verify(label && label.font.bold)
-            compare(colorHex(label.color), colorHex(chat.theme.accent))
+            verify(label && label.font.weight === Font.DemiBold)
+            compare(colorHex(label.color), "#ff808b")
             compare(label.font.pixelSize, 13)
             const time = textNode(recorder, "00:18")
             verify(time, "time: " + JSON.stringify(texts(recorder)))
-            compare(colorHex(time.color), colorHex(chat.theme.fg))
+            compare(colorHex(time.color), "#f2f5fa")
 
             const bars = allByName(recorder, "aiRecordBar")
-            compare(bars.length, 12)
-            const heights = [6, 10, 18, 12, 8, 14, 22, 16, 10, 6, 4, 4]
-            for (let i = 0; i < 12; ++i) {
+            compare(bars.length, 10)
+            const heights = [4, 8, 16, 12, 8, 20, 12, 16, 8, 4]
+            for (let i = 0; i < 10; ++i) {
                 compare(bars[i].height, heights[i], "bar " + i)
-                compare(bars[i].radius, 3)
-                compare(colorHex(bars[i].color), colorHex(i < 9 ? chat.theme.accent : chat.theme.line), "bar " + i)
+                compare(bars[i].radius, 4)
+                compare(colorHex(bars[i].color), i < 8 ? "#6bb4ff" : "#303846", "bar " + i)
             }
-            near(bars[1].x - (bars[0].x + bars[0].width), 3, "bar gap")
+            near(bars[1].x - (bars[0].x + bars[0].width), 4, "bar gap")
             const meter = byName(recorder, "aiRecordMeter")
-            compare(meter.height, 24)
+            compare(meter.height, 20)
 
             // Draft, cards and transcript stay.
             compare(composer.text, "Nháp @x")
@@ -594,7 +596,7 @@ Item {
 
             // One level value, no history.
             apply(chat, view(Object.assign(rec(19, 0.25), { Items: items })))
-            const lit = allByName(recorder, "aiRecordBar").filter(b => colorHex(b.color) === colorHex(chat.theme.accent))
+            const lit = allByName(recorder, "aiRecordBar").filter(b => colorHex(b.color) === "#6bb4ff")
             compare(lit.length, 3)
 
             // A false CanRecord does not hide the recorder.
@@ -639,55 +641,57 @@ Item {
             const cancel = byName(chat, "aiRecordCancel")
             const done = byName(chat, "aiRecordDone")
             const meter = byName(recorder, "aiRecordMeter")
-            const dot = byName(recorder, "aiRecordDot")
+            const state = byName(recorder, "aiRecordState")
             const label = textNode(recorder, "Đang ghi")
             const time = textNode(recorder, "02:00")
             verify(label && label.visible && time && meter.visible)
             compare(time.truncated, false)
             compare(label.truncated, false)
-            const gap = data.w <= 400 ? 5 : 8
-            near(rectIn(recorder, box).x, 13, "row left inset")
-            near(box.width - rectIn(recorder, box).r, 13, "row right inset")
-            near(box.height - rectIn(recorder, box).b, 11, "row bottom inset")
-            near(rectIn(dot, recorder).x, 0, "dot")
-            near(rectIn(label, recorder).x - rectIn(dot, recorder).r, gap, "dot → label")
-            near(rectIn(time, recorder).x - rectIn(label, recorder).r, gap, "label → time")
-            near(rectIn(meter, recorder).x - rectIn(time, recorder).r, gap + 5, "time → meter")
-            near(rectIn(cancel, recorder).x - rectIn(meter, recorder).r, gap + 5, "meter → Huỷ")
-            near(rectIn(done, recorder).x - rectIn(cancel, recorder).r, gap, "Huỷ → Xong")
+            const wide = data.w >= 520
+            const inset = wide ? 12 : 8
+            const control = wide ? 32 : 28
+            const ink = data.dark ? { text: "#f2f5fa", accent: "#6bb4ff", accentText: "#08182e" }
+                : { text: "#141c2b", accent: "#005cc5", accentText: "#ffffff" }
+            near(rectIn(recorder, box).x, inset, "row left inset")
+            near(box.width - rectIn(recorder, box).r, inset, "row right inset")
+            near(box.height - rectIn(recorder, box).b, 8, "row bottom inset")
+            near(rectIn(state, recorder).x, 0, "state")
+            near(rectIn(time, recorder).x - rectIn(state, recorder).r, 8, "state → time")
+            near(rectIn(meter, recorder).x - rectIn(time, recorder).r, 8, "time → meter")
+            near(rectIn(cancel, recorder).x - rectIn(meter, recorder).r, 8, "meter → Hủy")
+            near(rectIn(done, recorder).x - rectIn(cancel, recorder).r, 8, "Hủy → Xong")
             near(rectIn(done, recorder).r, recorder.width, "Xong at the right edge")
             verify(meter.width >= 24)
 
             for (const b of [cancel, done]) {
-                compare(b.height, 26)
-                compare(b.background.radius, 10)
-                compare(b.background.height, 26)
+                compare(b.height, control)
+                compare(b.background.radius, 8)
+                compare(b.background.height, control)
                 compare(b.background.width, b.width)
-                compare(b.leftPadding, 10)
-                compare(b.rightPadding, 10)
+                compare(b.leftPadding, 8)
+                compare(b.rightPadding, 8)
                 compare(b.topPadding, 0)
                 compare(b.bottomPadding, 0)
                 compare(b.contentItem.truncated, false)
                 compare(b.contentItem.font.pixelSize, 13)
-                near(b.width, Math.ceil(b.contentItem.implicitWidth) + 20, "button width")
+                compare(b.contentItem.font.weight, Font.Medium)
+                near(b.width, Math.max(control, b.contentItem.implicitWidth + 16), "button width")
             }
-            compare(cancel.contentItem.text, "Huỷ")
+            compare(cancel.contentItem.text, "Hủy")
             compare(done.contentItem.text, "Xong")
-            compare(cancel.Accessible.name, "Huỷ")
+            compare(cancel.Accessible.name, "Hủy")
             compare(done.Accessible.name, "Xong")
-            compare(colorHex(cancel.contentItem.color), colorHex(chat.theme.fg))
-            compare(colorHex(done.contentItem.color), colorHex(chat.theme.bg))
-            compare(colorHex(done.background.color), colorHex(chat.theme.accent))
-            verify(done.contentItem.font.bold)
+            compare(colorHex(cancel.contentItem.color), ink.text)
+            compare(colorHex(done.contentItem.color), ink.accentText)
+            compare(colorHex(done.background.color), ink.accent)
 
             tryCompare(done, "activeFocus", true, 1000)
             compare(done.background.border.width, 2)
-            compare(colorHex(done.background.border.color), colorHex(chat.theme.fg))
+            compare(colorHex(done.background.border.color), ink.text)
             compare(cancel.background.border.width, 0)
             cancel.forceActiveFocus()
             compare(cancel.background.border.width, 2)
-            compare(colorHex(cancel.background.border.color), colorHex(chat.theme.accent))
-            compare(colorHex(cancel.background.color), colorHex(chat.theme.bg))
+            compare(colorHex(cancel.background.border.color), ink.accent)
         }
 
         function test_tab_order_and_cancel_button() {
@@ -1077,26 +1081,26 @@ Item {
             const card = cardOf(chat, "v1")
             const play = byName(card, "aiItemPlay")
             const remove = byName(card, "aiItemRemove")
-            compare(play.width, 32)
-            compare(play.height, 32)
-            compare(play.background.radius, 16)
-            compare(play.background.width, 32)
+            compare(play.width, 28)
+            compare(play.height, 28)
+            compare(play.background.radius, 14)
+            compare(play.background.width, 28)
             compare(play.background.border.width, 1)
-            compare(colorHex(play.background.border.color), colorHex(chat.theme.accent))
+            compare(colorHex(play.background.border.color), "#6bb4ff")
             compare(play.topPadding + play.bottomPadding + play.leftPadding + play.rightPadding, 0)
             const glyph = walk(play, n => n.objectName === "aiGlyph", [], [], false)[0]
             compare(glyph.name, "play")
-            compare(glyph.width, 18)
-            compare(colorHex(glyph.color), colorHex(chat.theme.accent))
+            compare(glyph.width, 16)
+            compare(colorHex(glyph.color), "#6bb4ff")
             compare(play.Accessible.name, "Nghe lại")
-            near(rectIn(play, card).x, 9, "play button left inset")
-            near(rectIn(play, card).y, 9, "play button centred on the text rows")
+            near(rectIn(play, card).x, 8, "play button left inset")
+            near(rectIn(play, card).y, 14, "play button centred on the text rows")
             near(rectIn(textNode(card, "Ghi âm 1.wav"), card).x - rectIn(play, card).r, 8, "gap before the name")
 
             // The silent clip says so, and can still be played and removed.
             const silent = cardOf(chat, "v2")
             verify(texts(silent).indexOf("Không nghe thấy tiếng") !== -1)
-            verify(texts(silent).indexOf("00:06 · 192 KB") !== -1, JSON.stringify(texts(silent)))
+            verify(texts(silent).indexOf("00:06 · 192 KB") === -1, "the warning takes the line of type and size")
             compare(byName(silent, "aiItemPlay").enabled, true)
             compare(byName(silent, "aiItemRemove").enabled, true)
 
@@ -1152,8 +1156,8 @@ Item {
             apply(chat, view({ Items: [fileItem("a", "a.txt"), clip({ Warn: "silent" })] }))
             const card = cardOf(chat, "v1")
             const play = byName(card, "aiItemPlay")
-            compare(play.width, 24)
-            compare(play.height, 24)
+            compare(play.width, 28)
+            compare(play.height, 28)
             compare(walk(play, n => n.objectName === "aiGlyph", [], [], false)[0].width, 16)
         }
 
@@ -1787,25 +1791,24 @@ Item {
             failOnWarning(quiet)
             host.width = data.w
             const chat = loadChat()
-            const glyphBox = (card, name) => walk(card, n => n.objectName === "aiGlyph" && n.name === name, [], [], false)[0].parent
             apply(chat, view({ Items: [fileItem("a", "a.txt"), clip()] }))
             let card = cardOf(chat, "a")
-            compare(card.height, 50)
-            near(rectIn(glyphBox(card, "doc"), card).y, 9, "file tile")
-            near(rectIn(byName(card, "aiItemRemove"), card).y, 13, "×")
+            compare(card.height, 56)
+            near(rectIn(byName(card, "aiItemIcon"), card).y, 16, "type icon")
+            near(rectIn(byName(card, "aiItemRemove"), card).y, 14, "×")
             card = cardOf(chat, "v1")
-            near(rectIn(byName(card, "aiItemPlay"), card).y, 9, "play")
-            near(rectIn(byName(card, "aiItemRemove"), card).y, 13, "× of the clip")
+            near(rectIn(byName(card, "aiItemPlay"), card).y, 14, "play")
+            near(rectIn(byName(card, "aiItemRemove"), card).y, 14, "× of the clip")
 
             apply(chat, view({ Items: [clip({ Warn: "silent" })] }))
             card = cardOf(chat, "v1")
-            tryCompare(card, "height", 72)
-            near(rectIn(byName(card, "aiItemPlay"), card).y, 9, "play in the warning card")
-            near(rectIn(byName(card, "aiItemRemove"), card).y, 13, "× in the warning card")
-            const meta = rectIn(textNode(card, "00:18 · 576 KB"), card)
-            const row = rectIn(textNode(card, "Không nghe thấy tiếng").parent, card)
-            near(row.y - meta.b, 4, "the warning starts 4 px below the meta line")
-            near(card.height - row.b, 7, "bottom padding")
+            compare(card.height, 56)
+            near(rectIn(byName(card, "aiItemPlay"), card).y, 14, "play in the warning card")
+            near(rectIn(byName(card, "aiItemRemove"), card).y, 14, "× in the warning card")
+            const name = rectIn(byName(card, "aiItemName"), card)
+            const words = rectIn(textNode(card, "Không nghe thấy tiếng"), card)
+            near(words.y, name.b, "the warning is the second line")
+            near(card.height - words.b, 9, "bottom padding")
         }
 
         // ---- names and room ----
@@ -1841,8 +1844,8 @@ Item {
             tryCompare(name, "truncated", true)
             const free = name.width
             apply(chat, view({ CanRecord: true }))
-            tryVerify(() => Math.abs(free - name.width - 27) <= 0.6, 1000,
-                "24 px button and 3 px gap: " + free + " → " + name.width)
+            tryVerify(() => Math.abs(free - name.width - 32) <= 0.6, 1000,
+                "28 px button and 4 px gap: " + free + " → " + name.width)
             apply(chat, view({}))
             tryCompare(name, "width", free)
         }

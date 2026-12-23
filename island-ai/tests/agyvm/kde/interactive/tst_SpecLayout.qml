@@ -414,8 +414,9 @@ Item {
             const rr = rectIn(review, compBox)
             const rs = rectIn(send, compBox)
 
-            const insetX = 1 + expectedPadX
-            const insetY = 1 + expectedPadY
+            const insetX = expectedPadX
+            const insetY = expectedPadY
+            const control = chat.width >= 520 ? 32 : 28
             verify(Math.abs(ra.x - insetX) <= 0.5, label + ": attach left inset must be " + insetX + ", got " + ra.x)
             verify(Math.abs((compBox.width - rs.r) - insetX) <= 0.5, label + ": send right inset must be " + insetX + ", got " + (compBox.width - rs.r))
             verify(Math.abs((compBox.height - Math.max(ra.b, rm.b, rr.b, rs.b)) - insetY) <= 0.5,
@@ -439,8 +440,8 @@ Item {
 
             verify(Math.abs(attach.width - attach.implicitWidth) <= 0.5, label + ": attach must stay whole")
             verify(Math.abs(review.width - review.implicitWidth) <= 0.5, label + ": review must stay whole")
-            compare(send.width, 26, label + ": send width must stay 26")
-            compare(send.height, 26, label + ": send height must stay 26")
+            compare(send.width, control, label + ": send width must stay " + control)
+            compare(send.height, control, label + ": send height must stay " + control)
         }
 
         function test_composer_matches_mockup_data() {
@@ -465,118 +466,114 @@ Item {
             verify(frame && compBox && composer && attach && modelChip && review && send,
                 "Expected aiFrame, aiComposer, composer, aiAttach, aiModelChip, aiReviewMode, aiSend")
 
-            // .ap-input box model: radius 14, 1 px line border, card bg, border-box padding 10 x 12.
-            compare(compBox.radius, 14, "aiComposer radius must be 14")
+            const drawn = Drawing.tokens[data.tag]
+            // .ap-input: radius 16, 1 px outline, raised, padding 8 top and bottom and 12 at the sides from 520 px.
+            compare(compBox.radius, 16, "aiComposer radius must be 16")
             compare(compBox.border.width, 1, "aiComposer border.width must be 1")
-            // The drawing marks the focused composer with a 2 px ring and no layout change.
-            const ring = findByName(compBox, "aiComposerFocus", [], true)
-            verify(ring !== null, "aiComposerFocus must exist")
-            const ringBefore = compBox.height
+            // Focus is a 2 px accent line and moves nothing.
+            const boxBefore = compBox.height
             composer.forceActiveFocus()
-            compare(ring.visible, true)
-            compare(ring.border.width, 2)
-            compare(String(ring.border.color), String(chat.theme.accent))
-            compare(ring.width, compBox.width)
-            compare(ring.height, compBox.height)
-            compare(compBox.height, ringBefore)
+            compare(compBox.border.width, 2)
+            compare(colorHex(compBox.border.color), drawn.accent)
+            compare(compBox.height, boxBefore)
             attach.forceActiveFocus()
-            compare(ring.visible, false)
-            compare(colorHex(compBox.color), data.card, "aiComposer background must equal card")
-            compare(colorHex(compBox.border.color), data.line, "aiComposer border color must equal line when unfocused")
+            compare(compBox.border.width, 1)
+            compare(colorHex(compBox.color), drawn.raised, "aiComposer background must equal raised")
+            compare(colorHex(compBox.border.color), drawn.outline, "aiComposer border color must equal outline when unfocused")
             const rBox = rectIn(compBox, frame)
             verify(Math.abs((frame.height - rBox.b) - 16) <= 0.5,
                 "Bottom inset of aiComposer inside aiFrame must be 16 from 520 px, got " + (frame.height - rBox.b))
 
             // Text area: placeholder, font 14 px, plain text, wrap, colors.
-            compare(composer.placeholderText, "Nhập câu hỏi tiếp theo…", "Placeholder must match mockup verbatim")
+            compare(composer.placeholderText, "Nhập câu hỏi…", "An empty transcript asks the first question")
             compare(composer.font.pixelSize, 14, "Composer font must be 14 px")
             compare(composer.textFormat, TextEdit.PlainText, "Composer must stay plain text")
             compare(composer.wrapMode, TextEdit.Wrap, "Composer must wrap text")
-            compare(colorHex(composer.color), data.fg, "Composer text color must equal fg")
-            compare(colorHex(composer.placeholderTextColor), data.sub, "Placeholder color must equal sub")
+            compare(colorHex(composer.color), drawn.text, "Composer text color")
+            compare(colorHex(composer.placeholderTextColor), drawn.secondary, "Placeholder color")
 
             const compScroll = findAll(compBox, n => n instanceof T.ScrollView, [], [], false)[0]
             verify(compScroll !== undefined, "Expected composer ScrollView inside aiComposer")
             const rScroll = rectIn(compScroll, compBox)
-            verify(Math.abs(rScroll.x - 13) <= 0.5, "Composer text left inset must be 13 (1 px border + 12 px pad), got " + rScroll.x)
-            verify(Math.abs(rScroll.y - 11) <= 0.5, "Composer text top inset must be 11 (1 px border + 10 px pad), got " + rScroll.y)
-            verify(Math.abs((compBox.width - rScroll.r) - 13) <= 0.5, "Composer text right inset must be 13, got " + (compBox.width - rScroll.r))
+            verify(Math.abs(rScroll.x - 12) <= 0.5, "Composer text left inset must be 12, got " + rScroll.x)
+            verify(Math.abs(rScroll.y - 8) <= 0.5, "Composer text top inset must be 8, got " + rScroll.y)
+            verify(Math.abs((compBox.width - rScroll.r) - 12) <= 0.5, "Composer text right inset must be 12, got " + (compBox.width - rScroll.r))
 
-            // Tools row lives inside aiComposer, 16 px below text area, exact order and mockup glyphs.
+            // Tools row lives inside aiComposer, 8 px below the text area, in the drawn order.
             verify(isDescendant(attach, compBox) && isDescendant(modelChip, compBox)
                 && isDescendant(review, compBox) && isDescendant(send, compBox),
                 "Tools row items must be children of aiComposer")
             const toolsTop = Math.min(rectIn(attach, compBox).y, rectIn(modelChip, compBox).y,
                 rectIn(review, compBox).y, rectIn(send, compBox).y)
-            verify(Math.abs((toolsTop - rScroll.b) - 16) <= 0.5,
-                "Tools row must sit 16 px below text area, got " + (toolsTop - rScroll.b))
-            verifyToolsRow(compBox, 12, 10, 8, data.tag + " @ 550")
+            verify(Math.abs((toolsTop - rScroll.b) - 8) <= 0.5,
+                "Tools row must sit 8 px below text area, got " + (toolsTop - rScroll.b))
+            verifyToolsRow(compBox, 12, 8, 8, data.tag + " @ 550")
 
-            compare(attach.text, "＋", "Attach button must use U+FF0B '＋'")
-            compare(attach.font.pixelSize, 18, "Attach glyph must be 18 px")
+            const plus = findByName(attach, "aiGlyph", [], false)
+            compare(plus.name, "plus", "Attach shows the drawn icon")
+            compare(plus.width, 20)
             compare(attach.enabled, false, "Attach must stay disabled when offline")
-            compare(attach.Accessible.name, "Chưa thể thêm", "Attach Accessible.name mismatch")
+            compare(attach.Accessible.name, "Thêm tệp", "Attach Accessible.name mismatch")
             compare(attach.opacity, 1, "Disabled attach must keep full opacity")
-            compare(colorHex(labelColor(attach)), data.sub, "Disabled attach color must equal sub")
+            compare(colorHex(plus.color), drawn.disabled, "Disabled attach ink")
 
-            const chipSpark = findByName(modelChip, "aiModelSpark", [], false)
             const chipName = findByName(modelChip, "aiModelName", [], false)
             const chipEffort = findByName(modelChip, "aiModelEffort", [], false)
             const chipCaret = findByName(modelChip, "aiModelCaret", [], false)
-            verify(chipSpark && chipName && chipEffort && chipCaret, "Expected model chip spark, name, effort and caret")
-            compare(chipSpark.text + " " + chipName.text + chipEffort.text + " " + chipCaret.text, "✦ Hydrogen · Medium ▾", "Model chip text must match mockup")
-            compare(chipName.font.pixelSize, 13, "Model chip font must be 13 px")
+            verify(chipName && chipEffort && chipCaret, "Expected model chip name, effort and caret")
+            compare(findByName(modelChip, "aiModelSpark", [], false), null, "The drawn chip has no spark")
+            compare(chipName.text + chipEffort.text, "Hydrogen · Medium", "Model chip text")
+            compare(chipCaret.name, "caret")
+            compare(chipName.font.pixelSize, 12, "Model chip font must be 12 px")
             compare(chipName.elide, Text.ElideRight, "Model chip must elide right")
-            compare(colorHex(chipName.color), data.fg, "Model chip color must equal fg")
-            compare(colorHex(chipEffort.color), data.fg, "Model effort color must equal fg")
-            compare(colorHex(chipCaret.color), data.fg, "Model caret color must equal fg")
+            compare(colorHex(chipName.color), drawn.text, "Model chip color")
+            compare(colorHex(chipEffort.color), drawn.text, "Model effort color")
+            compare(colorHex(chipCaret.color), drawn.text, "Model caret color")
 
             verify(review instanceof T.ComboBox, "aiReviewMode must stay a ComboBox")
             compare(review.displayText, "Ask Review", "Default review mode must be Ask Review")
             compare(review.model.length, 2, "Review ComboBox must keep 2 items")
             compare(review.model[0], "Ask Review")
             compare(review.model[1], "Auto")
-            compare(review.font.pixelSize, 13, "Review mode font must be 13 px")
-            compare(colorHex(labelColor(review)), data.fg, "Review mode color must equal fg")
-            verify(findAll(review, n => n instanceof Text && String(n.text).indexOf("▾") !== -1, [], [], false).length >= 1,
-                "Review mode must display '▾' indicator")
+            compare(review.font.pixelSize, 12, "Review mode font must be 12 px")
+            compare(colorHex(labelColor(review)), drawn.text, "Review mode color")
+            compare(findByName(review, "aiReviewCaret", [], false).name, "caret", "Review mode shows the drawn caret")
 
             // acceptPage model normalization still maps gemini-4-hydrogen-medium -> Hydrogen.
             chat.acceptPage({ State: "ready", Model: "gemini-4-hydrogen-medium", Used: 0, Next: "0:0", More: false, Blocks: [], Delta: "" }, true)
-            compare(chipSpark.text + " " + chipName.text + chipEffort.text + " " + chipCaret.text, "✦ Hydrogen · Medium ▾", "Model normalization must feed aiModelChip")
+            compare(chipName.text + chipEffort.text, "Hydrogen · Medium", "Model normalization must feed aiModelChip")
 
-            // Send button: 26 x 26 accent circle, ↑ bold in bg.
-            compare(send.width, 26, "aiSend width must be 26")
-            compare(send.height, 26, "aiSend height must be 26")
-            compare(send.Accessible.name, "Gửi", "aiSend Accessible.name when ready")
-            verify(send.background && send.background.radius === 13, "aiSend background must be a 26 px circle (radius 13)")
-            // The 2026-12-22 drawing: an outline while there is nothing to send.
+            // Send button: a 32 px circle from 520 px.
+            compare(send.width, 32, "aiSend width")
+            compare(send.height, 32, "aiSend height")
+            compare(send.Accessible.name, "Chưa thể gửi", "aiSend Accessible.name while there is nothing to send")
+            compare(send.background.radius, 16, "aiSend background must be a circle")
             compare(send.enabled, false)
-            compare(colorHex(send.background.color), colorHex(compBox.color), "An empty composer has no accent fill")
+            compare(colorHex(send.background.color), drawn.panel, "An empty composer has no accent fill")
             composer.text = "a"
             compare(send.enabled, true)
-            compare(colorHex(send.background.color), data.accent, "aiSend background must equal accent")
+            compare(send.Accessible.name, "Gửi", "aiSend Accessible.name when ready")
+            compare(colorHex(send.background.color), drawn.accent, "aiSend background must equal accent")
             compare(send.opacity, 1, "aiSend must keep full opacity")
-            const sendGlyph = findAll(send.contentItem, n => n instanceof Text && n.text === "↑", [], [], false)
-            compare(sendGlyph.length, 1, "aiSend must render '↑' when not streaming")
-            compare(sendGlyph[0].font.bold, true, "'↑' glyph must be bold")
-            compare(colorHex(sendGlyph[0].color), data.bg, "'↑' glyph color must equal bg")
-            compare(findByName(send.contentItem, "aiStopGlyph", [], false), null, "Stop square must be hidden when not streaming")
+            const sendGlyph = findByName(send.contentItem, "aiGlyph", [], false)
+            compare(sendGlyph.name, "arrow", "aiSend shows the arrow when not streaming")
+            compare(colorHex(sendGlyph.color), drawn.accentText)
+            compare(findByName(send.contentItem, "aiStopGlyph", [], false), null, "Stop must be hidden when not streaming")
 
-            // Streaming state: same 26 px accent circle, filled square Rectangle, Accessible.name 'Dừng'.
+            // Streaming state: same circle with the stop icon, Accessible.name 'Dừng'.
             chat.phase = "streaming"
             wait(20)
-            compare(send.width, 26)
-            compare(send.height, 26)
-            compare(send.background.radius, 13)
-            compare(colorHex(send.background.color), data.accent)
-            compare(send.Accessible.name, "Dừng", "aiSend Accessible.name when streaming must be 'Dừng'")
-            compare(findAll(send.contentItem, n => n instanceof Text && n.text === "↑", [], [], false).length, 0,
-                "'↑' must hide while streaming")
-            const stopRect = findByName(send.contentItem, "aiStopGlyph", [], false)
-            verify(stopRect instanceof Rectangle && stopRect.width >= 6 && stopRect.height === stopRect.width,
-                "Streaming stop glyph must be a filled square Rectangle")
-            compare(colorHex(stopRect.color), data.bg, "Stop square color must equal bg")
+            compare(send.width, 32)
+            compare(send.height, 32)
+            compare(send.background.radius, 16)
+            compare(colorHex(send.background.color), drawn.accent)
+            compare(send.Accessible.name, "Dừng trả lời", "aiSend Accessible.name when streaming")
+            const stop = findByName(send.contentItem, "aiStopGlyph", [], false)
+            verify(stop !== null, "Streaming shows the stop icon")
+            const stopGlyph = findByName(stop, "aiGlyph", [], false)
+            compare(stopGlyph.name, "stop")
+            compare(colorHex(stopGlyph.color), drawn.accentText)
+            compare(shownNamed(send.contentItem, "aiGlyph", [], []).length, 1, "the arrow must hide while streaming")
 
             // Composer grows with content up to a bounded cap and scrolls inside.
             const h1 = compScroll.height
@@ -594,11 +591,11 @@ Item {
                 "Overflowing composer must scroll inside")
 
             // Contrast checks for composer tokens.
-            verify(contrast(composer.color, compBox.color) >= 4.5, "Composer text contrast on card must be >= 4.5")
-            verify(contrast(composer.placeholderTextColor, compBox.color) >= 4.5, "Placeholder contrast on card must be >= 4.5")
-            verify(contrast(compBox.border.color, chat.theme.bg) >= 3.0, "Composer border contrast on bg must be >= 3.0")
-            verify(contrast(compBox.border.color, compBox.color) >= 3.0, "Composer border contrast on card must be >= 3.0")
-            verify(contrast(chat.theme.bg, send.background.color) >= 4.5, "Send glyph contrast on accent must be >= 4.5")
+            verify(contrast(composer.color, compBox.color) >= 4.5, "Composer text contrast on raised must be >= 4.5")
+            verify(contrast(composer.placeholderTextColor, compBox.color) >= 4.5, "Placeholder contrast on raised must be >= 4.5")
+            verify(contrast(compBox.border.color, host.bgColor) >= 3.0, "Composer border contrast on bg must be >= 3.0")
+            verify(contrast(compBox.border.color, compBox.color) >= 3.0, "Composer border contrast on raised must be >= 3.0")
+            verify(contrast(stopGlyph.color, send.background.color) >= 4.5, "Send glyph contrast on accent must be >= 4.5")
         }
 
         function test_breakpoints() {
@@ -629,7 +626,7 @@ Item {
             verify(Math.abs((frame.width - rs.r) - 12) <= 0.5, "Right inset at 401 must be 12, got " + (frame.width - rs.r))
             verify(Math.abs((rn.x - rh.r) - 4) <= 0.5, "Header gap at 401 must be 4, got " + (rn.x - rh.r))
             verify(Math.abs((rs.x - rn.r) - 4) <= 0.5, "Header gap at 401 must be 4, got " + (rs.x - rn.r))
-            verifyToolsRow(compBox, 12, 10, 8, "w=401")
+            verifyToolsRow(compBox, 8, 8, 4, "w=401")
 
             // Width 400 (inclusive <= 400 boundary) and 399: the compact composer, the same header.
             const compactWidths = [400, 399]
@@ -652,10 +649,10 @@ Item {
                 verify(rt.x < rh.x && rh.r <= rn.x && rn.r <= rs.x, "Header order must hold at width " + w)
                 verify(Math.abs((rn.x - rh.r) - 4) <= 0.5, "Header gap at " + w + " must be 4, got " + (rn.x - rh.r))
                 verify(Math.abs((rs.x - rn.r) - 4) <= 0.5, "Header gap at " + w + " must be 4, got " + (rs.x - rn.r))
-                verifyToolsRow(compBox, 12, 10, 5, "w=" + w)
+                verifyToolsRow(compBox, 8, 8, 4, "w=" + w)
             }
 
-            // Width 261: just above <= 260 breakpoint, ⚙ still visible, composer padding 10 x 12, tools gap 5.
+            // Width 261: just above <= 260 breakpoint, ⚙ still visible; the composer is as at 366.
             host.width = 261
             waitForPolish(popupLayout)
             wait(30)
@@ -666,10 +663,9 @@ Item {
             verify(Math.abs(rt.x - 12) <= 0.5, "Left inset at 261 must be 12, got " + rt.x)
             verify(Math.abs((frame.width - rs.r) - 12) <= 0.5, "Right inset at 261 must be 12, got " + (frame.width - rs.r))
             verify(rt.r <= rh.x + 0.5 && rh.r <= rn.x + 0.5 && rn.r <= rs.x + 0.5, "Header items must not overlap at width 261")
-            // Below 368 the tools row widens by 6 on each side and its gap is 3.
-            verifyToolsRow(compBox, 6, 10, 3, "w=261")
+            verifyToolsRow(compBox, 8, 8, 4, "w=261")
 
-            // Width 260 (inclusive <= 260 boundary): ⚙ hidden, composer padding 8, tools gap 4.
+            // Width 260 (inclusive <= 260 boundary): ⚙ hidden.
             host.width = 260
             waitForPolish(popupLayout)
             wait(30)
@@ -737,8 +733,8 @@ Item {
             verify(chipName && chipEffort && chipCaret)
             compare(chipName.truncated, true, "Long model chip must elide first at width 368")
             compare(chipEffort.truncated, false, "Effort must stay whole at width 368")
-            compare(chipCaret.truncated, false, "Caret must stay whole at width 368")
-            verifyToolsRow(compBox, 12, 10, 5, "w=368 long model")
+            compare(chipCaret.width, 12, "Caret must stay whole at width 368")
+            verifyToolsRow(compBox, 8, 8, 4, "w=368 long model")
         }
 
         function test_notice_in_transcript() {
@@ -1164,11 +1160,11 @@ Item {
             const wUnfocused = compBox.width
             host.forceActiveFocus()
             wait(20)
-            compare(colorHex(compBox.border.color), data.line, "Unfocused composer border must equal line")
+            compare(colorHex(compBox.border.color), Drawing.tokens[data.tag].outline, "Unfocused composer border must equal outline")
             composer.forceActiveFocus()
             wait(20)
             compare(composer.activeFocus, true)
-            compare(colorHex(compBox.border.color), data.accent, "Focused composer border must equal accent")
+            compare(colorHex(compBox.border.color), Drawing.tokens[data.tag].accent, "Focused composer border must equal accent")
             verify(contrast(compBox.border.color, chat.theme.bg) >= 3.0, "Focused border contrast on bg must be >= 3.0")
             verify(contrast(compBox.border.color, compBox.color) >= 3.0, "Focused border contrast on card must be >= 3.0")
             compare(compBox.height, hUnfocused, "Focusing composer must not shift composer height")
@@ -1235,7 +1231,7 @@ Item {
                 chat.phase = nonActiveStates[i]
                 composer.text = "Xin chào"
                 compare(send.enabled, false, "Send must be disabled in phase " + nonActiveStates[i])
-                compare(send.Accessible.name, "Gửi")
+                compare(send.Accessible.name, "Chưa thể gửi")
             }
 
             // Ready state: empty/whitespace disabled, non-empty enabled, pending/morePending disabled.
@@ -1285,7 +1281,7 @@ Item {
             compare(scene.sentRequests.length, 1, "Enter while streaming must not send")
 
             // Stop state: enabled only while streaming && !stopQueued.
-            compare(send.Accessible.name, "Dừng")
+            compare(send.Accessible.name, "Dừng trả lời")
             compare(send.enabled, true, "Stop must be enabled while streaming and not stopQueued")
             chat.stopQueued = true
             compare(send.enabled, false, "Stop must be disabled when stopQueued")
@@ -2216,22 +2212,22 @@ Item {
 
                 const chipBaseY = chip.mapToItem(compBox, 0, chip.baselineOffset).y
                 const revBaseY = review.contentItem.mapToItem(compBox, 0, review.contentItem.baselineOffset).y
-                const indBaseY = review.indicator.mapToItem(compBox, 0, review.indicator.baselineOffset).y
+                const textMid = review.contentItem.mapToItem(compBox, 0, review.contentItem.height / 2).y
+                const iconMid = review.indicator.mapToItem(compBox, 0, review.indicator.height / 2).y
                 verify(Math.abs(revBaseY - chipBaseY) <= 0.5,
                     "w=" + widths[i] + ": Ask Review baseline (" + revBaseY.toFixed(2) + ") must match modelChip (" + chipBaseY.toFixed(2) + ")")
-                verify(Math.abs(indBaseY - chipBaseY) <= 0.5,
-                    "w=" + widths[i] + ": review indicator baseline (" + indBaseY.toFixed(2) + ") must match modelChip (" + chipBaseY.toFixed(2) + ")")
+                verify(Math.abs(iconMid - textMid) <= 0.5,
+                    "w=" + widths[i] + ": review icon (" + iconMid.toFixed(2) + ") must be centred on its text (" + textMid.toFixed(2) + ")")
 
                 // Confirm rendered ink baseline alignment inside aiComposer.
                 sampleGrab(compBox, function(pxAt) {
-                    const rm = rectIn(chip, compBox)
+                    const rm = rectIn(findByName(chip, "aiModelName", [], false), compBox)
                     const rr = rectIn(review.contentItem, compBox)
-                    const mClusters = inkClustersIn(pxAt, rm.x, rm.y, rm.w, rm.h, chat.theme.card, 0.25)
-                    const rClusters = inkClustersIn(pxAt, rr.x, rr.y, rr.w, rr.h, chat.theme.card, 0.25)
-                    const hasSpark = widths[i] >= 400
-                    verify(mClusters.length >= (hasSpark ? 2 : 1) && rClusters.length >= 1, "Expected ink clusters for modelChip and Ask Review")
-                    // At 1x/1.5x without '✦ ', 'H' and 'y' merge into one cluster with 'y' descender; use first tall non-descender cluster.
-                    const hCluster = mClusters.slice(hasSpark ? 1 : 0).find(c => c.w <= 10 && c.h >= 9)
+                    const mClusters = inkClustersIn(pxAt, rm.x, rm.y, rm.w, rm.h, chip.background.color, 0.25)
+                    const rClusters = inkClustersIn(pxAt, rr.x, rr.y, rr.w, rr.h, review.background.color, 0.25)
+                    verify(mClusters.length >= 1 && rClusters.length >= 1, "Expected ink clusters for modelChip and Ask Review")
+                    // 'H' and 'y' can merge into one cluster with the descender; use the first tall one without.
+                    const hCluster = mClusters.find(c => c.w <= 10 && c.h >= 8)
                     verify(hCluster !== undefined, "w=" + widths[i] + ": expected non-descender tall ink cluster in modelChip")
                     const hBot = hCluster.bot
                     const aBot = rClusters[0].bot
@@ -2266,11 +2262,9 @@ Item {
             waitForPolish(popupLayout)
             wait(60)
 
-            const attach = findByName(chat, "aiAttach", [], false)
-            const chip = findByName(chat, "aiModelChip", [], false)
             const list = findByName(panel, "transcript", [], false)
             const gLabel = findAll(list, n => n instanceof Text && n.text === "✦ Gemini", [], [], false)[0]
-            verify(attach && chip && gLabel)
+            verify(gLabel)
 
             // Reference ratios measured from Firefox rendering standalone mockup-dark.html
             // (threshold 35% of peak fg-bg distance, matching inkClustersIn below) at the same
@@ -2278,32 +2272,19 @@ Item {
             // 1x backing scale regardless of layout.css.devPixelsPerPx) with "Noto Sans Symbols 2"
             // after system-ui so U+2726 compares the same glyph family as QML/Fedora 43 guest
             // instead of host Adwaita Mono fallback:
-            //   1x:   gem ✦/G=11/10, tool ＋/H=14/9,  tool ✦/H=10/9
-            //   1.5x: gem ✦/G=17/15, tool ＋/H=21/14, tool ✦/H=15/14
-            //   2x:   gem ✦/G=22/21, tool ＋/H=27/18, tool ✦/H=20/18
+            //   1x:   gem ✦/G=11/10
+            //   1.5x: gem ✦/G=17/15
+            //   2x:   gem ✦/G=22/21
             const refsByScale = {
-                "1": {
-                    gemStar: 11 / 10,
-                    toolPlus: 14 / 9,
-                    toolStar: 10 / 9
-                },
-                "1.5": {
-                    gemStar: 17 / 15,
-                    toolPlus: 21 / 14,
-                    toolStar: 15 / 14
-                },
-                "2": {
-                    gemStar: 22 / 21,
-                    toolPlus: 27 / 18,
-                    toolStar: 20 / 18
-                }
+                "1": { gemStar: 11 / 10 },
+                "1.5": { gemStar: 17 / 15 },
+                "2": { gemStar: 22 / 21 }
             }
 
             const dpr = scene.Screen.devicePixelRatio || 1
             const refs = dpr >= 1.75 ? refsByScale["2"] : (dpr >= 1.25 ? refsByScale["1.5"] : refsByScale["1"])
             sampleGrab(chat, function(pxAt) {
                 const bg = chat.theme.bg
-                const card = chat.theme.card
                 function clusters(item, padY, refBg) {
                     const r = rectIn(item, chat)
                     return inkClustersIn(pxAt, (r.x - 1) * dpr, (r.y - padY) * dpr, (r.w + 2) * dpr, (r.h + 2 * padY) * dpr, refBg, 0.35)
@@ -2313,19 +2294,8 @@ Item {
                 verify(cGem.length >= 2, "Expected ✦ and Gemini clusters in assistantLabel")
                 const rGemStar = cGem[0].h / cGem[1].h
 
-                const cAttach = clusters(attach, 2, card)
-                verify(cAttach.length >= 1, "Expected ＋ cluster in aiAttach")
-
-                const cChip = clusters(chip, 2, card)
-                verify(cChip.length >= 2, "Expected ✦ and Hydrogen clusters in aiModelChip")
-                const capH = cChip[1].h
-                const rToolPlus = cAttach[0].h / capH
-                const rToolStar = cChip[0].h / capH
-
                 const checks = [
-                    ["assistant ✦/G", rGemStar, refs.gemStar, cGem[0].h, cGem[1].h],
-                    ["tools ＋/H", rToolPlus, refs.toolPlus, cAttach[0].h, capH],
-                    ["tools ✦/H", rToolStar, refs.toolStar, cChip[0].h, capH]
+                    ["assistant ✦/G", rGemStar, refs.gemStar, cGem[0].h, cGem[1].h]
                 ]
                 const failures = []
                 for (let i = 0; i < checks.length; ++i) {
@@ -2640,6 +2610,541 @@ Item {
             const at = menu.mapToItem(chat, 0, 0)
             drawnPanel.x = at.x - drawn.x
             drawnPanel.y = at.y - drawn.y
+        }
+
+        // ---- The composer and what stands around it, as drawn ----
+
+        readonly property var menuStates: ({ "attach-menu": "plus", "review-menu": "review",
+                                             "model-effort": "model", "mention-results": "mention" })
+
+        function stageComposer(of, d) {
+            const drawn = Drawing.states[of + d.suffix]
+            loadDrawn(d)
+            // The first poll is answered with nothing; later ones wait.
+            wait(30)
+            scene.holdReplies = true
+            chat.canRecord = true
+            chat.used = 2
+            chat.phase = "ready"
+            chat.modelList = [{ Value: "gemini-4-hydrogen", Name: "Gemini 4 Hydrogen", Current: true },
+                              { Value: "gemini-4-helium", Name: "Gemini 4 Helium", Current: false }]
+            chat.effortList = ["Low", "Medium", "High", "Extra"].map(name => ({
+                Value: name.toLowerCase(), Name: name, Current: name === "Medium" }))
+            if (["focused", "streaming", "stopped", "recording"].indexOf(of) !== -1) {
+                findAgentPanel(chat, []).acceptPage({ State: "ready", Model: "gemini", Used: 2, Next: "2:0", Delta: "",
+                    Blocks: [{ ID: 1, Conversation: 1, Role: "user", Kind: "text", Text: "Câu hỏi" },
+                             { ID: 2, Conversation: 1, Role: "assistant", Kind: "text", Text: "Câu trả lời" }] }, true)
+            }
+            const composer = findComposer(chat, [])
+            // A typed draft has the panel's ink; the placeholder does not.
+            if (drawn.draft && drawn.draft.fg === drawn.panel.fg)
+                composer.text = drawn.draft.text
+            if (of === "focused" || of === "mention-results")
+                composer.forceActiveFocus()
+            if (of === "streaming")
+                chat.phase = "streaming"
+            if (of === "attachments" || of === "consent-first") {
+                const items = [{ ID: "a", Kind: "pdf", Name: drawn.attachmentName0.text, Bytes: 482304 }]
+                if (of === "attachments")
+                    items.push({ ID: "b", Kind: "text", Name: drawn.attachmentName1.text, Bytes: 2048, Warn: "secret" })
+                chat.syncItems(items)
+            }
+            if (of === "consent-first")
+                chat.openShareNotice("consent", { Text: "", Items: ["a"] })
+            if (of === "recording")
+                chat.acceptPage({ State: "ready", CanRecord: true, Recording: { Seconds: 18, Level: 1 } })
+            const open = menuStates[of] ? openDrawnMenu(menuStates[of]) : null
+            waitForPolish(popupLayout)
+            wait(60)
+            if (!open && ["focused", "consent-first"].indexOf(of) === -1)
+                scene.forceActiveFocus()
+            wait(20)
+            return { composer: composer, menu: open ? open.popup : null }
+        }
+
+        // The model and effort are two texts so that the name can be cut first.
+        function pickerDiffers(item, state, name) {
+            const drawn = Drawing.states[state][name]
+            const at = item.mapToItem(chat, 0, 0)
+            const found = []
+            const off = (got, expected) => Math.abs(got - expected) > 1.000001
+            if (off(at.x, drawn.x) || off(at.y, drawn.y) || off(item.width, drawn.w) || off(item.height, drawn.h))
+                found.push("box " + at.x + "," + at.y + " " + item.width + "x" + item.height)
+            if (String(item.background.color) !== drawn.bg)
+                found.push("background " + item.background.color)
+            if (item.background.radius !== drawn.radius)
+                found.push("radius " + item.background.radius)
+            const words = ["aiModelName", "aiModelEffort"].map(n => findByName(item, n, [], false)).filter(t => t)
+            const shown = words.map(t => t.text).join("")
+            if (shown !== drawn.text)
+                found.push("text " + JSON.stringify(shown))
+            for (const t of words) {
+                if (String(t.color) !== drawn.fg || t.font.pixelSize !== drawn.size || t.font.weight !== drawn.weight)
+                    found.push("font " + t.color + " " + t.font.pixelSize + " " + t.font.weight)
+                if (t.truncated)
+                    found.push("cut off: " + t.text)
+            }
+            return found.length ? state + " " + name + ": " + found.join("; ") : ""
+        }
+
+        function test_composer_matches_drawing_data() {
+            return drawnData(["empty", "focused", "streaming", "stopped", "error", "attachments", "model-effort",
+                              "mention-results", "recording", "consent-first", "attach-menu", "review-menu"])
+        }
+        function test_composer_matches_drawing(d) {
+            failOnWarning(/Binding loop|TypeError|ReferenceError|QQmlVMEMetaObject|Cannot read|Cannot assign/)
+            const state = d.of + d.suffix
+            const drawn = Drawing.states[state]
+            const staged = stageComposer(d.of, d)
+            const byName = name => findByName(chat, name, [], false)
+            const found = []
+            const check = (item, name) => {
+                const difference = drawing.differences(item, state, name)
+                if (difference)
+                    found.push(difference)
+            }
+            const inked = (item, name) => {
+                const glyph = item ? findByName(item, "aiGlyph", [], false) : null
+                // Decided against the drawing: a microphone that cannot be used does not look usable.
+                const ink = name === "mic" && d.of === "streaming" ? Drawing.tokens[d.theme].disabled : drawn[name].fg
+                if (!glyph || String(glyph.color) !== ink)
+                    found.push(name + " glyph: expected " + ink + ", got " + (glyph ? glyph.color : "none"))
+            }
+            if (d.of === "consent-first") {
+                compare(byName("aiComposer"), null, "the question takes the composer's place")
+                const notice = byName("aiShareNotice")
+                const part = name => notice ? findByName(notice, name, [], false) : null
+                check(notice, "dialog")
+                check(part("aiShareIcon"), "dialogIcon")
+                check(part("aiShareTitle"), "dialogTitle")
+                check(part("aiShareText"), "dialogText")
+                check(part("aiShareCancel"), "dialogAction0")
+                check(part("aiShareConfirm"), "dialogAction1")
+            } else {
+                check(byName("aiComposer"), "composer")
+                check(staged.composer, "draft")
+            }
+            if (d.of === "attachments" || d.of === "consent-first") {
+                check(byName("aiStrip"), "attachments")
+                const cards = shownNamed(chat, "aiAttachmentCard", [], []).sort((a, b) => a.index - b.index)
+                compare(cards.length, d.of === "attachments" ? 2 : 1)
+                cards.forEach((card, i) => {
+                    check(card, "attachment" + i)
+                    check(findByName(card, "aiItemIcon", [], false), "attachmentIcon" + i)
+                    check(findByName(card, "aiItemName", [], false), "attachmentName" + i)
+                    check(findByName(card, "aiItemMeta", [], false), "attachmentMeta" + i)
+                    check(findByName(card, "aiItemRemove", [], false), "attachmentRemove" + i)
+                    inked(findByName(card, "aiItemRemove", [], false), "attachmentRemove" + i)
+                })
+            }
+            if (d.of === "recording") {
+                const recorder = byName("aiRecorder")
+                check(recorder, "record")
+                const words = byName("aiRecordState")
+                check(words, "recordState")
+                check(words ? findByName(words, "aiGlyph", [], false) : null, "recordIcon")
+                check(byName("aiRecordTime"), "recordTime")
+                check(byName("aiRecordMeter"), "meter")
+                const bars = shownNamed(chat, "aiRecordBar", [], [])
+                compare(bars.length, 10)
+                bars.forEach((bar, i) => check(bar, "meterBar" + i))
+                check(byName("aiRecordCancel"), "recordCancel")
+                check(byName("aiRecordDone"), "recordDone")
+            } else if (d.of !== "consent-first") {
+                for (const [name, objectName] of [["add", "aiAttach"], ["mic", "aiMic"], ["send", "aiSend"]]) {
+                    const button = byName(objectName)
+                    check(button, name)
+                    inked(button, name)
+                }
+                const chip = byName("aiModelChip"), review = byName("aiReviewMode")
+                const picker = pickerDiffers(chip, state, "model")
+                if (picker)
+                    found.push(picker)
+                check(review, "review")
+                const locked = d.of === "streaming"
+                check(findByName(chip, locked ? "aiModelLock" : "aiModelCaret", [], false), "modelIcon")
+                check(findByName(review, locked ? "aiReviewLock" : "aiReviewCaret", [], false), "reviewIcon")
+            }
+            if (staged.menu)
+                check(staged.menu, "menu")
+            verify(found.length === 0, found.join("\n"))
+        }
+
+        function test_disabled_tools_match_drawing_data() { return drawnData(["ended", "resume-failed"]) }
+        function test_disabled_tools_match_drawing(d) {
+            failOnWarning(/Binding loop|TypeError|ReferenceError|QQmlVMEMetaObject|Cannot read|Cannot assign/)
+            loadDrawn(d)
+            wait(30)
+            scene.holdReplies = true
+            chat.canRecord = true
+            chat.phase = "closed"
+            waitForPolish(popupLayout)
+            wait(60)
+            scene.forceActiveFocus()
+            const state = d.of + d.suffix
+            const found = []
+            for (const [name, objectName] of [["add", "aiAttach"], ["mic", "aiMic"]]) {
+                const drawn = Drawing.states[state][name]
+                const button = findByName(chat, objectName, [], false)
+                compare(button.enabled, false, name)
+                const difference = drawing.differences(button, state, name)
+                if (difference)
+                    found.push(difference)
+                const glyph = findByName(button, "aiGlyph", [], false)
+                if (String(glyph.color) !== drawn.fg)
+                    found.push(name + " glyph: expected " + drawn.fg + ", got " + glyph.color)
+                if (button.background.radius !== drawn.radius)
+                    found.push(name + " radius: expected " + drawn.radius + ", got " + button.background.radius)
+            }
+            verify(found.length === 0, found.join("\n"))
+        }
+
+        function test_short_panel_data() {
+            const rows = []
+            for (const [w, h] of [[366, 200], [260, 200], [366, 350]])
+                for (const of of ["card", "card-notice", "rejected", "consent", "secret"])
+                    rows.push({ tag: of + "-" + w + "x" + h, of: of, w: w, h: h })
+            return rows
+        }
+        function test_short_panel(d) {
+            failOnWarning(/Binding loop|TypeError|ReferenceError|QQmlVMEMetaObject|Cannot read|Cannot assign/)
+            loadDrawn({ w: d.w, h: d.h, theme: "light" })
+            wait(30)
+            scene.holdReplies = true
+            chat.canRecord = true
+            chat.phase = "ready"
+            const items = [{ ID: "a", Kind: "pdf", Name: "Kế hoạch triển khai quý IV.pdf", Bytes: 482304 }]
+            if (d.of === "consent")
+                items.push({ ID: "b", Kind: "text", Name: "Cấu hình.txt", Bytes: 2048 })
+            if (d.of === "secret")
+                items.splice(0, 1, ...["a", "b", "c"].map(id => ({ ID: id, Kind: "text", Bytes: 2048, Warn: "secret",
+                    Name: "cấu hình máy chủ sản xuất và khoá bí mật " + id + ".env" })))
+            chat.syncItems(items)
+            findComposer(chat, []).text = "Xem giúp mình tệp này."
+            waitForPolish(popupLayout)
+            wait(40)
+            if (d.of === "card-notice")
+                chat.showDockNotice(["Không hỗ trợ video.mp4."])
+            if (d.of === "rejected")
+                chat.showDockNotice(chat.formatRejectedLines([
+                    { Name: "phần mềm cài đặt rất dài tên.exe", Reason: "type" },
+                    { Name: "video buổi họp.mp4", Reason: "type" },
+                    { Name: "ảnh chụp toàn cảnh.png", Reason: "image-size" },
+                    { Name: "dữ liệu.bin", Reason: "type" }]))
+            if (d.of === "consent")
+                chat.openShareNotice("consent", { Text: "", Items: ["a", "b"] })
+            if (d.of === "secret")
+                chat.openShareNotice("secret", { Text: "", Items: ["a", "b", "c"] })
+            waitForPolish(popupLayout)
+            wait(80)
+
+            const bottom = d.h - 12
+            const on = (item, ref) => item.mapToItem(ref, 0, 0, item.width, item.height)
+            const inPanel = (item, what) => {
+                const r = on(item, chat)
+                verify(r.y >= 0 && r.y + r.height <= bottom + 0.5,
+                    what + " spans " + r.y + " to " + (r.y + r.height) + ", the content ends at " + bottom)
+            }
+            const strip = findByName(chat, "aiStrip", [], true)
+            if (d.of === "consent" || d.of === "secret") {
+                const dialog = findByName(chat, "aiShareNotice", [], false)
+                inPanel(dialog, "dialog")
+                for (const name of ["aiShareCancel", "aiShareConfirm"]) {
+                    const button = findByName(dialog, name, [], false)
+                    inPanel(button, name)
+                    const r = on(button, dialog)
+                    verify(r.y + r.height <= dialog.height + 0.5, name + " inside the dialog")
+                    compare(button.height, 28, name)
+                }
+                compare(strip.visible, d.h === 350, "the cards give way first")
+                if (strip.visible) {
+                    compare(strip.height, 56, "one row beside the question")
+                    verify(on(strip, chat).y + strip.height <= on(dialog, chat).y - 8 + 0.5)
+                }
+                const body = findByName(dialog, "aiShareBody", [], false)
+                if (d.h === 200 || d.of === "secret") {
+                    verify(body.contentHeight > body.height + 1, "the words scroll")
+                    findByName(dialog, "aiShareConfirm", [], false).forceActiveFocus(Qt.TabFocusReason)
+                    for (let i = 0; i < 40; ++i)
+                        keyClick(Qt.Key_Down)
+                    fuzzyCompare(body.contentY + body.height, body.contentHeight, 0.5, "the keys reach the last word")
+                    for (let i = 0; i < 40; ++i)
+                        keyClick(Qt.Key_Up)
+                    compare(body.contentY, 0)
+                } else {
+                    verify(body.contentHeight <= body.height + 0.5, "nothing to scroll")
+                }
+                return
+            }
+
+            const box = findByName(chat, "aiComposer", [], false)
+            inPanel(box, "composer")
+            const scroll = findAll(box, n => n instanceof T.ScrollView, [], [], false)[0]
+            verify(scroll.height >= 24, "one line of text, got " + scroll.height)
+            const send = findByName(chat, "aiSend", [], false)
+            inPanel(send, "send")
+            compare(send.height, 28)
+            compare(strip.visible, d.h === 350, "the cards give way first")
+            if (strip.visible)
+                verify(on(strip, chat).y + strip.height <= on(box, chat).y - 8 + 0.5)
+            if (d.of === "card")
+                return
+            const notice = findByName(chat, "aiDockNotice", [], false)
+            verify(notice !== null && notice.height >= 28, "the notice is shown")
+            inPanel(notice, "notice")
+            verify(on(notice, chat).y + notice.height <= on(box, chat).y - 8 + 0.5, "above the composer")
+            const body = findByName(notice, "aiDockNoticeBody", [], false)
+            verify(body !== null, "the notice has a body that scrolls")
+            verify(body.clip && on(body, notice).y + body.height <= notice.height + 0.5)
+            if (d.of === "rejected" && d.h === 200)
+                verify(body.contentHeight > body.height + 1, "this notice does not fit")
+            if (body.contentHeight > body.height + 1) {
+                verify(body.interactive, "a cut notice scrolls")
+                compare(findByName(notice, "aiScrollThumb", [], false).visible, true)
+                compare(body.activeFocusOnTab, true, "the keys can reach a cut notice")
+                body.forceActiveFocus(Qt.TabFocusReason)
+                for (let i = 0; i < 40; ++i)
+                    keyClick(Qt.Key_Down)
+                fuzzyCompare(body.contentY + body.height, body.contentHeight, 0.5, "down to the last line")
+                for (let i = 0; i < 40; ++i)
+                    keyClick(Qt.Key_Up)
+                compare(body.contentY, 0)
+            }
+        }
+
+        function test_files_and_refusals_in_one_reply_data() {
+            return [{ tag: "366x350", w: 366, h: 350 }, { tag: "260x350", w: 260, h: 350 },
+                    { tag: "600x480", w: 600, h: 480 }]
+        }
+        function test_files_and_refusals_in_one_reply(d) {
+            failOnWarning(/Binding loop|TypeError|ReferenceError|QQmlVMEMetaObject|Cannot read|Cannot assign/)
+            loadDrawn({ w: d.w, h: d.h, theme: "light" })
+            wait(30)
+            const rejected = [{ Name: "phần mềm cài đặt rất dài tên.exe", Reason: "type" },
+                              { Name: "video buổi họp.mp4", Reason: "type" },
+                              { Name: "ảnh chụp toàn cảnh.png", Reason: "image-size" },
+                              { Name: "dữ liệu.bin", Reason: "type" }]
+            const page = { State: "ready", Model: "gemini-4-hydrogen", Used: 0, Next: "0:0", More: false, Delta: "",
+                Items: [{ ID: "a", Kind: "text", Name: "một.txt", Bytes: 2048 },
+                        { ID: "b", Kind: "text", Name: "hai.txt", Bytes: 2048 }] }
+            chat.sessionBus = { asyncCall: function (msg, resolve, reject) {
+                const value = String(msg.arguments[0]) === "paste" ? Object.assign({ Rejected: rejected }, page) : page
+                Qt.callLater(resolve, replyObj.createObject(scene, { value: JSON.stringify(value) }))
+            } }
+            chat.phase = "ready"
+            compare(chat.stagedCount, 0)
+            chat.enqueue("paste")
+            tryVerify(() => chat.dockNoticeLines.length > 0, 2000)
+            tryCompare(chat, "pending", false, 2000)
+            waitForPolish(popupLayout)
+            wait(60)
+
+            compare(chat.stagedCount, 2)
+            const on = item => item.mapToItem(chat, 0, 0, item.width, item.height)
+            const strip = findByName(chat, "aiStrip", [], true)
+            compare(strip.visible, true, "files that would be sent are on screen")
+            verify(strip.height >= 56)
+            const notice = findByName(chat, "aiDockNotice", [], false)
+            const box = findByName(chat, "aiComposer", [], false)
+            verify(on(strip).y >= 0 && on(strip).y + strip.height <= on(notice).y - 8 + 0.5)
+            verify(on(notice).y + notice.height <= on(box).y - 8 + 0.5)
+            verify(on(box).y + box.height <= d.h - 12 + 0.5)
+            const send = findByName(chat, "aiSend", [], false)
+            compare(send.enabled, true)
+            verify(on(send).y + send.height <= d.h - 12 + 0.5)
+            compare(chat.dockNoticeLines, chat.formatRejectedLines(rejected), "measured with the cards in place")
+        }
+
+        function test_overflowing_cards_keep_their_words_data() {
+            return [366, 456, 472, 600].map(w => ({ tag: String(w), w: w }))
+        }
+        function test_overflowing_cards_keep_their_words(d) {
+            failOnWarning(/Binding loop|TypeError|ReferenceError|QQmlVMEMetaObject|Cannot read|Cannot assign/)
+            loadDrawn({ w: d.w, h: 480, theme: "light" })
+            wait(30)
+            scene.holdReplies = true
+            const items = textFiles(5)
+            items[0].Warn = "silent"
+            items[0].Kind = "audio"
+            chat.syncItems(items)
+            waitForPolish(popupLayout)
+            wait(60)
+            const strip = findByName(chat, "aiStrip", [], false)
+            compare(strip.hasOverflow, true)
+            const metas = shownNamed(chat, "aiItemMeta", [], [])
+            verify(metas.length > 0)
+            const warned = metas.find(m => m.text === "Không nghe thấy tiếng")
+            compare(warned.truncated, false, "the warning is whole")
+            const thumb = thumbOf(strip)
+            const cards = shownNamed(chat, "aiAttachmentCard", [], [])
+            const first = cards.filter(c => c.mapToItem(strip, 0, 0).y === 0)
+            compare(first.length, strip.columns, "the view lays out the columns that the strip counts")
+            for (const card of cards)
+                verify(card.mapToItem(strip, card.width, 0).x <= thumb.x + 0.5, "card " + card.index)
+        }
+
+        function test_the_ring_of_a_cut_notice_covers_nothing() {
+            failOnWarning(/Binding loop|TypeError|ReferenceError|QQmlVMEMetaObject|Cannot read|Cannot assign/)
+            loadDrawn({ w: 366, h: 200, theme: "light" })
+            wait(30)
+            scene.holdReplies = true
+            chat.showDockNotice(["Không hỗ trợ một tệp có tên rất dài.exe.", "Không hỗ trợ video.mp4.", "và 2 tệp khác"])
+            waitForPolish(popupLayout)
+            wait(60)
+            const notice = findByName(chat, "aiDockNotice", [], false)
+            const body = findByName(notice, "aiDockNoticeBody", [], false)
+            body.forceActiveFocus(Qt.TabFocusReason)
+            compare(body.activeFocus, true)
+            const thumb = findByName(notice, "aiScrollThumb", [], false)
+            const icon = findByName(notice, "aiGlyph", [], false)
+            const rings = findAll(notice, n => n instanceof Rectangle && n.border.width === 2, [notice], [], false)
+                .filter((r, i, all) => r.border.width === 2 && all.indexOf(r) === i)
+            compare(rings.length, 1, "one ring")
+            const ring = rings[0].mapToItem(notice, 0, 0, rings[0].width, rings[0].height)
+            for (const [what, item] of [["icon", icon], ["thumb", thumb]]) {
+                const r = item.mapToItem(notice, 0, 0, item.width, item.height)
+                verify(r.x >= ring.x + 2 && r.x + r.width <= ring.x + ring.width - 2,
+                    what + " spans " + r.x + " to " + (r.x + r.width) + ", the ring " + ring.x + " to " + (ring.x + ring.width))
+            }
+        }
+
+        function test_cards_come_back_to_the_top_data() {
+            return [{ tag: "cards removed", count: 5, left: 2, width: 366 },
+                    { tag: "panel widened", count: 4, left: 4, width: 600 }]
+        }
+        function test_cards_come_back_to_the_top(d) {
+            failOnWarning(/Binding loop|TypeError|ReferenceError|QQmlVMEMetaObject|Cannot read|Cannot assign/)
+            loadDrawn({ w: 366, h: 480, theme: "light" })
+            wait(30)
+            scene.holdReplies = true
+            chat.syncItems(textFiles(d.count))
+            waitForPolish(popupLayout)
+            wait(60)
+            const strip = findByName(chat, "aiStrip", [], false)
+            const list = findByName(strip, "aiStripList", [], false)
+            list.positionViewAtEnd()
+            wait(20)
+            verify(list.contentY > list.originY, "scrolled down")
+            if (d.left < d.count)
+                chat.syncItems(textFiles(d.left))
+            host.width = d.width
+            tryCompare(chat, "width", d.width)
+            waitForPolish(popupLayout)
+            wait(60)
+            compare(strip.hasOverflow, false)
+            const first = shownNamed(chat, "aiAttachmentCard", [], []).find(c => c.index === 0)
+            fuzzyCompare(first.mapToItem(strip, 0, 0).y, 0, 0.5, "the first row is whole")
+        }
+
+        function textFiles(count) {
+            const items = []
+            for (let i = 0; i < count; ++i)
+                items.push({ ID: "f" + i, Kind: "text", Name: "tệp " + i + ".txt", Bytes: 2048 })
+            return items
+        }
+
+        function thumbOf(strip) {
+            return findAll(strip, n => n instanceof Rectangle && n.width === 4, [], [], false)[0]
+        }
+
+        function test_scroll_thumb_follows_the_view() {
+            failOnWarning(/Binding loop|TypeError|ReferenceError|QQmlVMEMetaObject|Cannot read|Cannot assign/)
+            loadDrawn({ w: 366, h: 480, theme: "light" })
+            wait(30)
+            scene.holdReplies = true
+            chat.syncItems(textFiles(5))
+            waitForPolish(popupLayout)
+            wait(60)
+            const strip = findByName(chat, "aiStrip", [], false)
+            const list = findByName(strip, "aiStripList", [], false)
+            const thumb = thumbOf(strip)
+            compare(thumb.y, 0, "at the top")
+            list.positionViewAtEnd()
+            wait(20)
+            fuzzyCompare(thumb.y + thumb.height, strip.height, 1, "at the end")
+            // Taking away a card above the view moves where the list starts.
+            chat.syncItems(textFiles(5).slice(1))
+            waitForPolish(popupLayout)
+            wait(40)
+            list.positionViewAtBeginning()
+            wait(20)
+            compare(thumb.y, 0, "back at the top")
+            list.positionViewAtEnd()
+            wait(20)
+            fuzzyCompare(thumb.y + thumb.height, strip.height, 1, "at the end again")
+        }
+
+        function test_scroll_thumb_stays_off_the_cards_data() {
+            return [366, 456, 600].map(w => ({ tag: String(w), w: w }))
+        }
+        function test_scroll_thumb_stays_off_the_cards(d) {
+            failOnWarning(/Binding loop|TypeError|ReferenceError|QQmlVMEMetaObject|Cannot read|Cannot assign/)
+            loadDrawn({ w: d.w, h: 480, theme: "light" })
+            wait(30)
+            scene.holdReplies = true
+            chat.syncItems(textFiles(5))
+            waitForPolish(popupLayout)
+            wait(60)
+            const strip = findByName(chat, "aiStrip", [], false)
+            compare(strip.hasOverflow, true)
+            const thumb = thumbOf(strip)
+            verify(thumb.x + thumb.width <= strip.width + 0.5)
+            for (const card of shownNamed(chat, "aiAttachmentCard", [], [])) {
+                const r = card.mapToItem(strip, 0, 0, card.width, card.height)
+                verify(r.x + r.width <= thumb.x + 0.5, "card " + card.index + " ends at " + (r.x + r.width)
+                    + ", the thumb starts at " + thumb.x)
+            }
+        }
+
+        function test_toolbar_never_overflows_data() {
+            return [260, 320, 366, 440, 519, 520, 600].map(w => ({ tag: String(w), w: w }))
+        }
+        function test_toolbar_never_overflows(d) {
+            failOnWarning(/Binding loop|TypeError|ReferenceError|QQmlVMEMetaObject|Cannot read|Cannot assign/)
+            loadDrawn({ w: d.w, h: 350, theme: "light" })
+            wait(30)
+            scene.holdReplies = true
+            chat.canRecord = true
+            chat.phase = "ready"
+            chat.modelList = [{ Value: "gemini-4-nitrogen", Name: "Gemini 4 Nitrogen Pro Experimental 12-2026",
+                                Current: true }]
+            chat.effortList = [{ Value: "medium", Name: "Medium", Current: true }]
+            findComposer(chat, []).text = "Xin chào"
+            waitForPolish(popupLayout)
+            wait(60)
+            const wide = d.w >= 520
+            const inset = wide ? 12 : 8, step = wide ? 8 : 4, control = wide ? 32 : 28
+            const composer = findByName(chat, "aiComposer", [], false)
+            const box = composer.mapToItem(chat, 0, 0, composer.width, composer.height)
+            const tools = ["aiAttach", "aiModelChip", "aiReviewMode", "aiMic", "aiSend"]
+                .map(name => findByName(chat, name, [], false))
+            const rects = tools.map(tool => tool.mapToItem(chat, 0, 0, tool.width, tool.height))
+            const names = tools.map(tool => tool.objectName)
+            fuzzyCompare(rects[0].x, box.x + inset, 0.5, "the row starts at the inset")
+            fuzzyCompare(rects[4].x + rects[4].width, box.x + box.width - inset, 0.5, "the row ends at the inset")
+            rects.forEach((rect, i) => {
+                fuzzyCompare(rect.height, control, 0.5, names[i] + " height")
+                fuzzyCompare(rect.y, rects[0].y, 0.5, names[i] + " is on the row")
+                verify(rect.y + rect.height <= box.y + box.height - 8 + 0.5, names[i] + " inside the composer")
+                if (i > 0)
+                    verify(rect.x >= rects[i - 1].x + rects[i - 1].width + step - 0.5,
+                           names[i] + " at " + rect.x + " over " + names[i - 1] + " ending "
+                           + (rects[i - 1].x + rects[i - 1].width))
+            })
+            for (const i of [0, 3, 4])
+                fuzzyCompare(rects[i].width, control, 0.5, names[i] + " width")
+            verify(rects[1].width <= (wide ? 196 : 140) + 0.5, "model " + rects[1].width)
+            fuzzyCompare(rects[2].width, wide ? 108 : 86, 0.5, "review width")
+            verify(!tools[2].contentItem.truncated, "Ask Review is whole")
+            const chip = tools[1]
+            const parts = ["aiModelName", "aiModelEffort", "aiModelCaret"]
+                .map(name => findByName(chip, name, [], false)).filter(part => part)
+            verify(parts.length >= 2, "name and caret are shown")
+            for (const part of parts) {
+                const inside = part.mapToItem(chip, 0, 0, part.width, part.height)
+                verify(inside.x >= -0.5 && inside.x + inside.width <= chip.width + 0.5,
+                       part.objectName + " from " + inside.x + " to " + (inside.x + inside.width) + " of " + chip.width)
+            }
         }
 
         function test_menus_match_the_drawing_data() {

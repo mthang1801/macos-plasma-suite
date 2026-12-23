@@ -297,10 +297,11 @@ AiPopup {
                         rightInset: 0
                         focusPolicy: Qt.StrongFocus
                         activeFocusOnTab: true
+                        hoverEnabled: true
                         Accessible.name: rowItem.removeLabel
                         background: Rectangle {
                             radius: popup.theme.button
-                            color: (removeBtn.activeFocus || removeBtn.hovered || removeBtn.down)
+                            color: (removeBtn.activeFocus || (popup.pointerMoved && removeBtn.hovered) || removeBtn.down)
                                 ? popup.theme.hover
                                 : "transparent"
                             border.width: removeBtn.activeFocus ? 2 : 0
@@ -398,10 +399,11 @@ AiPopup {
         enabled: popup.canAttach && popup.folderCount < popup.maxFolders
         focusPolicy: enabled ? Qt.StrongFocus : Qt.NoFocus
         activeFocusOnTab: enabled
+        hoverEnabled: true
         Accessible.name: "Thêm thư mục…"
         background: Rectangle {
             radius: popup.theme.button
-            color: addBtn.enabled && (addBtn.activeFocus || addBtn.hovered || addBtn.down)
+            color: addBtn.enabled && (addBtn.activeFocus || (popup.pointerMoved && addBtn.hovered) || addBtn.down)
                 ? popup.theme.hover
                 : "transparent"
             border.width: addBtn.enabled && addBtn.activeFocus ? 2 : 0

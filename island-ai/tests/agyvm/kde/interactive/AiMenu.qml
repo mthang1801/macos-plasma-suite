@@ -140,10 +140,13 @@ AiPopup {
                             + (entry.checked ? menu.theme.icon + 8 : 0))
                     leftPadding: entry.note && !menu.theme.wide ? 0 : 8
                     rightPadding: leftPadding
-                    onHoveredChanged: {
-                        if (hovered && menu.usable(slot.index)) {
-                            menu.keyboard = false
-                            menu.current = slot.index
+                    Connections {
+                        target: menu
+                        function onStirred(where) {
+                            if (menu.usable(slot.index) && menu.under(row, where)) {
+                                menu.keyboard = false
+                                menu.current = slot.index
+                            }
                         }
                     }
                     onClicked: triggered()

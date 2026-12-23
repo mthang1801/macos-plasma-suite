@@ -21,6 +21,31 @@ C.Popup {
     default property alias body: holder.data
     signal keyPressed(var event)
 
+    // A highlight follows the pointer only once it has moved since the menu opened.
+    property bool pointerMoved: false
+    signal stirred(point where)
+
+    // The panel's memory of the pointer, shared by its menus.
+    readonly property HoverHandler pointer: panel && panel.pointerWatch ? panel.pointerWatch : frameWatch
+    readonly property Connections moves: Connections {
+        target: popup.pointer
+        function onMovedTo(where) {
+            if (popup.live) {
+                popup.pointerMoved = true
+                popup.stirred(where)
+            }
+        }
+    }
+
+    // Whether the place is on the item and on what clips it.
+    function under(item, where) {
+        for (let at = item; at; at = at.parent) {
+            if ((at === item || at.clip) && !at.contains(at.mapFromItem(null, where.x, where.y)))
+                return false
+        }
+        return true
+    }
+
     // A closed menu reads nothing of the panel, so that scrolling and resizing pass it
     // by. It keeps the place and size it had; its rows stay laid out at that width.
     property bool live: false
@@ -60,8 +85,12 @@ C.Popup {
     function dismiss() {
         const back = opener
         close()
-        if (back && back.visible)
+        if (back && back.visible) {
             back.forceActiveFocus(Qt.ShortcutFocusReason)
+            // Closing may have handed the focus back already, without a ring.
+            if ("focusReason" in back)
+                back.focusReason = Qt.ShortcutFocusReason
+        }
     }
 
     function pressedInPanel(at) {
@@ -153,6 +182,7 @@ C.Popup {
     onAnchorItemChanged: if (live && !anchorItem) close()
     onAboutToShow: {
         live = true
+        pointerMoved = false
         keyboard = !!opener && opener.visualFocus === true
         flick.contentY = 0
     }
@@ -189,6 +219,12 @@ C.Popup {
             id: holder
             width: flick.width
             height: popup.bodyHeight
+
+            // The panel's watcher hears nothing over the menu.
+            AiPointer {
+                id: frameWatch
+                store: popup.pointer
+            }
         }
     }
 }

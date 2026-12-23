@@ -65,6 +65,8 @@ Item {
         }
     }
 
+    Component { id: plainOpener; Item { width: 10; height: 10 } }
+
     // A menu as wide as its words.
     Component {
         id: autoMenu
@@ -220,6 +222,17 @@ Item {
             keyClick(Qt.Key_Escape)
             tryCompare(menu, "visible", false)
             tryCompare(opener, "activeFocus", true)
+        }
+
+        function test_escape_goes_to_an_opener_that_is_no_control() {
+            failOnWarning(/TypeError|ReferenceError|Cannot assign/)
+            const plain = createTemporaryObject(plainOpener, panel)
+            menu.opener = plain
+            open()
+            keyClick(Qt.Key_Escape)
+            tryCompare(menu, "visible", false)
+            tryCompare(plain, "activeFocus", true)
+            menu.opener = Qt.binding(() => menu.anchorItem)
         }
 
         function test_another_way_of_closing_leaves_the_focus() {

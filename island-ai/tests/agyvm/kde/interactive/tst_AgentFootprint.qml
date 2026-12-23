@@ -219,11 +219,13 @@ Item {
             const geminiLabels = findAll(chat, n => n instanceof Text && n.text === "✦ Gemini", [], [], false)
             verify(geminiLabels.length >= 2, "Expected >= 2 visible '✦ Gemini' labels (code, preview), got " + geminiLabels.length)
 
-            // Verify spec mockup "＋" (U+FF0B) attach button preserves Accessible.name.
+            // The attach button shows the drawn icon and keeps its Accessible.name.
             const attachBtns = findAll(chat, n => n.objectName === "aiAttach", [], [], false)
             compare(attachBtns.length, 1, "Expected attach button with objectName 'aiAttach'")
-            compare(attachBtns[0].Accessible.name, "Thêm", "Attach button must use Accessible.name 'Thêm' when enabled")
-            compare(attachBtns[0].text, "＋", "Attach button must use mockup '＋' (U+FF0B)")
+            compare(attachBtns[0].Accessible.name, "Thêm tệp", "Attach button must keep its Accessible.name")
+            const attachIcons = findAll(attachBtns[0], n => n.objectName === "aiGlyph", [], [], false)
+            compare(attachIcons.length, 1, "Attach button must show one drawn icon")
+            compare(attachIcons[0].name, "plus")
 
             // Now overflow, scroll up and append a turn so "Tin mới" is visible and scanned.
             const more = []

@@ -62,6 +62,7 @@ for item in IslandPopup IslandMorphWindow; do
     sed -i "/DropShelfModule {/i\\                    Loader { id: aiTrialLoader; objectName: \"aiTrialLoader\"; Layout.fillWidth: true; active: $scope.resolvedTab === \"ai\"; visible: active; source: \"TrialChat.qml\" }" "$file"
     need "$name" 'Loader { id: aiTrialLoader; objectName: "aiTrialLoader";' aiTrialLoader
 
+    absent "$name" 'aiTrialLoader.item.fileDialogOpen' fileDialogOpen
     once "$name" 'readonly property bool fileDialogOpen: shelfModule\.fileDialogOpen' fileDialogOpen
     sed -i 's/readonly property bool fileDialogOpen: shelfModule\.fileDialogOpen/readonly property bool fileDialogOpen: shelfModule.fileDialogOpen || (aiTrialLoader.item !== null \&\& aiTrialLoader.item.fileDialogOpen === true)/' "$file"
     need "$name" 'readonly property bool fileDialogOpen: shelfModule.fileDialogOpen || (aiTrialLoader.item !== null && aiTrialLoader.item.fileDialogOpen === true)' fileDialogOpen

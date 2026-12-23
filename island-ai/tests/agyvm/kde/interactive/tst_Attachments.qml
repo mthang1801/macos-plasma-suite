@@ -310,16 +310,16 @@ Item {
             chat.phase = "ready"
             const send = findByName(chat, "aiSend", [], false)
             compare(send.enabled, false)
-            compare(colorHex(send.background.color), colorHex(chat.theme.card), "A disabled send button has no accent fill")
-            compare(send.background.border.width, 1)
-            compare(colorHex(send.background.border.color), colorHex(chat.theme.line))
-            const arrow = findAll(send, n => n instanceof Text && n.text === "↑" && n.visible, [], [], false)[0]
-            compare(colorHex(arrow.color), colorHex(chat.theme.sub))
+            compare(colorHex(send.background.color), "#161a22", "A disabled send button has no accent fill")
+            compare(send.background.border.width, 0)
+            const arrow = findByName(send, "aiGlyph", [], false)
+            compare(arrow.name, "arrow")
+            compare(colorHex(arrow.color), "#8493a9")
 
-            const hints = findAll(chat, n => n instanceof Text && n.text === "Nhập câu hỏi tiếp theo…", [], [], false)
+            const hints = findAll(chat, n => n instanceof Text && n.text === "Nhập câu hỏi…", [], [], false)
             verify(hints.length >= 1, "The placeholder must be drawn")
             for (const h of hints)
-                compare(colorHex(h.color), colorHex(chat.theme.sub), "Drawn placeholder colour")
+                compare(colorHex(h.color), "#b2bed0", "Drawn placeholder colour")
 
             mouseClick(findByName(chat, "aiAttach", [], false))
             const menu = findByName(chat, "aiAttachMenu", [], true)
@@ -336,10 +336,11 @@ Item {
             const cards = findAll(chat, n => n.objectName === "aiAttachmentCard", [], [], false)
             const strip = findByName(chat, "aiStripList", [], false)
             compare(cards.length, 2)
-            compare(cards[0].mapToItem(strip, 0, 0).y, 23, "A plain card is centred beside a warning card")
-            compare(cards[1].mapToItem(strip, 0, 0).y, 0)
-            const glyphs = findAll(chat, n => n.objectName === "aiGlyph", [], [], false).map(g => g.name)
-            for (const want of ["pdf", "doc", "warn", "close"])
+            compare(cards[0].mapToItem(strip, 0, 0).y, 0, "Cards wrap, one under the other")
+            compare(cards[1].mapToItem(strip, 0, 0).y, 64)
+            const glyphs = findAll(chat, n => n.objectName === "aiGlyph" || n.objectName === "aiItemIcon", [], [], false)
+                .map(g => g.name)
+            for (const want of ["pdf", "warning", "close"])
                 verify(glyphs.indexOf(want) !== -1, "Missing glyph " + want)
         }
 
@@ -355,7 +356,7 @@ Item {
             const flagged = item("b", "text", "b.env", "secret")
             for (const items of [[flagged], [item("a", "pdf", "a.pdf"), flagged]]) {
                 stageItems(chat, items)
-                const warning = findAll(chat, n => n instanceof Text && n.text === "Có thể chứa khoá hoặc mật khẩu", [], [], false)
+                const warning = findAll(chat, n => n instanceof Text && n.text === "Có thể có mật khẩu", [], [], false)
                 compare(warning.length, 1)
                 compare(warning[0].truncated, false, items.length + " cards")
             }
@@ -421,13 +422,13 @@ Item {
             for (let i = 0; i < disabledStates.length; ++i) {
                 chat.phase = disabledStates[i]
                 compare(attach.enabled, false, "aiAttach must be disabled in " + disabledStates[i])
-                compare(attach.Accessible.name, "Chưa thể thêm")
+                compare(attach.Accessible.name, "Thêm tệp")
             }
             const enabledStates = ["ready", "streaming", "interrupted"]
             for (let i = 0; i < enabledStates.length; ++i) {
                 chat.phase = enabledStates[i]
                 compare(attach.enabled, true, "aiAttach must be enabled in " + enabledStates[i])
-                compare(attach.Accessible.name, "Thêm")
+                compare(attach.Accessible.name, "Thêm tệp")
             }
 
             // No FileDialog exists before clicking "Thêm tệp…".
@@ -523,12 +524,12 @@ Item {
 
             const strip = findByName(chat, "aiStrip", [], false)
             verify(strip !== null, "aiStrip must be visible when items exist")
-            compare(strip.height, 50 + 8, "5-card overflowing strip adds thin scrollbar space")
-            verify(panel.height >= 80, "Transcript must keep at least 80 px with strip shown, got " + panel.height)
+            compare(strip.height, 56 * 2 + 8, "5 cards: two rows are in view")
+            verify(panel.height >= 74, "Transcript must keep at least 74 px with strip shown, got " + panel.height)
 
             const list = findByName(strip, "aiStripList", [], false)
-            verify(list !== null, "aiStripList horizontal ListView must exist")
-            verify(list.contentWidth > list.width, "5 cards must scroll sideways at 368 px minimum width")
+            verify(list !== null, "aiStripList must exist")
+            verify(list.contentHeight > list.height + 8, "5 cards must scroll at 368 px")
 
             // Untrusted HTML filename rendered as PlainText, middle-elided, sizes formatted with comma.
             const txts = findAll(list, n => n instanceof Text, [], [], false)
@@ -543,7 +544,7 @@ Item {
             verify(txts.some(n => String(n.text) === "JPEG · 1,8 MB"), "Image size must format as 'JPEG · 1,8 MB'")
             verify(txts.some(n => String(n.text) === "Văn bản · 24 KB"), "Text size must format as 'Văn bản · 24 KB'")
             // Scroll to middle and end to instantiate offscreen delegates and check PDF and PNG cards.
-            list.positionViewAtIndex(2, ListView.Center)
+            list.positionViewAtIndex(2, GridView.Center)
             wait(20)
             const midTxts = findAll(list, n => n instanceof Text, [], [], false)
             verify(midTxts.some(n => String(n.text) === "PDF · 2,4 MB"), "PDF size must format as 'PDF · 2,4 MB'")
@@ -558,14 +559,14 @@ Item {
             const removeBtns = findAll(list, n => n.objectName === "aiItemRemove", [], [], false)
             verify(removeBtns.length >= 2, "Expected remove buttons in strip")
             const secondRemove = removeBtns[1]
-            list.contentX = 120
+            list.contentY = 64
             if (Window.window) {
                 Window.window.requestActivate()
                 tryVerify(() => Window.window.active, 500)
             }
             secondRemove.forceActiveFocus()
             compare(secondRemove.activeFocus, true)
-            const savedX = list.contentX
+            const savedY = list.contentY
 
             // Poll reply WITH same Items updates in place: focus and scroll survive.
             chat.acceptPage(JSON.parse(pollReply("ready", 0, [
@@ -577,7 +578,7 @@ Item {
             ])), false)
             wait(20)
             compare(secondRemove.activeFocus, true, "Focus must survive in-place poll update")
-            compare(list.contentX, savedX, "Horizontal scroll must survive in-place poll update")
+            compare(list.contentY, savedY, "Scroll must survive in-place poll update")
 
             // Poll reply WITHOUT Items field changes nothing.
             chat.acceptPage(JSON.parse(pollReply("ready", 0, undefined)), false)
@@ -599,8 +600,45 @@ Item {
 
             // Single secret-warning card renders full-width warning row cleanly.
             stageItems(chat, [{ ID: "s1", Kind: "text", Name: "Cấu hình.txt", Bytes: 4096, Warn: "secret", Thumb: "" }])
-            compare(strip.height, 72)
-            verify(allTexts(strip).indexOf("Có thể chứa khoá hoặc mật khẩu") !== -1)
+            compare(strip.height, 56)
+            verify(allTexts(strip).indexOf("Có thể có mật khẩu") !== -1)
+        }
+
+        function test_removing_a_card_keeps_the_ring_for_the_keys_data() {
+            return [{ tag: "keys", keys: true }, { tag: "mouse", keys: false },
+                    { tag: "mouse on the ringed button", keys: false, ringed: true }]
+        }
+        function test_removing_a_card_keeps_the_ring_for_the_keys(d) {
+            failOnWarning(/TypeError|ReferenceError|QQmlVMEMetaObject|Cannot read|Cannot assign/)
+            const chat = loadChat(472, false)
+            chat.transportEnabled = true
+            chat.phase = "ready"
+            const items = [{ ID: "a", Kind: "text", Name: "một.txt", Bytes: 2048 },
+                           { ID: "b", Kind: "text", Name: "hai.txt", Bytes: 2048 },
+                           { ID: "c", Kind: "text", Name: "ba.txt", Bytes: 2048 }]
+            stageItems(chat, items)
+            const strip = findByName(chat, "aiStrip", [], false)
+            const buttons = () => findAll(strip, n => n.objectName === "aiItemRemove", [], [], false)
+                .sort((a, b) => a.mapToItem(strip, 0, 0).y - b.mapToItem(strip, 0, 0).y)
+            Window.window.requestActivate()
+            tryVerify(() => Window.window.active, 500)
+            scene.queuedReplies = [{ isError: false, value: pollReply("ready", 0, items.slice(1)) }]
+            if (d.keys) {
+                buttons()[0].forceActiveFocus(Qt.TabFocusReason)
+                compare(buttons()[0].visualFocus, true)
+                keyClick(Qt.Key_Return)
+            } else {
+                if (d.ringed)
+                    buttons()[0].forceActiveFocus(Qt.TabFocusReason)
+                mouseClick(buttons()[0])
+            }
+            tryCompare(chat, "pending", false, 2000)
+            compare(scene.sentRequests, ["detach:a"])
+            wait(30)
+            const next = buttons()[0]
+            compare(next.activeFocus, true, "the next card's ✕ has the keys")
+            compare(next.visualFocus, d.keys, "a ring is drawn only for the keys")
+            compare(next.background.border.width, d.keys ? 2 : 0)
         }
 
         function test_drop_and_ctrl_v_paste() {
@@ -826,11 +864,11 @@ Item {
             const cancelBtn = findByName(consent, "aiShareCancel", [], false)
             const confirmBtn = findByName(consent, "aiShareConfirm", [], false)
             verify(cancelBtn && confirmBtn)
-            compare(cancelBtn.text, "Huỷ")
+            compare(cancelBtn.text, "Hủy")
             compare(confirmBtn.text, "Đồng ý và gửi")
-            compare(colorHex(confirmBtn.background.color), "#96e8da")
+            compare(colorHex(confirmBtn.background.color), "#6bb4ff")
             confirmBtn.forceActiveFocus()
-            compare(colorHex(confirmBtn.background.border.color), "#f5f7fc", "Focused accent button must use fg inner border")
+            compare(colorHex(confirmBtn.background.border.color), "#f2f5fa", "Focused accent button must use fg inner border")
             compare(confirmBtn.background.border.width, 2)
 
             // Tab cycles strictly between the two buttons.
@@ -870,7 +908,9 @@ Item {
             verify(secret !== null, "SecretWarning must open after consent")
             verify(allTexts(secret).indexOf("Vẫn gửi Cấu hình.txt?") !== -1)
             compare(findByName(secret, "aiShareConfirm", [], false).text, "Vẫn gửi")
-            compare(colorHex(secret.border.color), "#96e8da")
+            const secretIcon = findByName(secret, "aiShareIcon", [], false)
+            compare(secretIcon.name, "warning")
+            compare(colorHex(secretIcon.color), "#f5b245")
 
             // Removing a card while confirmation is open closes it and keeps draft.
             scene.sentRequests = []
@@ -1032,14 +1072,15 @@ Item {
             const chipEffort = findByName(chip, "aiModelEffort", [], false)
             const chipCaret = findByName(chip, "aiModelCaret", [], false)
             verify(chipName && chipEffort && chipCaret)
-            compare(findByName(chip, "aiModelSpark", [], false), null, "Model chip must hide ✦ at width < 400")
-            compare(chipName.text + chipEffort.text + " " + chipCaret.text, "Hydrogen · Medium ▾")
+            compare(findByName(chip, "aiModelSpark", [], false), null, "The drawn chip has no spark")
+            compare(chipName.text + chipEffort.text, "Hydrogen · Medium")
+            compare(chipCaret.name, "caret")
 
             host.width = 550
             waitForPolish(popupLayout)
-            const sparkWide = findByName(chip, "aiModelSpark", [], false)
-            verify(sparkWide !== null, "Model chip must show ✦ at width >= 400")
-            compare(sparkWide.text + " " + chipName.text + chipEffort.text + " " + chipCaret.text, "✦ Hydrogen · Medium ▾")
+            compare(findByName(chip, "aiModelSpark", [], false), null, "The drawn chip has no spark")
+            compare(chipName.text + chipEffort.text, "Hydrogen · Medium")
+            compare(chipCaret.visible, true)
         }
 
         function test_lifecycle_no_idle_timers_and_destroy_open_ui() {

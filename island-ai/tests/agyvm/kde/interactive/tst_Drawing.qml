@@ -506,6 +506,105 @@ TestCase {
         composer.color = "#ffffff"
     }
 
+    // Made by name, so that the other tests run while there is no such component.
+    function strip(state, properties) {
+        const drawn = box(state, "strip")
+        const component = Qt.createComponent("AiStrip.qml")
+        compare(component.errorString(), "")
+        return createTemporaryObject(component, panel,
+            Object.assign({ theme: theme, x: drawn.x, y: drawn.y, width: drawn.w }, properties))
+    }
+    function partsOf(item, name, out) {
+        if (item.objectName === name && item.visible)
+            out.push(item)
+        for (let i = 0; i < item.children.length; ++i)
+            partsOf(item.children[i], name, out)
+        return out
+    }
+
+    function test_strip_matches_drawing_data() {
+        const rows = []
+        for (const theme of ["light", "dark"]) {
+            for (const [w, h] of [[366, 350], [600, 472]]) {
+                for (const of of ["error", "ended", "elsewhere"])
+                    rows.push({ tag: of + "-" + theme + "-" + w, of: of, w: w, h: h, dark: theme === "dark" })
+            }
+        }
+        return rows
+    }
+    function test_strip_matches_drawing(d) {
+        const state = d.tag
+        const ran = []
+        theme.dark = d.dark
+        panel.width = d.w
+        panel.height = d.h
+        theme.panelWidth = d.w
+        composer.visible = false
+        const actions = []
+        for (let i = 0; Drawing.states[state]["stripAction" + i]; ++i) {
+            const drawn = box(state, "stripAction" + i)
+            actions.push({ text: drawn.text, primary: d.of === "ended", danger: d.of === "elsewhere" && i === 1,
+                           run: () => ran.push(i) })
+        }
+        const item = strip(state, { kind: { error: "error", ended: "warning", elsewhere: "info" }[d.of],
+                                    text: box(state, "stripText").text, actions: actions })
+        waitForRendering(item)
+        const buttons = partsOf(item, "aiStripAction", [])
+        compare(buttons.length, actions.length)
+        // The drawing shows the error's action with the keys on it.
+        if (d.of === "error") {
+            Window.window.requestActivate()
+            buttons[0].forceActiveFocus(Qt.TabFocusReason)
+            waitForRendering(item)
+        }
+        same(item, "strip", state)
+        const icons = partsOf(item, "aiStripIcon", [])
+        compare(icons.length, d.of === "elsewhere" ? 0 : 1, "state is never shown by colour alone")
+        if (icons.length) {
+            same(icons[0], "stripIcon", state)
+            compare(icons[0].name, d.of === "error" ? "error" : "warning")
+        }
+        same(partsOf(item, "aiStripText", [])[0], "stripText", state)
+        buttons.forEach((button, i) => same(button, "stripAction" + i, state))
+        buttons.forEach(button => mouseClick(button))
+        compare(ran.join(), actions.map((a, i) => i).join())
+    }
+
+
+    function test_strip_without_actions_data() {
+        return [{ tag: "null", actions: null }, { tag: "undefined", actions: undefined },
+                { tag: "empty", actions: [] }]
+    }
+    function test_strip_without_actions(d) {
+        failOnWarning(/TypeError|ReferenceError|Cannot read|Cannot assign|Unable to assign/)
+        panel.width = 366
+        panel.height = 350
+        const component = Qt.createComponent("AiStrip.qml")
+        const item = createTemporaryObject(component, panel, { theme: theme, width: 342, text: "Đã dừng." })
+        for (const kind of ["info", "warning", "error"]) {
+            item.kind = kind
+            item.actions = d.actions
+            waitForRendering(item)
+            compare(partsOf(item, "aiStripAction", []).length, 0, kind)
+            verify(item.height >= 36 && item.height < 120, kind + " " + item.height)
+        }
+    }
+
+    ListModel { id: fiveFiles }
+    function test_attachment_strip_with_no_width() {
+        failOnWarning(/TypeError|ReferenceError|Cannot read|Cannot assign|Unable to assign/)
+        fiveFiles.clear()
+        for (let i = 0; i < 5; ++i)
+            fiveFiles.append({ itemId: "f" + i, kind: "text", name: "tệp.txt", bytes: 1, seconds: 0, warn: "", thumb: "" })
+        const item = createTemporaryObject(Qt.createComponent("AiAttachmentStrip.qml"), panel,
+            { theme: theme, itemsModel: fiveFiles, width: 0 })
+        for (const width of [0, 4, 8, 40]) {
+            item.width = width
+            verify(item.cardWidth >= 0, "cards " + item.cardWidth + " wide in " + width)
+            compare(item.columns, 1)
+        }
+    }
+
     Component { id: itemComponent; Item {} }
     Component { id: rectComponent; Rectangle {} }
     Component { id: textComponent; Text { lineHeightMode: Text.FixedHeight } }
@@ -536,6 +635,8 @@ TestCase {
         drawing.panel = panel
         panel.width = 366
         panel.height = 350
+        theme.dark = false
+        theme.panelWidth = 366
         composer.parent = panel
         composer.x = 12
         composer.width = 342

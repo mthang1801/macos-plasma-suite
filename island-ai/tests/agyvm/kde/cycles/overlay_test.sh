@@ -52,6 +52,11 @@ stops() {
 
 stops whole 'already patched' 'a second run'
 
+fresh half
+sed -i 's/readonly property bool fileDialogOpen: shelfModule\.fileDialogOpen/& || (aiTrialLoader.item !== null \&\& aiTrialLoader.item.fileDialogOpen === true)/' "$work/half/IslandPopup.qml"
+grep -Fq 'aiTrialLoader.item.fileDialogOpen' "$work/half/IslandPopup.qml" || fail "the test did not patch fileDialogOpen"
+stops half "failed to patch fileDialogOpen in $work/half/IslandPopup.qml: already patched" 'fileDialogOpen patched before'
+
 fresh twice
 sed -i '/return tabs;/p' "$work/twice/IslandMorphWindow.qml"
 stops twice "failed to patch the tab list in $work/twice/IslandMorphWindow.qml: the anchor is there 2 times" \

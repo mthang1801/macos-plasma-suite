@@ -444,9 +444,9 @@ Item {
 
         function test_chip_text_elision_and_no_list_data() {
             return [
-                { tag: "348", w: 348, spark: false },
-                { tag: "368", w: 368, spark: false },
-                { tag: "600", w: 600, spark: true }
+                { tag: "348", w: 348 },
+                { tag: "368", w: 368 },
+                { tag: "600", w: 600 }
             ]
         }
 
@@ -469,7 +469,7 @@ Item {
                 waitForPolish(popupLayout)
                 compare(chip.activeFocusOnTab, false, "no list in " + st.state + " must not open/tab")
                 const spark = findByName(chip, "aiModelSpark", [], false)
-                compare(spark !== null, data.spark, "spark visibility without list at " + data.w)
+                compare(spark, null, "the drawn chip has no spark, at " + data.w)
                 compare(findByName(chip, "aiModelName", [], false).text, st.model || "Gemini")
                 compare(findByName(chip, "aiModelEffort", [], false).text, " · Medium")
                 mouseClick(chip)
@@ -486,9 +486,11 @@ Item {
             const effLbl = findByName(chip, "aiModelEffort", [], false)
             const caretLbl = findByName(chip, "aiModelCaret", [], false)
             verify(nameLbl && effLbl && caretLbl)
-            compare(nameLbl.text, "Hydrogen")
+            // The wide panel has room for the whole name.
+            const family = data.w >= 520 ? "Gemini 4 " : ""
+            compare(nameLbl.text, family + "Hydrogen")
             compare(effLbl.text, " · High")
-            compare(caretLbl.text, "▾")
+            compare(caretLbl.name, "caret")
             compare(nameLbl.textFormat, Text.PlainText)
             compare(effLbl.textFormat, Text.PlainText)
 
@@ -510,14 +512,14 @@ Item {
                 efforts: threeEfforts("medium")
             })
             waitForPolish(popupLayout)
-            compare(nameLbl.text, "Helium Flash Preview 12-2026")
+            compare(nameLbl.text, family + "Helium Flash Preview 12-2026")
             compare(nameLbl.elide, Text.ElideRight)
             if (data.w < 600)
                 compare(nameLbl.truncated, true, "long model name must elide at " + data.w)
             const effNow = findByName(chip, "aiModelEffort", [], false)
             verify(effNow !== null && effNow.truncated === false, "effort must never truncate at " + data.w)
             compare(effNow.text, " · Medium")
-            compare(caretLbl.truncated, false, "arrow must never truncate at " + data.w)
+            compare(caretLbl.width, 12, "arrow must stay whole at " + data.w)
             const cRight = caretLbl.mapToItem(chip, caretLbl.width, 0).x
             verify(cRight <= chip.width + 0.5, "arrow must stay inside chip at " + data.w)
 
@@ -560,13 +562,13 @@ Item {
             tryCompare(menu, "opened", true, 500)
             compare(menu.focusZone, "model")
             compare(menu.focusedModelIndex, 1, "menu must open at current model")
-            compare(colorHex(nameLbl.color), colorHex(chat.theme.accent), "open chip uses accent color")
+            compare(colorHex(nameLbl.color), "#6bb4ff", "open chip uses accent color")
 
             // Esc closes and returns focus to chip.
             keyClick(Qt.Key_Escape)
             tryCompare(menu, "opened", false, 500)
             tryCompare(chip, "activeFocus", true, 500)
-            compare(colorHex(nameLbl.color), colorHex(chat.theme.fg), "closed chip returns to fg")
+            compare(colorHex(nameLbl.color), "#f2f5fa", "closed chip returns to the text ink")
 
             // Open by Space, Return, Enter, and Alt+Down.
             for (const opener of [
@@ -768,10 +770,10 @@ Item {
                 const lockGlyph = findByName(chip, "aiModelLock", [], false)
                 verify(lockGlyph !== null, "lock glyph must show below 400 px in " + c.state)
                 compare(lockGlyph.name, "lock")
-                compare(lockGlyph.width, 14)
-                compare(colorHex(lockGlyph.color), colorHex(chat.theme.sub))
+                compare(lockGlyph.width, 12)
+                compare(colorHex(lockGlyph.color), "#8493a9")
                 compare(findByName(chip, "aiModelSpark", [], false), null, "spark must hide when locked in " + c.state)
-                compare(colorHex(findByName(chip, "aiModelName", [], false).color), colorHex(chat.theme.sub))
+                compare(colorHex(findByName(chip, "aiModelName", [], false).color), "#8493a9")
                 compare(chip.activeFocusOnTab, true, "locked chip stays reachable by Tab in " + c.state)
                 compare(chip.enabled, true, "locked chip stays reachable by mouse in " + c.state)
 
@@ -1042,10 +1044,12 @@ Item {
             verify(name.font.family !== "Noto Sans Symbols 2", "Names with digits need the text font")
             verify(effort.font.family !== "Noto Sans Symbols 2")
             chip.forceActiveFocus()
-            const ringLeft = chip.background.mapToItem(chip, 0, 0).x
-            verify(ringLeft <= -4, "The focus ring must not touch the first glyph: " + ringLeft)
+            const ring = chip.background.border.width
+            compare(ring, 2)
+            const nameLeft = name.mapToItem(chip, 0, 0).x
+            verify(nameLeft >= ring + 1, "The focus ring must not touch the first glyph: " + nameLeft)
             const caretRight = caret.mapToItem(chip, caret.width, 0).x
-            verify(ringLeft + chip.background.width >= caretRight + 4, "The focus ring must not touch the arrow")
+            verify(caretRight <= chip.width - ring - 1, "The focus ring must not touch the arrow: " + caretRight)
 
             host.width = 368
             waitForPolish(popupLayout)

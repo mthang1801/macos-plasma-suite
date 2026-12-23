@@ -267,10 +267,16 @@ AiPopup {
                     }
                 }
 
+                Connections {
+                    target: popup
+                    function onStirred(where) {
+                        if (popup.under(rowRect, where))
+                            popup.currentIndex = rowRect.index
+                    }
+                }
+
                 MouseArea {
                     anchors.fill: parent
-                    hoverEnabled: true
-                    onEntered: popup.currentIndex = rowRect.index
                     onClicked: popup.pickRequested(rowRect.index)
                 }
             }
