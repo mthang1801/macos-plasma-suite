@@ -321,6 +321,8 @@ func (t *trial) event(e trialEvent) bool {
 			v.Model = currentChoice(v.Models)
 		}
 		fmt.Println("ISLAND_TRIAL choose=" + e.Value)
+	case e.Kind == "opened" || e.Kind == "open-failed":
+		// Nothing asks the worker to open a session yet.
 	case e.Kind == "delta" && v.State == "streaming":
 		if !t.panel.appendPreview(e.Value) {
 			t.mu.Unlock()
@@ -530,6 +532,11 @@ func interactive() int {
 
 // Only the headless fixture can start this action. No CLI or link mounted.
 type smokeEcho struct{ interrupted bool }
+
+// The smoke run has one fixed session, whatever is asked for.
+func (smokeEcho) NewSession(context.Context) error     { return nil }
+func (smokeEcho) Resume(context.Context, string) error { return nil }
+func (smokeEcho) SessionID() string                    { return "fixture" }
 
 func (s smokeEcho) Prompt(_ context.Context, t acp.Turn) error {
 	if t.Text != "Kiểm tra 43" {

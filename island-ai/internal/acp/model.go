@@ -468,6 +468,11 @@ func (c *Client) Select(ctx context.Context, choice string) (string, error) {
 			return "", ErrChooseModel
 		}
 	}
+	// Without a separate level only a "-medium" model is a default. Say so
+	// before anything is sent.
+	if auto && c.config.thought().ID == "" && !strings.HasSuffix(choice, "-medium") {
+		return "", ErrChooseModel
+	}
 	if err := c.set(ctx, m, choice); err != nil {
 		return "", err
 	}
