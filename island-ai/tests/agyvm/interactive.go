@@ -5,11 +5,17 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -17,6 +23,7 @@ import (
 	"github.com/godbus/dbus/v5"
 	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/acp"
 	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/folders"
+	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/history"
 	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/pref"
 	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/voice"
 	"github.com/mthang1801/macos-plasma-suite/island-ai/tests/internal/tunnel"
@@ -43,6 +50,7 @@ type trialView struct {
 	Recording     *recView     `json:",omitempty"`
 	Playing       string       `json:",omitempty"`
 	VoiceNotice   string       `json:",omitempty"`
+	*ChatView
 }
 type trial struct {
 	mu             sync.Mutex
@@ -55,7 +63,6 @@ type trial struct {
 	pipe           *os.File
 	cancel         context.CancelFunc
 	panel          trialPanel
-	staged         []internalStaged
 	folders        folders.Set
 	folderPaths    map[string]string
 	pref           pref.Pref
@@ -78,13 +85,41 @@ type trial struct {
 	discardClip    bool
 	recCount       int
 	unseenClip     string // ended by itself and no poll has shown it yet
-	turnWriting    bool
-	turnCancel     bool
 	hasCatalog     bool
 	catalogDirty   bool
 	pendingModel   bool
 	pendingReset   bool
 	gen            uint64
+	staged         []internalStaged            // of the viewed conversation
+	drafts         map[string][]internalStaged // of the others, "" is a new one
+
+	// History and the viewed and live conversations (history.go).
+	histMu       sync.Mutex // held across the store and taken before mu
+	records      bool       // openHistory was called
+	hist         *history.Store
+	histDir      string
+	now          func() time.Time
+	worker       string       // names this worker in stored sessions
+	turnStep     func(string) // set by tests
+	viewNo       int
+	chat, title  string
+	session      history.Session // stored with chat
+	damaged      bool
+	resumeFailed bool
+	startAfresh  bool // "reset": the next "send" begins a new conversation
+	noSeparator  bool
+	rev          int
+	turn         turnStatus
+	pending      *pendingTurn
+	opening      *openStep
+	live         *liveTurn
+	held         string        // the session the worker has, "" if unknown
+	heldFresh    bool          // it has had no turn
+	historyOpen  chan struct{} // closed once requests can be served
+	over         <-chan struct{}
+	workerGone   bool
+	signedOut    bool
+	quit         context.CancelFunc // ends the broker
 }
 
 func (t *trial) savedModelPref() (string, string) {
@@ -104,6 +139,12 @@ func (t *trial) Dispatch(sender dbus.Sender, request string) (string, *dbus.Erro
 	if !t.checkOwner(sender) {
 		return "", dbus.NewError("org.freedesktop.DBus.Error.AccessDenied", nil)
 	}
+	if !t.await() {
+		return "", dbus.NewError("org.example.Ended", nil)
+	}
+	if handled, reply, derr := t.dispatchChat(request); handled {
+		return reply, derr
+	}
 	if handled, reply, derr := t.dispatchCompose(request); handled {
 		return reply, derr
 	}
@@ -111,7 +152,7 @@ func (t *trial) Dispatch(sender dbus.Sender, request string) (string, *dbus.Erro
 	v := &t.view
 	switch {
 	case strings.HasPrefix(request, "poll:"):
-		n, k, ok := parseCursor(strings.TrimPrefix(request, "poll:"))
+		view, n, k, ok := parsePoll(strings.TrimPrefix(request, "poll:"))
 		if !ok {
 			t.mu.Unlock()
 			return "", dbus.NewError("org.example.InvalidAction", nil)
@@ -125,6 +166,10 @@ func (t *trial) Dispatch(sender dbus.Sender, request string) (string, *dbus.Erro
 			t.mu.Unlock()
 			<-pending
 			t.mu.Lock()
+		}
+		// A cursor of another view starts the viewed conversation over.
+		if view >= 0 && view != t.viewNo {
+			n, k = 0, 0
 		}
 		data, ok := t.page(n, k)
 		if ok {
@@ -156,22 +201,27 @@ func (t *trial) Dispatch(sender dbus.Sender, request string) (string, *dbus.Erro
 			t.mu.Unlock()
 			return "", dbus.NewError("org.example.InvalidAction", nil)
 		}
+		msg := workerMsg{Kind: kind, Value: val}
+		open := t.modelNeedsOpenLocked()
+		if open {
+			t.opening = &openStep{chat: t.chat, value: t.session.ACP, state: v.State, model: &msg}
+		}
 		v.State = "connecting"
 		v.ModelNotice = ""
 		t.pendingModel = true
 		data, _ := marshalViewWire(t.copyViewWireLocked(true))
+		value := t.session.ACP
 		t.mu.Unlock()
-		if err := t.sendWorkerMsg(workerMsg{Kind: kind, Value: val}); err != nil {
-			t.mu.Lock()
+		if open {
+			go t.post(workerMsg{Kind: "open", Value: value})
+			return string(data), nil
+		}
+		if err := t.sendWorkerMsg(msg); err != nil {
 			notice := "[Không gửi được yêu cầu đổi mô hình.]"
 			if kind == "effort" {
 				notice = "[Không gửi được yêu cầu đổi mức suy luận.]"
 			}
-			failedJSON, dir, paths := t.failSendLocked(notice)
-			t.mu.Unlock()
-			t.cancelVoice()
-			removeStageFiles(dir, paths)
-			return failedJSON, nil
+			return t.failWrite(notice), nil
 		}
 		return string(data), nil
 	case request == "verified" && v.Model == "fixture" && v.Used == 3 && v.State == "ready":
@@ -180,37 +230,21 @@ func (t *trial) Dispatch(sender dbus.Sender, request string) (string, *dbus.Erro
 		t.mu.Unlock()
 		return string(data), nil
 	case request == "reset" && v.State == "interrupted" && v.Used < trialLimit && v.Recording == nil:
-		v.State = "connecting"
-		t.pendingReset = true
-		t.pendingModel = false
+		t.reconnectLocked()
+		t.startAfresh, t.noSeparator = t.hist != nil, false
 		data, _ := json.Marshal(t.copyView())
 		t.mu.Unlock()
 		if err := t.sendWorkerMsg(workerMsg{Kind: "reset"}); err != nil {
-			t.mu.Lock()
-			failedJSON, dir, paths := t.failSendLocked("[Không gửi được yêu cầu đặt lại.]")
-			t.mu.Unlock()
-			t.cancelVoice()
-			removeStageFiles(dir, paths)
-			return failedJSON, nil
+			return t.failWrite("[Không gửi được yêu cầu đặt lại.]"), nil
 		}
 		return string(data), nil
 	case request == "logout" || request == "stop":
-		*v = trialView{State: "closed", Used: v.Used, ShareAccepted: v.ShareAccepted}
-		t.hasCatalog, t.catalogDirty, t.pendingModel, t.pendingReset = false, false, false, false
-		dir, paths := t.takeStageCleanupLocked()
-		t.panel.clear()
-		data, _ := json.Marshal(t.copyView())
-		cancel := t.cancel
 		t.mu.Unlock()
-		t.cancelVoice()
-		removeStageFiles(dir, paths)
-		if cancel != nil {
-			cancel()
-		}
-		return string(data), nil
+		return t.signOut(), nil
 	case strings.HasPrefix(request, "send:"):
 		text := strings.TrimPrefix(request, "send:")
-		if v.State != "ready" || v.Used >= trialLimit || !validText(text) || v.Recording != nil {
+		t.leaveOldChatLocked()
+		if !t.canSendLocked() || !validText(text) {
 			t.mu.Unlock()
 			return "", dbus.NewError("org.example.InvalidTurn", nil)
 		}
@@ -218,26 +252,22 @@ func (t *trial) Dispatch(sender dbus.Sender, request string) (string, *dbus.Erro
 			t.mu.Unlock()
 			return "", dbus.NewError("org.example.ItemsChanged", nil)
 		}
-		v.Used++
-		v.State = "streaming"
-		v.VoiceNotice = ""
-		t.panel.appendMessage("user", "text", text, "")
-		fmt.Printf("ISLAND_TRIAL reserved=%d\n", v.Used)
-		t.turnWriting = true
-		t.turnCancel = false
-		data, _ := json.Marshal(t.copyView())
-		t.mu.Unlock()
-		return t.writeTurnOutsideLock(workerMsg{Kind: "send", Text: text}, string(data))
+		return t.startTurnLocked("", text)
 	default:
 		t.mu.Unlock()
 		return "", dbus.NewError("org.example.InvalidAction", nil)
 	}
 }
 
+// validSession bounds what the worker calls its session to what the history
+// holds.
+func validSession(value string) bool {
+	return value != "" && len(value) <= 1<<10 && utf8.ValidString(value)
+}
+
 func (t *trial) event(e trialEvent) bool {
-	var cleanDir string
-	var cleanPaths []string
-	var saveModelPref bool
+	var saveModelPref, ask bool
+	var then func()
 	t.mu.Lock()
 	v := &t.view
 	switch {
@@ -257,7 +287,7 @@ func (t *trial) event(e trialEvent) bool {
 		v.Efforts = es
 		t.hasCatalog = true
 		t.catalogDirty = true
-	case e.Kind == "ready" && (v.State == "login" || (v.State == "connecting" && !t.pendingModel)):
+	case e.Kind == "ready" && (v.State == "login" || (v.State == "connecting" && !t.pendingModel && t.opening == nil && t.pending == nil)):
 		if len(e.Value) > 128 || !utf8.ValidString(e.Value) || strings.IndexFunc(e.Value, unicode.IsControl) >= 0 {
 			t.mu.Unlock()
 			return false
@@ -275,7 +305,7 @@ func (t *trial) event(e trialEvent) bool {
 			t.mu.Unlock()
 			return false
 		}
-		if v.State == "connecting" {
+		if v.State == "connecting" && !t.noSeparator {
 			t.panel.newConversation()
 		}
 		t.pendingReset = false
@@ -286,7 +316,9 @@ func (t *trial) event(e trialEvent) bool {
 		if t.hasCatalog {
 			fmt.Println("ISLAND_TRIAL model=" + e.Value)
 		}
-	case e.Kind == "chosen" && v.State == "connecting" && t.pendingModel && t.hasCatalog:
+		t.held, t.heldFresh = "", false
+		ask = t.learnLocked()
+	case e.Kind == "chosen" && v.State == "connecting" && t.pendingModel && t.opening == nil && t.hasCatalog:
 		if !strings.HasPrefix(e.Value, "gemini-") || !isSafeModelValue(e.Value) || currentChoice(v.Models) != e.Value {
 			t.mu.Unlock()
 			return false
@@ -303,72 +335,91 @@ func (t *trial) event(e trialEvent) bool {
 		t.pref.Effort = currentChoice(v.Efforts)
 		saveModelPref = true
 		fmt.Println("ISLAND_TRIAL model=" + e.Value)
+		ask = t.learnLocked()
 	case e.Kind == "choose" && (v.State == "login" || v.State == "connecting") && t.hasCatalog:
 		if e.Value != "missing" && e.Value != "failed" {
 			t.mu.Unlock()
 			return false
 		}
-		if t.pendingReset {
+		if t.opening != nil { // it takes effect when the session is open
+			t.opening.choose = e.Value
+			break
+		}
+		if t.pendingReset && !t.noSeparator {
 			t.panel.newConversation()
 		}
 		t.pendingReset = false
 		t.pendingModel = false
-		v.State = "choose"
-		v.ModelNotice = e.Value
-		if e.Value == "missing" {
-			v.Model = ""
-		} else {
-			v.Model = currentChoice(v.Models)
+		t.chooseLocked(e.Value)
+	case e.Kind == "opened":
+		if t.opening == nil { // nothing waits, as after a sign-out
+			break
 		}
-		fmt.Println("ISLAND_TRIAL choose=" + e.Value)
-	case e.Kind == "opened" || e.Kind == "open-failed":
-		// Nothing asks the worker to open a session yet.
+		if !validSession(e.Value) {
+			t.mu.Unlock()
+			return false
+		}
+		then = t.openedLocked(e.Value)
+	case e.Kind == "open-failed":
+		if t.opening == nil {
+			break
+		}
+		switch e.Value {
+		case "gone", "quota", "denied", "sign-in":
+		default:
+			t.mu.Unlock()
+			return false
+		}
+		t.openFailedLocked(e.Value)
 	case e.Kind == "delta" && v.State == "streaming":
+		if lt := t.live; lt != nil {
+			if !utf8.ValidString(e.Value) || len(e.Value) > trialOutput-lt.text.Len() {
+				t.mu.Unlock()
+				return false
+			}
+			lt.text.WriteString(e.Value)
+			if t.chat != lt.chat {
+				break
+			}
+		}
 		if !t.panel.appendPreview(e.Value) {
 			t.mu.Unlock()
 			return false
 		}
-	case e.Kind == "interrupted" && (v.State == "streaming" || (v.State == "connecting" && t.pendingModel)):
+	case e.Kind == "interrupted" && (v.State == "streaming" || (v.State == "connecting" && (t.pendingModel || t.opening != nil))):
 		switch e.Value {
 		case "timeout", "session", "protocol", "event", "result", "frame", "response-id", "eof", "rpc", "rpc-internal", "max_tokens", "max_turn_requests", "refusal", "cancelled", "stop-reason":
 		default:
 			t.mu.Unlock()
 			return false
 		}
-		t.finishReply()
-		v.State = "interrupted"
-		if t.pendingModel {
+		switch {
+		case v.State == "streaming":
+			t.mu.Unlock()
+			t.turnEnded(e)
+			return true
+		case t.opening != nil:
+			t.openInterruptedLocked(e.Value)
+		default:
+			v.State = "interrupted"
 			t.pendingModel = false
+			t.held, t.heldFresh = "", false
 			t.appendNotice("[Không đổi được mô hình · " + e.Value + " · Bấm ＋ Cuộc mới để tiếp tục.]")
-		} else {
-			t.appendNotice("[Lượt bị ngắt · " + e.Value + " · Đã tính lượt, không tự gửi lại.]")
+			fmt.Println("ISLAND_TRIAL interrupted=" + e.Value)
+			if v.Used >= trialLimit {
+				v.State = "limit"
+			}
 		}
-		fmt.Println("ISLAND_TRIAL interrupted=" + e.Value)
-		if v.Used >= trialLimit {
-			v.State = "limit"
-		}
-	case e.Kind == "cancelled" && v.State == "streaming":
-		t.finishReply()
-		t.panel.appendMessage("notice", "text", "[Đã dừng.]", "")
-		v.State = "ready"
-		fmt.Println("ISLAND_TRIAL cancelled")
-		if v.Used >= trialLimit {
-			v.State = "limit"
-		}
-	case (e.Kind == "done" || e.Kind == "empty") && v.State == "streaming":
-		t.finishReply()
-		if e.Kind == "empty" {
-			t.panel.appendMessage("notice", "text", "[Gemini không trả về văn bản.]", "")
-		}
-		v.State = "ready"
-		fmt.Printf("ISLAND_TRIAL done=%d\n", v.Used)
-		if v.Used == trialLimit {
-			v.State = "limit"
-		}
+	case (e.Kind == "cancelled" || e.Kind == "done" || e.Kind == "empty") && v.State == "streaming":
+		t.mu.Unlock()
+		t.turnEnded(e)
+		return true
 	default:
 		t.mu.Unlock()
 		return false
 	}
+	var cleanDir string
+	var cleanPaths []string
 	atLimit := v.State == "limit"
 	if atLimit {
 		cleanDir, cleanPaths = t.takeStageCleanupLocked()
@@ -380,6 +431,12 @@ func (t *trial) event(e trialEvent) bool {
 	if atLimit {
 		t.cancelVoice()
 		removeStageFiles(cleanDir, cleanPaths)
+	}
+	if ask {
+		t.post(workerMsg{Kind: "open"})
+	}
+	if then != nil {
+		then()
 	}
 	return true
 }
@@ -395,7 +452,13 @@ func interactive() int {
 			return 70
 		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Minute)
+	alive, quit := brokerContext()
+	defer quit()
+	// A terminal that has gone must not kill the broker before it closes the
+	// store. Notify, unlike Ignore, is not inherited by the sandbox.
+	signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
+	// The worker's time. The history stays readable after it.
+	ctx, cancel := context.WithTimeout(alive, 40*time.Minute)
 	defer cancel()
 	if os.Mkdir(bridgeDir, 0700) != nil {
 		return 71
@@ -465,32 +528,46 @@ func interactive() int {
 	}
 	fmt.Printf("ISLAND_TRIAL used=%d\n", used)
 	broker := newTrial(trialView{State: "login", Used: used}, bus, pipe, cancel, defaultStateDir(), defaultStageRoot())
+	broker.quit = quit
 	defer broker.cleanupStaging()
-	if mode == "manual" {
-		broker.subscribeScreenLock()
-	}
-	if bus.Export(broker, "/Chat", trialName) != nil {
-		return 76
-	}
-	if result, err := bus.RequestName(trialName, dbus.NameFlagDoNotQueue); err != nil || result != dbus.RequestNameReplyPrimaryOwner {
-		return 77
-	}
-	// Only now is no other broker using these files.
-	cleanStaleStaging(broker.stageRoot)
-	cmd := sandbox(ctx, false, mode)
-	if mode == "manual" {
-		if m, e := broker.savedModelPref(); m != "" {
-			cmd.Env = append(cmd.Env, "ISLAND_MODEL="+m)
-			if e != "" {
-				cmd.Env = append(cmd.Env, "ISLAND_EFFORT="+e)
+	return broker.hold(alive, bus, filepath.Join(defaultStateDir(), "island-ai", "history"), func() int {
+		// A locked screen ends recording and playback.
+		if mode == "manual" {
+			broker.subscribeScreenLock()
+		}
+		cmd := sandbox(ctx, false, mode)
+		if mode == "manual" {
+			if m, e := broker.savedModelPref(); m != "" {
+				cmd.Env = append(cmd.Env, "ISLAND_MODEL="+m)
+				if e != "" {
+					cmd.Env = append(cmd.Env, "ISLAND_EFFORT="+e)
+				}
 			}
 		}
-	}
-	cmd.Stdin, cmd.Stdout = os.Stdin, child
-	if cmd.Start() != nil {
-		return 78
-	}
-	child.Close()
+		cmd.Stdin, cmd.Stdout = os.Stdin, child
+		if cmd.Start() != nil {
+			return 78
+		}
+		child.Close()
+		code := broker.serveWorker(alive, ctx, cancel, pipe, func() error {
+			pipe.Close()
+			return cmd.Wait()
+		})
+		<-alive.Done()
+		// Let the reply to "logout" leave before the bus closes.
+		time.Sleep(200 * time.Millisecond)
+		return code
+	})
+}
+
+// brokerContext ends the broker. Sign-out ends it too.
+func brokerContext() (context.Context, context.CancelFunc) {
+	return signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+}
+
+// serveWorker passes on what one worker says until it ends, settles what that
+// leaves and returns the exit code. The broker itself goes on.
+func (t *trial) serveWorker(broker, worker context.Context, stop context.CancelFunc, pipe io.Reader, wait func() error) int {
 	failure := "transport"
 	scanner := bufio.NewScanner(pipe)
 	for scanner.Scan() {
@@ -507,27 +584,95 @@ func interactive() int {
 			continue
 		}
 		var event trialEvent
-		if json.Unmarshal(scanner.Bytes(), &event) != nil || !broker.event(event) {
-			cancel()
+		if json.Unmarshal(scanner.Bytes(), &event) != nil || !t.event(event) {
+			stop()
 			break
 		}
 	}
-	pipe.Close()
-	err = cmd.Wait()
-	broker.mu.Lock()
-	complete := broker.view.State == "limit"
-	broker.mu.Unlock()
-	if ctx.Err() == nil && (err != nil || !complete) {
-		fmt.Printf("ISLAND_TRIAL failed=worker exit=%d\n", cmd.ProcessState.ExitCode())
-		broker.failSession(failure)
-		<-ctx.Done()
-		return 79
+	err := wait()
+	expired := errors.Is(worker.Err(), context.DeadlineExceeded)
+	stop()
+	if broker.Err() != nil {
+		t.workerEnded() // nothing more is recorded or sent
+		fmt.Println("ISLAND_TRIAL discarded")
+		return 0
 	}
-	fmt.Println("ISLAND_TRIAL discarded")
-	if complete {
-		<-ctx.Done()
+	t.mu.Lock()
+	complete, signedOut := t.view.State == "limit", t.signedOut
+	t.mu.Unlock()
+	// A sign-out that is not complete keeps the broker, with nothing to read.
+	if signedOut {
+		fmt.Println("ISLAND_TRIAL discarded")
+		return 0
 	}
-	return 0
+	code := 0
+	if complete && (err == nil || expired) {
+		t.workerEnded()
+		fmt.Println("ISLAND_TRIAL discarded")
+	} else {
+		var exit *exec.ExitError
+		status := 0
+		if errors.As(err, &exit) {
+			status = exit.ExitCode()
+		}
+		if expired {
+			failure = "timeout"
+		}
+		fmt.Printf("ISLAND_TRIAL failed=worker exit=%d\n", status)
+		t.failSession(failure)
+		code = 79
+	}
+	// session.sh gives the terminal back on this line.
+	fmt.Println("ISLAND_TRIAL worker-ended")
+	return code
+}
+
+// hold exports the object, takes the bus name, opens the history and runs.
+// Whoever sees the name finds the object, and its request waits for the history.
+// The profile belongs to one broker: it is opened only once the name is ours,
+// and closed on every way out.
+func (t *trial) hold(alive context.Context, bus *dbus.Conn, historyDir string, run func() int) (code int) {
+	over, end := context.WithCancel(alive)
+	defer end()
+	t.historyOpen, t.over = make(chan struct{}), over.Done()
+	if bus.Export(t, "/Chat", trialName) != nil {
+		return 76
+	}
+	if result, err := bus.RequestName(trialName, dbus.NameFlagDoNotQueue); err != nil || result != dbus.RequestNameReplyPrimaryOwner {
+		_ = bus.Export(nil, "/Chat", trialName)
+		return 77
+	}
+	// Only now is no other broker using these files.
+	cleanStaleStaging(t.stageRoot)
+	t.step("history")
+	t.openHistory(historyDir, time.Now)
+	defer func() {
+		// A sign-out that is not on disk must not end like one that is.
+		if !t.closeHistory() && code == 0 {
+			code = 82
+		}
+	}()
+	close(t.historyOpen)
+	return run()
+}
+
+// await holds a request back until the history is open. It reports false if the
+// broker ends first.
+func (t *trial) await() bool {
+	if t.historyOpen == nil {
+		return true
+	}
+	select {
+	case <-t.historyOpen:
+		return true
+	default:
+	}
+	select {
+	case <-t.historyOpen:
+		return true
+	case <-t.over:
+		return false
+	}
 }
 
 // Only the headless fixture can start this action. No CLI or link mounted.

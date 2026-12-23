@@ -1,0 +1,2474 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/godbus/dbus/v5"
+	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/acp"
+	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/history"
+	"golang.org/x/sys/unix"
+)
+
+type chatBlock struct {
+	ID, Conversation, Message int
+	Role, Kind, Text          string
+	Ended, Millis             int64
+	Status, Rating            string
+}
+
+type chatReply struct {
+	State, Model, ModelNotice string
+	Used                      int
+	Items                     []stagedItem
+	Models                    []acp.Choice
+	View, Rev                 int
+	Chat, Title, Live, Access string
+	Turn                      struct{ Token, State, Reason string }
+	Carried                   bool
+	Next, Delta               string
+	More                      bool
+	Blocks                    []chatBlock
+}
+
+// chatUI is the panel's side of the D-Bus call.
+type chatUI struct {
+	t       *testing.T
+	tr      *trial
+	dir     string // the history folder
+	mu      sync.Mutex
+	replies []string
+	tokens  int
+}
+
+func (u *chatUI) call(req string) (chatReply, string) {
+	u.t.Helper()
+	var raw string
+	var derr *dbus.Error
+	returned := make(chan struct{})
+	go func() {
+		raw, derr = u.tr.Dispatch(":1.ui", req)
+		close(returned)
+	}()
+	select {
+	case <-returned:
+	case <-time.After(3 * time.Second):
+		u.t.Fatalf("%.40s: Dispatch did not return", req)
+	}
+	var reply chatReply
+	if derr != nil {
+		return reply, strings.TrimPrefix(derr.Name, "org.example.")
+	}
+	u.mu.Lock()
+	u.replies = append(u.replies, raw)
+	u.mu.Unlock()
+	if len(raw) > trialOutput {
+		u.t.Fatalf("%.20s: reply of %d bytes", req, len(raw))
+	}
+	if err := json.Unmarshal([]byte(raw), &reply); err != nil {
+		u.t.Fatalf("%.20s: %v", req, err)
+	}
+	return reply, ""
+}
+
+func (u *chatUI) must(req string) chatReply {
+	u.t.Helper()
+	reply, errName := u.call(req)
+	if errName != "" {
+		u.t.Fatalf("%.40s: %s", req, errName)
+	}
+	return reply
+}
+
+func (u *chatUI) state() chatReply {
+	u.t.Helper()
+	return u.must("poll:0:0")
+}
+
+// read returns every page of the viewed conversation.
+func (u *chatUI) read() (last chatReply, blocks []chatBlock, delta string) {
+	u.t.Helper()
+	for cursor := "0:0"; ; cursor = last.Next {
+		last = u.must("poll:" + cursor)
+		blocks, delta = append(blocks, last.Blocks...), delta+last.Delta
+		if !last.More {
+			return last, blocks, delta
+		}
+	}
+}
+
+func (u *chatUI) until(what string, cond func(chatReply) bool) chatReply {
+	u.t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+		reply := u.state()
+		if cond(reply) {
+			return reply
+		}
+		if time.Now().After(deadline) {
+			u.t.Fatalf("never %s: %+v", what, reply)
+		}
+	}
+}
+
+func (u *chatUI) idle() chatReply {
+	u.t.Helper()
+	return u.until("idle", func(r chatReply) bool { return r.State == "ready" && r.Live == "" })
+}
+
+func (u *chatUI) turnRequest(text, chat string, items []string) (string, string) {
+	u.tokens++
+	token := fmt.Sprintf("tk-%d", u.tokens)
+	if items == nil {
+		items = []string{}
+	}
+	body, _ := json.Marshal(map[string]any{"Text": text, "Items": items, "Confirm": false, "Token": token, "Chat": chat})
+	return "turn:" + string(body), token
+}
+
+// turn sends text to the viewed conversation, as the new page does.
+func (u *chatUI) turn(text string) (chatReply, string) {
+	u.t.Helper()
+	now := u.state()
+	var ids []string
+	for _, item := range now.Items {
+		ids = append(ids, item.ID)
+	}
+	req, token := u.turnRequest(text, now.Chat, ids)
+	reply := u.must(req)
+	if reply.Turn.Token != token {
+		u.t.Fatalf("reply speaks of another turn: %+v", reply)
+	}
+	return reply, token
+}
+
+// answered sends text and waits until its answer is finished.
+func (u *chatUI) answered(text string) chatReply {
+	u.t.Helper()
+	u.turn(text)
+	u.until("sent", func(r chatReply) bool { return r.Turn.State == "sent" })
+	return u.idle()
+}
+
+func (u *chatUI) refused(token, reason string) chatReply {
+	u.t.Helper()
+	reply := u.until("settled", func(r chatReply) bool { return r.Turn.State != "opening" })
+	if reply.Turn.Token != token || reply.Turn.State != "refused" || reply.Turn.Reason != reason {
+		u.t.Fatalf("turn = %+v, want refused %s", reply.Turn, reason)
+	}
+	return reply
+}
+
+func (u *chatUI) attach(files ...string) chatReply {
+	u.t.Helper()
+	urls := make([]string, len(files))
+	for i, f := range files {
+		urls[i] = fileURL(f)
+	}
+	body, _ := json.Marshal(urls)
+	u.must("share-accept")
+	return u.must("attach:" + string(body))
+}
+
+func (u *chatUI) note(name, text string) string {
+	u.t.Helper()
+	return mustWriteFile(u.t, u.t.TempDir(), name, []byte(text))
+}
+
+// conversation reads one stored conversation through the broker's own store.
+func (u *chatUI) stored(chat string) (history.Meta, []history.Message) {
+	u.t.Helper()
+	meta, msgs, err := u.tr.hist.Read(chat)
+	if err != nil {
+		u.t.Fatalf("read: %v", err)
+	}
+	return meta, msgs
+}
+
+func (u *chatUI) chats() []history.Meta {
+	u.t.Helper()
+	page, err := u.tr.hist.List(history.Query{})
+	if err != nil {
+		u.t.Fatalf("list: %v", err)
+	}
+	return page.Rows
+}
+
+// old records a conversation from earlier, with the session it was held in.
+func (u *chatUI) old(worker, session, question, answer string) string {
+	u.t.Helper()
+	st := u.tr.hist
+	if st == nil {
+		u.t.Fatal("no history")
+	}
+	chat, _, err := st.BeginTurn("", "gemini-4-hydrogen", "medium", question, nil)
+	if err == nil {
+		_, err = st.EndTurn(chat, history.Message{Text: answer, Status: "done"})
+	}
+	if err == nil && session != "" {
+		err = st.SetSession(chat, history.Session{Worker: worker, ACP: session})
+	}
+	if err != nil {
+		u.t.Fatal(err)
+	}
+	return chat
+}
+
+func onDisk(t *testing.T, dir string) string {
+	t.Helper()
+	files, _ := filepath.Glob(filepath.Join(dir, "*", "chats", "*.jsonl"))
+	var all strings.Builder
+	for _, f := range files {
+		data, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		all.Write(data)
+	}
+	return all.String()
+}
+
+func chatFile(t *testing.T, dir, chat string) string {
+	t.Helper()
+	files, _ := filepath.Glob(filepath.Join(dir, "*", "chats", chat+".jsonl"))
+	if len(files) != 1 {
+		t.Fatalf("files of the conversation: %v", files)
+	}
+	return files[0]
+}
+
+func blockText(blocks []chatBlock) string {
+	var b strings.Builder
+	for _, block := range blocks {
+		fmt.Fprintf(&b, "%s: %s\n", block.Role, block.Text)
+	}
+	return b.String()
+}
+
+// ---- A broker with the real worker loop and the scripted agent ----
+
+type chatRig struct {
+	*chatUI
+	a      *scriptAgent
+	child  *os.File // the worker's end of the socket
+	close  func()
+	broker context.Context // ends when the broker is told to end
+	worker context.Context // the worker's time
+	served chan int        // the exit code, once the worker has ended
+
+	sentMu sync.Mutex
+	sent   []workerMsg
+	line   []byte
+}
+
+// Write records what the broker sends to the worker.
+func (r *chatRig) Write(p []byte) (int, error) {
+	r.sentMu.Lock()
+	defer r.sentMu.Unlock()
+	r.line = append(r.line, p...)
+	for {
+		line, rest, found := bytes.Cut(r.line, []byte("\n"))
+		if !found {
+			return len(p), nil
+		}
+		var msg workerMsg
+		if json.Unmarshal(line, &msg) == nil {
+			msg.Items = nil
+			r.sent = append(r.sent, msg)
+		}
+		r.line = rest
+	}
+}
+
+func (r *chatRig) posted() []workerMsg {
+	r.sentMu.Lock()
+	defer r.sentMu.Unlock()
+	return slices.Clone(r.sent)
+}
+
+func (r *chatRig) kinds(from int) string {
+	var kinds []string
+	for _, m := range r.posted()[from:] {
+		kinds = append(kinds, m.Kind)
+	}
+	return strings.Join(kinds, " ")
+}
+
+// kill ends the worker as a crash does.
+func (r *chatRig) kill() {
+	r.t.Helper()
+	_ = unix.Shutdown(int(r.child.Fd()), unix.SHUT_RDWR)
+}
+
+// ended waits until the broker has settled the end of the worker.
+func (r *chatRig) ended() int {
+	r.t.Helper()
+	select {
+	case code := <-r.served:
+		return code
+	case <-time.After(5 * time.Second):
+		r.t.Fatal("the worker has not ended")
+		return 0
+	}
+}
+
+func newChatRig(t *testing.T, a *scriptAgent) *chatRig {
+	t.Helper()
+	return newChatRigUsed(t, a, 0)
+}
+
+func newChatRigUsed(t *testing.T, a *scriptAgent, used int) *chatRig {
+	t.Helper()
+	return newChatRigFor(t, a, used, time.Hour)
+}
+
+// newChatRigFor gives the worker a time after which it is killed.
+func newChatRigFor(t *testing.T, a *scriptAgent, used int, life time.Duration) *chatRig {
+	t.Helper()
+	pair, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_CLOEXEC|unix.SOCK_NONBLOCK, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pipe, child := os.NewFile(uintptr(pair[0]), "ui"), os.NewFile(uintptr(pair[1]), "worker")
+	broker, quit := context.WithCancel(context.Background())
+	ctx, cancel := context.WithTimeout(broker, life)
+	tr := newTrial(trialView{State: "login", Used: used}, nil, pipe, cancel, t.TempDir(), filepath.Join(t.TempDir(), "island-ai"))
+	tr.ownerCheck = func(dbus.Sender) bool { return true }
+	tr.quit = quit
+	dir := filepath.Join(t.TempDir(), "history")
+	tr.openHistory(dir, time.Now)
+	r := &chatRig{chatUI: &chatUI{t: t, tr: tr, dir: dir}, a: a, child: child, broker: broker, worker: ctx, served: make(chan int, 1)}
+
+	// Killing the sandbox closes the worker's end.
+	killed := make(chan struct{})
+	go func() {
+		defer close(killed)
+		<-ctx.Done()
+		_ = unix.Shutdown(pair[1], unix.SHUT_RDWR)
+	}()
+	worker, served := make(chan struct{}), make(chan struct{})
+	var werr error
+	go func() {
+		defer close(worker)
+		werr = a.run(ctx, io.TeeReader(child, r), child, used)
+		_ = unix.Shutdown(pair[1], unix.SHUT_RDWR)
+	}()
+	go func() {
+		defer close(served)
+		r.served <- tr.serveWorker(broker, ctx, cancel, pipe, func() error { <-worker; return werr })
+	}()
+	r.close = sync.OnceFunc(func() {
+		quit()
+		_ = unix.Shutdown(pair[0], unix.SHUT_RDWR)
+		<-worker
+		<-served
+		<-killed
+		tr.closeHistory()
+		tr.cleanupStaging()
+		_ = pipe.Close()
+		_ = child.Close()
+	})
+	t.Cleanup(r.close)
+	r.until("signed in", func(c chatReply) bool { return c.State == "ready" })
+	return r
+}
+
+// received waits until the broker has had all of text from the worker.
+func (u *chatUI) received(text string) {
+	u.t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+		u.tr.mu.Lock()
+		got := u.tr.live != nil && u.tr.live.text.String() == text
+		u.tr.mu.Unlock()
+		if got {
+			return
+		}
+		if time.Now().After(deadline) {
+			u.t.Fatalf("the broker never had %q", text)
+		}
+	}
+}
+
+// gate makes the agent's answers wait: what is sent on chunks is streamed,
+// closing it finishes the answer.
+func gate(a *scriptAgent) (chunks chan string) {
+	chunks = make(chan string)
+	a.answer = func(_ string, send func(string), cancelled <-chan struct{}) {
+		for {
+			select {
+			case chunk, ok := <-chunks:
+				if !ok {
+					return
+				}
+				send(chunk)
+			case <-cancelled:
+				return
+			case <-a.done:
+				return
+			}
+		}
+	}
+	return chunks
+}
+
+// ---- A broker whose worker is the test itself ----
+
+type histHarness struct {
+	*chatUI
+	h   *composeHarness
+	out *bufio.Reader // what the broker writes to the worker
+}
+
+func newHistHarness(t *testing.T, used int, now func() time.Time) *histHarness {
+	t.Helper()
+	h := newComposeHarness(t, "login", used)
+	dir := filepath.Join(t.TempDir(), "history")
+	if now == nil {
+		now = time.Now
+	}
+	h.tr.openHistory(dir, now)
+	t.Cleanup(func() { h.tr.closeHistory() })
+	x := &histHarness{chatUI: &chatUI{t: t, tr: h.tr, dir: dir}, h: h, out: bufio.NewReader(h.pr)}
+	x.event("ready", "fixture")
+	if h.tr.snapshotView().State == "connecting" {
+		x.expect("open", "")
+		x.event("opened", "sess-first")
+	}
+	return x
+}
+
+func (x *histHarness) event(kind, value string) {
+	x.t.Helper()
+	if !x.tr.event(trialEvent{kind, value}) {
+		x.t.Fatalf("broker refused %s", kind)
+	}
+}
+
+// next returns the next message for the worker, or false if none comes.
+func (x *histHarness) next(wait time.Duration) (workerMsg, bool) {
+	x.t.Helper()
+	var msg workerMsg
+	_ = x.h.pr.SetReadDeadline(time.Now().Add(wait))
+	line, err := x.out.ReadBytes('\n')
+	if err != nil {
+		return msg, false
+	}
+	if err := json.Unmarshal(line, &msg); err != nil {
+		x.t.Fatal(err)
+	}
+	return msg, true
+}
+
+func (x *histHarness) expect(kind, value string) workerMsg {
+	x.t.Helper()
+	msg, ok := x.next(2 * time.Second)
+	if !ok || msg.Kind != kind || msg.Value != value {
+		x.t.Fatalf("worker got %v %q %q, want %s %q", ok, msg.Kind, msg.Value, kind, value)
+	}
+	return msg
+}
+
+func (x *histHarness) silent() {
+	x.t.Helper()
+	if msg, ok := x.next(150 * time.Millisecond); ok {
+		x.t.Fatalf("worker got %s %q", msg.Kind, msg.Value)
+	}
+}
+
+// ---- Recording ----
+
+func TestMessageIsOnDiskBeforeTheWorkerGetsIt(t *testing.T) {
+	x := newHistHarness(t, 0, nil)
+	// Too large for the pipe: the write waits until the test reads.
+	x.attach(x.note("big.txt", strings.Repeat("a", 200<<10)))
+	x.turn("Ghi trước khi gửi")
+	first := make([]byte, 1)
+	_ = x.h.pr.SetReadDeadline(time.Now().Add(2 * time.Second))
+	if _, err := io.ReadFull(x.h.pr, first); err != nil {
+		t.Fatal("nothing was sent:", err)
+	}
+	disk := onDisk(t, x.dir)
+	if !strings.Contains(disk, "Ghi trước khi gửi") || !strings.Contains(disk, "big.txt") {
+		t.Fatalf("the worker got the message before the disk did: %.200q", disk)
+	}
+	if strings.Contains(disk, "aaaaaaaa") {
+		t.Fatal("content of an attachment was stored")
+	}
+	if _, err := x.out.ReadString('\n'); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSendStopsWhenHistoryCannotBeWritten(t *testing.T) {
+	check := func(t *testing.T, x *histHarness, reason string) {
+		t.Helper()
+		x.attach(x.note("a.txt", "x"))
+		before := x.state()
+		_, token := x.turn("Không được gửi")
+		after := x.refused(token, reason)
+		if after.State != "ready" || after.Used != before.Used || len(after.Items) != 1 {
+			t.Fatalf("after a refused turn: %+v", after)
+		}
+		x.silent()
+		if strings.Contains(onDisk(t, x.dir), "Không được gửi") {
+			t.Fatal("a refused message is on disk")
+		}
+	}
+	t.Run("read-only folder", func(t *testing.T) {
+		x := newHistHarness(t, 0, nil)
+		folders, _ := filepath.Glob(filepath.Join(x.dir, "*", "chats"))
+		if len(folders) != 1 {
+			t.Fatal("no conversation folder:", folders)
+		}
+		if err := os.Chmod(folders[0], 0o500); err != nil {
+			t.Fatal(err)
+		}
+		defer os.Chmod(folders[0], 0o700)
+		check(t, x, "history")
+	})
+	t.Run("full", func(t *testing.T) {
+		dir := filepath.Join(t.TempDir(), "history")
+		st, err := history.Open(dir, time.Now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		st.Close()
+		folders, _ := filepath.Glob(filepath.Join(dir, "*", "chats"))
+		full := filepath.Join(folders[0], strings.Repeat("ab", 16)+".jsonl")
+		if err := os.WriteFile(full, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Truncate(full, history.Limit); err != nil {
+			t.Fatal(err)
+		}
+		x := newHistHarness(t, 0, nil)
+		x.tr.hist.Close()
+		x.tr.openHistory(dir, time.Now)
+		x.dir = dir
+		check(t, x, "full")
+	})
+}
+
+// ---- One viewed, one live ----
+
+func TestReturnToLiveChatShowsWholeAnswer(t *testing.T) {
+	a := newScriptAgent(t)
+	chunks := gate(a)
+	r := newChatRig(t, a)
+	other := r.old(r.tr.worker, a.addSession(), "câu cũ", "trả lời cũ")
+
+	r.turn("Câu hỏi đang trả lời")
+	live := r.until("streaming", func(c chatReply) bool { return c.State == "streaming" })
+	if live.Chat == "" || live.Live != live.Chat || live.Access != "open" {
+		t.Fatalf("live view: %+v", live)
+	}
+	chunks <- "Một, "
+	r.until("first part", func(c chatReply) bool { return c.Delta == "Một, " })
+
+	away := r.must("chat-open:" + other)
+	if away.View == live.View || away.Chat != other || away.Live != live.Chat || away.State != "streaming" {
+		t.Fatalf("other conversation: %+v", away)
+	}
+	for _, part := range []string{"hai, ", "ba, ", "bốn, "} {
+		chunks <- part
+	}
+	r.received("Một, hai, ba, bốn, ")
+	back := r.must("chat-open:" + live.Chat)
+	if back.View == away.View || back.Chat != live.Chat {
+		t.Fatalf("back: %+v", back)
+	}
+	r.until("caught up", func(c chatReply) bool { return c.Delta == "Một, hai, ba, bốn, " })
+	_, blocks, delta := r.read()
+	if delta != "Một, hai, ba, bốn, " || len(blocks) != 1 || blocks[0].Role != "user" || blocks[0].Message == 0 {
+		t.Fatalf("live answer: %q\n%s", delta, blockText(blocks))
+	}
+
+	chunks <- "năm."
+	close(chunks)
+	r.idle()
+	end, blocks, delta := r.read()
+	if delta != "" || len(blocks) != 2 || blocks[1].Text != "Một, hai, ba, bốn, năm." {
+		t.Fatalf("finished answer: %q\n%s", delta, blockText(blocks))
+	}
+	last := blocks[1]
+	_, msgs := r.stored(live.Chat)
+	if len(msgs) != 2 || msgs[1].Text != last.Text || msgs[1].ID != last.Message || msgs[1].Status != "done" {
+		t.Fatalf("stored: %+v", msgs)
+	}
+	if last.Status != "done" || last.Ended == 0 || last.Rating != "" || last.Millis < 0 {
+		t.Fatalf("row of the answer: %+v", last)
+	}
+	if end.Turn.State != "sent" {
+		t.Fatalf("turn: %+v", end.Turn)
+	}
+}
+
+func TestDeltasNeverReachAnotherConversation(t *testing.T) {
+	a := newScriptAgent(t)
+	chunks := gate(a)
+	r := newChatRig(t, a)
+	r.turn("Câu của A")
+	chat := r.until("streaming", func(c chatReply) bool { return c.State == "streaming" }).Chat
+	fresh := r.must("chat-new")
+	if fresh.Chat != "" || fresh.Live != chat || fresh.Title != "" {
+		t.Fatalf("new conversation: %+v", fresh)
+	}
+	chunks <- "chữ của A"
+	r.received("chữ của A")
+	for range 3 {
+		if _, blocks, delta := r.read(); len(blocks) != 0 || delta != "" {
+			t.Fatalf("leaked: %q\n%s", delta, blockText(blocks))
+		}
+	}
+	close(chunks)
+	done := r.idle()
+	if _, blocks, delta := r.read(); len(blocks) != 0 || delta != "" || done.Chat != "" {
+		t.Fatalf("leaked at the end: %q\n%s", delta, blockText(blocks))
+	}
+	r.must("chat-open:" + chat)
+	if _, blocks, _ := r.read(); len(blocks) != 2 || blocks[1].Text != "chữ của A" {
+		t.Fatalf("answer of A:\n%s", blockText(blocks))
+	}
+}
+
+func TestOneAnswerAtATime(t *testing.T) {
+	a := newScriptAgent(t)
+	chunks := gate(a)
+	r := newChatRig(t, a)
+	r.turn("Câu của A")
+	r.until("streaming", func(c chatReply) bool { return c.State == "streaming" })
+	r.must("chat-new")
+	staged := r.attach(r.note("b.txt", "của B"))
+	req, _ := r.turnRequest("Câu của B", "", []string{staged.Items[0].ID})
+	if _, errName := r.call(req); errName != "InvalidTurn" {
+		t.Fatalf("second answer: %q", errName)
+	}
+	if _, errName := r.call("send:Câu của B"); errName != "InvalidTurn" {
+		t.Fatalf("second answer by send: %q", errName)
+	}
+	if _, errName := r.call("model:default"); errName != "InvalidAction" {
+		t.Fatalf("model change while answering: %q", errName)
+	}
+	if now := r.state(); len(now.Items) != 1 || now.Used != 1 {
+		t.Fatalf("draft of B: %+v", now)
+	}
+	close(chunks)
+	r.idle()
+	if len(r.chats()) != 1 || strings.Contains(onDisk(t, r.dir), "Câu của B") {
+		t.Fatal("B was recorded")
+	}
+}
+
+func TestOpeningOldChatSendsNothingToTheWorker(t *testing.T) {
+	a := newScriptAgent(t)
+	r := newChatRig(t, a)
+	first := r.old(r.tr.worker, a.addSession(), "một", "1")
+	second := r.old(r.tr.worker, a.addSession(), "hai", "2")
+	before, requests := len(r.posted()), len(a.requests())
+	rev := r.state().Rev
+
+	opened := r.must("chat-open:" + first)
+	if opened.Chat != first || opened.Title != "một" || opened.Access != "open" || opened.State != "ready" || opened.Used != 0 {
+		t.Fatalf("opened: %+v", opened)
+	}
+	_, blocks, _ := r.read()
+	if len(blocks) != 2 || blocks[0].Role != "user" || blocks[0].Text != "một" || blocks[1].Role != "assistant" || blocks[1].Text != "1" ||
+		blocks[0].Message == 0 || blocks[1].Message <= blocks[0].Message || blocks[1].Status != "done" || blocks[1].Ended == 0 {
+		t.Fatalf("stored text: %+v", blocks)
+	}
+	r.must("chat-open:" + second)
+	r.must("chat-new")
+	r.must("chat-open:" + first)
+	time.Sleep(50 * time.Millisecond)
+	if len(r.posted()) != before || len(a.requests()) != requests || r.state().Rev != rev {
+		t.Fatalf("reading asked for something: %q, %+v", r.kinds(before), a.requests()[requests:])
+	}
+	for _, bad := range []string{"chat-open:", "chat-open:../x", "chat-open:" + strings.Repeat("0", 32)} {
+		if _, errName := r.call(bad); errName != "InvalidAction" {
+			t.Fatalf("%q: %q", bad, errName)
+		}
+	}
+}
+
+func TestFirstSendResumesOnce(t *testing.T) {
+	a := newScriptAgent(t)
+	r := newChatRig(t, a)
+	session := a.addSession()
+	chat := r.old(r.tr.worker, session, "trước", "rồi")
+	r.must("chat-open:" + chat)
+	before := len(r.posted())
+
+	reply, _ := r.turn("tiếp một")
+	if reply.State != "connecting" || reply.Turn.State != "opening" || reply.Used != 0 {
+		t.Fatalf("while opening: %+v", reply)
+	}
+	r.until("sent", func(c chatReply) bool { return c.Turn.State == "sent" })
+	r.idle()
+	r.answered("tiếp hai")
+	if got := r.kinds(before); got != "open send send" {
+		t.Fatalf("worker got %q", got)
+	}
+	if r.posted()[before].Value != session {
+		t.Fatalf("opened %q", r.posted()[before].Value)
+	}
+	if a.count("session/resume", session) != 1 || !slices.Equal(a.prompts(session), []string{"tiếp một", "tiếp hai"}) {
+		t.Fatalf("resumes %d, prompts %v", a.count("session/resume", session), a.prompts(session))
+	}
+	now, blocks, _ := r.read()
+	if now.Chat != chat || now.Used != 2 || len(blocks) != 6 {
+		t.Fatalf("after: %+v\n%s", now, blockText(blocks))
+	}
+	if _, msgs := r.stored(chat); len(msgs) != 6 {
+		t.Fatalf("stored: %+v", msgs)
+	}
+}
+
+func TestNewConversationGetsItsOwnSession(t *testing.T) {
+	a := newScriptAgent(t)
+	r := newChatRig(t, a)
+	first := r.answered("một").Chat
+	r.must("chat-new")
+	second := r.answered("hai").Chat
+	one, err1 := r.tr.hist.Session(first)
+	two, err2 := r.tr.hist.Session(second)
+	if err1 != nil || err2 != nil || one.ACP == "" || two.ACP == "" || one.ACP == two.ACP || one.Worker != r.tr.worker || two.Worker != r.tr.worker {
+		t.Fatalf("sessions %+v %+v %v %v", one, two, err1, err2)
+	}
+	r.must("chat-open:" + first)
+	r.answered("một nữa")
+	if !slices.Equal(a.prompts(one.ACP), []string{"một", "một nữa"}) || !slices.Equal(a.prompts(two.ACP), []string{"hai"}) {
+		t.Fatalf("prompts %v %v", a.prompts(one.ACP), a.prompts(two.ACP))
+	}
+}
+
+func TestEndedWhenWorkerDiffers(t *testing.T) {
+	a := newScriptAgent(t)
+	r := newChatRig(t, a)
+	session := a.addSession()
+	chat := r.old("an earlier worker", session, "trước", "rồi")
+	before := len(r.posted())
+	opened := r.must("chat-open:" + chat)
+	if opened.Access != "ended" || opened.State != "ready" {
+		t.Fatalf("opened: %+v", opened)
+	}
+	req, _ := r.turnRequest("nữa", chat, nil)
+	for _, send := range []string{req, "send:nữa"} {
+		if _, errName := r.call(send); errName != "InvalidTurn" {
+			t.Fatalf("sending in an ended conversation: %q", errName)
+		}
+	}
+	if len(r.posted()) != before || r.state().Used != 0 {
+		t.Fatalf("worker got %q", r.kinds(before))
+	}
+}
+
+func TestFailedResumeKeepsDraftAndTurn(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		session func(a *scriptAgent) string
+	}{
+		{"gone", func(*scriptAgent) string { return "no-such-session" }},
+		{"quota", func(a *scriptAgent) string { a.fail("session/resume", 429); return a.addSession() }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			a := newScriptAgent(t)
+			r := newChatRig(t, a)
+			chat := r.old(r.tr.worker, c.session(a), "trước", "rồi")
+			r.must("chat-open:" + chat)
+			// The scripted agent takes images only.
+			r.attach(mustWriteFile(t, t.TempDir(), "a.png", testPNG(t, 2, 2)))
+			_, token := r.turn("nữa")
+			after := r.refused(token, "open")
+			if after.State != "ready" || after.Used != 0 || len(after.Items) != 1 || after.Access != "failed" || after.Chat != chat {
+				t.Fatalf("after: %+v", after)
+			}
+			if a.count("session/prompt", "") != 0 || strings.Contains(onDisk(t, r.dir), "nữa") {
+				t.Fatal("the message went somewhere")
+			}
+			// Nothing is sent to the session that stayed in use.
+			before := len(r.posted())
+			req, _ := r.turnRequest("nữa", chat, []string{after.Items[0].ID})
+			if _, errName := r.call(req); errName != "InvalidTurn" {
+				t.Fatalf("send after a failed resume: %q", errName)
+			}
+			if len(r.posted()) != before {
+				t.Fatalf("worker got %q", r.kinds(before))
+			}
+			// The draft moves to a new conversation, which works.
+			carried := r.must("chat-carry")
+			if !carried.Carried || carried.Chat != "" || carried.Access != "open" || len(carried.Items) != 1 {
+				t.Fatalf("carried: %+v", carried)
+			}
+			done := r.answered("nữa")
+			if done.Chat == "" || done.Chat == chat || done.Used != 1 {
+				t.Fatalf("new conversation: %+v", done)
+			}
+		})
+	}
+}
+
+// ---- Drafts ----
+
+func TestStagedItemsBelongToOneConversation(t *testing.T) {
+	x := newHistHarness(t, 0, nil)
+	chat := x.old(x.tr.worker, "sess-old", "trước", "rồi")
+	big := append([]byte("%PDF-1.4\n"), make([]byte, 9<<20)...)
+	dir := t.TempDir()
+	one, two := mustWriteFile(t, dir, "one.pdf", big), mustWriteFile(t, dir, "two.pdf", big)
+	three := mustWriteFile(t, dir, "three.pdf", append([]byte("%PDF-1.4\n"), make([]byte, 3<<20)...))
+
+	fresh := x.attach(one, two)
+	if len(fresh.Items) != 2 {
+		t.Fatalf("new conversation: %+v", fresh)
+	}
+	other := x.must("chat-open:" + chat)
+	if len(other.Items) != 0 {
+		t.Fatalf("items followed: %+v", other.Items)
+	}
+	var rejected attachReply
+	body, _ := json.Marshal([]string{fileURL(three)})
+	raw := x.h.mustCall(t, "attach:"+string(body))
+	if json.Unmarshal([]byte(raw), &rejected) != nil || len(rejected.Rejected) != 1 || rejected.Rejected[0].Reason != "total" || len(rejected.Items) != 0 {
+		t.Fatalf("20 MiB over all conversations: %+v", rejected.Rejected)
+	}
+	small := x.attach(x.note("c.txt", "c"))
+	if len(small.Items) != 1 {
+		t.Fatalf("other: %+v", small.Items)
+	}
+	// Detach and send see only the viewed conversation.
+	x.must("detach:" + fresh.Items[0].ID)
+	req, _ := x.turnRequest("hỏi", chat, []string{fresh.Items[0].ID, fresh.Items[1].ID})
+	if _, errName := x.call(req); errName != "ItemsChanged" {
+		t.Fatalf("items of another conversation: %q", errName)
+	}
+	back := x.must("chat-new")
+	if len(back.Items) != 2 || back.Items[0].Name != "one.pdf" || back.Items[1].Name != "two.pdf" {
+		t.Fatalf("back: %+v", back.Items)
+	}
+	if again := x.must("chat-open:" + chat); len(again.Items) != 1 || again.Items[0].Name != "c.txt" {
+		t.Fatalf("again: %+v", again.Items)
+	}
+	x.must("logout")
+	if now := x.h.tr.snapshotView(); len(now.Items) != 0 || x.h.tr.stagedBytesLocked() != 0 {
+		t.Fatal("drafts outlived the session")
+	}
+}
+
+func TestCarryMovesItemsOnlyIntoAnEmptyDraft(t *testing.T) {
+	x := newHistHarness(t, 0, nil)
+	chat := x.old(x.tr.worker, "sess-old", "trước", "rồi")
+	x.must("chat-open:" + chat)
+	x.attach(x.note("a.txt", "a"))
+	moved := x.must("chat-carry")
+	if !moved.Carried || moved.Chat != "" || len(moved.Items) != 1 || moved.Items[0].Name != "a.txt" {
+		t.Fatalf("carried: %+v", moved)
+	}
+	if old := x.must("chat-open:" + chat); len(old.Items) != 0 {
+		t.Fatalf("copied, not moved: %+v", old.Items)
+	}
+	x.attach(x.note("b.txt", "b"))
+	kept := x.must("chat-carry")
+	if kept.Carried || kept.Chat != "" || len(kept.Items) != 1 || kept.Items[0].Name != "a.txt" {
+		t.Fatalf("overwrote a draft: %+v", kept)
+	}
+	if old := x.must("chat-open:" + chat); len(old.Items) != 1 || old.Items[0].Name != "b.txt" {
+		t.Fatalf("lost: %+v", old.Items)
+	}
+	x.silent()
+}
+
+// ---- Models and reconnecting ----
+
+func TestModelChangeOpensTheSessionFirst(t *testing.T) {
+	a := newScriptAgent(t)
+	r := newChatRig(t, a)
+	session := a.addSession()
+	chat := r.old(r.tr.worker, session, "trước", "rồi")
+	r.must("chat-open:" + chat)
+	other := func(c chatReply) string {
+		for _, m := range c.Models {
+			if !m.Current {
+				return m.Value
+			}
+		}
+		t.Fatalf("models: %+v", c.Models)
+		return ""
+	}
+	want := other(r.state())
+	before := len(r.posted())
+	if reply := r.must("model:" + want); reply.State != "connecting" || reply.Used != 0 {
+		t.Fatalf("while opening: %+v", reply)
+	}
+	r.idle()
+	if got := r.kinds(before); got != "open model" {
+		t.Fatalf("worker got %q", got)
+	}
+	if a.current().SessionID() != session || currentChoice(a.current().Models()) != want {
+		t.Fatalf("model set on %s", a.current().SessionID())
+	}
+	r.answered("nữa")
+	if a.count("session/resume", session) != 1 || !slices.Equal(a.prompts(session), []string{"nữa"}) {
+		t.Fatalf("resumes %d, prompts %v", a.count("session/resume", session), a.prompts(session))
+	}
+	// A new conversation after a turn needs a session of its own first.
+	r.must("chat-new")
+	before = len(r.posted())
+	want = other(r.state())
+	r.must("model:" + want)
+	r.idle()
+	if got := r.kinds(before); got != "open model" || r.posted()[before].Value != "" {
+		t.Fatalf("worker got %q", got)
+	}
+	fresh := a.current().SessionID()
+	r.answered("mới")
+	if r.kinds(before) != "open model send" || fresh == session || !slices.Equal(a.prompts(fresh), []string{"mới"}) {
+		t.Fatalf("worker got %q, session %s, prompts %v", r.kinds(before), fresh, a.prompts(fresh))
+	}
+}
+
+func TestInterruptedChatReconnectsOnlyOnUserAction(t *testing.T) {
+	broken := func(a *scriptAgent) {
+		var once sync.Once
+		a.answer = func(_ string, send func(string), _ <-chan struct{}) {
+			text := "trả lời"
+			once.Do(func() { text = strings.Repeat("x", trialOutput+1) })
+			send(text)
+		}
+	}
+	setup := func(t *testing.T) (*scriptAgent, *chatRig, string, string) {
+		a := newScriptAgent(t)
+		broken(a)
+		r := newChatRig(t, a)
+		r.turn("câu bị ngắt")
+		chat := r.until("interrupted", func(c chatReply) bool { return c.State == "interrupted" && c.Live == "" }).Chat
+		session, err := r.tr.hist.Session(chat)
+		if err != nil || session.ACP == "" {
+			t.Fatal("no session:", err)
+		}
+		before := len(r.posted())
+		r.must("chat-open:" + chat)
+		r.read()
+		req, _ := r.turnRequest("nữa", chat, nil)
+		if _, errName := r.call(req); errName != "InvalidTurn" {
+			t.Fatalf("send while interrupted: %q", errName)
+		}
+		time.Sleep(50 * time.Millisecond)
+		if len(r.posted()) != before || r.state().State != "interrupted" {
+			t.Fatalf("reconnected on its own: %q", r.kinds(before))
+		}
+		if _, msgs := r.stored(chat); len(msgs) != 2 || msgs[1].Status != "interrupted" {
+			t.Fatalf("stored: %+v", msgs)
+		}
+		return a, r, chat, session.ACP
+	}
+	resumed := func(t *testing.T, a *scriptAgent, r *chatRig, chat, session string) {
+		r.idle()
+		r.must("chat-open:" + chat)
+		r.answered("nữa")
+		if a.count("session/resume", session) != 1 || !slices.Equal(a.prompts(session), []string{"câu bị ngắt", "nữa"}) {
+			t.Fatalf("resumes %d, prompts %v", a.count("session/resume", session), a.prompts(session))
+		}
+	}
+	t.Run("reset", func(t *testing.T) {
+		a, r, chat, session := setup(t)
+		r.must("reset")
+		resumed(t, a, r, chat, session)
+	})
+	t.Run("new conversation", func(t *testing.T) {
+		a, r, chat, session := setup(t)
+		before := len(r.posted())
+		if fresh := r.must("chat-new"); fresh.Chat != "" {
+			t.Fatalf("new: %+v", fresh)
+		}
+		r.idle()
+		if r.posted()[before].Kind != "reset" {
+			t.Fatalf("worker got %q", r.kinds(before))
+		}
+		if _, blocks, _ := r.read(); len(blocks) != 0 {
+			t.Fatalf("a new conversation is empty:\n%s", blockText(blocks))
+		}
+		resumed(t, a, r, chat, session)
+	})
+}
+
+// ---- The page ----
+
+func TestOldCursorRestartsTheView(t *testing.T) {
+	a := newScriptAgent(t)
+	r := newChatRig(t, a)
+	other := r.old(r.tr.worker, a.addSession(), "khác", "đáp")
+	first := r.answered("một")
+	end, _, _ := r.read()
+	v := fmt.Sprint(end.View)
+	if same := r.must("poll:" + v + ":" + end.Next); len(same.Blocks) != 0 || same.View != first.View {
+		t.Fatalf("current view: %+v", same)
+	}
+	r.must("chat-open:" + other)
+	again := r.must("poll:" + v + ":" + end.Next)
+	if again.View == end.View || again.Chat != other || len(again.Blocks) != 2 || again.Blocks[0].Text != "khác" ||
+		again.Next != "2:0" || len(again.Models) == 0 {
+		t.Fatalf("restarted: %+v", again)
+	}
+	if same := r.must("poll:" + fmt.Sprint(again.View) + ":" + again.Next); len(same.Blocks) != 0 {
+		t.Fatalf("repeated: %+v", same)
+	}
+	if old := r.must("poll:2:0"); len(old.Blocks) != 0 || old.Chat != other {
+		t.Fatalf("the old form means the current view: %+v", old)
+	}
+	r.must("chat-new")
+	if empty := r.must("poll:" + fmt.Sprint(again.View) + ":2:0"); len(empty.Blocks) != 0 || empty.Next != "0:0" {
+		t.Fatalf("empty view: %+v", empty)
+	}
+	for _, bad := range []string{"poll:1:2:3:4", "poll:x:0:0", "poll:-1:0:0", "poll::0:0"} {
+		if _, errName := r.call(bad); errName != "InvalidAction" {
+			t.Fatalf("%q: %q", bad, errName)
+		}
+	}
+}
+
+// ---- While opening ----
+
+func TestCancelWhileOpeningSendsNothing(t *testing.T) {
+	a := newScriptAgent(t)
+	r := newChatRig(t, a)
+	session := a.addSession()
+	chat := r.old(r.tr.worker, session, "trước", "rồi")
+	r.must("chat-open:" + chat)
+	arrived, release := a.hang("session/resume")
+	defer release()
+	_, token := r.turn("đừng gửi")
+	<-arrived
+	before := len(r.posted())
+	if reply := r.must("cancel"); reply.State != "connecting" {
+		t.Fatalf("cancel: %+v", reply)
+	}
+	release()
+	after := r.refused(token, "cancelled")
+	if after.State != "ready" || after.Used != 0 || a.count("session/prompt", "") != 0 || len(r.posted()) != before {
+		t.Fatalf("after: %+v, worker got %q", after, r.kinds(before))
+	}
+	if strings.Contains(onDisk(t, r.dir), "đừng gửi") {
+		t.Fatal("recorded")
+	}
+}
+
+func TestLogoutWhileOpeningEndsAtOnce(t *testing.T) {
+	x := newHistHarness(t, 0, nil)
+	chat := x.old(x.tr.worker, "sess-old", "trước", "rồi")
+	x.must("chat-open:" + chat)
+	x.turn("đừng gửi")
+	x.expect("open", "sess-old")
+	stored, err := os.ReadFile(chatFile(t, x.dir, chat))
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	out := x.must("logout")
+	if time.Since(start) > time.Second || out.State != "closed" || out.Chat != "" || out.Turn.State != "refused" {
+		t.Fatalf("logout: %v %+v", time.Since(start), out)
+	}
+	if _, err := x.tr.hist.List(history.Query{}); err != history.ErrLocked {
+		t.Fatal("history not locked:", err)
+	}
+	// The open ends after the sign-out.
+	x.tr.event(trialEvent{"opened", "sess-old"})
+	x.silent()
+	after, err := os.ReadFile(chatFile(t, x.dir, chat))
+	if err != nil || !bytes.Equal(stored, after) {
+		t.Fatal("written after the lock:", err)
+	}
+}
+
+func TestWorkerDeathAtEveryStepOfATurn(t *testing.T) {
+	agree := func(t *testing.T, x *histHarness, chat string, used, items int, answer string) {
+		t.Helper()
+		now := x.until("stopped", func(c chatReply) bool { return c.State == "failed" && c.Turn.State != "opening" && c.Live == "" })
+		if now.Used != used || len(now.Items) != items {
+			t.Fatalf("used %d items %d, want %d %d: %+v", now.Used, len(now.Items), used, items, now)
+		}
+		if (used == 0) != (now.Turn.State == "refused" && now.Turn.Reason == "worker") {
+			t.Fatalf("turn: %+v", now.Turn)
+		}
+		var msgs []history.Message
+		for deadline := time.Now().Add(2 * time.Second); ; time.Sleep(time.Millisecond) {
+			_, msgs = x.stored(chat)
+			if answer == "none" || len(msgs) == 4 && msgs[3].Status == "interrupted" {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("stored: %+v", msgs)
+			}
+		}
+		switch {
+		case answer == "none" && len(msgs) != 2:
+			t.Fatalf("recorded: %+v", msgs)
+		case answer != "none" && (msgs[2].Text != "nữa" || msgs[3].Text != strings.TrimPrefix(answer, "-")):
+			t.Fatalf("stored: %+v", msgs)
+		}
+	}
+	// A conversation is viewed whose session the worker does not hold, so the
+	// turn has every step.
+	setup := func(t *testing.T) (*histHarness, string) {
+		x := newHistHarness(t, 0, nil)
+		chat := x.old(x.tr.worker, "sess-old", "trước", "rồi")
+		x.must("chat-open:" + chat)
+		x.attach(x.note("big.txt", strings.Repeat("a", 200<<10)))
+		return x, chat
+	}
+	t.Run("before opened", func(t *testing.T) {
+		x, chat := setup(t)
+		x.turn("nữa")
+		x.expect("open", "sess-old")
+		x.tr.failSession("transport")
+		agree(t, x, chat, 0, 1, "none")
+		x.silent()
+	})
+	for _, step := range []string{"opened", "recorded"} {
+		t.Run(step, func(t *testing.T) {
+			x, chat := setup(t)
+			reached := make(chan struct{})
+			x.tr.turnStep = func(at string) {
+				if at == step {
+					x.tr.failSession("transport")
+					close(reached)
+				}
+			}
+			x.turn("nữa")
+			x.expect("open", "sess-old")
+			x.event("opened", "sess-old")
+			select {
+			case <-reached:
+			case <-time.After(2 * time.Second):
+				t.Fatal("step not reached")
+			}
+			if step == "opened" {
+				agree(t, x, chat, 0, 1, "none")
+			} else {
+				agree(t, x, chat, 0, 1, "-")
+			}
+			x.silent()
+		})
+	}
+	t.Run("during the write", func(t *testing.T) {
+		x, chat := setup(t)
+		x.turn("nữa")
+		x.expect("open", "sess-old")
+		x.event("opened", "sess-old")
+		// Nobody reads, so the broker stays in its write.
+		x.until("writing", func(c chatReply) bool { return c.State == "streaming" })
+		x.tr.failSession("transport")
+		x.h.pr.Close()
+		agree(t, x, chat, 0, 1, "-")
+	})
+	t.Run("during the write, the pipe first", func(t *testing.T) {
+		x, chat := setup(t)
+		x.turn("nữa")
+		x.expect("open", "sess-old")
+		x.event("opened", "sess-old")
+		x.until("writing", func(c chatReply) bool { return c.State == "streaming" })
+		x.h.pr.Close()
+		agree(t, x, chat, 0, 1, "-")
+		x.tr.failSession("transport")
+		agree(t, x, chat, 0, 1, "-")
+		if got := x.notices(); !slices.Equal(got, []string{unsentNotice}) {
+			t.Fatalf("notices: %q", got)
+		}
+	})
+	t.Run("during the answer", func(t *testing.T) {
+		x, chat := setup(t)
+		x.turn("nữa")
+		x.expect("open", "sess-old")
+		x.event("opened", "sess-old")
+		if msg, ok := x.next(2 * time.Second); !ok || msg.Kind != "send" {
+			t.Fatal("not sent")
+		}
+		x.event("delta", "một phần")
+		x.tr.failSession("transport")
+		agree(t, x, chat, 1, 0, "một phần")
+		_, blocks, delta := x.read()
+		if delta != "" || !strings.Contains(blockText(blocks), "assistant: một phần") {
+			t.Fatalf("shown: %q\n%s", delta, blockText(blocks))
+		}
+	})
+}
+
+func TestNextTurnWaitsForTheStoredAnswer(t *testing.T) {
+	var mu sync.Mutex
+	var slow chan struct{}
+	entered := make(chan struct{}, 1)
+	x := newHistHarness(t, 0, func() time.Time {
+		mu.Lock()
+		wait := slow
+		mu.Unlock()
+		if wait != nil {
+			select {
+			case entered <- struct{}{}:
+			default:
+			}
+			<-wait
+		}
+		return time.Now()
+	})
+	x.must("send:một")
+	chat := x.state().Chat
+	x.expect("send", "")
+	x.event("delta", "đáp")
+
+	mu.Lock()
+	slow = make(chan struct{})
+	mu.Unlock()
+	release := sync.OnceFunc(func() {
+		mu.Lock()
+		defer mu.Unlock()
+		close(slow)
+		slow = nil
+	})
+	defer release()
+	done := make(chan bool, 1)
+	go func() { done <- x.tr.event(trialEvent{"done", ""}) }()
+	select {
+	case <-entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the answer is not stored when it ends")
+	}
+	// The disk is not finished, so nothing may start.
+	if now := x.state(); now.State != "streaming" || now.Live != chat || now.Delta != "đáp" {
+		t.Fatalf("before the answer is stored: %+v", now)
+	}
+	req, _ := x.turnRequest("hai", chat, nil)
+	for _, send := range []string{req, "send:hai"} {
+		if _, errName := x.call(send); errName != "InvalidTurn" {
+			t.Fatalf("second turn: %q", errName)
+		}
+	}
+	x.must("chat-new")
+	if now := x.state(); now.State != "streaming" {
+		t.Fatalf("reading during a slow write: %+v", now)
+	}
+	release()
+	if !<-done {
+		t.Fatal("done refused")
+	}
+	x.must("chat-open:" + chat)
+	x.idle()
+	x.turn("hai")
+	x.expect("send", "")
+}
+
+func TestDispatchReturnsWhileOpening(t *testing.T) {
+	a := newScriptAgent(t)
+	r := newChatRig(t, a)
+	chat := r.old(r.tr.worker, a.addSession(), "trước", "rồi")
+	r.must("chat-open:" + chat)
+	_, release := a.hang("session/resume")
+	defer release()
+	for _, req := range []string{"turn", "poll:0:0", "cancel", "chat-new", "chat-open:" + chat} {
+		start := time.Now()
+		var reply chatReply
+		if req == "turn" {
+			reply, _ = r.turn("nữa")
+		} else {
+			reply = r.must(req)
+		}
+		if took := time.Since(start); took > 100*time.Millisecond || reply.State != "connecting" {
+			t.Fatalf("%s took %v: %+v", req, took, reply)
+		}
+	}
+}
+
+func TestUnsavedAnswerIsShownWithANotice(t *testing.T) {
+	x := newHistHarness(t, 0, nil)
+	x.must("send:hỏi")
+	x.expect("send", "")
+	chat := x.state().Chat
+	if chat == "" {
+		t.Fatal("not recorded")
+	}
+	file := chatFile(t, x.dir, chat)
+	if err := os.Chmod(file, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(file, 0o600)
+	x.event("delta", "câu trả lời")
+	x.event("done", "")
+	now, blocks, delta := x.read()
+	text := blockText(blocks)
+	if now.State != "ready" || delta != "" || !strings.Contains(text, "assistant: câu trả lời\n") ||
+		!strings.Contains(text, "notice: Câu trả lời này chưa được lưu vào lịch sử.\n") {
+		t.Fatalf("%+v %q\n%s", now, delta, text)
+	}
+}
+
+func TestIDsNeverReachRepliesOrLogs(t *testing.T) {
+	var replies []string
+	var worker string
+	output := captureVoiceOutput(t, func() {
+		a := newScriptAgent(t)
+		var once sync.Once
+		a.answer = func(text string, send func(string), _ <-chan struct{}) {
+			reply := "đáp"
+			if text == "ngắt" {
+				once.Do(func() { reply = strings.Repeat("x", trialOutput+1) })
+			}
+			send(reply)
+		}
+		r := newChatRig(t, a)
+		worker = r.tr.worker
+		chat := r.answered("một").Chat
+		gone := r.old(r.tr.worker, "s-gone", "mất", "rồi")
+		ended := r.old("s-other-worker", "s-ended", "xong", "rồi")
+		r.must("chat-open:" + ended)
+		r.read()
+		r.must("chat-open:" + gone)
+		_, token := r.turn("nữa")
+		r.refused(token, "open")
+		r.must("chat-open:" + chat)
+		r.read()
+		r.must("chat-new")
+		r.turn("ngắt")
+		r.until("interrupted", func(c chatReply) bool { return c.State == "interrupted" && c.Live == "" })
+		r.must("reset")
+		r.idle()
+		r.must("chat-open:" + chat)
+		r.answered("hai")
+		r.read()
+		r.tr.failSession("transport")
+		r.read()
+		r.must("logout")
+		r.close()
+		replies = r.replies
+	})
+	if worker == "" || !strings.Contains(output, "ISLAND_TRIAL") {
+		t.Fatal("nothing to check")
+	}
+	secret := regexp.MustCompile(`\bs[0-9]+\b|s-gone|s-ended|s-other-worker|` + regexp.QuoteMeta(worker))
+	for _, reply := range replies {
+		if found := secret.FindString(reply); found != "" {
+			t.Fatalf("%q in a reply: %.300s", found, reply)
+		}
+	}
+	if found := secret.FindString(output); found != "" {
+		t.Fatalf("%q in the output:\n%s", found, output)
+	}
+}
+
+func TestCancelBeforeSendWithoutHistory(t *testing.T) {
+	h := newComposeHarness(t, "ready", 0)
+	h.tr.turnStep = func(at string) {
+		if at == "recorded" {
+			h.mustCall(t, "cancel")
+		}
+	}
+	var reply trialView
+	if err := json.Unmarshal([]byte(h.mustCall(t, "send:đừng gửi")), &reply); err != nil {
+		t.Fatal(err)
+	}
+	if reply.State != "ready" || reply.Used != 0 {
+		t.Fatalf("cancelled before the send: %+v", reply)
+	}
+}
+
+// ---- The lifetime ----
+
+// readable checks that the history can still be read and nothing sent.
+func readable(t *testing.T, r *chatRig, chat string, want ...string) {
+	t.Helper()
+	r.must("chat-new")
+	opened := r.must("chat-open:" + chat)
+	if opened.Access != "ended" {
+		t.Fatalf("access: %+v", opened)
+	}
+	_, blocks, _ := r.read()
+	for _, text := range want {
+		if !strings.Contains(blockText(blocks), text) {
+			t.Fatalf("missing %q:\n%s", text, blockText(blocks))
+		}
+	}
+	req, _ := r.turnRequest("nữa", chat, nil)
+	for _, send := range []string{req, "send:nữa", "reset", "model:default"} {
+		if _, errName := r.call(send); errName == "" {
+			t.Fatalf("%.10s accepted without a worker", send)
+		}
+	}
+	if r.broker.Err() != nil {
+		t.Fatal("the broker ended with the worker")
+	}
+}
+
+func TestHistoryReadableAfterWorkerEnds(t *testing.T) {
+	a := newScriptAgent(t)
+	r := newChatRig(t, a)
+	chat := r.answered("một").Chat
+	r.kill()
+	if code := r.ended(); code != 79 {
+		t.Fatalf("exit code %d", code)
+	}
+	if r.worker.Err() == nil {
+		t.Fatal("the worker's time goes on")
+	}
+	now := r.state()
+	if now.State != "failed" || now.Access != "ended" {
+		t.Fatalf("after the worker: %+v", now)
+	}
+	readable(t, r, chat, "user: một", "assistant: reply")
+}
+
+func TestHistoryReadableAtTurnLimit(t *testing.T) {
+	a := newScriptAgent(t)
+	r := newChatRigUsed(t, a, trialLimit-1)
+	r.turn("câu cuối")
+	chat := r.until("at the limit", func(c chatReply) bool { return c.State == "limit" }).Chat
+	if code := r.ended(); code != 0 {
+		t.Fatalf("exit code %d", code)
+	}
+	if now := r.state(); now.State != "limit" || now.Access != "ended" || now.Used != trialLimit {
+		t.Fatalf("after the last turn: %+v", now)
+	}
+	readable(t, r, chat, "user: câu cuối", "assistant: reply")
+}
+
+func TestWorkerEndSavesTheLiveAnswer(t *testing.T) {
+	a := newScriptAgent(t)
+	chunks := gate(a)
+	r := newChatRig(t, a)
+	r.turn("hỏi")
+	chat := r.until("streaming", func(c chatReply) bool { return c.State == "streaming" }).Chat
+	chunks <- "một phần"
+	r.until("first part", func(c chatReply) bool { return c.Delta == "một phần" })
+	r.must("chat-new")
+	r.kill()
+	r.ended()
+	now := r.state()
+	if now.State != "failed" || now.Live != "" {
+		t.Fatalf("after the worker: %+v", now)
+	}
+	if _, msgs := r.stored(chat); len(msgs) != 2 || msgs[1].Text != "một phần" || msgs[1].Status != "interrupted" {
+		t.Fatalf("stored: %+v", msgs)
+	}
+	readable(t, r, chat, "assistant: một phần")
+}
+
+// A worker out of time is one that ended.
+func TestWorkerTimeoutKeepsTheBroker(t *testing.T) {
+	a := newScriptAgent(t)
+	r := newChatRigFor(t, a, 0, 3*time.Second)
+	chat := r.answered("một").Chat
+	if code := r.ended(); code != 79 || r.worker.Err() != context.DeadlineExceeded {
+		t.Fatalf("exit code %d, %v", code, r.worker.Err())
+	}
+	if now := r.state(); now.State != "failed" {
+		t.Fatalf("after the worker: %+v", now)
+	}
+	if got := r.notices(); !slices.Equal(got, []string{ended("timeout")}) {
+		t.Fatalf("notices: %q", got)
+	}
+	readable(t, r, chat, "user: một")
+}
+
+func TestLogoutLocksHistory(t *testing.T) {
+	lockedForGood := func(t *testing.T, dir string) {
+		t.Helper()
+		next, err := history.Open(dir, time.Now)
+		if err != nil {
+			t.Fatal("the next login:", err)
+		}
+		defer next.Close()
+		if page, err := next.List(history.Query{}); err != nil || len(page.Rows) != 0 {
+			t.Fatalf("shown to the next login: %+v %v", page.Rows, err)
+		}
+	}
+	t.Run("signed out", func(t *testing.T) {
+		a := newScriptAgent(t)
+		r := newChatRig(t, a)
+		chat := r.answered("bí mật").Chat
+		if out := r.must("logout"); out.State != "closed" || out.Chat != "" {
+			t.Fatalf("logout: %+v", out)
+		}
+		r.ended()
+		if r.broker.Err() == nil || r.worker.Err() == nil {
+			t.Fatal("still running after the sign-out")
+		}
+		for _, req := range []string{"chat-open:" + chat, "chat-new", "chat-carry"} {
+			if _, errName := r.call(req); errName != "InvalidAction" {
+				t.Fatalf("%.10s after the sign-out: %q", req, errName)
+			}
+		}
+		r.tr.closeHistory()
+		lockedForGood(t, r.dir)
+	})
+	t.Run("lock not written", func(t *testing.T) {
+		a := newScriptAgent(t)
+		r := newChatRig(t, a)
+		r.answered("bí mật")
+		profiles, _ := filepath.Glob(filepath.Join(r.dir, "*", "chats"))
+		if len(profiles) != 1 {
+			t.Fatal("profiles:", profiles)
+		}
+		profile := filepath.Dir(profiles[0])
+		if err := os.Chmod(profile, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		defer os.Chmod(profile, 0o700)
+		out := r.must("logout")
+		if out.State != "failed" || r.broker.Err() != nil {
+			t.Fatalf("reported as complete: %+v", out)
+		}
+		if _, blocks, _ := r.read(); !strings.Contains(blockText(blocks), "Chưa đăng xuất xong") {
+			t.Fatalf("no notice:\n%s", blockText(blocks))
+		}
+		if _, errName := r.call("chat-new"); errName != "InvalidAction" {
+			t.Fatalf("reading after sign-out: %q", errName)
+		}
+		if err := os.Chmod(profile, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		// Ending the broker writes the lock that could not be written.
+		r.tr.closeHistory()
+		lockedForGood(t, r.dir)
+	})
+	t.Run("sign-out again", func(t *testing.T) {
+		x := newHistHarness(t, 0, nil)
+		x.old(x.tr.worker, "sess-old", "bí mật", "rồi")
+		profiles, _ := filepath.Glob(filepath.Join(x.dir, "*", "chats"))
+		profile := filepath.Dir(profiles[0])
+		if err := os.Chmod(profile, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		defer os.Chmod(profile, 0o700)
+		if out := x.must("logout"); out.State != "failed" {
+			t.Fatalf("reported as complete: %+v", out)
+		}
+		if err := os.Chmod(profile, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if out := x.must("logout"); out.State != "closed" {
+			t.Fatalf("second sign-out: %+v", out)
+		}
+		x.tr.closeHistory()
+		lockedForGood(t, x.dir)
+	})
+}
+
+func TestSignalClosesTheStore(t *testing.T) {
+	for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP} {
+		// The test survives the signal even if the broker ignores it.
+		guard := make(chan os.Signal, 1)
+		signal.Notify(guard, sig)
+		ctx, stop := brokerContext()
+		if err := syscall.Kill(os.Getpid(), sig); err != nil {
+			t.Fatal(err)
+		}
+		<-guard
+		select {
+		case <-ctx.Done():
+		case <-time.After(time.Second):
+			t.Errorf("%v does not end the broker", sig)
+		}
+		stop()
+		signal.Stop(guard)
+	}
+
+	x := newHistHarness(t, 0, nil)
+	x.must("send:hỏi")
+	x.expect("send", "")
+	chat := x.state().Chat
+	x.event("delta", "một phần")
+	if _, err := history.Open(x.dir, time.Now); err != history.ErrBusy {
+		t.Fatal("not held:", err)
+	}
+	x.tr.closeHistory()
+	next, err := history.Open(x.dir, time.Now)
+	if err != nil {
+		t.Fatal("the profile is still held:", err)
+	}
+	defer next.Close()
+	_, msgs, err := next.Read(chat)
+	if err != nil || len(msgs) != 2 || msgs[1].Text != "một phần" || msgs[1].Status != "interrupted" {
+		t.Fatalf("stored: %+v %v", msgs, err)
+	}
+	// What still comes from the worker changes nothing.
+	x.tr.event(trialEvent{"done", ""})
+}
+
+func TestAnswerWithoutTextStillHasItsRow(t *testing.T) {
+	x := newHistHarness(t, 0, nil)
+	x.must("send:hỏi")
+	x.expect("send", "")
+	x.tr.failSession("transport")
+	_, blocks, _ := x.read()
+	var rows []chatBlock
+	for _, block := range blocks {
+		if block.Status != "" {
+			rows = append(rows, block)
+		}
+	}
+	if len(rows) != 1 || rows[0].Text != "Lượt bị ngắt." || rows[0].Status != "interrupted" || rows[0].Message == 0 || rows[0].Ended == 0 {
+		t.Fatalf("no row for the answer:\n%s", blockText(blocks))
+	}
+}
+
+// A turn on its way when the broker closes the store must not go unrecorded.
+func TestNothingIsSentOnceTheStoreIsClosed(t *testing.T) {
+	x := newHistHarness(t, 0, nil)
+	x.tr.turnStep = func(at string) {
+		if at == "opened" {
+			x.tr.closeHistory()
+		}
+	}
+	_, token := x.turn("không ghi được")
+	x.refused(token, "worker")
+	x.silent()
+}
+
+// ---- The page of today keeps working ----
+
+func TestOldRequestsStillRecord(t *testing.T) {
+	a := newScriptAgent(t)
+	var once sync.Once
+	a.answer = func(text string, send func(string), _ <-chan struct{}) {
+		reply := "đáp"
+		if text == "hai" {
+			once.Do(func() { reply = strings.Repeat("x", trialOutput+1) })
+		}
+		send(reply)
+	}
+	r := newChatRig(t, a)
+	before := len(r.posted())
+	// It clears its draft only if the reply to send already counts the turn.
+	if reply := r.must("send:một"); reply.State != "streaming" || reply.Used != 1 {
+		t.Fatalf("send: %+v", reply)
+	}
+	first := r.idle().Chat
+	r.must("send:hai")
+	r.until("interrupted", func(c chatReply) bool { return c.State == "interrupted" && c.Live == "" })
+	r.must("reset")
+	r.idle()
+	// "New conversation" on that page is reset: the next text does not go into
+	// the old conversation, and no open holds the reply back.
+	if reply := r.must("send:ba"); reply.State != "streaming" || reply.Used != 3 {
+		t.Fatalf("send after reset: %+v", reply)
+	}
+	last := r.idle()
+	_, blocks, _ := r.read()
+	text := blockText(blocks)
+	for _, want := range []string{"user: một", "user: hai", "Phiên mới", "user: ba"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("the page lost %q:\n%s", want, text)
+		}
+	}
+	if last.Chat == first || len(r.chats()) != 2 {
+		t.Fatalf("conversations: %+v", r.chats())
+	}
+	if got := r.kinds(before); got != "send send reset open send" {
+		t.Fatalf("worker got %q", got)
+	}
+	if _, msgs := r.stored(first); len(msgs) != 4 {
+		t.Fatalf("first conversation: %+v", msgs)
+	}
+}
+
+// ---- The session ends once, whoever notices ----
+
+const lockNotice = "[Không khóa được lịch sử · Chưa đăng xuất xong · Bấm Đăng xuất lại.]"
+
+func ended(reason string) string {
+	return "[Phiên đã dừng · " + reason + " · Không tự gửi lại.]"
+}
+
+// notices lists the page's notices that do not stand for an answer.
+func (u *chatUI) notices() []string {
+	u.t.Helper()
+	var texts []string
+	_, blocks, _ := u.read()
+	for _, block := range blocks {
+		if block.Role == "notice" && block.Status == "" {
+			texts = append(texts, block.Text)
+		}
+	}
+	return texts
+}
+
+// clog fills the pipe, so that the next write to the worker stays in it.
+func (x *histHarness) clog() {
+	x.t.Helper()
+	_ = x.tr.pipe.SetWriteDeadline(time.Now().Add(50 * time.Millisecond))
+	if _, err := x.tr.pipe.Write(make([]byte, 4<<20)); err == nil {
+		x.t.Fatal("the pipe did not fill")
+	}
+	_ = x.tr.pipe.SetWriteDeadline(time.Time{})
+}
+
+// stuck sends a request and returns once it is writing to the worker.
+func (x *histHarness) stuck(request string) (done chan struct{}) {
+	x.t.Helper()
+	done = make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = x.tr.Dispatch(":1.ui", request)
+	}()
+	for deadline := time.Now().Add(2 * time.Second); x.tr.pipeMu.TryLock(); time.Sleep(time.Millisecond) {
+		x.tr.pipeMu.Unlock()
+		if time.Now().After(deadline) {
+			x.t.Fatal("never wrote")
+		}
+	}
+	return done
+}
+
+func wait(t *testing.T, done chan struct{}) {
+	t.Helper()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("still waiting for it to finish")
+	}
+}
+
+// draft stages a picture, which has a thumbnail, and a text too large for the pipe.
+func (x *histHarness) draft() []stagedItem {
+	x.t.Helper()
+	picture := mustWriteFile(x.t, x.t.TempDir(), "a.png", testPNG(x.t, 8, 8))
+	items := x.attach(picture, x.note("big.txt", strings.Repeat("a", 200<<10))).Items
+	if len(items) != 2 || items[0].Thumb == "" {
+		x.t.Fatalf("draft: %+v", items)
+	}
+	return items
+}
+
+// settled checks what is left once the session has ended.
+func (x *histHarness) settled(state string, used int, draft []stagedItem, notices ...string) chatReply {
+	x.t.Helper()
+	now := x.until("settled", func(c chatReply) bool { return c.Live == "" && c.Turn.State != "opening" })
+	if now.State != state || now.Used != used {
+		x.t.Fatalf("state %s used %d, want %s %d", now.State, now.Used, state, used)
+	}
+	if !slices.Equal(now.Items, draft) {
+		x.t.Fatalf("draft: %+v, want %+v", now.Items, draft)
+	}
+	for _, item := range draft {
+		if path, ok := parseFileURL(item.Thumb); ok {
+			if _, err := os.Stat(path); err != nil {
+				x.t.Fatal("thumbnail:", err)
+			}
+		}
+	}
+	if got := x.notices(); !slices.Equal(got, notices) {
+		x.t.Fatalf("notices: %q, want %q", got, notices)
+	}
+	return now
+}
+
+func (x *histHarness) disk(chat string, statusAndText ...string) {
+	x.t.Helper()
+	var got []string
+	want := statusAndText
+	for deadline := time.Now().Add(2 * time.Second); ; time.Sleep(time.Millisecond) {
+		_, msgs := x.stored(chat)
+		got = nil
+		for _, m := range msgs {
+			got = append(got, strings.TrimPrefix(m.Status+":"+m.Text, ":"))
+		}
+		if slices.Equal(got, want) {
+			return
+		}
+		if time.Now().After(deadline) {
+			x.t.Fatalf("on disk: %q, want %q", got, want)
+		}
+	}
+}
+
+func TestSessionEndsOnceWhenTheSendFails(t *testing.T) {
+	setup := func(t *testing.T) (*histHarness, []stagedItem) {
+		x := newHistHarness(t, 0, nil)
+		draft := x.draft()
+		x.turn("nữa")
+		x.until("writing", func(c chatReply) bool { return c.State == "streaming" })
+		return x, draft
+	}
+	check := func(t *testing.T, x *histHarness, draft []stagedItem, notice string) {
+		t.Helper()
+		now := x.settled("failed", 0, draft, notice)
+		if now.Turn.State != "refused" || now.Turn.Reason != "worker" {
+			t.Fatalf("turn: %+v", now.Turn)
+		}
+		x.disk(now.Chat, "nữa", "interrupted:")
+	}
+	t.Run("write error, then worker end", func(t *testing.T) {
+		x, draft := setup(t)
+		x.h.pr.Close()
+		check(t, x, draft, unsentNotice)
+		x.tr.failSession("transport")
+		check(t, x, draft, unsentNotice)
+	})
+	t.Run("worker end, then write error", func(t *testing.T) {
+		x, draft := setup(t)
+		x.tr.failSession("transport")
+		x.h.pr.Close()
+		check(t, x, draft, ended("transport"))
+		x.tr.failSession("transport")
+		check(t, x, draft, ended("transport"))
+	})
+}
+
+func TestSessionEndsOnceWhenTheOpenFails(t *testing.T) {
+	setup := func(t *testing.T) (*histHarness, string, []stagedItem) {
+		x := newHistHarness(t, 0, nil)
+		chat := x.old(x.tr.worker, "sess-old", "trước", "rồi")
+		x.must("chat-open:" + chat)
+		return x, chat, x.draft()
+	}
+	check := func(t *testing.T, x *histHarness, chat string, draft []stagedItem, notice string) {
+		t.Helper()
+		now := x.settled("failed", 0, draft, notice)
+		if now.Turn.State != "refused" || now.Turn.Reason != "worker" {
+			t.Fatalf("turn: %+v", now.Turn)
+		}
+		x.disk(chat, "trước", "done:rồi")
+	}
+	t.Run("post fails, then worker end", func(t *testing.T) {
+		x, chat, draft := setup(t)
+		x.h.pr.Close()
+		x.turn("nữa")
+		check(t, x, chat, draft, unsentNotice)
+		x.tr.failSession("transport")
+		check(t, x, chat, draft, unsentNotice)
+	})
+	t.Run("worker end, then post fails", func(t *testing.T) {
+		x, chat, draft := setup(t)
+		x.tr.pipeMu.Lock() // holds the post back
+		x.turn("nữa")
+		x.tr.failSession("transport")
+		x.h.pr.Close()
+		x.tr.pipeMu.Unlock()
+		time.Sleep(50 * time.Millisecond) // the post has nothing to show
+		check(t, x, chat, draft, ended("transport"))
+	})
+}
+
+func TestSessionEndsOnceWhenCancelFails(t *testing.T) {
+	setup := func(t *testing.T) (*histHarness, []stagedItem) {
+		x := newHistHarness(t, 0, nil)
+		x.must("send:hỏi")
+		x.expect("send", "")
+		x.event("delta", "một phần")
+		return x, x.draft() // for the next turn
+	}
+	check := func(t *testing.T, x *histHarness, draft []stagedItem, notice string) {
+		t.Helper()
+		now := x.settled("failed", 1, draft, notice)
+		x.disk(now.Chat, "hỏi", "interrupted:một phần")
+		if _, blocks, delta := x.read(); delta != "" || !strings.Contains(blockText(blocks), "assistant: một phần\n") {
+			t.Fatalf("answer: %q\n%s", delta, blockText(blocks))
+		}
+	}
+	t.Run("cancel fails, then worker end", func(t *testing.T) {
+		x, draft := setup(t)
+		x.h.pr.Close()
+		x.must("cancel")
+		check(t, x, draft, unsentNotice)
+		x.tr.event(trialEvent{"cancelled", ""}) // too late
+		x.tr.failSession("transport")
+		check(t, x, draft, unsentNotice)
+	})
+	t.Run("worker end, then cancel fails", func(t *testing.T) {
+		x, draft := setup(t)
+		x.clog()
+		done := x.stuck("cancel")
+		x.tr.failSession("transport")
+		x.h.pr.Close()
+		wait(t, done)
+		check(t, x, draft, ended("transport"))
+	})
+}
+
+func TestDraftSurvivesALostModelChangeOrReconnect(t *testing.T) {
+	for _, c := range []struct {
+		request, notice string
+		used            int
+		setup           func(t *testing.T) (*histHarness, []stagedItem)
+	}{
+		{"model:gemini-x", "[Không gửi được yêu cầu đổi mô hình.]", 0, func(t *testing.T) (*histHarness, []stagedItem) {
+			x := newHistHarness(t, 0, nil)
+			x.tr.mu.Lock()
+			x.tr.view.Models, x.tr.hasCatalog = []acp.Choice{{Value: "gemini-x", Name: "X"}}, true
+			x.tr.mu.Unlock()
+			return x, x.draft()
+		}},
+		{"reset", "[Không gửi được yêu cầu đặt lại.]", 1, func(t *testing.T) (*histHarness, []stagedItem) {
+			x := newHistHarness(t, 0, nil)
+			x.must("send:hỏi")
+			x.expect("send", "")
+			draft := x.draft() // for the next turn
+			x.event("interrupted", "timeout")
+			return x, draft
+		}},
+	} {
+		kind, _, _ := strings.Cut(c.request, ":")
+		t.Run(kind+", write error then worker end", func(t *testing.T) {
+			x, draft := c.setup(t)
+			x.h.pr.Close()
+			x.must(c.request)
+			x.settled("failed", c.used, draft, c.notice)
+			x.tr.failSession("transport")
+			x.settled("failed", c.used, draft, c.notice)
+		})
+		t.Run(kind+", worker end then write error", func(t *testing.T) {
+			x, draft := c.setup(t)
+			x.clog()
+			done := x.stuck(c.request)
+			x.tr.failSession("transport")
+			x.h.pr.Close()
+			wait(t, done)
+			x.settled("failed", c.used, draft, ended("transport"))
+		})
+	}
+}
+
+// The worker ends by itself after its last turn, so a "cancel" that cannot be
+// written does not say the turn failed. What the worker wrote says.
+func TestCancelRacingTheLastTurn(t *testing.T) {
+	setup := func(t *testing.T) (*histHarness, string) {
+		x := newHistHarness(t, trialLimit-1, nil)
+		x.must("send:cuối")
+		x.expect("send", "")
+		x.event("delta", "đủ")
+		return x, x.state().Chat
+	}
+	atLimit := func(t *testing.T, x *histHarness, chat string) {
+		t.Helper()
+		x.settled("limit", trialLimit, []stagedItem{})
+		x.disk(chat, "cuối", "done:đủ")
+	}
+	t.Run("cancel fails, then done", func(t *testing.T) {
+		x, chat := setup(t)
+		x.h.pr.Close()
+		x.must("cancel")
+		x.event("done", "")
+		atLimit(t, x, chat)
+		x.tr.workerEnded()
+		atLimit(t, x, chat)
+	})
+	t.Run("done, then cancel fails", func(t *testing.T) {
+		x, chat := setup(t)
+		x.clog()
+		done := x.stuck("cancel")
+		x.event("done", "")
+		x.h.pr.Close()
+		wait(t, done)
+		atLimit(t, x, chat)
+		x.tr.failSession("transport") // a crash after the last answer
+		atLimit(t, x, chat)
+	})
+	// No "done" ever comes: the end of the worker ends the turn.
+	lost := func(t *testing.T, x *histHarness, chat string, draft []stagedItem) {
+		t.Helper()
+		x.settled("failed", trialLimit, draft, ended("transport"))
+		x.disk(chat, "cuối", "interrupted:đủ")
+	}
+	t.Run("cancel fails, then worker end", func(t *testing.T) {
+		x, chat := setup(t)
+		draft := x.draft()
+		x.h.pr.Close()
+		x.must("cancel")
+		x.tr.failSession("transport")
+		lost(t, x, chat, draft)
+	})
+	t.Run("worker end, then cancel fails", func(t *testing.T) {
+		x, chat := setup(t)
+		draft := x.draft()
+		x.clog()
+		done := x.stuck("cancel")
+		x.tr.failSession("transport")
+		x.h.pr.Close()
+		wait(t, done)
+		lost(t, x, chat, draft)
+	})
+}
+
+func TestSessionEndsOnceWhenTheLockFails(t *testing.T) {
+	for _, order := range []string{"lock failure, then worker end", "worker end, then lock failure"} {
+		t.Run(order, func(t *testing.T) {
+			var after, reply chatReply
+			var page []string
+			var profile string
+			var msgs []history.Message
+			output := captureVoiceOutput(t, func() {
+				a := newScriptAgent(t)
+				chunks := gate(a)
+				r := newChatRig(t, a)
+				r.turn("hỏi")
+				chat := r.until("streaming", func(c chatReply) bool { return c.State == "streaming" }).Chat
+				chunks <- "một phần"
+				r.received("một phần")
+				folders, _ := filepath.Glob(filepath.Join(r.dir, "*", "chats"))
+				profile = filepath.Dir(folders[0])
+				if strings.HasPrefix(order, "worker") {
+					r.kill()
+					r.ended()
+				}
+				if err := os.Chmod(profile, 0o500); err != nil {
+					t.Error(err)
+				}
+				reply = r.must("logout")
+				if !strings.HasPrefix(order, "worker") {
+					r.ended()
+				}
+				after, page = r.state(), r.notices()
+				data, _ := os.ReadFile(chatFile(t, r.dir, chat))
+				msgs = []history.Message{{Text: string(data)}}
+				_ = os.Chmod(profile, 0o700)
+				r.close()
+			})
+			if reply.State != "failed" || after.State != "failed" || after.Used != 1 || after.Live != "" || len(after.Items) != 0 {
+				t.Fatalf("after: %+v", after)
+			}
+			if !slices.Equal(page, []string{lockNotice}) {
+				t.Fatalf("notices: %q", page)
+			}
+			if !strings.Contains(msgs[0].Text, `"status":"interrupted"`) && !strings.Contains(msgs[0].Text, `"Status":"interrupted"`) {
+				t.Fatalf("on disk: %s", msgs[0].Text)
+			}
+			// session.sh says the history stays readable on this line.
+			if strings.HasPrefix(order, "lock") && (strings.Contains(output, "worker-ended") || !strings.Contains(output, "ISLAND_TRIAL discarded")) {
+				t.Fatalf("output:\n%s", output)
+			}
+		})
+	}
+}
+
+// ---- The smaller findings of the review ----
+
+func TestBlankAnswerHasTheWordsOfItsStatus(t *testing.T) {
+	x := newHistHarness(t, 0, nil)
+	for status, words := range map[string]string{"stopped": "Đã dừng.", "interrupted": "Lượt bị ngắt.", "done": "Gemini không trả về văn bản."} {
+		chat, _, err := x.tr.hist.BeginTurn("", "m", "e", "hỏi "+status, nil)
+		if err == nil {
+			_, err = x.tr.hist.EndTurn(chat, history.Message{Text: " \n ", Status: status})
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		x.must("chat-open:" + chat)
+		_, blocks, _ := x.read()
+		if len(blocks) != 2 || blocks[1].Text != words || blocks[1].Status != status {
+			t.Fatalf("%s:\n%s", status, blockText(blocks))
+		}
+	}
+	x.must("chat-new")
+	x.must("send:dừng")
+	x.expect("send", "")
+	x.event("delta", " \n ")
+	x.event("cancelled", "")
+	_, blocks, _ := x.read()
+	if len(blocks) != 2 || blocks[1].Text != "[Đã dừng.]" || blocks[1].Status != "stopped" {
+		t.Fatalf("live:\n%s", blockText(blocks))
+	}
+}
+
+func TestSessionIDMustFitTheStore(t *testing.T) {
+	for _, c := range []struct {
+		size int
+		ok   bool
+	}{{1024, true}, {1025, false}} {
+		x := newHistHarness(t, 0, nil)
+		chat := x.old(x.tr.worker, "sess-old", "trước", "rồi")
+		x.must("chat-open:" + chat)
+		x.turn("nữa")
+		x.expect("open", "sess-old")
+		if got := x.tr.event(trialEvent{"opened", strings.Repeat("s", c.size)}); got != c.ok {
+			t.Fatalf("%d bytes accepted: %v", c.size, got)
+		}
+		if c.ok {
+			x.expect("send", "")
+			continue
+		}
+		x.silent()
+		x.disk(chat, "trước", "done:rồi")
+	}
+}
+
+func TestEmptyFieldsAreNotSent(t *testing.T) {
+	x := newHistHarness(t, 0, nil)
+	raw := x.h.mustCall(t, "poll:0:0")
+	for _, key := range []string{`"View":`, `"Access":`} {
+		if !strings.Contains(raw, key) {
+			t.Fatalf("no %s in %s", key, raw)
+		}
+	}
+	for _, key := range []string{`"Chat":`, `"Title":`, `"Live":`, `"Rev":`, `"Turn":`} {
+		if strings.Contains(raw, key) {
+			t.Fatalf("empty %s in %s", key, raw)
+		}
+	}
+	x.must("send:hỏi")
+	x.expect("send", "")
+	raw = x.h.mustCall(t, "poll:0:0")
+	for _, key := range []string{`"Chat":`, `"Title":"hỏi"`, `"Live":`, `"Rev":`, `"Turn":{"State":"sent"}`} {
+		if !strings.Contains(raw, key) {
+			t.Fatalf("no %s in %s", key, raw)
+		}
+	}
+}
+
+func TestNothingIsRecordedOnceTheBrokerEnds(t *testing.T) {
+	x := newHistHarness(t, 0, nil)
+	chat := x.old(x.tr.worker, "sess-old", "trước", "rồi")
+	x.must("chat-open:" + chat)
+	x.tr.turnStep = func(at string) {
+		if at == "opened" {
+			over, cancel := context.WithCancel(context.Background())
+			cancel()
+			x.tr.serveWorker(over, over, func() {}, strings.NewReader(""), func() error { return nil })
+		}
+	}
+	_, token := x.turn("nữa")
+	x.expect("open", "sess-old")
+	x.event("opened", "sess-old")
+	x.refused(token, "worker")
+	x.silent()
+	x.disk(chat, "trước", "done:rồi")
+}
+
+func TestEmptiedDraftsAreForgotten(t *testing.T) {
+	x := newHistHarness(t, 0, nil)
+	chat := x.old(x.tr.worker, "sess-old", "trước", "rồi")
+	x.must("chat-open:" + chat)
+	x.attach(x.note("a.txt", "a"))
+	x.turn("nữa")
+	x.expect("open", "sess-old")
+	x.must("chat-new") // the draft waits with its conversation
+	x.event("opened", "sess-old")
+	x.expect("send", "")
+	x.tr.mu.Lock()
+	defer x.tr.mu.Unlock()
+	if len(x.tr.drafts) != 0 {
+		t.Fatalf("drafts: %v", x.tr.drafts)
+	}
+}
+
+// privateBus starts a bus of its own and returns how to join it.
+func privateBus(t *testing.T) func() *dbus.Conn {
+	t.Helper()
+	if _, err := exec.LookPath("dbus-daemon"); err != nil {
+		t.Skip("dbus-daemon is not installed")
+	}
+	// A socket path has to be short, which t.TempDir is not.
+	sockets, err := os.MkdirTemp("", "bus")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(sockets) })
+	// The shell stops the bus and removes the folder once its input closes, which
+	// happens also when a test run dies without running any cleanup.
+	daemon := exec.Command("sh", "-c", `dbus-daemon --session --nofork --print-address=1 --address="unix:path=$1/s" &
+exec >/dev/null; cat; kill $!; wait; rm -r -- "$1"`, "sh", sockets)
+	in, err := daemon.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := daemon.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := daemon.Start(); err != nil {
+		t.Fatal(err)
+	}
+	// Runs before the removal of the folder.
+	t.Cleanup(func() { _ = in.Close(); _ = daemon.Wait() })
+	addr, err := bufio.NewReader(out).ReadString('\n')
+	if err != nil {
+		t.Fatal(err)
+	}
+	dial := func() *dbus.Conn {
+		c, err := dbus.Connect(strings.TrimSpace(addr))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = c.Close() })
+		return c
+	}
+	return dial
+}
+
+func TestHistoryIsHeldOnlyWithTheBusName(t *testing.T) {
+	dial := privateBus(t)
+	broker := func() *trial {
+		return newTrial(trialView{State: "login"}, nil, nil, func() {}, "", t.TempDir())
+	}
+	dir := filepath.Join(t.TempDir(), "history")
+
+	other := dial()
+	if _, err := other.RequestName(trialName, dbus.NameFlagDoNotQueue); err != nil {
+		t.Fatal(err)
+	}
+	ran := false
+	server := dial()
+	if code := broker().hold(context.Background(), server, dir, func() int { ran = true; return 0 }); code != 77 || ran {
+		t.Fatalf("name taken: %d, ran %v", code, ran)
+	}
+	// Nothing answers for the broker that was refused.
+	client := dial()
+	if _, err := client.RequestName("org.kde.plasmashell", dbus.NameFlagDoNotQueue); err != nil {
+		t.Fatal(err)
+	}
+	refused := client.Object(server.Names()[0], "/Chat").Call(trialName+".Dispatch", 0, "poll:0:0").Err
+	var failure dbus.Error
+	gone := []string{"org.freedesktop.DBus.Error.NoSuchObject", "org.freedesktop.DBus.Error.UnknownInterface"}
+	if !errors.As(refused, &failure) || !slices.Contains(gone, failure.Name) {
+		t.Fatal("still exported:", refused)
+	}
+	if _, err := os.Lstat(dir); !os.IsNotExist(err) {
+		t.Fatal("the history was opened without the name:", err)
+	}
+	if _, err := other.ReleaseName(trialName); err != nil {
+		t.Fatal(err)
+	}
+	code := broker().hold(context.Background(), dial(), dir, func() int {
+		if _, err := history.Open(dir, time.Now); err != history.ErrBusy {
+			t.Error("not held while running:", err)
+		}
+		return 78
+	})
+	if code != 78 {
+		t.Fatalf("code %d", code)
+	}
+	next, err := history.Open(dir, time.Now)
+	if err != nil {
+		t.Fatal("still held after the way out:", err)
+	}
+	next.Close()
+}
+
+// A panel calls the moment the name appears, while the history is still being
+// opened.
+func TestCallWaitsForTheHistory(t *testing.T) {
+	start := func(t *testing.T) (call chan *dbus.Call, open func(), end func(), code chan int) {
+		dial := privateBus(t)
+		server, client := dial(), dial()
+		if _, err := client.RequestName("org.kde.plasmashell", dbus.NameFlagDoNotQueue); err != nil {
+			t.Fatal(err)
+		}
+		if err := client.AddMatchSignal(dbus.WithMatchMember("NameOwnerChanged"), dbus.WithMatchArg(0, trialName)); err != nil {
+			t.Fatal(err)
+		}
+		owned := make(chan *dbus.Signal, 8)
+		client.Signal(owned)
+		tr := newTrial(trialView{State: "login"}, server, nil, func() {}, "", t.TempDir())
+		slow := make(chan struct{})
+		tr.turnStep = func(at string) {
+			if at == "history" {
+				<-slow
+			}
+		}
+		alive, end := context.WithCancel(context.Background())
+		open = sync.OnceFunc(func() { close(slow) })
+		ran := make(chan int, 1)
+		dir := filepath.Join(t.TempDir(), "history")
+		go func() {
+			ran <- tr.hold(alive, server, dir, func() int { <-alive.Done(); return 0 })
+		}()
+		returned, stopped := make(chan int, 1), make(chan struct{})
+		go func() {
+			defer close(stopped)
+			returned <- <-ran
+		}()
+		t.Cleanup(func() {
+			open()
+			end()
+			wait(t, stopped)
+		})
+		select {
+		case <-owned:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the name never appeared")
+		}
+		call = client.Object(trialName, "/Chat").Go(trialName+".Dispatch", 0, make(chan *dbus.Call, 1), "poll:0:0").Done
+		select {
+		case early := <-call:
+			t.Fatalf("answered before the history was open: %v %v", early.Body, early.Err)
+		case <-time.After(200 * time.Millisecond):
+		}
+		return call, open, end, returned
+	}
+	finish := func(t *testing.T, code chan int) {
+		t.Helper()
+		select {
+		case got := <-code:
+			if got != 0 {
+				t.Fatalf("code %d", got)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("the broker did not end")
+		}
+	}
+	answer := func(t *testing.T, call chan *dbus.Call) (string, error) {
+		t.Helper()
+		select {
+		case done := <-call:
+			var reply string
+			if done.Err != nil {
+				return "", done.Err
+			}
+			return reply, done.Store(&reply)
+		case <-time.After(5 * time.Second):
+			t.Fatal("still waiting")
+			return "", nil
+		}
+	}
+	t.Run("answered once it is open", func(t *testing.T) {
+		call, open, end, code := start(t)
+		open()
+		reply, err := answer(t, call)
+		if err != nil || !strings.Contains(reply, `"Access":"open"`) {
+			t.Fatalf("reply %q, %v", reply, err)
+		}
+		end()
+		finish(t, code)
+	})
+	t.Run("ended with the broker", func(t *testing.T) {
+		call, open, end, code := start(t)
+		end()
+		var failure dbus.Error
+		if _, err := answer(t, call); !errors.As(err, &failure) || failure.Name != "org.example.Ended" {
+			t.Fatal("after the end:", err)
+		}
+		open()
+		finish(t, code)
+	})
+}
+
+// ---- The end of a session and of a sign-out, continued ----
+
+// unwritable makes the profile refuse writes, so that it cannot be locked.
+func unwritable(t *testing.T, dir string) (restore func()) {
+	t.Helper()
+	folders, _ := filepath.Glob(filepath.Join(dir, "*"))
+	var profiles []string
+	for _, folder := range folders {
+		if st, err := os.Stat(folder); err == nil && st.IsDir() {
+			profiles = append(profiles, folder)
+		}
+	}
+	if len(profiles) != 1 {
+		t.Fatal("profiles:", profiles)
+	}
+	restore = func() { _ = os.Chmod(profiles[0], 0o700) }
+	t.Cleanup(restore)
+	if err := os.Chmod(profiles[0], 0o500); err != nil {
+		t.Fatal(err)
+	}
+	return restore
+}
+
+func TestNoNoticeAfterAFailedSignOut(t *testing.T) {
+	check := func(t *testing.T, x *histHarness) {
+		t.Helper()
+		if now := x.state(); now.State != "failed" || now.Live != "" {
+			t.Fatalf("after: %+v", now)
+		}
+		if got := x.notices(); !slices.Equal(got, []string{lockNotice}) {
+			t.Fatalf("notices: %q", got)
+		}
+	}
+	// The end of the session was decided first and finishes last.
+	t.Run("end overtaken by sign-out", func(t *testing.T) {
+		x := newHistHarness(t, 0, nil)
+		x.must("send:hỏi")
+		x.expect("send", "")
+		x.event("delta", "một phần")
+		x.tr.mu.Lock()
+		then := x.tr.endSessionLocked(ended("transport"), false)
+		x.tr.mu.Unlock()
+		unwritable(t, x.dir)
+		x.must("logout")
+		then()
+		check(t, x)
+	})
+	// The same, between the writer's look at the state and its last step.
+	t.Run("write overtaken by sign-out", func(t *testing.T) {
+		x := newHistHarness(t, 0, nil)
+		x.tr.turnStep = func(at string) {
+			if at == "written" {
+				x.tr.signOut()
+			}
+		}
+		x.clog()
+		done := x.stuck("send:nữa")
+		x.tr.failSession("transport") // left to the writer
+		unwritable(t, x.dir)
+		_ = x.h.pr.SetReadDeadline(time.Time{})
+		go func() { _, _ = io.Copy(io.Discard, x.h.pr) }()
+		wait(t, done)
+		check(t, x)
+	})
+}
+
+func TestSignOutNeverLooksCompleteWhenItIsNot(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		writable bool // by the time the broker ends
+		code     int
+		line     string
+		not      string
+	}{
+		{"still not locked", false, 82, "ISLAND_TRIAL history=not-locked", "history=closed"},
+		{"locked at the end", true, 0, "ISLAND_TRIAL history=closed", ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dial := privateBus(t)
+			tr := newTrial(trialView{State: "login"}, dial(), nil, func() {}, "", t.TempDir())
+			dir := filepath.Join(t.TempDir(), "history")
+			var code int
+			var last string
+			output := captureVoiceOutput(t, func() {
+				code = tr.hold(context.Background(), tr.bus, dir, func() int {
+					restore := unwritable(t, dir)
+					tr.signOut()
+					if c.writable {
+						restore()
+					}
+					return 0
+				})
+				fmt.Println("END")
+			})
+			_, last, _ = strings.Cut(output, "history=not-locked")
+			if code != c.code {
+				t.Fatalf("exit code %d, want %d\n%s", code, c.code, output)
+			}
+			if !strings.Contains(output, c.line) || (c.not != "" && strings.Contains(last, c.not)) {
+				t.Fatalf("output:\n%s", output)
+			}
+		})
+	}
+}
+
+func TestNoTurnOnceTheWorkerIsGone(t *testing.T) {
+	x := newHistHarness(t, 0, nil)
+	x.tr.workerEnded() // the broker is ending; the page is still up
+	if _, name := x.call("send:hỏi"); name != "InvalidTurn" {
+		t.Fatalf("send: %q", name)
+	}
+	req, _ := x.turnRequest("hỏi", "", nil)
+	if _, name := x.call(req); name != "InvalidTurn" {
+		t.Fatalf("turn: %q", name)
+	}
+	x.silent()
+	if now := x.state(); now.Used != 0 || len(x.chats()) != 0 {
+		t.Fatalf("used %d, chats %v", now.Used, x.chats())
+	}
+}

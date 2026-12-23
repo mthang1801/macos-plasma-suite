@@ -1,0 +1,1181 @@
+package main
+
+// The broker views one conversation and answers one, which need not be the
+// same. Locks: voiceMu, then histMu, then mu. The store is called under histMu
+// or without a lock, never under mu.
+
+import (
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/godbus/dbus/v5"
+	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/acp"
+	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/history"
+)
+
+const unsentNotice = "[Không gửi được yêu cầu.]"
+
+const (
+	turnOpening = "opening"
+	turnSent    = "sent"
+	turnRefused = "refused"
+
+	reasonHistory   = "history"
+	reasonFull      = "full"
+	reasonOpen      = "open"
+	reasonWorker    = "worker"
+	reasonCancelled = "cancelled"
+
+	maxToken = 64
+)
+
+type turnStatus struct {
+	Token  string `json:",omitempty"`
+	State  string `json:",omitempty"`
+	Reason string `json:",omitempty"`
+}
+
+// ChatView is what every reply says about the conversations.
+// Empty fields are left out: the answer is polled many times a second.
+type ChatView struct {
+	View   int        `json:",omitempty"`
+	Chat   string     `json:",omitempty"`
+	Title  string     `json:",omitempty"`
+	Live   string     `json:",omitempty"`
+	Access string     `json:",omitempty"`
+	Rev    int        `json:",omitempty"`
+	Turn   turnStatus `json:",omitzero"`
+}
+
+// pendingTurn is an accepted text that the worker has not been given yet.
+type pendingTurn struct {
+	chat        string // "" is a new conversation
+	view        int    // tells one new conversation from the next
+	token, text string
+	ids         []string        // the staged items, which stay until it is sent
+	session     history.Session // as stored with chat
+	cancelled   bool
+	gen         uint64
+}
+
+// openStep is an "open" the worker has not answered yet. With neither a turn
+// nor a model change it only asks which session the worker has.
+type openStep struct {
+	chat      string
+	value     string // the session asked for, "" for a new or unused one
+	state     string // to go back to
+	choose    string
+	turn      *pendingTurn
+	model     *workerMsg
+	cancelled bool
+}
+
+// liveTurn collects the answer, whatever is viewed meanwhile.
+type liveTurn struct {
+	chat      string
+	msg       int // the question; the answer is stored as the next number
+	text      strings.Builder
+	started   time.Time
+	writing   bool   // the worker may not have the message yet
+	cancelled bool   // "cancel" came during the write
+	notice    string // to show after the answer
+}
+
+// openHistory makes the broker record conversations below dir. It comes before
+// the first request. If it fails nothing can be sent.
+func (t *trial) openHistory(dir string, now func() time.Time) {
+	store, err := history.Open(dir, now)
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.records, t.histDir, t.now, t.worker = true, dir, now, rand.Text()
+	t.viewNo = 1 // never 0, which a reply leaves out
+	t.hist = store
+	if err != nil {
+		t.hist = nil
+		fmt.Println("ISLAND_TRIAL history=unavailable")
+	}
+}
+
+func (t *trial) clock() time.Time {
+	if t.now == nil {
+		return time.Now()
+	}
+	return t.now()
+}
+
+func (t *trial) step(name string) {
+	if t.turnStep != nil {
+		t.turnStep(name)
+	}
+}
+
+func (t *trial) accessLocked() string {
+	switch {
+	case t.chat == "":
+	case t.damaged:
+		return "damaged"
+	// The CLI session lived in the home of a worker that is gone.
+	case t.workerGone, t.session.Worker != "" && t.session.Worker != t.worker:
+		return "ended"
+	case t.resumeFailed:
+		return "failed"
+	}
+	return "open"
+}
+
+// chatViewLocked is nil for a broker without history, which answers as before.
+func (t *trial) chatViewLocked() *ChatView {
+	if !t.records {
+		return nil
+	}
+	v := &ChatView{View: t.viewNo, Chat: t.chat, Title: t.title, Rev: t.rev, Turn: t.turn, Access: t.accessLocked()}
+	if t.live != nil {
+		v.Live = t.live.chat
+	} else if t.pending != nil {
+		v.Live = t.pending.chat
+	}
+	return v
+}
+
+func (t *trial) replyLocked() string {
+	data, _ := json.Marshal(t.copyView())
+	return string(data)
+}
+
+// ---- The viewed conversation ----
+
+type carryReply struct {
+	trialView
+	Carried bool `json:",omitempty"` // the draft may move to the new conversation
+}
+
+func (t *trial) chatsAllowedLocked() bool {
+	return t.hist != nil && !t.signedOut && t.view.State != "login" && t.view.State != "closed"
+}
+
+// forgetViewLocked leaves an empty new conversation on the page.
+func (t *trial) forgetViewLocked() {
+	t.viewNo++
+	t.chat, t.title, t.session = "", "", history.Session{}
+	t.damaged, t.resumeFailed, t.startAfresh = false, false, false
+	t.panel.clear()
+}
+
+// switchLocked views another conversation. Staged items stay with theirs.
+func (t *trial) switchLocked(chat string) {
+	if t.drafts == nil {
+		t.drafts = map[string][]internalStaged{}
+	}
+	if len(t.staged) > 0 {
+		t.drafts[t.chat] = append(t.drafts[t.chat], t.staged...)
+	}
+	t.staged = t.drafts[chat]
+	delete(t.drafts, chat)
+	t.rebuildItemsLocked()
+	t.forgetViewLocked()
+	t.chat = chat
+	// The separator of "reset" belongs to what was on the page then.
+	t.noSeparator = true
+	t.view.VoiceNotice, t.view.Playing, t.unseenClip = "", "", ""
+}
+
+// leaveView ends what belongs to the conversation on the page. The caller holds
+// voiceMu and not mu.
+func (t *trial) leaveView() {
+	// A clip belongs to the conversation it was begun in.
+	if done := t.requestRecordingEnd(false); done != nil {
+		<-done
+	}
+	if t.recorder != nil {
+		t.recorder.StopPlay()
+	}
+}
+
+func (t *trial) dispatchChat(request string) (bool, string, *dbus.Error) {
+	id, open := strings.CutPrefix(request, "chat-open:")
+	switch {
+	case open:
+		reply, derr := t.openChat(id)
+		return true, reply, derr
+	case request == "chat-new", request == "chat-carry":
+		reply, derr := t.newChat(request == "chat-carry")
+		return true, reply, derr
+	}
+	return false, "", nil
+}
+
+// newChat is local, but like "＋ Cuộc mới" of today it brings a lost session back.
+func (t *trial) newChat(carry bool) (string, *dbus.Error) {
+	t.voiceMu.Lock()
+	defer t.voiceMu.Unlock()
+	t.mu.Lock()
+	allowed := t.chatsAllowedLocked()
+	t.mu.Unlock()
+	if !allowed {
+		return "", dbus.NewError("org.example.InvalidAction", nil)
+	}
+	t.leaveView()
+	t.mu.Lock()
+	if !t.chatsAllowedLocked() {
+		t.mu.Unlock()
+		return "", dbus.NewError("org.example.InvalidAction", nil)
+	}
+	from, items, carried := t.chat, t.staged, false
+	t.switchLocked("")
+	if carry && from != "" && len(t.staged) == 0 {
+		t.staged, carried = items, true
+		delete(t.drafts, from)
+		t.rebuildItemsLocked()
+	}
+	reconnect := t.view.State == "interrupted" && t.view.Used < trialLimit
+	if reconnect {
+		t.reconnectLocked()
+	}
+	data, _ := json.Marshal(carryReply{trialView: t.copyView(), Carried: carried})
+	t.mu.Unlock()
+	if reconnect {
+		go t.post(workerMsg{Kind: "reset"})
+	}
+	return string(data), nil
+}
+
+// openChat shows a stored conversation. Nothing goes to the worker.
+func (t *trial) openChat(id string) (string, *dbus.Error) {
+	refused := dbus.NewError("org.example.InvalidAction", nil)
+	t.voiceMu.Lock()
+	defer t.voiceMu.Unlock()
+	t.histMu.Lock()
+	defer t.histMu.Unlock()
+	t.mu.Lock()
+	allowed, running := t.chatsAllowedLocked(), 0
+	if t.live != nil && t.live.chat == id {
+		running = t.live.msg + 1
+	}
+	t.mu.Unlock()
+	if !allowed {
+		return "", refused
+	}
+	meta, messages, err := t.hist.Read(id)
+	if err != nil {
+		return "", refused
+	}
+	session, err := t.hist.Session(id)
+	if err != nil {
+		return "", refused
+	}
+	panel := storedPanel(messages, running)
+	t.leaveView()
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if !t.chatsAllowedLocked() {
+		return "", refused
+	}
+	t.switchLocked(id)
+	t.title, t.session, t.damaged = meta.Title, session, meta.Damaged
+	t.panel = panel
+	if t.live != nil && t.live.chat == id {
+		t.panel.preview.WriteString(t.live.text.String())
+	}
+	data, _ := json.Marshal(carryReply{trialView: t.copyView()})
+	return string(data), nil
+}
+
+// ---- The page of a stored conversation ----
+
+func questionText(text string, names []string) string {
+	for _, name := range names {
+		if text != "" {
+			text += "\n"
+		}
+		text += "📎 " + name
+	}
+	return text
+}
+
+// storedPanel leaves out the answer numbered running, which the live text covers.
+func storedPanel(messages []history.Message, running int) trialPanel {
+	var p trialPanel
+	for _, m := range messages {
+		switch {
+		case m.Role == "user":
+			names := make([]string, len(m.Items))
+			for i, item := range m.Items {
+				names[i] = item.Name
+			}
+			from := len(p.blocks)
+			p.appendMessage("user", "text", questionText(m.Text, names), "")
+			p.number(from, m.ID)
+		case running == 0 || m.ID != running:
+			p.appendAnswer(m, "", "text", "")
+		}
+	}
+	return p
+}
+
+func (p *trialPanel) number(from, message int) {
+	for i := from; i < len(p.blocks); i++ {
+		p.blocks[i].Message = message
+	}
+}
+
+// noText stands for a stored answer that has no text.
+func noText(status string) string {
+	switch status {
+	case "interrupted":
+		return "Lượt bị ngắt."
+	case "stopped":
+		return "Đã dừng."
+	}
+	return "Gemini không trả về văn bản."
+}
+
+// appendAnswer adds a finished answer. The notice stands for an answer without
+// text and otherwise follows it. An answer with ID 0 is not stored.
+func (p *trialPanel) appendAnswer(m history.Message, notice, kind, unsaved string) {
+	from := len(p.blocks)
+	// Blank text would get the words for no text whatever the status.
+	blank := strings.TrimSpace(m.Text) == ""
+	if !blank {
+		p.appendAssistantMarkdown(m.Text)
+	}
+	text := len(p.blocks) > from
+	if !text {
+		switch {
+		case notice != "":
+		case m.ID != 0:
+			notice = noText(m.Status)
+		case m.Text != "" && blank:
+			notice = "[Gemini không trả về văn bản.]"
+		}
+		p.appendMessage("notice", kind, notice, "")
+	}
+	if m.ID != 0 && len(p.blocks) > from {
+		p.number(from, m.ID)
+		last := &p.blocks[len(p.blocks)-1]
+		last.Ended, last.Millis, last.Status, last.Rating = m.At.UnixMilli(), m.Millis, m.Status, m.Rating
+	}
+	if text && notice != "" {
+		p.appendMessage("notice", kind, notice, "")
+	}
+	p.appendMessage("notice", "error", unsaved, "")
+}
+
+// ---- A turn ----
+
+// canSendLocked: one answer at a time, and only into a session that can go on.
+func (t *trial) canSendLocked() bool {
+	return !t.workerGone && t.view.State == "ready" && t.view.Used < trialLimit && t.view.Recording == nil &&
+		t.pending == nil && t.accessLocked() == "open"
+}
+
+func (t *trial) needsOpenLocked(session history.Session) bool {
+	// Without the ID of the session it has, it cannot be stored with the turn.
+	return t.held == "" || (session.ACP != "" && t.held != session.ACP) || (session.ACP == "" && !t.heldFresh)
+}
+
+// A model is set on the session of the viewed conversation.
+func (t *trial) modelNeedsOpenLocked() bool {
+	if t.hist == nil || t.accessLocked() != "open" {
+		return false
+	}
+	if t.session.ACP != "" {
+		return t.held != t.session.ACP
+	}
+	return t.held != "" && !t.heldFresh
+}
+
+// leaveOldChatLocked: "reset" is "new conversation" on the page of today, so its
+// next text does not go on in the old one.
+func (t *trial) leaveOldChatLocked() {
+	if t.startAfresh && t.view.State == "ready" && t.pending == nil {
+		t.chat, t.title, t.session = "", "", history.Session{}
+		t.damaged, t.resumeFailed, t.startAfresh = false, false, false
+	}
+}
+
+// startTurnLocked takes checked text and everything staged. It is called with mu
+// held and releases it. The page of today has no token: it counts on the reply
+// to say whether the turn was taken, so it waits for the disk.
+func (t *trial) startTurnLocked(token, text string) (string, *dbus.Error) {
+	v := &t.view
+	p := &pendingTurn{chat: t.chat, view: t.viewNo, token: token, text: text, session: t.session, gen: t.gen}
+	for _, s := range t.staged {
+		p.ids = append(p.ids, s.meta.ID)
+	}
+	t.pending = p
+	t.startAfresh = false
+	t.turn = turnStatus{Token: token, State: turnOpening}
+	v.VoiceNotice = ""
+	stopPlay := v.Playing != ""
+	v.Playing = ""
+	v.State = "connecting"
+	var reply string
+	switch {
+	case t.records && t.hist == nil:
+		t.refuseLocked(p, reasonHistory)
+		reply = t.replyLocked()
+		t.mu.Unlock()
+	case t.records && t.needsOpenLocked(p.session):
+		t.opening = &openStep{chat: p.chat, value: p.session.ACP, state: "ready", turn: p}
+		reply = t.replyLocked()
+		t.mu.Unlock()
+		go t.post(workerMsg{Kind: "open", Value: p.session.ACP})
+	case t.records && token != "":
+		reply = t.replyLocked()
+		t.mu.Unlock()
+		go t.runTurn(p)
+	default:
+		t.mu.Unlock()
+		reply = t.runTurn(p)
+	}
+	if stopPlay {
+		t.stopRemovedPlayer()
+	}
+	return reply, nil
+}
+
+// refuseLocked gives up a turn that was not sent. Draft and items stay.
+func (t *trial) refuseLocked(p *pendingTurn, reason string) {
+	if p == nil || t.pending != p {
+		return
+	}
+	t.pending = nil
+	t.turn = turnStatus{p.token, turnRefused, reason}
+	if t.view.State == "connecting" {
+		t.view.State = "ready"
+	}
+	// The page of today does not read Turn.
+	if p.token == "" {
+		switch reason {
+		case reasonHistory:
+			t.appendNotice("Không lưu được lịch sử. Tin nhắn chưa được gửi.")
+		case reasonFull:
+			t.appendNotice("Lịch sử đã đầy 50 MiB. Tải xuống hoặc xóa bớt cuộc cũ rồi gửi lại.")
+		}
+	}
+}
+
+// refusePendingLocked reports whether p may still be sent, and gives it up if not.
+func (t *trial) refusePendingLocked(p *pendingTurn) bool {
+	switch {
+	case t.pending != p:
+	case p.cancelled:
+		t.refuseLocked(p, reasonCancelled)
+	case p.gen != t.gen || t.view.State != "connecting" || t.workerGone:
+		t.refuseLocked(p, reasonWorker)
+	default:
+		return true
+	}
+	return false
+}
+
+// stagedLocked finds items wherever their conversation is, and removes them if
+// take is set.
+func (t *trial) stagedLocked(ids []string, take bool) []internalStaged {
+	wanted := map[string]bool{}
+	for _, id := range ids {
+		wanted[id] = true
+	}
+	var found []internalStaged
+	split := func(list []internalStaged) []internalStaged {
+		var rest []internalStaged
+		for _, s := range list {
+			if wanted[s.meta.ID] {
+				found = append(found, s)
+			} else {
+				rest = append(rest, s)
+			}
+		}
+		if take {
+			return rest
+		}
+		return list
+	}
+	t.staged = split(t.staged)
+	for chat, list := range t.drafts {
+		if rest := split(list); len(rest) > 0 {
+			t.drafts[chat] = rest
+		} else {
+			delete(t.drafts, chat)
+		}
+	}
+	if take {
+		t.rebuildItemsLocked()
+	}
+	return found
+}
+
+// restoreLocked puts the items of a turn that did not go out back.
+func (t *trial) restoreLocked(chat string, items []internalStaged) {
+	if len(items) == 0 {
+		return
+	}
+	if t.chat == chat {
+		t.staged = append(items, t.staged...)
+		t.rebuildItemsLocked()
+		return
+	}
+	if t.drafts == nil {
+		t.drafts = map[string][]internalStaged{}
+	}
+	t.drafts[chat] = append(items, t.drafts[chat]...)
+}
+
+// showQuestionLocked adds a recorded question to the page, if it shows that
+// conversation, and moves a new conversation to its ID.
+func (t *trial) showQuestionLocked(p *pendingTurn, chat, title string, session history.Session, msg int, question string) {
+	viewing := t.chat == p.chat && (p.chat != "" || t.viewNo == p.view)
+	if !viewing {
+		if list := t.drafts[p.chat]; p.chat == "" && len(list) > 0 && len(p.ids) > 0 && list[0].meta.ID == p.ids[0] {
+			t.drafts[chat] = list
+			delete(t.drafts, "")
+		}
+		return
+	}
+	if p.chat == "" {
+		t.chat, t.title = chat, title
+	}
+	t.session = session
+	from := len(t.panel.blocks)
+	t.panel.appendMessage("user", "text", question, "")
+	t.panel.number(from, msg)
+}
+
+func refusalOf(err error) string {
+	if errors.Is(err, history.ErrFull) {
+		return reasonFull
+	}
+	return reasonHistory
+}
+
+// runTurn records the question and then sends it. The worker holds the session
+// of the turn by now. It returns the reply for a caller that waited.
+func (t *trial) runTurn(p *pendingTurn) string {
+	t.step("opened")
+	t.histMu.Lock()
+	locked := true
+	unlockHistory := func() {
+		if locked {
+			t.histMu.Unlock()
+			locked = false
+		}
+	}
+	defer unlockHistory()
+	t.mu.Lock()
+	v := &t.view
+	if !t.refusePendingLocked(p) {
+		defer t.mu.Unlock()
+		return t.replyLocked()
+	}
+	items := t.stagedLocked(p.ids, false)
+	names, stored := make([]string, len(items)), make([]history.Item, len(items))
+	for i, s := range items {
+		names[i], stored[i] = s.meta.Name, history.Item{Name: s.meta.Name, Kind: s.att.Kind}
+	}
+	model, effort := v.Model, currentChoice(v.Efforts)
+	session := history.Session{Worker: t.worker, ACP: t.held}
+	store := t.hist
+	t.mu.Unlock()
+
+	question := questionText(p.text, names)
+	chat, msg, title := p.chat, 0, ""
+	if store != nil {
+		var err error
+		chat, msg, err = store.BeginTurn(p.chat, model, effort, p.text, stored)
+		if err != nil {
+			t.mu.Lock()
+			defer t.mu.Unlock()
+			t.refuseLocked(p, refusalOf(err))
+			if errors.Is(err, history.ErrDamaged) && t.chat == p.chat {
+				t.damaged = true
+			}
+			return t.replyLocked()
+		}
+		if p.chat == "" {
+			meta, _, err := store.Read(chat)
+			if err == nil {
+				title = meta.Title
+			}
+		}
+		if err = store.SetSession(chat, session); err != nil {
+			return t.abandonTurn(p, chat, title, p.session, msg, question, refusalOf(err))
+		}
+	}
+	t.step("recorded")
+	started := t.clock()
+
+	t.mu.Lock()
+	// "cancel", sign-out or the end of the worker may have come during the write.
+	if t.pending != p || p.cancelled || p.gen != t.gen || v.State != "connecting" || t.workerGone {
+		reason := reasonWorker
+		if p.cancelled {
+			reason = reasonCancelled
+		}
+		if store == nil { // nothing was recorded
+			defer t.mu.Unlock()
+			t.refuseLocked(p, reason)
+			return t.replyLocked()
+		}
+		t.mu.Unlock()
+		return t.abandonTurn(p, chat, title, session, msg, question, reason)
+	}
+	items = t.stagedLocked(p.ids, true)
+	v.Used++
+	v.State = "streaming"
+	t.pending = nil
+	t.turn.State = turnSent
+	t.heldFresh = false
+	lt := &liveTurn{chat: chat, msg: msg, started: started, writing: true}
+	t.live = lt
+	t.showQuestionLocked(p, chat, title, session, msg, question)
+	if store != nil {
+		t.rev++
+	}
+	fmt.Printf("ISLAND_TRIAL reserved=%d\n", v.Used)
+	reply := t.replyLocked()
+	t.mu.Unlock()
+	unlockHistory()
+
+	atts := make([]acp.Attachment, len(items))
+	var thumbs []string
+	for i, s := range items {
+		atts[i] = s.att
+		if s.thumbPath != "" {
+			thumbs = append(thumbs, s.thumbPath)
+		}
+	}
+	if err := t.sendWorkerMsg(workerMsg{Kind: "send", Text: p.text, Items: atts}); err != nil {
+		return t.unsentTurn(lt, items, reply)
+	}
+	removeStageFiles("", thumbs)
+	t.writtenTurn(lt)
+	return reply
+}
+
+// abandonTurn closes a question that is on disk but will not be sent. The
+// caller holds histMu.
+func (t *trial) abandonTurn(p *pendingTurn, chat, title string, session history.Session, msg int, question, reason string) string {
+	at := t.clock()
+	answer := history.Message{At: at.UTC(), Status: "interrupted"}
+	id, err := t.hist.EndTurn(chat, answer)
+	if err == nil {
+		answer.ID = id
+	}
+	// The worker never got it, so the session stays free for another one.
+	shared := session != p.session && t.hist.SetSession(chat, p.session) != nil
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if shared { // it cannot be taken back, so no other conversation gets it
+		t.heldFresh = false
+	}
+	t.refuseLocked(p, reason)
+	t.rev++
+	if t.view.State != "closed" {
+		from := len(t.panel.blocks)
+		t.showQuestionLocked(p, chat, title, p.session, msg, question)
+		if len(t.panel.blocks) > from {
+			t.panel.appendAnswer(answer, "Lượt bị ngắt.", "text", "")
+		}
+	}
+	return t.replyLocked()
+}
+
+// unsentTurn takes back a turn whose message could not be written. The worker
+// is of no use any more, whether or not its end has been seen already.
+func (t *trial) unsentTurn(lt *liveTurn, items []internalStaged, reply string) string {
+	t.histMu.Lock()
+	t.mu.Lock()
+	if t.signedOut || t.live != lt {
+		t.mu.Unlock()
+		t.histMu.Unlock()
+		return reply
+	}
+	t.live = nil
+	t.view.Used--
+	t.turn.State, t.turn.Reason = turnRefused, reasonWorker
+	t.restoreLocked(lt.chat, items)
+	then := t.endSessionLocked(unsentNotice, true)
+	t.appendNotice(lt.notice) // the end came first and left its notice here
+	if t.cancel != nil {
+		t.cancel()
+	}
+	store := t.hist
+	t.mu.Unlock()
+	if store != nil {
+		_, _ = store.EndTurn(lt.chat, history.Message{Status: "interrupted"})
+	}
+	t.histMu.Unlock()
+	then()
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.replyLocked()
+}
+
+// writtenTurn passes on what came while the message was being written.
+func (t *trial) writtenTurn(lt *liveTurn) {
+	t.mu.Lock()
+	lt.writing = false
+	if t.live != lt {
+		t.mu.Unlock()
+		return
+	}
+	// The end of the worker left the answer to the writer.
+	if t.view.State != "streaming" {
+		notice := lt.notice
+		t.mu.Unlock()
+		t.step("written")
+		t.endLiveAnswer(notice)
+		return
+	}
+	cancel := lt.cancelled
+	t.mu.Unlock()
+	if cancel {
+		t.sendCancel("")
+	}
+}
+
+// ---- The answer ----
+
+// storedAnswer is what became of the live answer on disk.
+type storedAnswer struct {
+	message history.Message
+	unsaved string
+}
+
+// storeAnswer writes the live answer. The caller holds histMu and not mu, and
+// shows it only afterwards.
+func (t *trial) storeAnswer(lt *liveTurn, status string) storedAnswer {
+	t.mu.Lock()
+	text, store := lt.text.String(), t.hist
+	t.mu.Unlock()
+	at := t.clock()
+	a := storedAnswer{message: history.Message{Text: text, At: at.UTC(), Millis: max(0, at.Sub(lt.started).Milliseconds()), Status: status}}
+	if store == nil {
+		return a
+	}
+	id, err := store.EndTurn(lt.chat, a.message)
+	switch {
+	case err == nil:
+		a.message.ID = id
+	case !errors.Is(err, history.ErrLocked):
+		a.unsaved = "Câu trả lời này chưa được lưu vào lịch sử."
+	}
+	return a
+}
+
+// showAnswerLocked ends the live turn. The page changes only if it shows that
+// conversation.
+func (t *trial) showAnswerLocked(lt *liveTurn, a storedAnswer, notice, kind string) {
+	t.live = nil
+	if a.message.ID != 0 {
+		t.rev++
+	}
+	if t.view.State == "closed" {
+		return
+	}
+	if t.chat != lt.chat {
+		if t.hasCatalog && a.message.Text != "" {
+			fmt.Println("ISLAND_TRIAL saw=" + sampleMarks(a.message.Text))
+		}
+		return
+	}
+	t.panel.takePreview()
+	if t.hasCatalog && a.message.Text != "" { // a real session, not the fixture
+		fmt.Println("ISLAND_TRIAL saw=" + sampleMarks(a.message.Text))
+	}
+	t.panel.appendAnswer(a.message, notice, kind, a.unsaved)
+}
+
+// endLiveAnswer stores a running answer as interrupted and shows the notice
+// after it.
+func (t *trial) endLiveAnswer(notice string) {
+	t.histMu.Lock()
+	defer t.histMu.Unlock()
+	t.mu.Lock()
+	lt := t.live
+	t.mu.Unlock()
+	var a storedAnswer
+	if lt != nil {
+		a = t.storeAnswer(lt, "interrupted")
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if lt != nil && t.live == lt {
+		t.showAnswerLocked(lt, a, "", "text")
+		if t.view.State == "streaming" {
+			t.view.State = "failed"
+		}
+	}
+	// After a sign-out the page says only how the sign-out went.
+	if !t.signedOut && t.view.State != "closed" {
+		t.appendNotice(notice)
+	}
+}
+
+// turnEnded handles "done", "empty", "cancelled" and "interrupted". The state
+// stays "streaming" until the answer is on disk, so no turn can start before.
+func (t *trial) turnEnded(e trialEvent) {
+	status, notice, kind := "done", "", "text"
+	switch e.Kind {
+	case "empty":
+		status, notice = "empty", "[Gemini không trả về văn bản.]"
+	case "cancelled":
+		status, notice = "stopped", "[Đã dừng.]"
+	case "interrupted":
+		status, notice, kind = "interrupted", "[Lượt bị ngắt · "+e.Value+" · Đã tính lượt, không tự gửi lại.]", "error"
+	}
+	dir, paths, atLimit := t.finishTurnEvent(e, status, notice, kind)
+	// Not under histMu: the voice lock comes first.
+	if atLimit {
+		t.cancelVoice()
+		removeStageFiles(dir, paths)
+	}
+}
+
+func (t *trial) finishTurnEvent(e trialEvent, status, notice, kind string) (dir string, paths []string, atLimit bool) {
+	t.histMu.Lock()
+	defer t.histMu.Unlock()
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	v := &t.view
+	if v.State != "streaming" { // signed out or failed meanwhile
+		return
+	}
+	if lt := t.live; lt != nil {
+		t.mu.Unlock()
+		a := t.storeAnswer(lt, status)
+		t.mu.Lock()
+		if t.live != lt {
+			return
+		}
+		t.showAnswerLocked(lt, a, notice, kind)
+		if v.State != "streaming" {
+			return
+		}
+	} else {
+		t.finishReply()
+		if notice != "" {
+			t.panel.appendMessage("notice", kind, notice, "")
+		}
+	}
+	switch e.Kind {
+	case "interrupted":
+		v.State = "interrupted"
+		t.held, t.heldFresh = "", false
+		fmt.Println("ISLAND_TRIAL interrupted=" + e.Value)
+	case "cancelled":
+		v.State = "ready"
+		fmt.Println("ISLAND_TRIAL cancelled")
+	default:
+		v.State = "ready"
+		fmt.Printf("ISLAND_TRIAL done=%d\n", v.Used)
+	}
+	if atLimit = v.Used >= trialLimit; atLimit {
+		v.State = "limit"
+		dir, paths = t.takeStageCleanupLocked()
+	}
+	return
+}
+
+// ---- The worker's sessions ----
+
+// post writes to the worker and gives the session up if that fails.
+func (t *trial) post(msg workerMsg) {
+	if t.sendWorkerMsg(msg) != nil {
+		t.failWrite(unsentNotice)
+	}
+}
+
+// sendCancel asks the worker to stop the answer and returns the reply.
+func (t *trial) sendCancel(reply string) string {
+	if t.sendWorkerMsg(workerMsg{Kind: "cancel"}) == nil {
+		return reply
+	}
+	t.mu.Lock()
+	// The worker ends after its last turn, perhaps just now. What it wrote is
+	// still to be read, and says how the turn ended.
+	last := t.view.Used >= trialLimit
+	t.mu.Unlock()
+	if last {
+		return reply
+	}
+	return t.failWrite(unsentNotice)
+}
+
+// learnLocked asks which session a new CLI process has, so that the turns can be
+// stored with it. It costs the CLI nothing. The caller posts the message.
+func (t *trial) learnLocked() (ask bool) {
+	if t.hist == nil || t.held != "" || t.view.State != "ready" {
+		return false
+	}
+	t.opening = &openStep{state: "ready"}
+	t.view.State = "connecting"
+	return true
+}
+
+func (t *trial) reconnectLocked() {
+	t.view.State = "connecting"
+	t.pendingReset, t.pendingModel = true, false
+	t.held, t.heldFresh = "", false
+}
+
+func (t *trial) chooseLocked(reason string) {
+	t.view.State = "choose"
+	t.view.ModelNotice = reason
+	if reason == "missing" {
+		t.view.Model = ""
+	} else {
+		t.view.Model = currentChoice(t.view.Models)
+	}
+	fmt.Println("ISLAND_TRIAL choose=" + reason)
+}
+
+// openedLocked goes on with what waited for the session. The returned function
+// runs without mu.
+func (t *trial) openedLocked(session string) (then func()) {
+	o := t.opening
+	t.opening = nil
+	t.held, t.heldFresh = session, o.value == ""
+	switch {
+	case o.model != nil && !o.cancelled:
+		// The choice of the user settles a pending "choose".
+		return func() { t.post(*o.model) }
+	case o.model != nil:
+		t.pendingModel = false
+		t.view.State = o.state
+	case o.turn != nil && t.pending == o.turn && !o.turn.cancelled && o.choose == "":
+		return func() { go t.runTurn(o.turn) }
+	case o.turn != nil && o.turn.cancelled:
+		t.refuseLocked(o.turn, reasonCancelled)
+	case o.turn != nil:
+		t.refuseLocked(o.turn, reasonOpen)
+	default:
+		t.view.State = o.state
+	}
+	if o.choose != "" {
+		t.chooseLocked(o.choose)
+	}
+	return nil
+}
+
+func (t *trial) openFailedLocked(reason string) {
+	o := t.opening
+	t.opening = nil
+	t.refuseLocked(o.turn, reasonOpen)
+	t.pendingModel = false
+	fmt.Println("ISLAND_TRIAL open-failed=" + reason)
+	if reason == "sign-in" { // the worker has no session and waits for "reset"
+		t.held, t.heldFresh = "", false
+		t.view.State = "interrupted"
+		t.appendNotice("[Phiên bị ngắt · " + reason + " · Bấm ＋ Cuộc mới để tiếp tục.]")
+		return
+	}
+	// The worker still has the session it had before.
+	t.view.State = o.state
+	if o.model != nil {
+		t.view.ModelNotice = "failed"
+	}
+	if o.chat != "" && t.chat == o.chat {
+		t.resumeFailed = true
+	}
+}
+
+func (t *trial) openInterruptedLocked(reason string) {
+	o := t.opening
+	t.opening = nil
+	t.refuseLocked(o.turn, reasonWorker)
+	t.pendingModel = false
+	t.held, t.heldFresh = "", false
+	t.view.State = "interrupted"
+	if o.model != nil {
+		t.appendNotice("[Không đổi được mô hình · " + reason + " · Bấm ＋ Cuộc mới để tiếp tục.]")
+	} else {
+		t.appendNotice("[Phiên bị ngắt · " + reason + " · Bấm ＋ Cuộc mới để tiếp tục.]")
+	}
+	fmt.Println("ISLAND_TRIAL interrupted=" + reason)
+}
+
+// ---- The end of the worker and of the broker ----
+
+// endSessionLocked is the one place where the worker's session ends. The first
+// caller wins and later ones change nothing. notice is "" for an expected end:
+// the turn limit, sign-out, the end of the broker. keep leaves the drafts, as
+// does an end in the middle of anything. The caller runs then without a lock.
+func (t *trial) endSessionLocked(notice string, keep bool) (then func()) {
+	if t.workerGone {
+		return func() {}
+	}
+	lt := t.live
+	keep = keep || lt != nil || t.pending != nil || t.opening != nil || t.pendingModel || t.pendingReset
+	t.workerGone = true
+	t.opening = nil
+	t.pendingModel, t.pendingReset = false, false
+	t.refuseLocked(t.pending, reasonWorker)
+	// A live turn that is being written is ended by its writer.
+	store := lt != nil && !lt.writing
+	var dir string
+	var paths []string
+	// After the last turn the worker has nothing left to fail at.
+	if t.view.State == "limit" || t.view.State == "closed" {
+		notice = ""
+	}
+	if notice != "" {
+		t.view.State = "failed"
+		t.view.Models = nil
+		t.view.Efforts = nil
+		t.view.ModelNotice = ""
+		t.hasCatalog, t.catalogDirty = false, false
+		if keep {
+			t.endStagingLocked()
+		} else {
+			dir, paths = t.takeStageCleanupLocked()
+		}
+		switch {
+		case lt == nil:
+			t.finishReply()
+			t.appendNotice(notice)
+		case lt.writing:
+			lt.notice = notice
+		}
+	}
+	return func() {
+		if store {
+			t.endLiveAnswer(notice)
+		}
+		if notice != "" {
+			t.cancelVoice()
+			removeStageFiles(dir, paths)
+		}
+	}
+}
+
+func (t *trial) endSession(notice string, keep bool) {
+	t.mu.Lock()
+	then := t.endSessionLocked(notice, keep)
+	t.mu.Unlock()
+	then()
+}
+
+// failSession ends a worker that broke. The history stays readable.
+func (t *trial) failSession(reason string) {
+	t.endSession("[Phiên đã dừng · "+reason+" · Không tự gửi lại.]", false)
+}
+
+// workerEnded is an end that was expected.
+func (t *trial) workerEnded() { t.endSession("", true) }
+
+// failWrite gives up a worker that cannot be written to and returns the view.
+func (t *trial) failWrite(notice string) string {
+	t.mu.Lock()
+	then := t.endSessionLocked(notice, true)
+	if t.cancel != nil {
+		t.cancel()
+	}
+	t.mu.Unlock()
+	then()
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.replyLocked()
+}
+
+// closeHistory is the broker's last step: a running answer is stored and the
+// profile is released. A sign-out that could not write its lock tries again; it
+// reports false if the lock is still not written.
+func (t *trial) closeHistory() (complete bool) {
+	t.workerEnded()
+	t.endLiveAnswer("") // one that was still being written
+	t.mu.Lock()
+	signedOut := t.signedOut && t.records
+	t.mu.Unlock()
+	complete = true
+	if signedOut {
+		if complete = t.lockHistory(); complete {
+			fmt.Println("ISLAND_TRIAL history=closed")
+		} else {
+			fmt.Println("ISLAND_TRIAL history=not-locked")
+		}
+	}
+	t.histMu.Lock()
+	defer t.histMu.Unlock()
+	t.mu.Lock()
+	store := t.hist
+	t.hist = nil
+	t.mu.Unlock()
+	if store != nil {
+		_ = store.Close()
+	}
+	return complete
+}
+
+// ---- Sign-out ----
+
+// lockHistory is the history's part of sign-out. A running answer is stored
+// first. Nothing is read or written afterwards.
+func (t *trial) lockHistory() bool {
+	t.histMu.Lock()
+	defer t.histMu.Unlock()
+	t.mu.Lock()
+	records, store, lt := t.records, t.hist, t.live
+	t.mu.Unlock()
+	if !records {
+		return true
+	}
+	if store == nil {
+		// Conversations of an earlier run may still be open to the next login.
+		var err error
+		if store, err = history.Open(t.histDir, t.now); err != nil {
+			return false
+		}
+		t.mu.Lock()
+		t.hist = store
+		t.mu.Unlock()
+	}
+	if lt != nil {
+		a := t.storeAnswer(lt, "interrupted")
+		t.mu.Lock()
+		t.showAnswerLocked(lt, a, "", "text")
+		t.mu.Unlock()
+	}
+	err := store.LockProfile()
+	return err == nil || errors.Is(err, history.ErrLocked)
+}
+
+func (t *trial) signOut() string {
+	t.mu.Lock()
+	v := &t.view
+	t.refuseLocked(t.pending, reasonCancelled)
+	end := t.endSessionLocked("", false)
+	t.signedOut = true
+	*v = trialView{State: "closed", Used: v.Used, ShareAccepted: v.ShareAccepted}
+	t.hasCatalog, t.catalogDirty, t.pendingModel, t.pendingReset = false, false, false, false
+	dir, paths := t.takeStageCleanupLocked()
+	t.forgetViewLocked()
+	t.rev++
+	cancel, quit := t.cancel, t.quit
+	t.mu.Unlock()
+	end()
+	t.cancelVoice()
+	removeStageFiles(dir, paths)
+
+	locked := t.lockHistory()
+	t.mu.Lock()
+	if !locked {
+		v.State = "failed"
+		t.appendNotice("[Không khóa được lịch sử · Chưa đăng xuất xong · Bấm Đăng xuất lại.]")
+		fmt.Println("ISLAND_TRIAL history=not-locked")
+	}
+	reply := t.replyLocked()
+	t.mu.Unlock()
+	// The broker first, so that the end of the worker is not taken for a failure.
+	if locked && quit != nil {
+		quit()
+	}
+	if cancel != nil {
+		cancel()
+	}
+	return reply
+}

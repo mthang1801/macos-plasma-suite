@@ -76,6 +76,8 @@ elif [[ $3 == media ]]; then
     extra_cmdline=" island.media=1"
 elif [[ $3 == manual ]]; then
     "$here/../media/make-samples.sh" overlay/fixture/samples
+    # The history stays readable after the worker's 40 minutes.
+    limit=7200
 fi
 # The CLI updates itself. ISLAND_AGY names a kept copy of the pinned version.
 cp -L "${ISLAND_AGY:-$(type -P agy)}" overlay/fixture/agy

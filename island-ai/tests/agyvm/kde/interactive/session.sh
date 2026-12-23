@@ -126,7 +126,17 @@ elif [[ ! -e /run/island/smoke ]]; then
 fi
 original=$(stty -g)
 trap 'stty "$original"' EXIT
+# The broker stays when the CLI session ends, so say so and give the terminal back.
+follow() {
+    local line
+    while read -r line; do
+        [[ $line == 'ISLAND_TRIAL worker-ended' ]] || continue
+        # A failure here must not end the reader: tee would die with it.
+        stty "$original" </dev/tty || :
+        echo 'The CLI session has ended. History stays readable in the panel until you sign out there or close this window.' >/dev/tty || :
+    done
+}
 systemd-run --user --quiet --scope -p CPUQuota=50% -p MemoryHigh=640M -p MemoryMax=1G -p TasksMax=256 \
-    /run/island/probe interactive 0<>/dev/tty > >(tee /dev/ttyS0)
+    /run/island/probe interactive 0<>/dev/tty > >(tee /dev/ttyS0 >(follow))
 stage end
 echo "Local session ended. Close the VM to discard Firefox and the temporary desktop."
