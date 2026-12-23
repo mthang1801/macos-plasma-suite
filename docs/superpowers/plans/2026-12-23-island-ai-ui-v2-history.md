@@ -1,6 +1,6 @@
 # Island AI: new look and conversation history · Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task by task. Steps use checkbox (`- [ ]`) syntax. In this repository the plan runs through the existing orchestration: **Claude Sonnet 5.6 high** writes the failing test and the code, **Gemini Neon xhigh** reviews and debugs, **GPT-6.3 Astra high** does the final UI review, and **Claude** confirms RED and GREEN itself, runs the VM and commits.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task by task. Steps use checkbox (`- [ ]`) syntax. In this repository the plan runs through the existing orchestration: **Gemini Helium xhigh** writes the failing test and the code from Task 4 on, with **Claude Sonnet high** as the fallback (Sonnet did Tasks 1 to 3 and 5 to 7), **Gemini Neon xhigh** reviews and debugs, **GPT-6.3 Astra high** does the final UI review, and **Claude** confirms RED and GREEN itself, runs the VM and commits.
 
 **Goal:** The AI tab looks exactly like the approved drawing in light and dark, and every conversation is recorded, listed, reopened, continued, organised and downloadable.
 
