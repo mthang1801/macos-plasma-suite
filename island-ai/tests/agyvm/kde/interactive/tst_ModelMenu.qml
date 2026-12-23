@@ -1149,7 +1149,7 @@ Item {
             chat.transportEnabled = true
             applyReply(chat, { state: "ready", model: "gemini-4-m1", models: twelveModels(1), efforts: sixEfforts("medium") })
 
-            // AiGlyph check & lock: absolute commands only, no rect/circle, check strokeWidth 2.5.
+            // AiGlyph check & lock: absolute commands only, no rect/circle, check strokeWidth 1.8.
             const glyphs = findAll(chat, n => n.objectName === "aiGlyph", [], [], true)
             verify(glyphs.length >= 1)
             for (const gName of ["check", "lock"]) {
@@ -1171,12 +1171,12 @@ Item {
             for (const t of findTimers(chat, [], []))
                 verify(!t.running, "no timer may run with model menu open: " + t.objectName)
 
-            // Verify check glyph uses strokeWidth 2.5 (scaled).
+            // Verify check glyph uses strokeWidth 1.8 (scaled).
             const checkGlyphs = findAll(menu, n => n.objectName === "aiGlyph" && n.name === "check", [], [], false)
             verify(checkGlyphs.length >= 1)
             const sp = checkGlyphs[0].data.find(d => d.strokeWidth !== undefined)
             verify(sp !== undefined)
-            verify(Math.abs(sp.strokeWidth - (2.5 * checkGlyphs[0].width / 24)) <= 0.01, "check stroke width must be 2.5 * size / 24")
+            verify(Math.abs(sp.strokeWidth - (1.8 * checkGlyphs[0].width / 24)) <= 0.01, "check stroke width must be 1.8 * size / 24")
 
             // Destroy chat with menu open -> zero warnings, zero leaks.
             chatSentinel.createObject(chat)
