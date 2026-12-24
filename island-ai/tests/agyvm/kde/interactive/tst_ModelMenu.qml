@@ -626,8 +626,8 @@ Item {
             keyClick(Qt.Key_Up)
             keyClick(Qt.Key_Return)
             tryVerify(() => scene.sentRequests.length === 1, 500)
-            scene.flushOneReply() // a refused verb is not followed by a poll
-            wait(20)
+            // A refused verb asks for the view.
+            finishVerb({ state: "ready", model: "gemini-4-helium", items: threeCards(), next: "1:0" })
             compare(nameLbl.text, "Helium", "InvalidAction must keep previous model on chip")
 
             // Choosing an effort enqueues effort:<value>; choosing current effort only closes.

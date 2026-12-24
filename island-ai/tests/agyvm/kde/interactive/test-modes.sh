@@ -15,6 +15,15 @@ has() { grep -qF -- "$2" "$1" || bad "no '$2' in ${1##*/}"; }
 hasnt() { ! grep -qF -- "$2" "$1" 2>/dev/null || bad "'$2' in ${1##*/}"; }
 stub() { printf '#!/bin/bash\n%s\n' "$2" >"$1"; chmod +x "$1"; }
 
+# The Go test holds the guest's total to the host's limit, which is this one.
+t=limit
+host=$(sed -n 's/^const hostLimit = \([0-9]*\) \* time\.Second$/\1/p' "$repo/island-ai/tests/agyvm/historyrun_test.go")
+limit=$(sed -n '/== history-check ]]; then$/,/^fi$/s/^    limit=\([0-9]*\)$/\1/p' "$here/run.sh")
+[[ -n $host && $limit == "$host" ]] || bad "run.sh stops at '$limit' s, historyrun_test.go says '$host'"
+# The caller allows 170 s, and the script still has to report and clean up.
+((host <= 160)) || bad "a limit of '$host' s leaves too little of the caller's 170"
+has "$here/run.sh" '[[ $3 != history-check ]] || ((SECONDS < limit)) || break'
+
 # run.sh
 tree=$top/tree
 mkdir -p "$tree/island-ai/tests/agyvm/kde" "$tree/island-ai/tests/baseline/render" "$tree/plasmoids" "$tree/scripts" "$top/bin" "$top/disk"
@@ -111,7 +120,7 @@ has "$out" 'blocked=41'
 # took. Cut down for the test: the limit of run.sh from 160 s to 12, the
 # caller's from 170 s to 17.
 interactive=$tree/island-ai/tests/agyvm/kde/interactive
-sed 's/^    limit=160$/    limit=12/' "$interactive/run.sh" >"$interactive/run-short.sh"
+sed "s/^    limit=$host\$/    limit=12/" "$interactive/run.sh" >"$interactive/run-short.sh"
 t=short
 has "$interactive/run-short.sh" '    limit=12'
 hung() { # NAME [VAR=value...]

@@ -14,6 +14,8 @@ var shownKey = "new"
 var composerKey = "new"
 var viewedChat = ""
 var viewNo = 0
+// The conversation whose draft goes to the new one once the composer lets go of it.
+var carryFrom = ""
 var tokenSerial = 0
 // The last voice notice shown. The broker repeats it until the next verb.
 var voiceNotice = ""
@@ -31,7 +33,8 @@ function emptyState() {
         shownKey: "new",
         composerKey: "new",
         viewedChat: "",
-        viewNo: 0
+        viewNo: 0,
+        carryFrom: ""
     }
 }
 
@@ -45,7 +48,8 @@ function cloneState(st) {
         shownKey: st.shownKey,
         composerKey: st.composerKey,
         viewedChat: st.viewedChat,
-        viewNo: st.viewNo
+        viewNo: st.viewNo,
+        carryFrom: st.carryFrom || ""
     }
 }
 
@@ -75,6 +79,18 @@ function mergeKeyInto(map, from, to) {
         return
     map[to] = mergeDrafts(src, map[to])
     delete map[from]
+}
+
+// "Bắt đầu cuộc mới" takes the draft along. A text on its way only moves into
+// an empty draft, and nothing is merged into it.
+function carry(st, from) {
+    const pending = st.sent
+    const onItsWay = pending && pending.key === from
+    if (!(pending && pending.key === "new") && !(onItsWay && st.drafts["new"])) {
+        mergeKeyInto(st.drafts, from, "new")
+        if (onItsWay)
+            pending.key = "new"
+    }
 }
 
 // Applies the outcome of the turn to the drafts. Not while the composer holds
@@ -217,18 +233,17 @@ function resolveDraftReply(prev, reply, req, firstReply, composing) {
     }
     settle(next, composing)
 
-    // "Bắt đầu cuộc mới" takes the draft along. A text on its way only moves into
-    // an empty draft, and nothing is merged into it.
     const from = prev.viewedChat
-    if (req === "chat-carry" && s.Carried === true && from && chat === "" && !composing) {
-        const pending = next.sent
-        const onItsWay = pending && pending.key === from
-        if (!(pending && pending.key === "new") && !(onItsWay && next.drafts["new"])) {
-            mergeKeyInto(next.drafts, from, "new")
-            if (onItsWay)
-                pending.key = "new"
-        }
+    if (req === "chat-carry" && s.Carried === true && from && chat === "") {
+        if (composing)
+            next.carryFrom = from
+        else
+            carry(next, from)
     }
+
+    // Left for another conversation: nothing is carried there any more.
+    if (hasView && chat !== "")
+        next.carryFrom = ""
 
     if (hasView) {
         const chatChanged = chat !== from && !(from === "" && chat !== "")
@@ -243,12 +258,15 @@ function resolveDraftReply(prev, reply, req, firstReply, composing) {
 function finishComposing(prev) {
     const next = cloneState(prev)
     settle(next, false)
+    if (next.carryFrom && next.viewedChat === "")
+        carry(next, next.carryFrom)
+    next.carryFrom = ""
     return result(prev, next, false)
 }
 
 function exportState() {
     return { drafts: drafts, sent: sent, shownKey: shownKey, composerKey: composerKey,
-             viewedChat: viewedChat, viewNo: viewNo }
+             viewedChat: viewedChat, viewNo: viewNo, carryFrom: carryFrom }
 }
 
 // Every transition works on a copy, so its result can be kept as it is.
@@ -260,6 +278,7 @@ function apply(res) {
     composerKey = st.composerKey
     viewedChat = st.viewedChat
     viewNo = st.viewNo
+    carryFrom = st.carryFrom
     return res
 }
 
@@ -311,6 +330,7 @@ function clearAll() {
     composerKey = "new"
     viewedChat = ""
     viewNo = 0
+    carryFrom = ""
     voiceNotice = ""
     unsaidView = 0
 }
@@ -344,6 +364,34 @@ function clock(seconds) {
     const s = Math.max(0, Math.floor(Number(seconds) || 0))
     const two = n => (n < 10 ? "0" : "") + n
     return two(Math.floor(s / 60)) + ":" + two(s % 60)
+}
+
+// The unsent texts of the conversations a deletion request has removed.
+function dropDeleted(req) {
+    if (req.indexOf("chat-delete-all") === 0) {
+        for (const key of Object.keys(drafts)) {
+            if (/^[0-9a-f]{32}$/.test(key))
+                drop(key)
+        }
+        return
+    }
+    try {
+        for (const id of JSON.parse(req.slice("chat-delete:".length)).IDs)
+            drop(String(id))
+    } catch (e) {
+    }
+}
+
+// For a confirmed deletion sent past the queue, which may outlive its panel.
+function deletionSent(chat, req) {
+    return function(call) {
+        if (!call.isError)
+            dropDeleted(req)
+        // A destroyed panel answers to nothing, not even to "disposed".
+        else if (chat && chat.disposed === false)
+            chat.tellRefusedDeletion()
+        call.destroy()
+    }
 }
 
 // For a call whose panel is gone. It must not live in the destroyed component.

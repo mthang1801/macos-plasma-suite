@@ -113,21 +113,26 @@ type trial struct {
 	pending      *pendingTurn
 	opening      *openStep
 	live         *liveTurn
-	held         string        // the session the worker has, "" if unknown
-	heldFresh    bool          // it has had no turn
-	historyOpen  chan struct{} // closed once requests can be served
-	over         <-chan struct{}
-	workerGone   bool
-	signedOut    bool
-	mutatingAll  int
-	mutating     map[string]int
-	readSeq      uint64
-	reads        map[uint64]string  // active read token -> conversation ID ("" is new chat)
-	quit         context.CancelFunc // ends the broker
-	export       *exportJob
-	closing      bool          // the end has had its last look at sign-out
-	endComplete  bool          // what closeHistory reported; under histMu
-	exportGrace  time.Duration // set by tests
+	held         string // the session the worker has, "" if unknown
+	heldFresh    bool   // it has had no turn
+	spent        string // had no turn, but a stored conversation may name it
+	run          string // random, set with the history and never logged
+	// Answers that could not be saved, by conversation: one per turn at most,
+	// so never more than the turns of the trial.
+	kept        map[string][]keptAnswer
+	historyOpen chan struct{} // closed once requests can be served
+	over        <-chan struct{}
+	workerGone  bool
+	signedOut   bool
+	mutatingAll int
+	mutating    map[string]int
+	readSeq     uint64
+	reads       map[uint64]string  // active read token -> conversation ID ("" is new chat)
+	quit        context.CancelFunc // ends the broker
+	export      *exportJob
+	closing     bool          // the end has had its last look at sign-out
+	endComplete bool          // what closeHistory reported; under histMu
+	exportGrace time.Duration // set by tests
 }
 
 func (t *trial) savedModelPref() (string, string) {
@@ -218,10 +223,10 @@ func (t *trial) Dispatch(sender dbus.Sender, request string) (string, *dbus.Erro
 		v.ModelNotice = ""
 		t.pendingModel = true
 		data, _ := marshalViewWire(t.copyViewWireLocked(true))
-		value := t.session.ACP
+		ask := t.openMsgLocked(t.session.ACP)
 		t.mu.Unlock()
 		if open {
-			go t.post(workerMsg{Kind: "open", Value: value})
+			go t.post(ask)
 			return string(data), nil
 		}
 		if err := t.sendWorkerMsg(msg); err != nil {
@@ -276,6 +281,10 @@ func validSession(value string) bool {
 func (t *trial) event(e trialEvent) bool {
 	var saveModelPref, ask bool
 	var then func()
+	switch e.Kind {
+	case "delta", "done", "empty", "cancelled", "interrupted":
+		t.delivered(nil) // the worker answers only what it has
+	}
 	t.mu.Lock()
 	v := &t.view
 	switch {
@@ -295,7 +304,7 @@ func (t *trial) event(e trialEvent) bool {
 		v.Efforts = es
 		t.hasCatalog = true
 		t.catalogDirty = true
-	case e.Kind == "ready" && (v.State == "login" || (v.State == "connecting" && !t.pendingModel && t.opening == nil && t.pending == nil)):
+	case e.Kind == "ready" && (v.State == "login" || (v.State == "connecting" && !t.pendingModel && t.opening == nil && t.pending == nil && t.live == nil)):
 		if len(e.Value) > 128 || !utf8.ValidString(e.Value) || strings.IndexFunc(e.Value, unicode.IsControl) >= 0 {
 			t.mu.Unlock()
 			return false
@@ -344,7 +353,7 @@ func (t *trial) event(e trialEvent) bool {
 		saveModelPref = true
 		fmt.Println("ISLAND_TRIAL model=" + e.Value)
 		ask = t.learnLocked()
-	case e.Kind == "choose" && (v.State == "login" || v.State == "connecting") && t.hasCatalog:
+	case e.Kind == "choose" && (v.State == "login" || v.State == "connecting") && t.hasCatalog && t.live == nil:
 		if e.Value != "missing" && e.Value != "failed" {
 			t.mu.Unlock()
 			return false
@@ -432,6 +441,7 @@ func (t *trial) event(e trialEvent) bool {
 	if atLimit {
 		cleanDir, cleanPaths = t.takeStageCleanupLocked()
 	}
+	open := t.openMsgLocked("")
 	t.mu.Unlock()
 	if saveModelPref {
 		t.savePref()
@@ -441,7 +451,7 @@ func (t *trial) event(e trialEvent) bool {
 		removeStageFiles(cleanDir, cleanPaths)
 	}
 	if ask {
-		t.post(workerMsg{Kind: "open"})
+		t.post(open)
 	}
 	if then != nil {
 		then()

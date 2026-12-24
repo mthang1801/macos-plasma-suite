@@ -364,10 +364,17 @@ func readInfo(dir *os.File) (profileInfo, error) {
 	if err != nil {
 		return info, err
 	}
-	if json.Unmarshal(data, &info) != nil || info.Format != 1 {
+	// A field that is missing or null must not read as unlocked.
+	var found struct {
+		Format int   `json:"format"`
+		Locked *bool `json:"locked"`
+		Epoch  *int  `json:"epoch"`
+	}
+	if json.Unmarshal(data, &found) != nil || found.Format != 1 || found.Locked == nil ||
+		found.Epoch == nil || *found.Epoch < 1 || *found.Epoch >= maxSeq {
 		return info, ErrDamaged
 	}
-	return info, nil
+	return profileInfo{Format: found.Format, Locked: *found.Locked, Epoch: *found.Epoch}, nil
 }
 
 // lastUse is when a conversation of the profile last changed.
@@ -426,7 +433,8 @@ func (s *Store) ready() error {
 }
 
 // LockProfile is sign-out. It waits for a running write; after it nothing is
-// read or written, and the next Open starts a new profile.
+// read or written, and the next Open starts a new profile. It locks every
+// profile left unlocked, or the next sign-in would be shown an older one.
 func (s *Store) LockProfile() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -438,17 +446,71 @@ func (s *Store) LockProfile() error {
 	}
 	// Shut even if the write fails: the person has signed out.
 	s.locked = true
-	info := s.info
+	// The others first: until its own lock is written this profile is the one
+	// that would be shown.
+	others := s.lockOthers()
+	if err := errors.Join(others, s.writeLock(s.profile, s.info)); err != nil {
+		return err
+	}
+	s.saved = true
+	return nil
+}
+
+func (s *Store) writeLock(profile *os.File, info profileInfo) error {
 	info.Locked = true
 	data, err := json.Marshal(info)
 	if err != nil {
 		return wrap(err)
 	}
-	if _, _, err := s.replace(s.profile, profileFile, data, true); err != nil {
+	_, _, err = s.replace(profile, profileFile, data, true)
+	return err
+}
+
+func (s *Store) lockOthers() error {
+	root, err := openDir(s.profile, "..")
+	if err != nil {
 		return err
 	}
-	s.saved = true
-	return nil
+	defer root.Close()
+	// Not while another process chooses a profile.
+	if err := flock(root, unix.LOCK_EX); err != nil {
+		return wrap(err)
+	}
+	defer flock(root, unix.LOCK_UN)
+	own, err := s.profile.Stat()
+	if err != nil {
+		return wrap(err)
+	}
+	names, err := dirNames(root)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, name := range names {
+		if validID(name) {
+			errs = append(errs, s.lockOther(root, name, own))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (s *Store) lockOther(root *os.File, name string, own os.FileInfo) error {
+	dir, err := openDir(root, name)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	if fi, err := dir.Stat(); err != nil || os.SameFile(fi, own) {
+		return wrap(err)
+	}
+	info, err := readInfo(dir)
+	switch {
+	case errors.Is(err, ErrDamaged):
+		return nil // it is never taken for an unlocked one
+	case err != nil || info.Locked:
+		return err
+	}
+	return s.writeLock(dir, info)
 }
 
 // BeginTurn records a question before it is sent. An empty chat starts a new one.
@@ -555,11 +617,11 @@ func (s *Store) EndTurn(chat string, answer Message) (int, error) {
 	if at.IsZero() {
 		at = s.now()
 	}
+	// The turn is over, written or not: it must not keep its room, nor stay out
+	// of a download as one still running.
+	defer delete(s.running, chat)
 	e, f, _, err := s.writable(chat, false)
 	if err != nil {
-		if errors.Is(err, ErrDamaged) {
-			delete(s.running, chat) // its answer can never be written
-		}
 		return 0, err
 	}
 	defer f.Close()
@@ -580,7 +642,6 @@ func (s *Store) EndTurn(chat string, answer Message) (int, error) {
 	}
 	e.question, e.seq = 0, max(e.seq, line.Seq)
 	e.touch(line.At)
-	delete(s.running, chat)
 	return line.Seq, nil
 }
 
@@ -689,6 +750,24 @@ func (s *Store) DeleteAll() error {
 	if err := s.ready(); err != nil {
 		return err
 	}
+	return s.removeAll()
+}
+
+// Purge deletes chats, or every conversation if all is set, also from a profile
+// that LockProfile has shut: a deletion confirmed before a sign-out still happens.
+func (s *Store) Purge(chats []string, all bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return ErrInvalid
+	}
+	if all {
+		return s.removeAll()
+	}
+	return s.remove(chats)
+}
+
+func (s *Store) removeAll() error {
 	names, err := dirNames(s.chats)
 	if err != nil {
 		return err

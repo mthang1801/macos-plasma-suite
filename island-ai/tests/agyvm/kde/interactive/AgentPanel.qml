@@ -21,6 +21,7 @@ Item {
     // For the last error notice of the conversation, with no message after it.
     property var noticeActions: []
     property int errorNoticeRow: -1
+    property int dockedNoticeRow: -1
     property string lastErrorNotice: ""
     readonly property bool isShown: visible && Window.window !== null && Window.window.visible
     readonly property bool transcriptFocusVisible: transcriptHost.visualFocus
@@ -181,6 +182,8 @@ Item {
     property int lastMsgFirstIndex: -1
     property int lastRowIndex: -1
     property bool lastMsgHasText: false
+    // Room after the last row, given up where it would cut off the last answer.
+    property real tailRoom: theme.gap
     property int copiedMessage: -1
     // News for a screen reader that nothing on the page takes the focus for.
     property string said: ""
@@ -694,6 +697,7 @@ Item {
     }
     onWidthChanged: updateTipGeometry()
     onHeightChanged: updateTipGeometry()
+    onTipOverhangChanged: updateTipGeometry()
 
     function clearAll() {
         const wasAuto = autoScrolling
@@ -828,11 +832,28 @@ Item {
         }
     }
 
+    function trimTail() {
+        const n = blockModel.count
+        let room = theme.gap
+        if (n > 0 && !hasPreview && blockModel.get(n - 1).role === "assistant" && lastMsgFirstIndex >= 0) {
+            const first = transcript.itemAtIndex(lastMsgFirstIndex), last = transcript.itemAtIndex(n - 1)
+            if (first && last) {
+                const row = blockModel.get(lastMsgFirstIndex)
+                const above = row.newConv ? 10 : row.afterUser ? 12 : lastMsgFirstIndex === 0 ? 0 : 12
+                const free = transcript.height - (last.y + last.height - first.y - above)
+                if (free > -0.5)
+                    room = Math.max(0, Math.min(room, free))
+            }
+        }
+        tailRoom = room
+    }
+
     // Runs once the list has laid out: the end may have come into view, or moved away.
     function settle() {
         if (disposed)
             return
         pruneCodeHolds()
+        trimTail()
         // A jump would cut a wheel step or a flick short; onMovementEnded comes back here.
         if (transcript.moving || scrollDrag.pressed)
             return
@@ -1324,7 +1345,9 @@ Item {
                         readonly property bool isAssistant: model.role === "assistant"
                         readonly property string headerStatus: isAssistant && Boolean(model && model.firstInMsg)
                             ? panel.headerStatusText(model.status) : ""
-                        implicitHeight: eCol.implicitHeight + topGap
+                        readonly property bool docked: index === panel.dockedNoticeRow
+                        visible: !docked
+                        implicitHeight: docked ? 0 : eCol.implicitHeight + topGap
                         readonly property int rowModelIndex: index
                         readonly property Item copyCodeBtn: null
                         readonly property Item answerActionsItem: null
@@ -1782,7 +1805,7 @@ Item {
                 readonly property real previewHeight: panel.hasPreview ? previewCol.implicitHeight + (panel.blockCount > 0 ? 12 : 0) : 0
                 readonly property real noticeTopGap: liveNoticeLoader.active && (panel.blockCount > 0 || panel.hasPreview) ? 12 : 0
                 readonly property real noticeHeight: liveNoticeLoader.active ? liveNoticeLoader.implicitHeight : 0
-                readonly property real tailPad: !liveNoticeLoader.active && (panel.blockCount > 0 || panel.hasPreview) ? panel.theme.gap : 0
+                readonly property real tailPad: !liveNoticeLoader.active && (panel.blockCount > 0 || panel.hasPreview) ? panel.tailRoom : 0
                 height: previewHeight + noticeTopGap + noticeHeight + tailPad
                 implicitHeight: height
                 visible: panel.hasPreview || liveNoticeLoader.active || tailPad > 0

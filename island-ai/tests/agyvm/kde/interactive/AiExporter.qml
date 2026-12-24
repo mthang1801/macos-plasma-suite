@@ -120,8 +120,12 @@ Item {
         asked = null
         if (!what || url === null)
             return
-        if (from && from === page && from.selectGen === askedGen)
+        if (from && from === page && from.selectGen === askedGen) {
+            // The dialog is not modal: what is ticked now is what the user sees.
+            if (from.selectedIds.length > 0)
+                what.ids = from.selectedIds
             from.endSelecting()
+        }
         if (path === "") {
             fail(what, path)
             return

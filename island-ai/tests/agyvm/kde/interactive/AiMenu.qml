@@ -33,6 +33,12 @@ AiPopup {
         }
     }
 
+    // Lying over what opened it, it must not take the second click of that double click.
+    readonly property alias coverGuard: guard
+    readonly property bool coversOpener: live && panel !== null && anchorItem !== null
+        && y < anchorAt.y + anchorItem.height && y + height > anchorAt.y
+        && x < anchorAt.x + anchorItem.width && x + width > anchorAt.x
+
     function usable(index) {
         const entry = entries[index]
         return !!entry && entry.enabled && !entry.separator && !entry.note && !entry.status
@@ -87,6 +93,7 @@ AiPopup {
     bodyHeight: column.implicitHeight
 
     onAboutToShow: {
+        guard.restart()
         // A menu that takes no focus is walked by what owns it.
         if (!focus)
             return
@@ -257,6 +264,18 @@ AiPopup {
                     }
                 }
             }
+        }
+    }
+
+    // It only swallows clicks: keys pass, and nothing looks disabled.
+    MouseArea {
+        anchors.fill: column
+        enabled: menu.coversOpener && guard.running
+        acceptedButtons: Qt.AllButtons
+
+        Timer {
+            id: guard
+            interval: Qt.styleHints.mouseDoubleClickInterval
         }
     }
 }

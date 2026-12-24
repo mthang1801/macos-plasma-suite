@@ -2469,8 +2469,10 @@ G0 remains blocked.
 
 **New look and conversation history · 25 December 2026.** The tab follows the
 [approved drawing](../docs/specs/assets/2026-12-23-island-ai-v2.html), and
-conversations are stored on disk, so they survive a restart. The decisions are in
-the [design](../docs/superpowers/specs/2026-12-23-island-ai-ui-v2-history-design.md).
+conversations are stored on disk, so they survive a restart of Plasma. The
+trial throws the VM's disk away at its end, and the conversations with it. The
+decisions are in the
+[design](../docs/superpowers/specs/2026-12-23-island-ai-ui-v2-history-design.md).
 It exists only in the VM trial.
 
 ### Checks
@@ -2495,8 +2497,11 @@ There is no "before" for the first five rows: nothing was stored until now.
 | Zip of 50 MiB | ≤ 5 s, ≤ 8 MiB extra memory | repeated text 0.32 s, random text 2.78 s; 1.2 MiB | met |
 | Growth in the VM, 40 cycles | ≤ 128 KiB per cycle | see [Memory](#p05n7-memory) | met |
 
-The disk was an NVMe drive, with 300 samples for each p95. In the panel tests a
-list of 1,000 simulated rows opened in 20 to 26 ms and kept 11 rows alive.
+The disk was an NVMe drive, with 300 samples for each p95. These rows time the
+store alone, without the request over D-Bus, the conversion of the Markdown and
+the drawing; "record a message" leaves out the small separate write that notes
+the CLI session. In the panel tests the first 50 of 1,000 simulated rows stood
+after 20 to 26 ms, and 11 rows were kept alive.
 
 To repeat, from `island-ai/`, with an empty folder on a real disk:
 
@@ -2524,8 +2529,8 @@ then closes. The limit is that of [P0.5N.5](#p05n5).
 | IslandPopup 2 | +30.4 MiB | −4 KiB/cycle | −29 KiB/cycle | pass, level warning |
 | IslandPopup 3 | +28.8 MiB | −1 KiB/cycle | −81 KiB/cycle | pass, level warning |
 
-* All 240 cycles showed the 200 rows, the menu and the conversation. No timer ran
-  in a closed tab.
+* All 240 cycles showed the 200 rows, the menu and the conversation. No timer of
+  the closed tab was running at the one sample taken in each cycle.
 * **The level is higher than in [P0.5N.6](#p05n6)**, when it was 21 to 26 MiB.
   23 to 29 MiB of it come with the first cycle, which loads every part once.
   All runs are above the 20 MiB at which the harness warns.
@@ -2533,3 +2538,11 @@ then closes. The limit is that of [P0.5N.5](#p05n5).
   46. The two cycles do different things, so this compares levels of growth and
   not the same work.
 * These cycles send no message and make no zip.
+
+### Limits
+
+* In the VM trial a broker that is killed leaves its folder `/tmp/egress` behind,
+  and the next one does not start until the VM is started again. The stored
+  conversations are not affected. A restart of Plasma does not end the broker.
+* Whether Gemini remembers the earlier messages of a reopened conversation has
+  not been tried with a real account.

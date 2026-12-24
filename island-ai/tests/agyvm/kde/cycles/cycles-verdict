@@ -49,6 +49,11 @@ $1 == "SESSION" && $2 ~ /^[0-9]+$/ {
     if ($0 !~ / locked=no( |$)/) locked_at[c] = 1
     if ($0 !~ / dpms=On( |$)/) blank_at[c] = 1
 }
+# What no memory figure shows: the run itself went wrong.
+/QA_PANEL timeout/ { panel_timeout = 1 }
+/TypeError|ReferenceError/ { script_error = 1 }
+/^[ \t]*--- FAIL:|^FAIL([ \t]|$)/ { broker_failed = 1 }
+/^FINISHED FAIL/ { run_failed = 1 }
 $1 == "ATTACH_MODE" { attach = 1 }
 $1 == "STAGING" && $2 ~ /^[0-9]+$/ && $3 ~ /^files=[0-9]+$/ {
     has_staging[$2 + 0] = 1
@@ -449,6 +454,11 @@ END {
             fail = 1
         }
     }
+
+    if (panel_timeout) { reasons = reasons " panel_timeout"; fail = 1 }
+    if (script_error) { reasons = reasons " script_error"; fail = 1 }
+    if (broker_failed) { reasons = reasons " broker_test_failed"; fail = 1 }
+    if (run_failed) { reasons = reasons " run_failed"; fail = 1 }
 
     if (fail) {
         printf "verdict=FAIL (%s)\n", substr(reasons, 2)

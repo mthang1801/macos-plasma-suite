@@ -1120,7 +1120,7 @@ Item {
             scene.queuedReplies = [{ isError: true, value: "", error: { name: "org.example.InvalidTurn" } }]
             chat.submit()
             tryCompare(chat, "pending", false, 2000)
-            compare(findByName(list.footerItem, "liveNoticeText", [], false).text, "Chưa gửi được. Tin nhắn trống hoặc quá dài, hãy sửa rồi gửi lại.", "InvalidTurn error must render in liveNoticeText")
+            compare(findByName(list.footerItem, "liveNoticeText", [], false).text, "Chưa thực hiện được. Hãy thử lại.", "InvalidTurn error must render in liveNoticeText")
             composer.text = "Sửa lại"
             compare(chat.note, "")
             compare(findByName(list.footerItem, "liveNotice", [], true), null, "Editing composer must clear InvalidTurn notice")

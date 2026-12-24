@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -66,6 +67,7 @@ type ChatView struct {
 	Access string     `json:",omitempty"`
 	Rev    int        `json:",omitempty"`
 	Turn   turnStatus `json:",omitzero"`
+	Run    string     `json:",omitempty"` // names this broker run to a deletion
 }
 
 // pendingTurn is an accepted text that the worker has not been given yet.
@@ -100,6 +102,22 @@ type liveTurn struct {
 	writing   bool   // the worker may not have the message yet
 	cancelled bool   // "cancel" came during the write
 	notice    string // to show after the answer
+	asked     *askedTurn
+}
+
+// askedTurn is what the view learns of a turn once the worker has its message.
+// Until then the view shows what it did before, so that the panel keeps the text.
+type askedTurn struct {
+	p               *pendingTurn
+	title, question string
+	session         history.Session
+	recorded        bool
+}
+
+// keptAnswer is shown again as it was: the store does not have it.
+type keptAnswer struct {
+	message               history.Message
+	notice, kind, unsaved string
 }
 
 // histStore is the subset of *history.Store used by the broker.
@@ -112,6 +130,7 @@ type histStore interface {
 	EndTurn(chat string, answer history.Message) (int, error)
 	SetSession(chat string, v history.Session) error
 	Rename(chat, title string) error
+	Purge(chats []string, all bool) error
 	SetPinned(chat string, on bool) error
 	Rate(chat string, msg int, value string) error
 	SetArchived(chats []string, on bool) error
@@ -131,6 +150,9 @@ func (t *trial) openHistory(dir string, now func() time.Time) {
 	defer t.mu.Unlock()
 	t.records, t.histDir, t.now, t.worker = true, dir, now, rand.Text()
 	t.viewNo = 1 // never 0, which a reply leaves out
+	var run [16]byte
+	_, _ = rand.Read(run[:]) // does not fail
+	t.run = hex.EncodeToString(run[:])
 	t.hist = store
 	if err != nil {
 		t.hist = nil
@@ -156,8 +178,9 @@ func (t *trial) accessLocked() string {
 	case t.chat == "":
 	case t.damaged:
 		return "damaged"
-	// The CLI session lived in the home of a worker that is gone.
-	case t.workerGone, t.session.Worker != "" && t.session.Worker != t.worker:
+	// The CLI session lived in the home of a worker that is gone, or it was never
+	// noted. A new session would know nothing of what is on the page.
+	case t.workerGone, t.session.Worker != t.worker, t.session.ACP == "":
 		return "ended"
 	case t.resumeFailed:
 		return "failed"
@@ -170,8 +193,10 @@ func (t *trial) chatViewLocked() *ChatView {
 	if !t.records {
 		return nil
 	}
-	v := &ChatView{View: t.viewNo, Chat: t.chat, Title: t.title, Rev: t.rev, Turn: t.turn, Access: t.accessLocked()}
-	if t.live != nil {
+	v := &ChatView{View: t.viewNo, Chat: t.chat, Title: t.title, Rev: t.rev, Turn: t.turn, Access: t.accessLocked(), Run: t.run}
+	if t.live != nil && t.live.asked != nil {
+		v.Live = t.live.asked.p.chat
+	} else if t.live != nil {
 		v.Live = t.live.chat
 	} else if t.pending != nil {
 		v.Live = t.pending.chat
@@ -260,8 +285,8 @@ func (t *trial) dispatchChat(request string) (bool, string, *dbus.Error) {
 	case strings.HasPrefix(request, "chat-delete:"):
 		reply, derr := t.deleteChats(strings.TrimPrefix(request, "chat-delete:"), false)
 		return true, reply, derr
-	case request == "chat-delete-all":
-		reply, derr := t.deleteChats("", true)
+	case request == "chat-delete-all", strings.HasPrefix(request, "chat-delete-all:"):
+		reply, derr := t.deleteChats(strings.TrimPrefix(strings.TrimPrefix(request, "chat-delete-all"), ":"), true)
 		return true, reply, derr
 	case strings.HasPrefix(request, "answer:"):
 		reply, derr := t.answerText(strings.TrimPrefix(request, "answer:"))
@@ -322,10 +347,14 @@ func (t *trial) openChat(id string) (string, *dbus.Error) {
 	t.histMu.Lock()
 	defer t.histMu.Unlock()
 	t.mu.Lock()
-	allowed, running := t.chatsAllowedLocked(), 0
+	allowed, running, unasked := t.chatsAllowedLocked(), 0, 0
 	if t.live != nil && t.live.chat == id {
 		running = t.live.msg + 1
+		if t.live.asked != nil {
+			unasked = t.live.msg
+		}
 	}
+	kept := t.kept[id]
 	t.mu.Unlock()
 	if !allowed {
 		return "", refused
@@ -338,7 +367,10 @@ func (t *trial) openChat(id string) (string, *dbus.Error) {
 	if err != nil {
 		return "", refused
 	}
-	panel := storedPanel(messages, running)
+	if unasked != 0 { // the question is not shown until the worker has it
+		messages = slices.DeleteFunc(messages, func(m history.Message) bool { return m.ID >= unasked })
+	}
+	panel := storedPanel(messages, running, kept)
 	t.leaveView()
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -368,7 +400,8 @@ func questionText(text string, names []string) string {
 }
 
 // storedPanel leaves out the answer numbered running, which the live text covers.
-func storedPanel(messages []history.Message, running int) trialPanel {
+// An answer in kept stands for what the store has at its number.
+func storedPanel(messages []history.Message, running int, kept []keptAnswer) trialPanel {
 	var p trialPanel
 	for _, m := range messages {
 		switch {
@@ -381,6 +414,12 @@ func storedPanel(messages []history.Message, running int) trialPanel {
 			p.appendMessage("user", "text", questionText(m.Text, names), "")
 			p.number(from, m.ID)
 		case running == 0 || m.ID != running:
+			if i := slices.IndexFunc(kept, func(k keptAnswer) bool { return k.message.ID == m.ID }); i >= 0 {
+				k := kept[i]
+				k.message.ID = 0 // shown as before: the answer has no number
+				p.appendAnswer(k.message, k.notice, k.kind, k.unsaved)
+				break
+			}
 			p.appendAnswer(m, "", "text", "")
 		}
 	}
@@ -540,8 +579,9 @@ func (t *trial) startTurnLocked(token, text string) (string, *dbus.Error) {
 	case t.records && t.needsOpenLocked(p.session):
 		t.opening = &openStep{chat: p.chat, value: p.session.ACP, state: "ready", turn: p}
 		reply = t.replyLocked()
+		ask := t.openMsgLocked(p.session.ACP)
 		t.mu.Unlock()
-		go t.post(workerMsg{Kind: "open", Value: p.session.ACP})
+		go t.post(ask)
 	case t.records && token != "":
 		reply = t.replyLocked()
 		t.mu.Unlock()
@@ -646,7 +686,8 @@ func (t *trial) restoreLocked(chat string, items []internalStaged) {
 // showQuestionLocked adds a recorded question to the page, if it shows that
 // conversation, and moves a new conversation to its ID.
 func (t *trial) showQuestionLocked(p *pendingTurn, chat, title string, session history.Session, msg int, question string) {
-	viewing := t.chat == p.chat && (p.chat != "" || t.viewNo == p.view)
+	// A new conversation may have been opened from the list meanwhile.
+	viewing := t.chat == p.chat && (p.chat != "" || t.viewNo == p.view) || chat != "" && t.chat == chat
 	if !viewing {
 		if list := t.drafts[p.chat]; p.chat == "" && len(list) > 0 && len(p.ids) > 0 && list[0].meta.ID == p.ids[0] {
 			t.drafts[chat] = list
@@ -732,6 +773,7 @@ func (t *trial) runTurn(p *pendingTurn) string {
 			}
 		}
 		if err = store.SetSession(chat, session); err != nil {
+			t.spendSession(session.ACP) // the line may be on disk all the same
 			return t.abandonTurn(p, chat, title, p.session, msg, question, refusalOf(err))
 		}
 	}
@@ -753,37 +795,87 @@ func (t *trial) runTurn(p *pendingTurn) string {
 		t.mu.Unlock()
 		return t.abandonTurn(p, chat, title, session, msg, question, reason)
 	}
-	items = t.stagedLocked(p.ids, true)
-	v.Used++
-	v.State = "streaming"
+	items = t.stagedLocked(p.ids, false)
 	t.pending = nil
-	t.turn.State = turnSent
 	t.heldFresh = false
-	lt := &liveTurn{chat: chat, msg: msg, started: started, writing: true}
+	lt := &liveTurn{chat: chat, msg: msg, started: started, writing: true,
+		asked: &askedTurn{p: p, title: title, question: question, session: session, recorded: store != nil}}
 	t.live = lt
-	t.showQuestionLocked(p, chat, title, session, msg, question)
-	if store != nil {
-		t.rev++
-	}
-	fmt.Printf("ISLAND_TRIAL reserved=%d\n", v.Used)
-	reply := t.replyLocked()
+	fmt.Printf("ISLAND_TRIAL reserved=%d\n", v.Used+1)
 	t.mu.Unlock()
 	unlockHistory()
 
 	atts := make([]acp.Attachment, len(items))
-	var thumbs []string
 	for i, s := range items {
 		atts[i] = s.att
-		if s.thumbPath != "" {
-			thumbs = append(thumbs, s.thumbPath)
-		}
 	}
 	if err := t.sendWorkerMsg(workerMsg{Kind: "send", Text: p.text, Items: atts}); err != nil {
-		return t.unsentTurn(lt, items, reply)
+		return t.unsentTurn(lt)
 	}
-	removeStageFiles("", thumbs)
+	t.step("wrote")
+	t.delivered(lt)
+	t.mu.Lock()
+	reply := t.replyLocked()
+	t.mu.Unlock()
 	t.writtenTurn(lt)
 	return reply
+}
+
+// retitle reads the title again: the conversation may have been renamed while
+// its first message was being written. The caller holds histMu and not mu.
+func (t *trial) retitle(lt *liveTurn) {
+	t.mu.Lock()
+	store := t.hist
+	t.mu.Unlock()
+	if store == nil || lt == nil {
+		return
+	}
+	meta, err := store.Meta(lt.chat)
+	if err != nil {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if lt.asked != nil {
+		lt.asked.title = meta.Title
+	}
+}
+
+// delivered publishes a turn: the worker has its message, as the write or an
+// event of the worker says. A writer names its turn, which may be over and
+// followed by another; an event is nil and speaks of the live one.
+func (t *trial) delivered(wrote *liveTurn) {
+	t.mu.Lock()
+	waiting := t.live != nil && t.live.asked != nil
+	t.mu.Unlock()
+	if !waiting {
+		return
+	}
+	t.histMu.Lock() // not between the two halves of a chat-open
+	defer t.histMu.Unlock()
+	t.mu.Lock()
+	live := t.live
+	t.mu.Unlock()
+	t.retitle(live)
+	t.mu.Lock()
+	var thumbs []string
+	if lt := t.live; lt != nil && lt.asked != nil && (wrote == nil || wrote == lt) {
+		q := lt.asked
+		lt.asked = nil
+		thumbs = takeThumbs(t.stagedLocked(q.p.ids, true))
+		v := &t.view
+		v.Used++
+		if v.State == "connecting" { // the worker may have ended meanwhile
+			v.State = "streaming"
+		}
+		t.turn = turnStatus{Token: q.p.token, State: turnSent}
+		t.showQuestionLocked(q.p, lt.chat, q.title, q.session, lt.msg, q.question)
+		if q.recorded {
+			t.rev++
+		}
+	}
+	t.mu.Unlock()
+	removeStageFiles("", thumbs)
 }
 
 // abandonTurn closes a question that is on disk but will not be sent. The
@@ -796,17 +888,18 @@ func (t *trial) abandonTurn(p *pendingTurn, chat, title string, session history.
 		answer.ID = id
 	}
 	// The worker never got it, so the session stays free for another one.
-	shared := session != p.session && t.hist.SetSession(chat, p.session) != nil
+	kept := p.session
+	if session != p.session && t.hist.SetSession(chat, p.session) != nil {
+		kept = session // it cannot be taken back, so no other conversation gets it
+		t.spendSession(session.ACP)
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if shared { // it cannot be taken back, so no other conversation gets it
-		t.heldFresh = false
-	}
 	t.refuseLocked(p, reason)
 	t.rev++
 	if t.view.State != "closed" {
 		from := len(t.panel.blocks)
-		t.showQuestionLocked(p, chat, title, p.session, msg, question)
+		t.showQuestionLocked(p, chat, title, kept, msg, question)
 		if len(t.panel.blocks) > from {
 			t.panel.appendAnswer(answer, "Lượt bị ngắt.", "text", "")
 		}
@@ -814,21 +907,38 @@ func (t *trial) abandonTurn(p *pendingTurn, chat, title string, session history.
 	return t.replyLocked()
 }
 
-// unsentTurn takes back a turn whose message could not be written. The worker
-// is of no use any more, whether or not its end has been seen already.
-func (t *trial) unsentTurn(lt *liveTurn, items []internalStaged, reply string) string {
+// unsentTurn gives up a turn whose message could not be written. The worker is
+// of no use any more, whether or not its end has been seen already.
+func (t *trial) unsentTurn(lt *liveTurn) string {
 	t.histMu.Lock()
+	t.retitle(lt)
 	t.mu.Lock()
-	if t.signedOut || t.live != lt {
+	q := lt.asked
+	if t.signedOut || t.live != lt || q == nil {
+		answered := !t.signedOut && t.live == lt // so it has the message
 		t.mu.Unlock()
 		t.histMu.Unlock()
-		return reply
+		if answered {
+			t.failWrite(unsentNotice)
+			t.writtenTurn(lt) // the answer was left to the writer
+		}
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		return t.replyLocked()
 	}
 	t.live = nil
-	t.view.Used--
-	t.turn.State, t.turn.Reason = turnRefused, reasonWorker
+	t.turn = turnStatus{q.p.token, turnRefused, reasonWorker}
+	// The page follows the disk, and a new conversation takes the draft along.
+	items := t.stagedLocked(q.p.ids, true)
+	t.showQuestionLocked(q.p, lt.chat, q.title, q.session, lt.msg, q.question)
 	t.restoreLocked(lt.chat, items)
+	if q.recorded {
+		t.rev++
+	}
 	then := t.endSessionLocked(unsentNotice, true)
+	if t.view.State == "connecting" { // an expected end came first
+		t.view.State = "ready"
+	}
 	t.appendNotice(lt.notice) // the end came first and left its notice here
 	if t.cancel != nil {
 		t.cancel()
@@ -905,6 +1015,14 @@ func (t *trial) showAnswerLocked(lt *liveTurn, a storedAnswer, notice, kind stri
 	t.live = nil
 	if a.message.ID != 0 || a.changed {
 		t.rev++
+	}
+	if a.unsaved != "" && !t.signedOut {
+		k := keptAnswer{message: a.message, notice: notice, kind: kind, unsaved: a.unsaved}
+		k.message.ID = lt.msg + 1 // where the store would have put it
+		if t.kept == nil {
+			t.kept = map[string][]keptAnswer{}
+		}
+		t.kept[lt.chat] = append(t.kept[lt.chat], k)
 	}
 	if t.view.State == "closed" {
 		return
@@ -1014,6 +1132,21 @@ func (t *trial) finishTurnEvent(e trialEvent, status, notice, kind string) (dir 
 }
 
 // ---- The worker's sessions ----
+
+// openMsgLocked asks the worker for a session, or for a new one if value is "".
+func (t *trial) openMsgLocked(value string) workerMsg {
+	return workerMsg{Kind: "open", Value: value, Spent: t.spent}
+}
+
+// spendSession keeps a session that never had a turn to its own conversation.
+func (t *trial) spendSession(acp string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.spent = acp
+	if t.held == acp {
+		t.heldFresh = false
+	}
+}
 
 // post writes to the worker and gives the session up if that fails.
 func (t *trial) post(msg workerMsg) {
@@ -1315,8 +1448,13 @@ func (t *trial) signOut() (string, *dbus.Error) {
 	}
 	v := &t.view
 	t.refuseLocked(t.pending, reasonCancelled)
+	if lt := t.live; lt != nil && lt.asked != nil { // its write has not returned
+		t.turn = turnStatus{lt.asked.p.token, turnRefused, reasonCancelled}
+		lt.asked = nil
+	}
 	end := t.endSessionLocked("", false)
 	t.signedOut = true
+	t.kept = nil
 	t.cancelExportLocked()
 	*v = trialView{State: "closed", Used: v.Used, ShareAccepted: v.ShareAccepted}
 	t.hasCatalog, t.catalogDirty, t.pendingModel, t.pendingReset = false, false, false, false
@@ -1380,6 +1518,7 @@ type historyReply struct {
 	Archived int
 	Total    int
 	Rev      int
+	Run      string
 	Export   *exportView `json:",omitempty"`
 }
 
@@ -1597,7 +1736,7 @@ func (t *trial) listHistory(raw string) (string, *dbus.Error) {
 	now := t.clock()
 	marshal := func() []byte {
 		res := buildHistoryReply(page, req.Archived, now, currentID, liveID, rev, models)
-		res.Export = export
+		res.Export, res.Run = export, t.run
 		return marshalHistoryReply(res)
 	}
 	data := marshal()
@@ -1656,6 +1795,9 @@ func (t *trial) reconcileStore(store histStore, ids []string, deleteAll, bumpRev
 		for k := range t.drafts {
 			addCheck(k)
 		}
+		for k := range t.kept {
+			addCheck(k)
+		}
 	}
 	t.mu.Unlock()
 
@@ -1680,6 +1822,7 @@ func (t *trial) reconcileStore(store histStore, ids []string, deleteAll, bumpRev
 	}
 	changed := bumpRev
 	for id := range gone {
+		delete(t.kept, id)
 		if list, ok := t.drafts[id]; ok {
 			thumbs = append(thumbs, takeThumbs(list)...)
 			delete(t.drafts, id)
@@ -1987,22 +2130,55 @@ func (t *trial) viewingDeletedLocked(ids []string, deleteAll bool) bool {
 	return t.chat != "" && (deleteAll || slices.Contains(ids, t.chat))
 }
 
+// deleteSignedOut carries out a deletion that was confirmed before the sign-out
+// overtook it. The caller holds histMu and mu; both are released.
+func (t *trial) deleteSignedOut(ids []string, deleteAll bool) (string, *dbus.Error) {
+	store := t.hist
+	t.mu.Unlock()
+	defer t.histMu.Unlock()
+	if store == nil {
+		return "", invalidAction()
+	}
+	if err := store.Purge(ids, deleteAll); err != nil {
+		return "", historyErr(err)
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.replyLocked(), nil
+}
+
+// deleteChats takes the request without its verb. A deletion names the broker
+// run it was confirmed on, so that a broker that replaced it deletes nothing.
 func (t *trial) deleteChats(raw string, deleteAll bool) (string, *dbus.Error) {
 	var ids []string
-	if !deleteAll {
-		var req struct {
-			IDs []string
-		}
-		if !decodeStrictObject(raw, maxIDListReqBytes, &req) {
+	var req struct {
+		IDs []string
+		Run string
+	}
+	if (raw != "" || !deleteAll) && !decodeStrictObject(raw, maxIDListReqBytes, &req) {
+		return "", invalidAction()
+	}
+	if deleteAll {
+		if req.IDs != nil {
 			return "", invalidAction()
 		}
+	} else {
 		var ok bool
 		if ids, ok = validateIDList(req.IDs); !ok {
 			return "", invalidAction()
 		}
 	}
+	t.mu.Lock()
+	run := t.run
+	t.mu.Unlock()
+	if req.Run != run {
+		return "", dbus.NewError("org.example.OtherRun", nil)
+	}
 	t.histMu.Lock()
 	t.mu.Lock()
+	if t.signedOut {
+		return t.deleteSignedOut(ids, deleteAll)
+	}
 	allowed, store := t.chatsAllowedLocked(), t.hist
 	busy := t.hasLiveLocked(ids, deleteAll)
 	viewingDeleted := t.viewingDeletedLocked(ids, deleteAll)
@@ -2048,6 +2224,9 @@ func (t *trial) deleteChats(raw string, deleteAll bool) (string, *dbus.Error) {
 		}
 		t.histMu.Lock()
 		t.mu.Lock()
+		if t.signedOut {
+			return t.deleteSignedOut(ids, deleteAll)
+		}
 		allowed, store = t.chatsAllowedLocked(), t.hist
 		busy = t.hasLiveLocked(ids, deleteAll)
 		if !allowed || store == nil {
@@ -2077,7 +2256,16 @@ func (t *trial) deleteChats(raw string, deleteAll bool) (string, *dbus.Error) {
 	}
 	reply, derr := t.reconcileStore(store, ids, deleteAll, true)
 	if derr != nil {
-		return "", derr
+		// A sign-out may have come while the store was deleting.
+		t.mu.Lock()
+		signedOut := t.signedOut
+		if signedOut {
+			reply, derr = t.replyLocked(), nil
+		}
+		t.mu.Unlock()
+		if !signedOut {
+			return "", derr
+		}
 	}
 	if err != nil {
 		return "", historyErr(err)

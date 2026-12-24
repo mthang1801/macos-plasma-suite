@@ -961,7 +961,7 @@ Item {
             chat.submit()
             tryCompare(chat, "pending", false, 2000)
             compare(chat.phase, "ready", "InvalidTurn must not disconnect")
-            compare(chat.note, "Chưa gửi được. Tin nhắn trống hoặc quá dài, hãy sửa rồi gửi lại.")
+            compare(chat.note, "Chưa thực hiện được. Hãy thử lại.")
         }
 
         // A new notice moves for a few frames. If it moves between press and release, the click

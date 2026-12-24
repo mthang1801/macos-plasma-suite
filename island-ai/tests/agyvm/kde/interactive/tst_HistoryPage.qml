@@ -4880,7 +4880,7 @@ Item {
             compare(found.join("\n"), "", state)
         }
 
-        function test_export_progress_blocks_only_another_download() {
+        function test_export_progress_blocks_another_download_and_deletion() {
             const page = openPage(5)
             const log = watchExport(page)
             const bulk = watchBulk(page)
@@ -4918,7 +4918,7 @@ Item {
             mouseClick(rowOf(page, 1))
             compare(findByName(page, "aiHistoryBarDownload").enabled, false)
             compare(findByName(page, "aiHistoryBarArchive").enabled, true)
-            compare(findByName(page, "aiHistoryBarDelete").enabled, true)
+            compare(findByName(page, "aiHistoryBarDelete").enabled, false)
             page.requestDownloadMany()
             compare(bulk.downloadMany.length, 0)
             page.exportState = null
@@ -5183,16 +5183,16 @@ Item {
             setExport(page, d.how, true)
             compare(entryEnabled(page, "aiHistoryMenuDeleteAll"), false)
 
-            // One conversation is still one, by its own menu or chosen by itself.
+            // Nor one conversation, by its own menu or chosen by itself.
             const row = rowOf(page, 1)
             page.openRowMenu(row.moreButton, hexId(1), "Cuộc 1", false, false)
             tryVerify(() => page.rowMenuOpen, 1000)
-            compare(offered(page, "Xóa…"), true)
+            compare(offered(page, "Xóa…"), false)
             page.closeMenus()
 
             enterSelectionByMenu(page)
             mouseClick(rowOf(page, 1))
-            compare(bulkDelete(page).enabled, true)
+            compare(bulkDelete(page).enabled, false)
             mouseClick(rowOf(page, 2))
             compare(bulkDelete(page).enabled, false)
             compare(findByName(page, "aiHistoryBarArchive").enabled, true)
@@ -5245,10 +5245,6 @@ Item {
             mousePress(confirm)
             setExport(page, d.how, true)
             mouseRelease(confirm)
-            if (d.chosen === 1) {
-                compare(bulk.deleteMany.length, 1, "one conversation can still be deleted")
-                return
-            }
             compare(page.confirmingMany, false)
             page.confirmDeleteMany()
             compare(bulk.deleteMany.length, 0)
@@ -6548,6 +6544,217 @@ Item {
             verify(menuSays(page, exportNote))
         }
 
+        function deletesWhileHeldCases() {
+            const out = []
+            for (const how of ["running", "asked", "dialog"])
+                for (const archived of [false, true])
+                    out.push({ tag: how + (archived ? "-archive" : ""), how: how, archived: archived, row: 2 })
+            return out
+        }
+
+        function test_one_conversation_is_not_deleted_while_a_file_is_made_data() {
+            return deletesWhileHeldCases()
+        }
+
+        // What is deleted before the file is written is in no file.
+        function test_one_conversation_is_not_deleted_while_a_file_is_made(d) {
+            const page = openForExport(d)
+            setExport(page, d.how, true)
+            openMenuOfRow(page, d.row)
+            compare(offered(page, "Xóa…"), false)
+            verify(menuSays(page, exportNote), "no reason for the deletion being off")
+            keyClick(Qt.Key_Escape)
+            tryCompare(page, "rowMenuOpen", false)
+
+            setExport(page, d.how, false)
+            openMenuOfRow(page, d.row)
+            compare(offered(page, "Xóa…"), true)
+            verify(!menuSays(page, exportNote))
+        }
+
+        function test_a_row_question_ends_when_a_file_begins_data() {
+            return deletesWhileHeldCases()
+        }
+
+        function test_a_row_question_ends_when_a_file_begins(d) {
+            const page = openForExport(d)
+            const log = watchPage(page)
+            rowOf(page, d.row).forceActiveFocus(Qt.TabFocusReason)
+            page.beginDelete(hexId(d.row), true)
+            compare(page.confirmRowId, hexId(d.row))
+
+            setExport(page, d.how, true)
+            compare(page.confirmRowId, "")
+            compare(describe(focused()), "aiHistoryRow@Cuộc " + d.row)
+            page.confirmDelete(true)
+            compare(log.deleted, [])
+
+            // Nor does a question asked meanwhile send anything.
+            page.beginDelete(hexId(d.row), true)
+            page.confirmDelete(true)
+            compare(log.deleted, [])
+        }
+
+        // One that is on its way keeps its question until the reply.
+        function test_a_deletion_under_way_keeps_its_question_when_a_file_begins() {
+            const page = openPage(3)
+            const log = watchPage(page)
+            rowOf(page, 2).forceActiveFocus(Qt.TabFocusReason)
+            page.beginDelete(hexId(2), true)
+            page.confirmDelete(true)
+            compare(log.deleted, [hexId(2)])
+            page.exportState = running
+            compare(page.confirmRowId, hexId(2))
+        }
+
+        readonly property string runOne: "1".repeat(32)
+        readonly property string runTwo: "2".repeat(32)
+
+        function runReply(rows, run, rev, next) {
+            return { Rows: rows, Next: next || "", Archived: 0, Total: rows.length + (next ? 5 : 0), Rev: rev || 1, Run: run }
+        }
+
+        // A page whose list came from the first run of the broker, and the deletions it asks for.
+        function openRunPage() {
+            const page = loadPage(false, "366", { viewedChat: "", run: runOne })
+            page.refresh()
+            sendReply(page, requests.shift(), runReply(plainRows(5), runOne), "")
+            waitForPolish(drawnPanel)
+            const sent = []
+            page.deleteRequested.connect((id, no, run) => sent.push(["row", run]))
+            page.deleteManyRequested.connect((ids, no, run) => sent.push(["several", run]))
+            page.deleteAllRequested.connect((no, run) => sent.push(["all", run]))
+            return { page: page, sent: sent }
+        }
+
+        function askDeletion(page, kind) {
+            if (kind === "row") {
+                rowOf(page, 2).forceActiveFocus(Qt.TabFocusReason)
+                page.beginDelete(hexId(2), true)
+                compare(page.confirmRowId, hexId(2))
+            } else if (kind === "several") {
+                enterSelectionByMenu(page)
+                mouseClick(rowOf(page, 2))
+                mouseClick(rowOf(page, 3))
+                page.beginDeleteMany(true)
+                compare(page.confirmingMany, true)
+            } else {
+                page.beginDeleteAll(true)
+                compare(page.confirmingAll, true)
+            }
+        }
+
+        function confirmDeletion(page, kind) {
+            if (kind === "row")
+                page.confirmDelete(true)
+            else if (kind === "several")
+                page.confirmDeleteMany(true)
+            else
+                page.confirmDeleteAll(true)
+        }
+
+        function questionOpen(page, kind) {
+            return kind === "row" ? page.confirmRowId !== "" : kind === "several" ? page.confirmingMany : page.confirmingAll
+        }
+
+        function deletionKinds() {
+            return [{ tag: "row" }, { tag: "several" }, { tag: "all" }]
+        }
+
+        function test_a_deletion_names_the_run_of_the_list_on_screen_data() {
+            return deletionKinds()
+        }
+
+        function test_a_deletion_names_the_run_of_the_list_on_screen(d) {
+            const t = openRunPage()
+            askDeletion(t.page, d.tag)
+            confirmDeletion(t.page, d.tag)
+            compare(t.sent, [[d.tag, runOne]])
+        }
+
+        // The tab has heard of another broker; the list on screen is still of the first.
+        function test_a_deletion_asked_of_an_old_list_names_its_run_data() {
+            return [{ tag: "row" }, { tag: "several" }]
+        }
+
+        function test_a_deletion_asked_of_an_old_list_names_its_run(d) {
+            const t = openRunPage()
+            askDeletion(t.page, d.tag)
+            t.page.run = runTwo
+            confirmDeletion(t.page, d.tag)
+            compare(t.sent, [[d.tag, runOne]])
+        }
+
+        function test_the_list_is_asked_again_when_the_run_changes() {
+            const t = openRunPage()
+            requests = []
+            t.page.run = runTwo
+            compare(requests.length, 1)
+            // Rev starts over in a new run: the same number says nothing.
+            compare(t.page.canDeleteAll, false)
+            sendReply(t.page, requests.shift(), runReply(plainRows(5), runTwo), "")
+            compare(t.page.canDeleteAll, true)
+        }
+
+        function test_a_list_of_another_run_takes_the_question_back_data() {
+            return deletionKinds()
+        }
+
+        function test_a_list_of_another_run_takes_the_question_back(d) {
+            const t = openRunPage()
+            askDeletion(t.page, d.tag)
+            requests = []
+            t.page.run = runTwo
+            if (requests.length === 0)
+                t.page.refresh()
+            sendReply(t.page, requests.shift(), runReply(plainRows(5), runTwo), "")
+            waitForPolish(drawnPanel)
+            compare(questionOpen(t.page, d.tag), false)
+            confirmDeletion(t.page, d.tag)
+            compare(t.sent, [])
+        }
+
+        function test_a_further_page_of_another_run_is_no_list_of_now() {
+            const page = loadPage(false, "366", { viewedChat: "", run: runOne })
+            page.refresh()
+            sendReply(page, requests.shift(), runReply(plainRows(20), runOne, 1, "c2"), "")
+            waitForPolish(drawnPanel)
+            compare(page.canDeleteAll, true)
+            requests = []
+            page.loadNext()
+            sendReply(page, requests.shift(), runReply(makeBulkRows(5, 30), runTwo, 1), "")
+            compare(page.canDeleteAll, false)
+            compare(requests.length, 1, "the list is not asked again")
+        }
+
+        // A reload of several pages that another run answers halfway starts over.
+        function test_a_reload_over_two_runs_starts_over() {
+            const page = loadPage(false, "366", { viewedChat: "", run: runOne })
+            page.refresh()
+            sendReply(page, requests.shift(), runReply(plainRows(20), runOne, 1, "c2"), "")
+            waitForPolish(drawnPanel)
+            page.loadNext()
+            sendReply(page, requests.pop(), runReply(makeBulkRows(5, 30), runOne, 1), "")
+            requests = []
+            page.refresh()
+            sendReply(page, requests.shift(), runReply(plainRows(20), runOne, 1, "c2"), "")
+            sendReply(page, requests.shift(), runReply(makeBulkRows(5, 30), runTwo, 1), "")
+            compare(requests.length, 1)
+            compare(parseHistoryVerb(requests[0]).Cursor, "", "not from the start")
+        }
+
+        function test_a_refused_action_says_so_data() {
+            return [{ tag: "refused", error: "org.example.InvalidAction" }, { tag: "other-run", error: "org.example.OtherRun" }]
+        }
+
+        function test_a_refused_action_says_so(d) {
+            const page = openPage(3)
+            const log = watchPage(page)
+            page.requestPin(hexId(1), true)
+            page.actionFailed(log.sent[0], d.error)
+            compare(page.actionErrorText, "Chưa thực hiện được. Hãy thử lại.")
+        }
+
         function test_an_export_moves_nothing_in_the_history_menu() {
             const page = openPage(3)
             page.openHistoryMenu(moreAnchor)
@@ -6608,23 +6815,83 @@ Item {
             compare(page.historyMenuItem.height, bare)
         }
 
-        function test_the_menu_of_the_answering_conversation_gives_both_reasons_if_they_fit_data() {
-            return [{ tag: "600", size: "600", row: 1, both: true }, { tag: "366", size: "366", row: 1, both: false },
-                    { tag: "366-lower", size: "366", row: 3, both: true }]
+        function test_the_menu_of_the_answering_conversation_gives_both_reasons_data() {
+            return [{ tag: "600", size: "600", row: 1 }, { tag: "366", size: "366", row: 1 },
+                    { tag: "366-lower", size: "366", row: 3 }]
         }
 
-        function test_the_menu_of_the_answering_conversation_gives_both_reasons_if_they_fit(d) {
+        // Each reason stands under the entries it explains, and both are in view.
+        function test_the_menu_of_the_answering_conversation_gives_both_reasons(d) {
             const page = loadPage(false, d.size, { viewedChat: "", liveChat: hexId(d.row) })
             page.refresh()
             answer(page, plainRows(6), 6, 0, "")
             page.exportState = running
             waitForPolish(drawnPanel)
             openMenuOfRow(page, d.row)
-            verify(menuSays(page, answerNote), "the reason about the answer is gone")
-            compare(menuSays(page, exportNote), d.both)
+            wait(50)
             const menu = page.rowMenuItem
-            if (d.both)
-                verify(menu.height >= menu.implicitHeight - 0.5, "the menu scrolls: " + menu.height)
+            const rows = findMenuRows(menu)
+            const top = name => rows.filter(e => e.Accessible.name === name)[0].mapToItem(menu.contentItem, 0, 0).y
+            const bottom = name => top(name) + rows.filter(e => e.Accessible.name === name)[0].height
+            const note = text => findText(menu.contentItem, text)
+            verify(note(exportNote) !== null, "no reason for the file")
+            verify(note(answerNote) !== null, "no reason for the answer")
+            const made = note(exportNote).mapToItem(menu.contentItem, 0, 0).y
+            const answering = note(answerNote).mapToItem(menu.contentItem, 0, 0).y
+            verify(made >= bottom("Tải xuống…") && made < top("Xóa…"), "the file's reason is elsewhere: " + made)
+            verify(answering >= bottom("Xóa…"), "the answer's reason is elsewhere: " + answering)
+            verify(menu.height >= menu.implicitHeight - 0.5, "the menu scrolls: " + menu.height + " of " + menu.implicitHeight)
+            verify(menu.y >= 4 && menu.y + menu.height <= drawnPanel.height - 4, "out of the panel: " + menu.y)
+        }
+
+        // The menu that lies over its own button must not take the second click of a double click.
+        function test_a_menu_over_its_button_waits_before_it_takes_a_click_data() {
+            return [{ tag: "over-366", size: "366", row: 1, over: true },
+                    { tag: "over-366-keys", size: "366", row: 1, over: true, keys: true },
+                    { tag: "beside-366", size: "366", row: 3, over: false },
+                    { tag: "beside-600", size: "600", row: 1, over: false }]
+        }
+
+        function test_a_menu_over_its_button_waits_before_it_takes_a_click(d) {
+            const page = loadPage(false, d.size, { viewedChat: "", liveChat: hexId(d.row) })
+            page.refresh()
+            answer(page, plainRows(6), 6, 0, "")
+            page.exportState = running
+            waitForPolish(drawnPanel)
+            let pins = 0
+            page.pinRequested.connect(() => ++pins)
+            openMenuOfRow(page, d.row)
+            wait(50)
+            const menu = page.rowMenuItem
+            const pin = findMenuRows(menu).filter(e => e.Accessible.name === "Ghim")[0]
+            const button = menu.anchorItem
+            const from = button.mapToItem(drawnPanel, button.width / 2, button.height / 2)
+            const inMenu = from.x > menu.x && from.x < menu.x + menu.width && from.y > menu.y && from.y < menu.y + menu.height
+            compare(inMenu, d.over, "the case")
+            const guard = menu.coverGuard
+            compare(guard.running, true)
+            guard.interval = 60000
+            guard.restart()
+            mouseClick(pin)
+            compare(pins, d.over ? 0 : 1)
+            compare(page.rowMenuOpen, d.over)
+            if (!d.over)
+                return
+            if (d.keys)
+                keyClick(Qt.Key_Return) // keys are not held back
+            else {
+                guard.stop()
+                mouseClick(pin)
+            }
+            compare(pins, 1, "taken")
+        }
+
+        function test_the_wait_of_a_menu_over_its_button_is_a_double_click_long() {
+            const page = openPage(3)
+            openMenuOfRow(page, 1)
+            const guard = page.rowMenuItem.coverGuard
+            compare(guard.interval, Qt.styleHints.mouseDoubleClickInterval)
+            tryCompare(guard, "running", false, 3000)
         }
 
         function offered(page, name) {
@@ -6662,8 +6929,6 @@ Item {
             openMenuOfRow(page, d.row)
             compare(page.rowMenuItem.above, d.above)
             const answerRoom = d.answer
-            // Where only one note fits, it is the one about the answer.
-            const madeRoom = d.made && !(d.size === "366" && d.row === 1 && d.answer)
             const places = menuPlaces(page.rowMenuItem)
 
             for (const now of [[d.answer, d.made], [!d.answer, d.made], [!d.answer, !d.made],
@@ -6672,10 +6937,10 @@ Item {
                 const state = " answer " + now[0] + " export " + now[1]
                 compare(menuPlaces(page.rowMenuItem), places, "moved:" + state)
                 compare(offered(page, "Lưu trữ"), !now[0], "archive:" + state)
-                compare(offered(page, "Xóa…"), !now[0], "delete:" + state)
+                compare(offered(page, "Xóa…"), !now[0] && !now[1], "delete:" + state)
                 compare(downloadOffered(page), !now[1], "download:" + state)
                 compare(menuSays(page, answerNote), answerRoom && now[0], "answer note:" + state)
-                compare(menuSays(page, exportNote), madeRoom && now[1], "export note:" + state)
+                compare(menuSays(page, exportNote), d.made && now[1], "export note:" + state)
             }
 
             // The next opening has the reason that holds then.

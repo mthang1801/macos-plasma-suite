@@ -1017,6 +1017,32 @@ Item {
             compare(findComposer(chat, []).text, "")
         }
 
+        function test_a_short_view_keeps_the_last_answer_whole_data() {
+            return drawnStates(["opened", "ended", "resume-failed"])
+        }
+
+        // The drawing gives the last answer the whole of a view it just fills.
+        function test_a_short_view_keeps_the_last_answer_whole(d) {
+            const drawn = Drawing.states[d.of + d.suffix]
+            const chat = loadDrawn(d)
+            chat.transportEnabled = true
+            const extra = Object.assign({ Title: drawn.titleText.text, CanRecord: true,
+                Access: d.of === "ended" ? "ended" : d.of === "resume-failed" ? "failed" : "open" }, sampleCatalog())
+            const blocks = question([{ ID: 2, Conversation: 1, Role: "assistant", Kind: "text", Message: 2,
+                Text: drawn.reply0.text, Ended: Date.now(), Millis: 8000, Status: "done", Rating: "" }])
+            blocks[0].Text = drawn.question0.text
+            scene.pollReply = { isError: false, value: pollViewReply("ready", 2, "chat-view", "2:0", blocks, extra) }
+            chat.pollNow()
+            tryCompare(chat, "pending", false, 2000)
+            waitForPolish(popupLayout)
+            wait(80)
+            for (const [name, box] of [["assistantLabel", drawn.gemini0], ["answerCopy", drawn.copy0]]) {
+                const item = findByName(chat, name, [], false)
+                verify(item !== null, name)
+                fuzzyCompare(item.mapToItem(chat, 0, 0).y, box.y, 1, name)
+            }
+        }
+
         function test_strips_match_drawing_data() {
             return drawnStates(["opened", "ended", "resume-failed", "waiting", "elsewhere"])
         }
@@ -1808,10 +1834,10 @@ Item {
             compare(visibleActions(chat).length, 0)
         }
 
-        function test_an_interrupted_session_offers_a_new_conversation_in_its_notice_data() {
+        function test_an_interrupted_session_offers_a_new_conversation_under_its_notice_data() {
             return [{ tag: "open", access: "open" }, { tag: "ended", access: "ended" }]
         }
-        function test_an_interrupted_session_offers_a_new_conversation_in_its_notice(d) {
+        function test_an_interrupted_session_offers_a_new_conversation_under_its_notice(d) {
             const chat = loadChat(false)
             chat.transportEnabled = true
             const panel = findAgentPanel(chat, [])
@@ -1820,13 +1846,10 @@ Item {
                      question([errorRow(2, "Lỗi cũ hơn."), errorRow(3, interruptedSentence)]), { Access: d.access })
 
             const actions = visibleActions(chat)
-            compare(actions.length, 1, "one button, in the last notice; no strip repeats it")
+            compare(actions.length, 1, "one button, in the docked notice; the conversation does not repeat it")
             compare(actions[0].text, "Bắt đầu cuộc mới")
-            compare(findByName(chat, "aiStatusStrip", [], false), null)
-            let row = actions[0]
-            while (row && row.objectName !== "aiNoticeStrip")
-                row = row.parent
-            compare(findByName(row, "blockText", [], false).text, interruptedSentence)
+            verify(isInside(actions[0], "aiStatusStrip"))
+            compare(findByName(chat, "aiStatusStrip", [], false).text, interruptedSentence)
 
             panel.focusTranscript()
             keyClick(Qt.Key_Tab)
@@ -1872,7 +1895,7 @@ Item {
             chat.transportEnabled = true
             const composer = findComposer(chat, [])
             showPage(chat, "interrupted", 1, "chat-a", question([errorRow(2, interruptedSentence)]))
-            compare(findByName(chat, "aiStatusStrip", [], false), null)
+            compare(findByName(chat, "aiStatusStrip", [], false).text, interruptedSentence)
 
             showPage(chat, "interrupted", 2, d.chatId, question())
             const strip = findByName(chat, "aiStatusStrip", [], false)
@@ -1907,7 +1930,7 @@ Item {
             tryCompare(chat, "pending", false, 2000)
             waitForPolish(popupLayout)
             wait(40)
-            compare(findByName(chat, "aiStatusStrip", [], false), null, "the notice has it")
+            compare(findByName(chat, "aiStatusStrip", [], false).said, "", "the conversation has said it")
             compare(visibleActions(chat).length, 1)
         }
 
@@ -1949,12 +1972,15 @@ Item {
         }
 
         function test_an_invalid_reply_can_be_asked_again_from_the_settings_menu_data() {
-            return [{ tag: "pointer", byKey: false }, { tag: "keys", byKey: true }]
+            return [{ tag: "pointer", byKey: false }, { tag: "keys", byKey: true },
+                    { tag: "typed-since", byKey: false, typed: true },
+                    { tag: "after-a-failure", byKey: false, state: "failed" }]
         }
         function test_an_invalid_reply_can_be_asked_again_from_the_settings_menu(d) {
             const chat = loadChat(false)
             chat.transportEnabled = true
-            showPage(chat, "ready", 1, "chat-a", question())
+            const state = d.state || "ready"
+            showPage(chat, state, 1, "chat-a", question())
             const gear = findByName(chat, "aiHeaderSettings", [], false)
             const menu = findByName(chat, "aiSettingsMenu", [], true)
             const names = () => Array.from(menu.entries).map(e => e.objectName)
@@ -1964,9 +1990,15 @@ Item {
             chat.pollNow()
             tryCompare(chat, "pending", false, 2000)
             compare(names(), ["aiStatusMenuItem", "aiRetryMenuItem", "aiLogoutMenuItem"])
+            if (d.typed) {
+                // Typing takes the note away, not the way out.
+                findComposer(chat, []).text = "a"
+                compare(chat.note, "")
+                compare(names(), ["aiStatusMenuItem", "aiRetryMenuItem", "aiLogoutMenuItem"])
+            }
 
             scene.sentRequests = []
-            scene.queuedReplies = [{ isError: false, value: pollViewReply("ready", 1, "chat-a", "1:0", question(), { Access: "open" }) }]
+            scene.queuedReplies = [{ isError: false, value: pollViewReply(state, 1, "chat-a", "1:0", question(), { Access: "open" }) }]
             if (d.byKey) {
                 gear.forceActiveFocus(Qt.TabFocusReason)
                 keyClick(Qt.Key_Return)
@@ -1983,9 +2015,9 @@ Item {
                 mouseClick(retry)
             }
             tryCompare(chat, "note", "", 2000)
+            tryCompare(chat, "phase", state, 2000)
             verify(scene.sentRequests.length > 0)
             compare(scene.sentRequests[0].indexOf("poll:"), 0)
-            compare(chat.phase, "ready")
             compare(names(), ["aiStatusMenuItem", "aiLogoutMenuItem"])
         }
 
@@ -2006,15 +2038,22 @@ Item {
             return Qt.rgba(d[0] / 255, d[1] / 255, d[2] / 255, d[3] / 255)
         }
 
-        function test_the_tip_of_the_last_answer_lies_below_over_the_composer() {
+        function test_the_tip_of_the_last_answer_leaves_the_composer_free_data() {
+            return [{ tag: "composer-next", files: [] },
+                    { tag: "files-between", files: [{ ID: "7", Kind: "text", Name: "a.txt", Bytes: 4, Warn: "", Thumb: "" }] }]
+        }
+
+        // Below its button while what lies there is not the composer, else above.
+        function test_the_tip_of_the_last_answer_leaves_the_composer_free(d) {
             const chat = loadChat(false)
             chat.transportEnabled = true
             let words = "Dòng"
             for (let i = 0; i < 60; ++i)
                 words += "\nDòng " + i
             showPage(chat, "ready", 1, "chat-a", question([{ ID: 2, Conversation: 1, Role: "assistant", Kind: "text",
-                Text: words, Message: 2, Ended: Date.now(), Millis: 2000, Status: "done", Rating: "" }]))
+                Text: words, Message: 2, Ended: Date.now(), Millis: 2000, Status: "done", Rating: "" }]), { Items: d.files })
             const panel = findAgentPanel(chat, [])
+            const composer = findByName(chat, "aiComposer", [], false)
             const copy = findByName(chat, "answerCopy", [], false)
             const tip = findByName(chat, "answerTip", [], true)
             copy.forceActiveFocus(Qt.TabFocusReason)
@@ -2023,11 +2062,17 @@ Item {
             compare(tip.visible, true)
             const button = copy.mapToItem(chat, 0, 0, copy.width, copy.height)
             const box = tip.mapToItem(chat, 0, 0, tip.width, tip.height)
+            const top = composer.mapToItem(chat, 0, 0).y
             verify(button.y + button.height + chat.theme.unit + tip.height > panel.mapToItem(chat, 0, panel.height).y,
                    "the case: no room left inside the conversation")
-            fuzzyCompare(box.y, button.y + button.height + chat.theme.unit, 1)
-            verify(Qt.colorEqual(shownColor(chat, box.x + 3, box.y + box.height - 4), chat.theme.text),
-                   "the composer does not cover the tip")
+            verify(box.y + box.height <= top + 0.5, "over the composer: " + (box.y + box.height) + " past " + top)
+            if (d.files.length) {
+                fuzzyCompare(box.y, button.y + button.height + chat.theme.unit, 1)
+                verify(Qt.colorEqual(shownColor(chat, box.x + 3, box.y + box.height - 4), chat.theme.text),
+                       "what lies between covers the tip")
+            } else {
+                fuzzyCompare(box.y + box.height, button.y - chat.theme.unit, 1)
+            }
         }
 
         function test_the_word_for_locked_is_spelled_one_way() {
@@ -3301,6 +3346,43 @@ Item {
             compare(panel.lastErrorNotice, d.notice)
         }
 
+        function test_the_interrupted_notice_lies_on_the_composer_data() {
+            return [{ tag: "live", row: true }, { tag: "read-again", row: false }]
+        }
+
+        // One width and one gap, whether or not the conversation still holds the broker's notice.
+        function test_the_interrupted_notice_lies_on_the_composer(d) {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            const blocks = question(d.row ? [errorRow(2, interruptedSentence)] : [])
+            showPage(chat, "interrupted", 1, "chat-a", blocks)
+            waitForPolish(popupLayout)
+            wait(40)
+            const strip = findByName(chat, "aiStatusStrip", [], false)
+            const composer = findByName(chat, "aiComposer", [], false)
+            verify(strip !== null, "no docked notice")
+            const at = strip.mapToItem(chat, 0, 0)
+            const to = composer.mapToItem(chat, 0, 0)
+            compare(at.x, to.x)
+            compare(strip.width, composer.width)
+            fuzzyCompare(at.y + strip.height + chat.theme.gap, to.y, 0.5)
+
+            const shown = []
+            const walk = node => {
+                if (!node || node.visible === false)
+                    return
+                if ((node.textFormat !== undefined && node.text === interruptedSentence) || node.objectName === "aiStripAction")
+                    shown.push(node.text)
+                const kids = node.children || []
+                for (let i = 0; i < kids.length; ++i)
+                    walk(kids[i])
+            }
+            walk(chat)
+            compare(shown.sort(), ["Bắt đầu cuộc mới", interruptedSentence])
+            // The transcript has said a notice it showed as it came.
+            compare(strip.said, d.row ? "" : interruptedSentence)
+        }
+
         // Between the sign-out's answer and its page nothing is known yet but that it is owed.
         function test_a_failed_sign_out_says_only_its_own_notice_and_once() {
             const chat = loadChat(false)
@@ -4475,6 +4557,7 @@ Item {
             const atoms = {} // name -> { state: "live" | "sent" | "gone", homes: [] }
             const moved = {} // turn key -> where its text went
             let waiting = "" // a turn key whose text moves when the composition ends
+            let carriedFrom = "" // carried while composing: its text moves when that ends
             let turn = null // { token, chat, view, key, atoms, text }
             let last = null
 
@@ -4552,6 +4635,8 @@ Item {
                 if (r.View !== undefined) {
                     panel.view = r.View
                     panel.chat = r.Chat || ""
+                    if (panel.chat)
+                        carriedFrom = ""
                 }
                 last = { r: r, req: req }
                 if (req === "logout") { // the lock failed: signed in, but everything is gone
@@ -4569,6 +4654,10 @@ Item {
                 }
                 return ""
             }
+            const homesOf = (key) => {
+                const home = moved[key] || key
+                return home === carriedFrom ? [home, "new"] : [home]
+            }
             const write = (text, key) => {
                 if (turn && st.sent && key === st.sent.key)
                     turn.draft = text
@@ -4578,7 +4667,7 @@ Item {
                 shown = text
                 const parts = atomsIn(text)
                 for (let i = 0; i < parts.length; ++i)
-                    atoms[parts[i]] = { state: "live", homes: [moved[key] || key] }
+                    atoms[parts[i]] = { state: "live", homes: homesOf(key) }
                 if (text.length)
                     st.drafts[st.composerKey] = { text: text, cursor: text.length }
                 else
@@ -4767,6 +4856,7 @@ Item {
             }
             const endComposing = () => {
                 composing = false
+                carriedFrom = ""
                 load(AiDraft.finishComposing(st))
                 const failure = check()
                 const seen = wish
@@ -4851,6 +4941,8 @@ Item {
                         if (carried) r.Carried = true
                         failure = deliver(r, "chat-carry")
                         if (carried) {
+                            if (composing)
+                                carriedFrom = from
                             for (const name in atoms) {
                                 if (atoms[name].homes.indexOf(from) !== -1)
                                     atoms[name].homes = [from, "new"]
@@ -5521,7 +5613,8 @@ Item {
                 Next: o.next !== undefined ? o.next : "",
                 Archived: o.archived !== undefined ? o.archived : 0,
                 Total: o.total !== undefined ? o.total : rows.length,
-                Rev: o.rev !== undefined ? o.rev : 0
+                Rev: o.rev !== undefined ? o.rev : 0,
+                Run: o.run
             })
         }
 
@@ -8793,6 +8886,598 @@ Item {
             return collectHistoryPage(chat)
         }
 
+        readonly property string refusedText: "Chưa thực hiện được. Hãy thử lại."
+        readonly property string lengthText: "Chưa gửi được. Tin nhắn trống hoặc quá dài, hãy sửa rồi gửi lại."
+
+        // A page that stands at "ready", over a broker whose next view is not asked for by itself.
+        function readyChat() {
+            const chat = loadChat(false)
+            const b = answerBroker(chat)
+            chat.transportEnabled = true
+            chat.pollNow()
+            tryVerify(() => !chat.pending && chat.hasHydrated && chat.phase === "ready", 2000)
+            return { chat: chat, b: b }
+        }
+
+        function test_a_refused_send_asks_again_and_blames_the_length_only_when_it_is_that_data() {
+            return [{ tag: "short", text: "Câu ngắn", long: false },
+                    // 4096 bytes is the most the broker takes.
+                    { tag: "at-the-limit", text: "a".repeat(4096), long: false },
+                    { tag: "one-over", text: "a".repeat(4097), long: true },
+                    { tag: "bytes-not-letters", text: "ố".repeat(1366), long: true },
+                    { tag: "four-byte-letters", text: "😀".repeat(1025), long: true }]
+        }
+
+        // The worker ended while the page stood at "ready".
+        function test_a_refused_send_asks_again_and_blames_the_length_only_when_it_is_that(d) {
+            const t = readyChat()
+            const plain = t.b.override
+            t.b.override = req => {
+                if (req.indexOf("turn:") !== 0)
+                    return plain(req)
+                t.b.state = "failed"
+                return { error: "org.example.InvalidTurn" }
+            }
+            const composer = findComposer(t.chat, [])
+            composer.text = d.text
+            t.b.sent = []
+            t.chat.submit()
+            tryCompare(t.chat, "phase", "failed", 2000)
+            compare(t.b.of("poll:").length, 1)
+            compare(t.chat.note, d.long ? lengthText : refusedText)
+            compare(composer.text, d.text)
+        }
+
+        // Files may go with no words, so no words are not why it was refused.
+        function test_a_refused_send_of_files_alone_does_not_blame_the_words() {
+            const t = readyChat()
+            t.b.override = req => {
+                if (req.indexOf("turn:") === 0)
+                    return { error: "org.example.InvalidTurn" }
+                if (req.indexOf("poll:") === 0)
+                    return { value: pollViewReply("ready", 1, hexId(1), "0:0", null,
+                                                  { Items: [{ ID: "7", Kind: "text", Name: "a.txt", Bytes: 4, Warn: "", Thumb: "" }] }) }
+                return undefined
+            }
+            t.chat.pollNow()
+            tryVerify(() => !t.chat.pending && t.chat.stagedIds().length === 1, 2000)
+            t.chat.submit()
+            tryVerify(() => !t.chat.pending && t.chat.note !== "", 2000)
+            compare(t.chat.note, refusedText)
+        }
+
+        function test_a_changed_file_list_is_read_before_the_next_send() {
+            const t = readyChat()
+            let staged = "7"
+            const item = id => ({ ID: id, Kind: "text", Name: id + ".txt", Bytes: 4, Warn: "", Thumb: "" })
+            t.b.override = req => {
+                if (req.indexOf("turn:") === 0)
+                    return JSON.parse(req.slice(5)).Items.join() === staged ? undefined : { error: "org.example.ItemsChanged" }
+                if (req.indexOf("poll:") === 0)
+                    return { value: pollViewReply("ready", 1, hexId(1), "0:0", null, { Items: [item(staged)] }) }
+                return undefined
+            }
+            t.chat.pollNow()
+            tryVerify(() => !t.chat.pending && t.chat.stagedIds().join() === "7", 2000)
+            findComposer(t.chat, []).text = "Kèm tệp"
+            // Changed from another view.
+            staged = "8"
+            t.b.sent = []
+            t.chat.submit()
+            tryVerify(() => !t.chat.pending && t.chat.stagedIds().join() === "8", 2000, "the new list is not shown")
+            compare(t.b.of("poll:").length, 1)
+            verify(findTextInItem(findByName(t.chat, "aiDockNotice", [], false), "Danh sách tệp vừa thay đổi. Kiểm tra lại rồi gửi.") !== null)
+            t.b.override = req => req.indexOf("poll:") === 0
+                ? { value: pollViewReply("ready", 1, hexId(1), "0:0", null, { Items: [item(staged)] }) } : undefined
+            t.b.sent = []
+            t.chat.submit()
+            tryVerify(() => t.b.of("turn:").length === 1, 2000)
+            compare(t.b.body("turn:", 0).Items, ["8"])
+        }
+
+        function test_a_refused_request_is_followed_by_one_poll() {
+            const t = readyChat()
+            const plain = t.b.override
+            t.b.override = req => req === "folders" ? { error: "org.example.InvalidAction" } : plain(req)
+            t.b.sent = []
+            t.chat.enqueue("folders")
+            tryVerify(() => t.b.of("poll:").length === 1 && !t.chat.pending, 2000)
+            wait(150)
+            compare(t.b.of("poll:").length, 1)
+        }
+
+        // Asked again at once it would be refused again, for ever.
+        function test_a_refused_poll_is_not_repeated_at_once() {
+            const t = readyChat()
+            t.b.override = req => req.indexOf("poll:") === 0 ? { error: "org.example.InvalidAction" } : undefined
+            t.b.sent = []
+            t.chat.pollNow()
+            tryCompare(t.chat, "pending", false, 2000)
+            wait(150)
+            compare(t.b.of("poll:").length, 1)
+        }
+
+        // Two views of one broker whose AI tab stays loaded, as in Islands on two screens.
+        // Only one is shown at a time here; the second is hidden at first.
+        function twoViews() {
+            const one = loadChat(false)
+            const b = answerBroker(one)
+            const two = Qt.createComponent("TrialChat.qml").createObject(popupLayout,
+                { transportEnabled: false, sessionBus: one.sessionBus, visible: false })
+            verify(two !== null)
+            two.availableHeight = 350
+            b.chat = ""
+            // A page that is up to date gets no rows again, and each chat has its own.
+            const plain = b.override
+            b.override = req => {
+                const at = /^poll:(\d+):(\d+):/.exec(req)
+                if (at && Number(at[1]) === b.view && Number(at[2]) > 0)
+                    return { value: pollViewReply(b.state, b.view, b.chat, at[2] + ":0") }
+                return plain(req)
+            }
+            one.transportEnabled = true
+            one.pollNow()
+            tryVerify(() => !one.pending && one.hasHydrated, 2000)
+            two.transportEnabled = true
+            tryVerify(() => !two.pending, 2000)
+            return { one: one, two: two, b: b }
+        }
+
+        function show(t, view) {
+            const other = view === t.one ? t.two : t.one
+            other.visible = false
+            view.visible = true
+            tryVerify(() => !view.pending && view.hasHydrated && !other.pending, 2000)
+            wait(100)
+        }
+
+        function test_a_view_shown_again_does_not_send_what_the_other_sent() {
+            const t = twoViews()
+            findComposer(t.one, []).text = "Câu đã gửi"
+            show(t, t.two)
+            compare(findComposer(t.two, []).text, "Câu đã gửi")
+            t.two.submit()
+            tryVerify(() => !t.two.pending && t.b.of("turn:").length === 1, 2000)
+            t.b.state = "ready"
+            show(t, t.one)
+            compare(findComposer(t.one, []).text, "")
+            t.one.submit()
+            wait(100)
+            compare(t.b.of("turn:").length, 1, "sent a second time")
+            t.two.destroy()
+        }
+
+        function test_a_view_shown_again_has_the_draft_the_other_wrote() {
+            const t = twoViews()
+            show(t, t.two)
+            findComposer(t.two, []).text = "Một đoạn nháp dài"
+            show(t, t.one)
+            const composer = findComposer(t.one, [])
+            compare(composer.text, "Một đoạn nháp dài")
+            composer.insert(composer.length, "!")
+            compare(AiDraft.get("new").text, "Một đoạn nháp dài!")
+            t.two.destroy()
+        }
+
+        // The draft belongs to the conversation on screen, not to the one the view left.
+        function test_a_view_shown_again_follows_the_conversation_the_other_opened() {
+            const t = twoViews()
+            show(t, t.two)
+            findComposer(t.two, []).text = "Cho cuộc mới"
+            show(t, t.one)
+            t.b.rows = [12]
+            verify(t.one.openChat(hexId(5)))
+            tryVerify(() => !t.one.pending && t.one.viewedChat === hexId(5), 2000)
+            AiDraft.set(hexId(5), "Nháp của cuộc năm", 3)
+            t.b.sent = []
+            show(t, t.two)
+            const composer = findComposer(t.two, [])
+            compare(composer.text, "Nháp của cuộc năm")
+            compare(composer.cursorPosition, 3)
+            tryCompare(findAgentPanel(t.two, []), "width", t.two.width)
+            compare(findAgentPanel(t.two, []).countText("Đáp 12"), 1, "the page is of the old conversation")
+            t.two.submit()
+            tryVerify(() => t.b.of("turn:").length === 1, 2000)
+            compare(t.b.body("turn:", 0).Text, "Nháp của cuộc năm")
+            compare(t.b.body("turn:", 0).Chat, hexId(5))
+            compare(AiDraft.get("new").text, "Cho cuộc mới")
+            t.two.destroy()
+        }
+
+        function deleteRow(page, n) {
+            page.beginDelete(hexId(n), true)
+            compare(page.confirmRowId, hexId(n))
+            page.confirmDelete(true)
+        }
+
+        function deletionRequest(ids, run) {
+            return ids ? "chat-delete:" + JSON.stringify({ IDs: ids.map(n => hexId(n)), Run: run })
+                       : "chat-delete-all:" + JSON.stringify({ Run: run })
+        }
+
+        // What the broker got of what changes or ends the history, in its order.
+        function changesSent(b) {
+            return b.sent.filter(r => /^(chat-pin:|chat-delete|logout)/.test(r))
+        }
+
+        function test_a_deletion_carries_the_run_of_the_list_data() {
+            return [{ tag: "row" }, { tag: "several" }, { tag: "all" }]
+        }
+
+        function test_a_deletion_carries_the_run_of_the_list(d) {
+            const chat = loadChat(false)
+            const b = downloadBroker(chat)
+            const page = openedHistory(chat, 5)
+            b.sent = []
+            if (d.tag === "row") {
+                deleteRow(page, 2)
+            } else if (d.tag === "several") {
+                page.startSelecting()
+                page.toggleSelected(hexId(2))
+                page.toggleSelected(hexId(3))
+                page.beginDeleteMany(true)
+                page.confirmDeleteMany(true)
+            } else {
+                page.beginDeleteAll(true)
+                page.confirmDeleteAll(true)
+            }
+            tryVerify(() => !chat.pending && changesSent(b).length === 1, 2000)
+            compare(changesSent(b)[0], deletionRequest(d.tag === "row" ? [2] : d.tag === "several" ? [2, 3] : null, b.run))
+        }
+
+        function test_a_reply_with_a_broken_run_is_no_reply_data() {
+            return [{ tag: "short", run: "abc" }, { tag: "number", run: 7 }, { tag: "capitals", run: "A".repeat(32) }]
+        }
+
+        function test_a_reply_with_a_broken_run_is_no_reply(d) {
+            const chat = loadChat(false)
+            const list = { Rows: [], Next: "", Archived: 0, Total: 0, Rev: 1, Run: d.run }
+            compare(chat.parseReply(JSON.stringify(list), false, true), null)
+            compare(chat.parseReply(viewReply("ready", 1, hexId(1), { Run: d.run }), false), null)
+            list.Run = "0f".repeat(16)
+            verify(chat.parseReply(JSON.stringify(list), false, true) !== null)
+            verify(chat.parseReply(viewReply("ready", 1, hexId(1), { Run: list.Run }), false) !== null)
+        }
+
+        function test_a_refused_history_action_asks_for_the_view() {
+            const chat = loadChat(false)
+            const b = downloadBroker(chat)
+            const page = openedHistory(chat, 5)
+            b.refuse = "org.example.ChatBusy"
+            b.sent = []
+            page.requestArchive(hexId(2), true)
+            tryVerify(() => !chat.pending && b.of("poll:").length === 1, 2000)
+        }
+
+        // A change in flight, so that what is confirmed after it waits its turn.
+        function behindAPin() {
+            const chat = loadChat(false)
+            const b = downloadBroker(chat)
+            const page = openedHistory(chat, 5)
+            b.hold = req => req.indexOf("chat-pin:") === 0
+            b.sent = []
+            page.requestPin(hexId(1), true)
+            deleteRow(page, 2)
+            deleteRow(page, 3)
+            compare(changesSent(b).length, 1, "both wait behind the pin")
+            return { chat: chat, b: b, page: page }
+        }
+
+        function test_confirmed_deletions_go_out_before_a_sign_out() {
+            const t = behindAPin()
+            t.b.hold = req => req.indexOf("chat-pin:") === 0 || req.indexOf("chat-delete:") === 0 || req === "logout"
+            verify(t.chat.enqueue("logout"))
+            compare(changesSent(t.b).slice(1), [deletionRequest([2], t.b.run), deletionRequest([3], t.b.run), "logout"])
+        }
+
+        // Behind a request that the sign-out has to wait for, too.
+        function test_confirmed_deletions_do_not_wait_with_the_sign_out() {
+            const chat = loadChat(false)
+            const b = downloadBroker(chat)
+            const page = openedHistory(chat, 5)
+            b.hold = req => req.indexOf("turn:") === 0
+            b.sent = []
+            chat.enqueue("turn:" + JSON.stringify({ Text: "Hỏi", Items: [], Confirm: false, Token: "t1", Chat: hexId(1) }))
+            deleteRow(page, 2)
+            verify(chat.enqueue("logout"))
+            compare(changesSent(b), [deletionRequest([2], b.run)])
+            b.release("turn:")
+            tryVerify(() => changesSent(b).length === 2 && !chat.pending, 2000)
+            compare(changesSent(b)[1], "logout")
+        }
+
+        function test_a_waiting_deletion_is_not_lost_with_the_queue_data() {
+            return [{ tag: "broker-gone", how: "gone", error: "org.freedesktop.DBus.Error.ServiceUnknown", told: true },
+                    { tag: "broker-asked-anew", how: "anew", error: "org.example.OtherRun", told: true },
+                    // Signed out from another view: the same broker still takes it.
+                    { tag: "signed-out-elsewhere", how: "closed", error: "", told: false }]
+        }
+
+        function test_a_waiting_deletion_is_not_lost_with_the_queue(d) {
+            const t = behindAPin()
+            const run = t.b.run
+            t.b.hold = req => req.indexOf("chat-pin:") === 0 || req.indexOf("chat-delete:") === 0
+            if (d.how === "gone") {
+                t.chat.disconnected()
+            } else if (d.how === "anew") {
+                t.chat.reconnect()
+            } else {
+                t.b.override = req => req.indexOf("chat-pin:") === 0 ? { value: viewReply("closed", 9, "") } : undefined
+                t.b.release("chat-pin:")
+                tryCompare(t.chat, "phase", "closed", 2000)
+            }
+            compare(t.b.of("chat-delete:"), [deletionRequest([2], run), deletionRequest([3], run)])
+            t.b.refuse = d.error
+            t.b.release("chat-delete:")
+            t.b.release("chat-delete:")
+            compare(t.chat.dockNoticeLines, d.told ? [refusedText] : [])
+        }
+
+        function test_confirmed_deletions_go_out_when_the_tab_is_left_data() {
+            return [{ tag: "unloaded", unload: true }, { tag: "transport-off", unload: false }]
+        }
+
+        function test_confirmed_deletions_go_out_when_the_tab_is_left(d) {
+            failOnWarning(/TypeError|ReferenceError/)
+            const t = behindAPin()
+            const run = t.b.run
+            t.b.hold = req => true
+            if (d.unload)
+                loader.setSource("")
+            else
+                t.chat.transportEnabled = false
+            compare(changesSent(t.b).slice(1), [deletionRequest([2], run), deletionRequest([3], run)])
+            // Their answers may come when the tab is gone.
+            wait(50)
+            t.b.refuse = "org.example.OtherRun"
+            t.b.release("chat-delete:")
+            t.b.release("chat-delete:")
+            wait(50)
+        }
+
+        function test_a_deletion_sent_past_the_queue_takes_its_drafts_along_data() {
+            const rows = []
+            for (const of of ["one", "several", "all"])
+                for (const refused of [false, true])
+                    rows.push({ tag: of + (refused ? "-refused" : "-done"), of: of, refused: refused,
+                                gone: refused ? [] : of === "one" ? [2] : of === "several" ? [2, 3] : [2, 3, 4] })
+            return rows
+        }
+
+        function test_a_deletion_sent_past_the_queue_takes_its_drafts_along(d) {
+            const chat = loadChat(false)
+            const b = downloadBroker(chat)
+            const page = openedHistory(chat, 5)
+            // The deletion waits behind a request on its way.
+            b.hold = req => req.indexOf("turn:") === 0
+            chat.enqueue("turn:" + JSON.stringify({ Text: "Hỏi", Items: [], Confirm: false, Token: "t1", Chat: hexId(1) }))
+            if (d.of === "one") {
+                deleteRow(page, 2)
+            } else if (d.of === "several") {
+                page.startSelecting()
+                page.toggleSelected(hexId(2))
+                page.toggleSelected(hexId(3))
+                page.beginDeleteMany(true)
+                page.confirmDeleteMany(true)
+            } else {
+                page.beginDeleteAll(true)
+                page.confirmDeleteAll(true)
+            }
+            for (const n of [2, 3, 4])
+                AiDraft.set(hexId(n), "Nháp " + n, 1)
+            AiDraft.set("new", "Nháp mới", 1)
+            b.sent = []
+            b.hold = req => true
+            loader.setSource("")
+            compare(changesSent(b).length, 1, "sent as the tab was left")
+            compare(AiDraft.get(hexId(2)).text, "Nháp 2", "not before the broker has done it")
+            if (d.refused)
+                b.refuse = "org.example.OtherRun"
+            b.release("chat-delete")
+            for (const n of [2, 3, 4])
+                compare(AiDraft.get(hexId(n)).text, d.gone.indexOf(n) === -1 ? "Nháp " + n : "", "draft " + n)
+            compare(AiDraft.get("new").text, "Nháp mới")
+        }
+
+        function deletionInFlight() {
+            const chat = loadChat(false)
+            const b = downloadBroker(chat)
+            const page = openedHistory(chat, 5)
+            b.hold = req => req.indexOf("chat-delete:") === 0
+            b.sent = []
+            deleteRow(page, 2)
+            compare(b.waiting("chat-delete:"), 1)
+            return { chat: chat, b: b, page: page }
+        }
+
+        function test_a_deletion_refused_after_the_broker_is_gone_is_told() {
+            const t = deletionInFlight()
+            t.chat.disconnected()
+            t.b.refuse = "org.freedesktop.DBus.Error.NoReply"
+            t.b.release("chat-delete:")
+            compare(t.chat.dockNoticeLines, [refusedText])
+            // The page of the next broker clears the old notices.
+            t.b.view += 5
+            t.chat.reconnect()
+            tryVerify(() => !t.chat.pending && t.chat.hasHydrated, 2000)
+            compare(t.chat.dockNoticeLines, [refusedText])
+        }
+
+        function test_a_deletion_refused_while_the_broker_is_asked_anew_is_told() {
+            const t = deletionInFlight()
+            t.b.view += 5
+            t.b.hold = req => req.indexOf("chat-delete:") === 0 || req.indexOf("poll:") === 0
+            t.chat.reconnect()
+            t.b.refuse = "org.example.OtherRun"
+            t.b.release("chat-delete:")
+            t.b.refuse = ""
+            t.b.release("poll:")
+            tryCompare(t.chat, "pending", false, 2000)
+            compare(t.chat.dockNoticeLines, [refusedText])
+        }
+
+        function test_a_deletion_done_after_it_was_overtaken_says_nothing() {
+            const t = deletionInFlight()
+            t.chat.disconnected()
+            t.b.release("chat-delete:")
+            compare(t.chat.dockNoticeLines, [])
+            compare(t.chat.phase, "offline")
+        }
+
+        function test_a_deletion_refused_around_a_sign_out_is_told_data() {
+            const out = []
+            for (const waiting of [false, true])
+                for (const first of ["delete", "logout"])
+                    out.push({ tag: (waiting ? "waiting-" : "in-flight-") + first + "-first", waiting: waiting, first: first })
+            return out
+        }
+
+        function test_a_deletion_refused_around_a_sign_out_is_told(d) {
+            let t = null
+            if (d.waiting) {
+                t = behindAPin()
+                t.b.hold = req => req.indexOf("chat-delete:") === 0 || req === "logout"
+            } else {
+                t = deletionInFlight()
+                t.b.hold = req => req.indexOf("chat-delete:") === 0 || req === "logout"
+            }
+            verify(t.chat.enqueue("logout"))
+            const refuse = () => {
+                t.b.refuse = "org.example.OtherRun"
+                while (t.b.waiting("chat-delete:") > 0)
+                    t.b.release("chat-delete:")
+                t.b.refuse = ""
+            }
+            if (d.first === "delete")
+                refuse()
+            t.b.release("logout")
+            tryCompare(t.chat, "phase", "closed", 2000)
+            if (d.first === "logout")
+                refuse()
+            compare(t.chat.dockNoticeLines, [refusedText])
+        }
+
+        function test_a_message_the_worker_never_got_stands_again_data() {
+            return [{ tag: "conversation", chat: hexId(1) }, { tag: "new-conversation", chat: "" }]
+        }
+
+        // While the message is on its way the broker says nothing new but that it connects.
+        function test_a_message_the_worker_never_got_stands_again(d) {
+            const chat = loadChat(false)
+            const b = answerBroker(chat)
+            const files = [{ ID: "7", Kind: "text", Name: "a.txt", Bytes: 4, Warn: "", Thumb: "" }]
+            b.chat = d.chat
+            let turn = null, asked = 0
+            b.override = req => {
+                if (req.indexOf("turn:") === 0) {
+                    turn = { Token: JSON.parse(req.slice(5)).Token, State: "opening" }
+                    return { value: viewReply("connecting", 1, d.chat, { Turn: turn, Items: files }) }
+                }
+                if (req.indexOf("poll:") !== 0)
+                    return undefined
+                if (turn && ++asked > 2)
+                    turn = { Token: turn.Token, State: "refused", Reason: "worker" }
+                const state = turn && turn.State === "opening" ? "connecting" : "ready"
+                return { value: pollViewReply(state, 1, d.chat, "0:0", null, Object.assign({ Items: files }, turn ? { Turn: turn } : {})) }
+            }
+            chat.transportEnabled = true
+            chat.pollNow()
+            tryVerify(() => !chat.pending && chat.stagedIds().length === 1, 2000)
+            const composer = findComposer(chat, [])
+            composer.text = "Gửi kèm tệp"
+            chat.submit()
+            tryCompare(chat, "phase", "connecting", 2000)
+            compare(composer.text, "Gửi kèm tệp")
+            compare(chat.stagedIds(), ["7"])
+            tryVerify(() => chat.phase === "ready" && !chat.pending, 4000)
+            verify(asked >= 3)
+            compare(composer.text, "Gửi kèm tệp")
+            compare(chat.stagedIds(), ["7"])
+            compare(chat.refusedReason, "worker")
+            compare(AiDraft.get(d.chat || "new").text, "Gửi kèm tệp")
+        }
+
+        // session/resume failed for a message with a file: the drawing keeps the draft in the locked field.
+        function test_a_message_that_could_not_resume_stays_and_goes_along() {
+            const chat = loadChat(false)
+            const b = answerBroker(chat)
+            const files = [{ ID: "7", Kind: "text", Name: "a.txt", Bytes: 4, Warn: "", Thumb: "" }]
+            const words = "Viết giúp mình một lời mời ngắn nhé."
+            let turn = null
+            b.override = req => {
+                if (req.indexOf("turn:") === 0) {
+                    turn = { Token: JSON.parse(req.slice(5)).Token, State: "opening" }
+                    return { value: viewReply("connecting", 1, hexId(1), { Turn: turn, Items: files }) }
+                }
+                if (req === "chat-carry")
+                    return { value: viewReply("ready", 2, "", { Carried: true, Items: files }) }
+                if (req.indexOf("poll:") !== 0)
+                    return undefined
+                if (b.of("chat-carry").length)
+                    return { value: pollViewReply("ready", 2, "", "0:0", null, { Items: files }) }
+                if (!turn)
+                    return { value: pollViewReply("ready", 1, hexId(1), "0:0", null, { Items: files }) }
+                return { value: pollViewReply("ready", 1, hexId(1), "0:0", null,
+                    { Access: "failed", Items: files, Turn: { Token: turn.Token, State: "refused", Reason: "open" } }) }
+            }
+            chat.transportEnabled = true
+            chat.pollNow()
+            tryVerify(() => !chat.pending && chat.stagedIds().length === 1, 2000)
+            const composer = findComposer(chat, [])
+            composer.text = words
+            chat.submit()
+            tryCompare(chat, "chatAccess", "failed", 4000)
+            tryCompare(chat, "pending", false, 2000)
+            waitForPolish(popupLayout)
+
+            compare(composer.text, words)
+            compare(composer.readOnly, true)
+            verify(composer.visible && composer.width > 0 && composer.height > 0)
+            verify(composer.contentHeight > 0)
+            mouseDrag(composer, 2, 8, composer.width - 8, 0)
+            verify(composer.selectedText.length > 0 && words.indexOf(composer.selectedText) !== -1,
+                   "cannot select: " + composer.selectedText)
+            compare(chat.stagedIds(), ["7"])
+
+            const strip = findByName(chat, "aiStatusStrip", [], false)
+            verify(strip !== null)
+            const startNew = findByName(strip, "aiStripAction", [], false)
+            compare(startNew.text, "Bắt đầu cuộc mới")
+            wait(50)
+            mouseClick(startNew)
+            tryVerify(() => !chat.pending && chat.viewedChat === "", 2000)
+            compare(composer.text, words)
+            compare(composer.readOnly, false)
+            compare(chat.stagedIds(), ["7"])
+            compare(b.of("turn:").length, 1, "nothing is sent on the way")
+            // The pointer stays for the next test: not over a row of its page.
+            mouseMove(scene, 1, 1)
+        }
+
+        // .back svg is drawn at 20 px; the button keeps its size.
+        function test_the_back_arrow_is_drawn_at_its_size() {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            showPage(chat, "ready", 1, "chat-a", question())
+            const history = findByName(chat, "aiHeaderHistory", [], false)
+            mouseClick(history)
+            tryVerify(() => collectHistoryPage(chat) !== null, 2000)
+            waitForPolish(popupLayout)
+            const back = findByName(chat, "aiHeaderBack", [], false)
+            const arrows = []
+            const walk = node => {
+                if (node.name === "back")
+                    arrows.push([node.width, node.height])
+                const kids = node.children || []
+                for (let i = 0; i < kids.length; ++i)
+                    walk(kids[i])
+            }
+            walk(back)
+            compare(arrows, [[20, 20]])
+            compare([back.width, back.height], [chat.theme.control, chat.theme.control])
+            mouseMove(scene, 1, 1)
+        }
+
         function test_a_reply_belongs_to_the_action_with_its_number_data() {
             return [{ tag: "done" }, { tag: "refused" }, { tag: "lost" }]
         }
@@ -10221,7 +10906,7 @@ Item {
             writeNamed("pin").send(t)
             settle(t.chat)
             wait(100)
-            compare(t.broker.of("poll:").length, 2, "a refusal with nothing overtaken reads nothing")
+            compare(t.broker.of("poll:").length, 3, "a refusal asks for the view once")
         }
 
         function test_overtaking_broken_reply_keeps_its_error_and_reads_nothing() {
@@ -10475,8 +11160,10 @@ Item {
             b.more = false
             b.refuse = ""
             b.rev = 1
+            b.run = "a".repeat(32)
             b.withExport = json => {
                 const o = JSON.parse(json)
+                o.Run = b.run
                 if (b.exported)
                     o.Export = b.exported
                 return JSON.stringify(o)
@@ -10580,7 +11267,7 @@ Item {
             page.beginDeleteMany()
             page.confirmDeleteMany()
             tryVerify(() => !page.bulkPending && !page.selecting && !chat.pending, 2000)
-            compare(b.of("chat-delete:")[0], "chat-delete:" + JSON.stringify({ IDs: [hexId(2), hexId(3)] }))
+            compare(b.of("chat-delete:")[0], "chat-delete:" + JSON.stringify({ IDs: [hexId(2), hexId(3)], Run: b.run }))
             compare(AiDraft.get(hexId(2)).text, "")
             compare(AiDraft.get(hexId(3)).text, "")
             compare(AiDraft.get(hexId(4)).text, "nháp 4")
@@ -10652,11 +11339,11 @@ Item {
             tryVerify(usableFocus, 1000, "the focus is lost")
         }
 
-        function test_history_delete_all_goes_bare_and_the_page_stays_data() {
+        function test_history_delete_all_names_only_the_run_and_the_page_stays_data() {
             return [{ tag: "ready", state: "ready" }, { tag: "failed", state: "failed" }, { tag: "limit", state: "limit" }]
         }
 
-        function test_history_delete_all_goes_bare_and_the_page_stays(d) {
+        function test_history_delete_all_names_only_the_run_and_the_page_stays(d) {
             const chat = loadChat(false)
             const b = downloadBroker(chat)
             b.state = d.state
@@ -10671,7 +11358,7 @@ Item {
             // The shown conversation goes too, so the broker moves to another view.
             const plain = b.override
             b.override = req => {
-                if (req !== "chat-delete-all")
+                if (req.indexOf("chat-delete-all:") !== 0)
                     return plain(req)
                 b.view += 1
                 b.chat = ""
@@ -10681,7 +11368,7 @@ Item {
             page.confirmDeleteAll(true)
             tryVerify(() => !page.deletingAll && !chat.pending, 2000)
             compare(b.of("chat-delete-all").length, 1)
-            compare(b.of("chat-delete-all")[0], "chat-delete-all")
+            compare(b.of("chat-delete-all")[0], "chat-delete-all:" + JSON.stringify({ Run: b.run }))
             compare(chat.historyOpen, true)
             compare(page.confirmingAll, false)
             tryCompare(page, "rowCount", 0, 2000)
@@ -11113,6 +11800,32 @@ Item {
             compare(requestOf(b).IDs, [hexId(2)])
             compare(page.selecting, true)
             compare(page.selectedIds, [hexId(4)])
+        }
+
+        function test_the_zip_holds_what_is_ticked_when_it_is_saved_data() {
+            return [{ tag: "one-more", toggle: [4], sent: [2, 3, 4] }, { tag: "one-less", toggle: [3], sent: [2] },
+                    { tag: "other-rows", toggle: [2, 3, 5], sent: [5] },
+                    // With nothing left there is nothing to write but what the dialog was asked for.
+                    { tag: "none-left", toggle: [2, 3], sent: [2, 3] }]
+        }
+
+        // The dialog is not modal and the ticks still work under it.
+        function test_the_zip_holds_what_is_ticked_when_it_is_saved(d) {
+            const chat = loadChat(false)
+            const b = downloadBroker(chat)
+            const page = openedHistory(chat, 5)
+            page.startSelecting()
+            page.toggleSelected(hexId(2))
+            page.toggleSelected(hexId(3))
+            page.requestDownloadMany()
+            saveDialog(chat)
+            for (const n of d.toggle)
+                page.toggleSelected(hexId(n))
+            b.sent = []
+            choosePlace(chat, "file:///home/u/a.zip")
+            tryVerify(() => b.of("export:").length === 1 && !chat.pending, 2000)
+            compare(requestOf(b).IDs, d.sent.map(n => hexId(n)))
+            compare(page.selecting, false)
         }
 
         function test_a_reply_of_the_former_broker_means_nothing_data() {

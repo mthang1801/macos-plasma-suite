@@ -37,6 +37,9 @@ type trialEvent struct{ Kind, Value string }
 type workerMsg struct {
 	Kind, Text, Value string
 	Items             []acp.Attachment
+	// With "open": a session that has had no turn and is not to be given out as
+	// new, because a stored conversation may name it.
+	Spent string `json:",omitempty"`
 }
 type catalogPayload struct {
 	Models, Efforts []acp.Choice
@@ -461,6 +464,9 @@ func readTurnsWithState(ctx context.Context, in *workerInput, out *json.Encoder,
 			continue
 		}
 		if msg.Kind == "open" {
+			if msg.Spent != "" && msg.Spent == state.untouched {
+				state.untouched = ""
+			}
 			if err := handleOpen(ctx, out, client, msg.Value, state); err != nil {
 				return err
 			}

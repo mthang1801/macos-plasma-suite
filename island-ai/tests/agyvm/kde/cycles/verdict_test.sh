@@ -313,6 +313,36 @@ check_fixture "plateau-over-warn.status" \
     "exact:verdict_last10_window=11..20" \
     "exact:slope_limit_kib_per_cycle=128"
 
+check_fixture "qa-timeout.status" \
+    "verdict=FAIL (panel_timeout)" \
+    "" \
+    "verdict_metric=Private_Dirty" \
+    "absent"
+
+check_fixture "type-error.status" \
+    "verdict=FAIL (script_error)" \
+    "" \
+    "verdict_metric=Private_Dirty" \
+    "absent"
+
+check_fixture "reference-error.status" \
+    "verdict=FAIL (script_error)" \
+    "" \
+    "verdict_metric=Private_Dirty" \
+    "absent"
+
+check_fixture "broker-fail.status" \
+    "verdict=FAIL (broker_test_failed)" \
+    "" \
+    "verdict_metric=Private_Dirty" \
+    "absent"
+
+check_fixture "finished-fail.status" \
+    "verdict=FAIL (run_failed)" \
+    "" \
+    "verdict_metric=Private_Dirty" \
+    "absent"
+
 if ((failures > 0)); then
     echo "VERDICT_TEST FAIL ($failures mismatch(es))"
     exit 1

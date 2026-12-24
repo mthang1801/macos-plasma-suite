@@ -11,6 +11,8 @@ Item {
     required property AiTheme theme
     property bool wide: theme ? theme.wide : false
     property int rev: 0
+    // The broker run of the tab's latest view.
+    property string run: ""
     property string access: "open"
     property string phase: "ready"
     property string liveChat: ""
@@ -40,15 +42,17 @@ Item {
     // What is shown is what is stored: "Chọn tất cả" and "Xóa toàn bộ" ask for it.
     // A reply may know of a change before the tab does.
     readonly property int shownRev: shown.loaded ? shown.rev : -1
-    readonly property bool current: shown.loaded && shownRev >= rev && Object.keys(openActions).length === 0
+    readonly property bool current: shown.loaded && shownRev >= rev && shown.run === run
+        && Object.keys(openActions).length === 0
+    readonly property string shownRun: shown.run
     // The save dialog of an export is open.
     property bool saveAsking: false
-    // An export leaves out what is deleted before it is written: nothing goes in
-    // bulk from the question for its place to its end, so that the file is not the
-    // only copy of less.
+    // An export leaves out what is deleted before it is written: nothing is deleted
+    // from the question for its place to its end, so that the file is not the only
+    // copy of less.
     readonly property bool bulkHeld: !canDownload || saveAsking
     readonly property bool canDeleteAll: deleteAllEnabled && !bulkHeld && !answerRuns && totalCount > 0 && current
-    readonly property bool canDeleteChosen: !bulkHeld || selectedCount < 2
+    readonly property bool canDeleteChosen: !bulkHeld
     readonly property bool confirmingAll: askAllActive
     readonly property bool deletingAll: Object.values(openActions).some(info => info.kind === "delete-all")
     // Above the list: the question about all, the search field, "elsewhere".
@@ -113,9 +117,10 @@ Item {
     signal pinRequested(string id, bool on, int no)
     signal archiveRequested(string id, bool on, int no)
     signal archiveManyRequested(var ids, int no)
-    signal deleteRequested(string id, int no)
-    signal deleteManyRequested(var ids, int no)
-    signal deleteAllRequested(int no)
+    // run is that of the list the question was asked of.
+    signal deleteRequested(string id, int no, string run)
+    signal deleteManyRequested(var ids, int no, string run)
+    signal deleteAllRequested(int no, string run)
     signal exportCancelRequested()
     signal exportCloseRequested()
     signal exportFolderRequested(string folder)
@@ -157,6 +162,8 @@ Item {
     readonly property string renameDraft: renameState ? renameState.text : ""
     readonly property bool canSaveRename: renameState !== null && Logic.cleanTitle(renameState.text, 80).valid
     property string confirmRowId: ""
+    // The run of the list when the open question about a deletion was asked.
+    property string questionRun: ""
     readonly property string workRowId: editingRowId || confirmRowId
     property var undoItem: null
     property int undoRemainingMs: 0
@@ -519,6 +526,7 @@ Item {
         const t = shown.rows[idx].title
         renameState = confirm ? null : { id: id, text: t, cursor: t.length, selStart: 0, selEnd: t.length }
         confirmRowId = confirm ? id : ""
+        questionRun = shown.run
         syncKeptRow()
         focusWork()
         ringOnly = confirm && byKey === false ? Window.activeFocusItem : null
@@ -558,9 +566,9 @@ Item {
     function confirmDelete(byKey) {
         const id = confirmRowId, row = workRow()
         // Nothing is deleted that the user cannot see.
-        if (!active || !id || hasOpenAction(id) || !row || !Logic.wholeInList(historyList, row)) return
+        if (!active || bulkHeld || !id || hasOpenAction(id) || !row || !Logic.wholeInList(historyList, row)) return
         const no = beginAction(id, "delete", { byKey: byKey === undefined ? activeFocusByKey() : Boolean(byKey) })
-        deleteRequested(id, no)
+        deleteRequested(id, no, questionRun)
     }
 
     function startRowAction(id, kind, extra, byKey) {
@@ -682,6 +690,7 @@ Item {
         syncing = true
         endWork(); noteAction()
         askAllActive = true
+        questionRun = shown.run
         deleteAllAsk.focusCancel()
         ringOnly = byKey ? null : Window.activeFocusItem
         syncing = false
@@ -704,7 +713,7 @@ Item {
     function confirmDeleteAll(byKey) {
         if (!active || !askAllActive || !canDeleteAll || deletingAll) return
         const no = beginAction("", "delete-all", { byKey: Boolean(byKey) })
-        deleteAllRequested(no)
+        deleteAllRequested(no, questionRun)
     }
 
     function beginDeleteMany(byKey) {
@@ -713,6 +722,7 @@ Item {
         syncing = true
         const k = byKey === undefined ? activeFocusByKey() : Boolean(byKey)
         confirmManyActive = true
+        questionRun = shown.run
         historyBar.focusCancel(true)
         ringOnly = k ? null : Window.activeFocusItem
         syncing = false
@@ -739,7 +749,7 @@ Item {
     function confirmDeleteMany(byKey) {
         if (!confirmManyActive || !canActOnSelection() || !canDeleteChosen || bulkPending || hasLiveSelected) return
         const ids = selectedIds, no = beginBulk("delete-many", byKey)
-        deleteManyRequested(ids, no)
+        deleteManyRequested(ids, no, questionRun)
     }
 
     function requestPin(id, on, byKey) {
@@ -918,19 +928,18 @@ Item {
     }
 
     // While the menu is open its entries keep their place, so which notes it has
-    // room for is decided only when it opens.
+    // is decided only when it opens.
     function updateRowMenuAbove(anchor, opening) {
         if (!anchor) return
         const pos = anchor.mapToItem(panel, 0, 0)
         const note = theme.metaLine + 8
-        if (opening)
+        if (opening) {
             answerNoteShown = menuRowLive && !shown.archived
-        let expectedHeight = (shown.archived ? 4 : 5) * theme.control + 25 + (answerNoteShown ? note : 0)
+            exportNoteShown = bulkHeld
+        }
+        const expectedHeight = (shown.archived ? 4 : 5) * theme.control + 25
+            + (answerNoteShown ? note : 0) + (exportNoteShown ? note : 0)
         const roomAbove = pos.y - 8, roomBelow = panel.height - (pos.y + anchor.height) - 8
-        // Beside the note about the answer, the one about the file only where both fit.
-        if (opening)
-            exportNoteShown = !canDownload && (!answerNoteShown || expectedHeight + note <= Math.max(roomAbove, roomBelow))
-        if (exportNoteShown) expectedHeight += note
         rowMenu.above = roomBelow < expectedHeight && roomAbove > roomBelow
     }
 
@@ -1028,7 +1037,7 @@ Item {
         load = res.load
         if (res.emit) {
             // The list on screen is old as soon as a newer one is told of.
-            if (data && data.Rev > shownRev)
+            if (data && (data.Rev > shownRev || String(data.Run || "") !== shown.run))
                 shown = Object.assign({}, shown, { rev: -1 })
             request(load.serial, load.verb)
             return
@@ -1169,6 +1178,16 @@ Item {
 
     onWorkRowIdChanged: syncTabRow()
     onRevChanged: refresh()
+    onRunChanged: refresh()
+    // A question is of the list it was asked of. One already sent keeps it for the reply.
+    onShownRunChanged: {
+        if (confirmRowId !== "" && !hasOpenAction(confirmRowId))
+            cancelDelete(activeFocusByKey())
+        if (!bulkPending)
+            cancelDeleteMany()
+        if (!deletingAll)
+            endDeleteAll()
+    }
     // The question named a number, and nothing is deleted while an answer runs.
     onSelectedCountChanged: cancelDeleteMany()
     onHasLiveSelectedChanged: cancelDeleteMany()
@@ -1176,6 +1195,8 @@ Item {
     // reply ends it.
     onCanDeleteAllChanged: if (!canDeleteAll && !deletingAll) endDeleteAll()
     onCanDeleteChosenChanged: if (!canDeleteChosen) cancelDeleteMany()
+    // One already sent keeps its question for the reply.
+    onBulkHeldChanged: if (bulkHeld && !hasOpenAction(confirmRowId)) cancelDelete(activeFocusByKey())
     onShownRevChanged: if (!deletingAll) endDeleteAll()
     onTotalCountChanged: if (!deletingAll) endDeleteAll()
 
@@ -1865,10 +1886,10 @@ Item {
     AiMenuEntry { id: unarchiveEntry; text: "Bỏ lưu trữ"; icon: "unarchive"; onTriggered: history.requestArchive(history.menuRowId, false, rowMenu.keyboard) }
     AiMenuEntry { id: downloadEntry; text: "Tải xuống…"; icon: "download"; enabled: history.canDownload; onTriggered: history.requestDownload(history.menuRowId) }
     AiMenuEntry { id: ruleEntry; separator: true }
-    AiMenuEntry { id: deleteEntry; text: "Xóa…"; icon: "trash"; danger: true; enabled: history.shown.archived || !history.menuRowLive; onTriggered: history.beginDelete(history.menuRowId, rowMenu.keyboard) }
+    AiMenuEntry { id: deleteEntry; text: "Xóa…"; icon: "trash"; danger: true; enabled: !history.bulkHeld && (history.shown.archived || !history.menuRowLive); onTriggered: history.beginDelete(history.menuRowId, rowMenu.keyboard) }
     // The two notes are emptied, not taken away, when their reason ends.
     AiMenuEntry { id: busyEntry; text: history.menuRowLive ? "Dừng câu trả lời trước." : " "; note: true }
-    AiMenuEntry { id: exportingEntry; text: history.canDownload ? " " : "Đang tạo tệp khác."; note: true }
+    AiMenuEntry { id: exportingEntry; text: history.bulkHeld ? "Đang tạo tệp khác." : " "; note: true }
 
     AiMenu {
         id: rowMenu
@@ -1887,8 +1908,12 @@ Item {
             openWidest = widest
             history.menuRequested(rowMenu)
         }
-        entries: (history.shown.archived ? [renameEntry, unarchiveEntry, downloadEntry, ruleEntry, deleteEntry]
-            : [pinEntry, renameEntry, archiveEntry, downloadEntry, ruleEntry, deleteEntry].concat(history.answerNoteShown ? [busyEntry] : []))
-            .concat(history.exportNoteShown ? [exportingEntry] : [])
+        // A note alone ends the menu; of two, each stands under what it explains.
+        readonly property bool bothNotes: history.answerNoteShown && history.exportNoteShown
+        whole: bothNotes
+        entries: (history.shown.archived ? [renameEntry, unarchiveEntry] : [pinEntry, renameEntry, archiveEntry])
+            .concat([downloadEntry], bothNotes ? [exportingEntry] : [], [ruleEntry, deleteEntry],
+                    history.answerNoteShown ? [busyEntry] : [],
+                    history.exportNoteShown && !bothNotes ? [exportingEntry] : [])
     }
 }

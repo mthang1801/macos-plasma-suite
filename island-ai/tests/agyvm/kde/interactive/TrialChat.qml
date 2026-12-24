@@ -21,6 +21,7 @@ Item {
     property bool transportEnabled: true
     property var sessionBus: DBus.SessionBus
     readonly property string protocolErrorNote: "Phản hồi từ dịch vụ không hợp lệ."
+    readonly property int maxTurnBytes: 4096
     property bool pending: false
     property string phase: "offline"
     property string note: ""
@@ -49,6 +50,11 @@ Item {
     property string liveChat: ""
     property string chatAccess: ""
     property int chatRev: 0
+    // The broker run of the latest view. A deletion names that of the list it was asked of.
+    property string chatRun: ""
+    // A refused deletion that the next page has still to show.
+    property bool refusalUnsaid: false
+    readonly property string actionRefusedText: "Chưa thực hiện được. Hãy thử lại."
     property string turnState: ""
     property string refusedReason: ""
     property bool historyOpen: false
@@ -130,6 +136,9 @@ Item {
     readonly property var stripSpec: {
         const startNew = [{ text: "Bắt đầu cuộc mới", primary: true, run: () => chat.newChat(true) }]
         const inNotice = noticeActions.length > 0 && panel.errorNoticeRow >= 0
+        // The dock shows this one whether or not the conversation holds the broker's notice of it.
+        const interrupted = { kind: "error", text: interruptedText, actions: noticeActions, docked: true }
+        const held = inNotice && !pageOwed && panel.lastErrorNotice === interruptedText
         if (chatAccess === "damaged")
             return { kind: "warning", text: "Cuộc trò chuyện này bị hỏng một phần. Bạn vẫn đọc được phần còn lại.", actions: [] }
         if (phase === "limit")
@@ -139,7 +148,7 @@ Item {
             return pageOwed || panel.lastErrorNotice === failedText || panel.lastErrorNotice === signOutUnfinishedText ? null
                 : { kind: "error", text: failedText, actions: [] }
         if (chatAccess === "ended")
-            return inNotice ? waitingStripSpec
+            return held ? interrupted : inNotice ? waitingStripSpec
                 : { kind: "warning", text: "Phiên cũ đã kết thúc. Bạn vẫn đọc được cuộc trò chuyện này.", actions: startNew }
         if (chatAccess === "failed" || refusedReason === "open")
             return { kind: "error", text: "Không tiếp tục được phiên này. Tin nhắn chưa được gửi và vẫn còn ở dưới.",
@@ -150,9 +159,8 @@ Item {
             return { kind: "error", text: "Lịch sử đã đầy 50 MiB. Tải xuống hoặc xóa bớt cuộc cũ rồi gửi lại.", actions: [] }
         if (refusedReason === "worker" && !inNotice)
             return { kind: "warning", text: "Phiên cũ đã kết thúc. Bạn vẫn đọc được cuộc trò chuyện này.", actions: startNew }
-        // A conversation read from the history has no notice to carry the button.
-        if (phase === "interrupted" && panel.errorNoticeRow < 0 && !pageOwed)
-            return { kind: "error", text: interruptedText, actions: noticeActions }
+        if (phase === "interrupted" && !pageOwed && (panel.errorNoticeRow < 0 || held))
+            return interrupted
         return waitingStripSpec
     }
     property bool morePending: false
@@ -335,7 +343,7 @@ Item {
 
     // An unreadable reply stops the polls: asking again is the way out. A bool,
     // so that the menu keeps its rows while the note and the phase change.
-    readonly property bool asksAgain: note === protocolErrorNote && phase !== "closed"
+    readonly property bool asksAgain: phase === "failed" && (invalidReply || note === protocolErrorNote)
     property AiMenuEntry statusEntry: AiMenuEntry {
         objectName: "aiStatusMenuItem"
         status: true
@@ -922,6 +930,19 @@ Item {
         // The notice asks about the items it was opened with.
         if ((removedAny || addedAny) && chat.shareNoticeOpen)
             chat.dropFileQuestion()
+    }
+
+    // Empty, or over the broker's limit of bytes; anything else it refuses is not the words.
+    function turnOutOfBounds(turn) {
+        if (!turn)
+            return false
+        const text = String(turn.Text || "")
+        let bytes = 0
+        for (const c of text) {
+            const p = c.codePointAt(0)
+            bytes += p < 0x80 ? 1 : p < 0x800 ? 2 : p < 0x10000 ? 3 : 4
+        }
+        return bytes > maxTurnBytes || (!(turn.Items && turn.Items.length) && text.trim() === "")
     }
 
     function stagedIds() {
@@ -1511,6 +1532,30 @@ Item {
         return typeof req === "string" && /^(chat-rename:|chat-pin:|chat-archive:|chat-delete:|chat-delete-all(:|$))/.test(req)
     }
 
+    function isDeletion(req) {
+        return typeof req === "string" && /^(chat-delete:|chat-delete-all(:|$))/.test(req)
+    }
+
+    // What the user confirmed is never dropped without a word. A new page clears the
+    // notices, so one that is still to come says it again.
+    function tellRefusedDeletion() {
+        refusalUnsaid = pending || !brokerConnected && phase !== "closed"
+        showDockNotice([actionRefusedText], false)
+    }
+
+    // A confirmed deletion does not wait, nor go away with the queue: the broker
+    // takes it in any order around a sign-out and refuses one meant for another run.
+    function sendDeletions() {
+        if (!requestQueue.some(isDeletion))
+            return
+        const waiting = requestQueue.filter(isDeletion)
+        setQueue(requestQueue.filter(r => !isDeletion(r)))
+        for (const req of waiting) {
+            const done = AiDraft.deletionSent(chat, req)
+            sessionBus.asyncCall(serviceCall(req), done, done)
+        }
+    }
+
     function isExport(req) {
         return typeof req === "string" && /^export(:|-cancel$|-close$)/.test(req)
     }
@@ -1536,21 +1581,6 @@ Item {
     // What changes the stored history: queued, kept and dropped alike.
     function isHistoryChange(req) {
         return isHistoryAction(req) || isRate(req)
-    }
-
-    function dropDeletedDrafts(req) {
-        if (req.indexOf("chat-delete-all") === 0) {
-            for (const key of Object.keys(AiDraft.drafts)) {
-                if (/^[0-9a-f]{32}$/.test(key))
-                    AiDraft.drop(key)
-            }
-            return
-        }
-        try {
-            for (const id of JSON.parse(req.slice("chat-delete:".length)).IDs)
-                AiDraft.drop(String(id))
-        } catch (e) {
-        }
     }
 
     function openChat(id) {
@@ -1637,6 +1667,7 @@ Item {
     }
 
     function clearQueue() {
+        sendDeletions()
         for (const req of requestQueue)
             finishRate(req, false)
         setQueue([])
@@ -1702,6 +1733,7 @@ Item {
                 dispatch("logout")
                 return true
             }
+            sendDeletions()
             setQueue(["logout"])
             stopQueued = false
             return true
@@ -1868,7 +1900,14 @@ Item {
         note = protocolErrorNote
     }
 
+    // A broker run is named by 32 hex digits.
+    function runOk(run) {
+        return run === undefined || typeof run === "string" && /^[0-9a-f]{32}$/.test(run)
+    }
+
     function parseHistoryReply(s) {
+        if (!runOk(s.Run))
+            return null
         const nonNegInt = v => typeof v === "number" && isFinite(v) && Math.floor(v) === v && v >= 0
         if (!Array.isArray(s.Rows) || s.Rows.length > 50)
             return null
@@ -1952,6 +1991,8 @@ Item {
         if (s.Access !== undefined && ["open", "ended", "failed", "damaged"].indexOf(s.Access) === -1)
             return null
         if (s.Rev !== undefined && !nonNegInt(s.Rev))
+            return null
+        if (!runOk(s.Run))
             return null
         if (s.Carried !== undefined && typeof s.Carried !== "boolean")
             return null
@@ -2124,6 +2165,9 @@ Item {
                 if (!chat || chat.disposed || serial !== chat.callSerial) {
                     if (isPoll && chat && !chat.disposed)
                         chat.takeModelList(call, serial)
+                    // Done or not, the view is left to the newer call; a refusal is still told.
+                    if (chat && !chat.disposed && call.isError && chat.isDeletion(req))
+                        chat.tellRefusedDeletion()
                     return
                 }
                 const sentTurn = chat.inFlightTurn
@@ -2162,7 +2206,7 @@ Item {
                         chat.showDockNotice(["Danh sách tệp vừa thay đổi. Kiểm tra lại rồi gửi."], true)
                         if (chat.drainQueue())
                             return
-                        chat.schedulePoll()
+                        chat.schedulePoll(true)
                         return
                     }
                     if (errName === "org.example.FolderRejected") {
@@ -2222,7 +2266,8 @@ Item {
                             historyLoader.item.actionFailed(req, errName)
                         if (chat.drainQueue())
                             return
-                        chat.schedulePoll()
+                        // The broker may have left the conversation the page shows.
+                        chat.schedulePoll(true)
                         return
                     }
                     // While an export runs a refused poll would be sent for ever: it
@@ -2255,15 +2300,18 @@ Item {
                         }
                         if (chat.drainQueue())
                             return
-                        chat.schedulePoll()
+                        // A refused poll asked again at once would be refused again, for ever.
+                        chat.schedulePoll(!isPoll)
                         return
                     }
                     if (errName === "org.example.InvalidTurn") {
                         chat.clearDockNotice()
-                        chat.note = "Chưa gửi được. Tin nhắn trống hoặc quá dài, hãy sửa rồi gửi lại."
+                        chat.note = chat.turnOutOfBounds(sentTurn)
+                            ? "Chưa gửi được. Tin nhắn trống hoặc quá dài, hãy sửa rồi gửi lại."
+                            : "Chưa thực hiện được. Hãy thử lại."
                         if (chat.drainQueue())
                             return
-                        chat.schedulePoll()
+                        chat.schedulePoll(true)
                         return
                     }
                     chat.disconnected()
@@ -2298,7 +2346,7 @@ Item {
                     chat.note = ""
                 const isDeleteChat = req.indexOf("chat-delete:") === 0 || req.indexOf("chat-delete-all") === 0
                 if (isDeleteChat)
-                    chat.dropDeletedDrafts(req)
+                    AiDraft.dropDeleted(req)
                 const prevRev = chat.chatRev
                 const prevPhase = chat.phase
                 let pageReplay = replay
@@ -2325,6 +2373,7 @@ Item {
                         chat.brokerConnected = true
                         chat.chatTitle = s.Title !== undefined ? String(s.Title) : ""
                         chat.liveChat = s.Live !== undefined ? String(s.Live) : ""
+                        chat.chatRun = s.Run !== undefined ? s.Run : ""
                         chat.turnState = s.Turn && s.Turn.State ? String(s.Turn.State) : ""
                     }
                     chat.syncDraftState()
@@ -2514,6 +2563,11 @@ Item {
                 // repeat itself, nor after a call that another has overtaken.
                 if (!isPoll && chat && !chat.disposed && serial === chat.callSerial && (chat.pageOwed || chat.pollOwed))
                     chat.schedulePoll(true)
+                if (chat && !chat.disposed && serial === chat.callSerial && chat.refusalUnsaid && call && !call.isError
+                        && (chat.brokerConnected || chat.phase === "closed")) {
+                    chat.refusalUnsaid = false
+                    chat.showDockNotice([chat.actionRefusedText], false)
+                }
                 if (call)
                     call.destroy()
             }
@@ -2529,10 +2583,8 @@ Item {
             iface: "org.example.IslandTrial",
             member: "Dispatch",
             signature: "(s)",
-            // No is the history page's own number; the broker does not get it, and
-            // takes "chat-delete-all" with nothing after it.
-            arguments: [req.indexOf("chat-delete-all:") === 0 ? "chat-delete-all"
-                : (isHistoryAction(req) ? req.replace(/,"No":\d+\}$/, "}") : req)]
+            // No is the history page's own number; the broker does not get it.
+            arguments: [isHistoryAction(req) ? req.replace(/,"No":\d+\}$/, "}") : req]
         }
     }
 
@@ -2727,6 +2779,12 @@ Item {
             return
         }
         if (isShown && !wasShown) {
+            // Another view may have moved on. The poll still names the View this one
+            // drew, which is what gets it the whole page.
+            const drawn = viewNo
+            syncDraftState()
+            viewNo = drawn
+            loadDraft(currentDraftKey())
             pollNow()
         } else if (!isShown) {
             pollTimer.stop()
@@ -3124,9 +3182,12 @@ Item {
             notice: chat.autoDemo ? "Auto chỉ minh họa · Công cụ bị khóa" : "Chạy trong môi trường cách ly, không dùng công cụ."
             errorNotice: chat.note
             noticeActions: chat.noticeActions
-            // The composer comes after the panel, and a tip goes over it.
+            // The row the dock is showing in its place.
+            dockedNoticeRow: chat.stripSpec && chat.stripSpec.docked && !dockNotice.visible && !chat.shareNoticeOpen
+                ? errorNoticeRow : -1
+            // The dock comes after the panel, and a tip goes over it, short of the composer.
             z: tipShown ? 1 : 0
-            tipOverhang: Math.max(0, mainLayout.height - y - height)
+            tipOverhang: Math.max(0, (aiComposer.visible ? dockLayout.y + aiComposer.y : mainLayout.height) - y - height)
             onCopyRequested: message => chat.copyAnswer(message)
             onRateRequested: (message, value) => chat.rateAnswer(message, value)
             // Staged files and the question before sending take the greeting's place.
@@ -3310,6 +3371,8 @@ Item {
                 kind: chat.stripSpec ? chat.stripSpec.kind : "info"
                 text: chat.stripSpec ? chat.stripSpec.text : ""
                 actions: chat.stripSpec ? chat.stripSpec.actions : []
+                // The transcript has already said a notice it holds.
+                announces: !(chat.stripSpec && chat.stripSpec.docked && panel.errorNoticeRow >= 0)
                 onVisibleChanged: {
                     if (!visible && chat.stripHadFocus) {
                         chat.stripHadFocus = false
@@ -4193,6 +4256,7 @@ Item {
                 theme: aiTheme
                 wide: aiTheme.wide
                 rev: chat.chatRev
+                run: chat.chatRun
                 access: chat.chatAccess
                 phase: chat.phase
                 liveChat: chat.liveChat
@@ -4208,10 +4272,10 @@ Item {
                 onRenameRequested: (id, title, no) => chat.enqueueHistoryAction("chat-rename:" + JSON.stringify({ ID: id, Title: title, No: no }))
                 onPinRequested: (id, on, no) => chat.enqueueHistoryAction("chat-pin:" + JSON.stringify({ ID: id, On: Boolean(on), No: no }))
                 onArchiveRequested: (id, on, no) => chat.enqueueHistoryAction("chat-archive:" + JSON.stringify({ IDs: [id], On: Boolean(on), No: no }))
-                onDeleteRequested: (id, no) => chat.enqueueHistoryAction("chat-delete:" + JSON.stringify({ IDs: [id], No: no }))
+                onDeleteRequested: (id, no, run) => chat.enqueueHistoryAction("chat-delete:" + JSON.stringify({ IDs: [id], Run: run, No: no }))
                 onArchiveManyRequested: (ids, no) => chat.enqueueHistoryAction("chat-archive:" + JSON.stringify({ IDs: ids, On: true, No: no }))
-                onDeleteManyRequested: (ids, no) => chat.enqueueHistoryAction("chat-delete:" + JSON.stringify({ IDs: ids, No: no }))
-                onDeleteAllRequested: no => chat.enqueueHistoryAction("chat-delete-all:" + JSON.stringify({ No: no }))
+                onDeleteManyRequested: (ids, no, run) => chat.enqueueHistoryAction("chat-delete:" + JSON.stringify({ IDs: ids, Run: run, No: no }))
+                onDeleteAllRequested: (no, run) => chat.enqueueHistoryAction("chat-delete-all:" + JSON.stringify({ Run: run, No: no }))
                 onDownloadRequested: id => {
                     const row = shown.rows.find(r => r.id === id)
                     exporter.choose({ ids: [id], format: "md", title: row ? row.title : "" }, false)

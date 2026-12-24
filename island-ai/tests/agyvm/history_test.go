@@ -45,6 +45,7 @@ type chatReply struct {
 	Models                    []acp.Choice
 	View, Rev                 int
 	Chat, Title, Live, Access string
+	Run                       string
 	Turn                      struct{ Token, State, Reason string }
 	Carried                   bool
 	Next, Delta               string
@@ -503,6 +504,19 @@ func (x *histHarness) expect(kind, value string) workerMsg {
 	msg, ok := x.next(2 * time.Second)
 	if !ok || msg.Kind != kind || msg.Value != value {
 		x.t.Fatalf("worker got %v %q %q, want %s %q", ok, msg.Kind, msg.Value, kind, value)
+	}
+	if kind == "send" { // the turn is published once the write returns
+		for deadline := time.Now().Add(2 * time.Second); ; time.Sleep(time.Millisecond) {
+			x.tr.mu.Lock()
+			done := x.tr.live == nil || x.tr.live.asked == nil
+			x.tr.mu.Unlock()
+			if done {
+				break
+			}
+			if time.Now().After(deadline) {
+				x.t.Fatal("never published")
+			}
+		}
 	}
 	return msg
 }
@@ -1194,7 +1208,7 @@ func TestWorkerDeathAtEveryStepOfATurn(t *testing.T) {
 		x.expect("open", "sess-old")
 		x.event("opened", "sess-old")
 		// Nobody reads, so the broker stays in its write.
-		x.until("writing", func(c chatReply) bool { return c.State == "streaming" })
+		x.writing()
 		x.tr.failSession("transport")
 		x.h.pr.Close()
 		agree(t, x, chat, 0, 1, "-")
@@ -1204,7 +1218,7 @@ func TestWorkerDeathAtEveryStepOfATurn(t *testing.T) {
 		x.turn("nữa")
 		x.expect("open", "sess-old")
 		x.event("opened", "sess-old")
-		x.until("writing", func(c chatReply) bool { return c.State == "streaming" })
+		x.writing()
 		x.h.pr.Close()
 		agree(t, x, chat, 0, 1, "-")
 		x.tr.failSession("transport")
@@ -1819,7 +1833,7 @@ func TestSessionEndsOnceWhenTheSendFails(t *testing.T) {
 		x := newHistHarness(t, 0, nil)
 		draft := x.draft()
 		x.turn("nữa")
-		x.until("writing", func(c chatReply) bool { return c.State == "streaming" })
+		x.writing()
 		return x, draft
 	}
 	check := func(t *testing.T, x *histHarness, draft []stagedItem, notice string) {
@@ -2616,8 +2630,13 @@ func (u *chatUI) mustList(search string, archived bool, cursor string) (string, 
 	return raw, out
 }
 
+func (u *chatUI) deleteAll() string { return `chat-delete-all:{"Run":"` + u.tr.run + `"}` }
+
 func (u *chatUI) idsJSON(req string, ids []string, extra map[string]any) string {
 	m := map[string]any{"IDs": ids}
+	if req == "chat-delete:" {
+		m["Run"] = u.tr.run
+	}
 	for k, v := range extra {
 		m[k] = v
 	}
@@ -2824,7 +2843,7 @@ func TestLiveChatCannotBeArchivedOrDeleted(t *testing.T) {
 		r.idsJSON("chat-archive:", []string{other, live.Chat}, map[string]any{"On": true}),
 		r.idsJSON("chat-delete:", []string{live.Chat}, nil),
 		r.idsJSON("chat-delete:", []string{other, live.Chat}, nil),
-		"chat-delete-all",
+		r.deleteAll(),
 	} {
 		if _, errName := r.call(req); errName != "ChatBusy" {
 			t.Fatalf("%s: got %q, want ChatBusy", req, errName)
@@ -2883,7 +2902,7 @@ func TestLiveChatCannotBeArchivedOrDeleted(t *testing.T) {
 	for _, req := range []string{
 		x.idsJSON("chat-archive:", []string{pendingChat}, map[string]any{"On": true}),
 		x.idsJSON("chat-delete:", []string{pendingChat}, nil),
-		"chat-delete-all",
+		x.deleteAll(),
 	} {
 		if _, errName := x.call(req); errName != "ChatBusy" {
 			t.Fatalf("pending %s: got %q, want ChatBusy", req, errName)
@@ -2894,7 +2913,7 @@ func TestLiveChatCannotBeArchivedOrDeleted(t *testing.T) {
 	x.until("cancelled", func(c chatReply) bool { return c.Turn.State == "refused" })
 	// After finishing, archive and delete-all work.
 	r.must(r.idsJSON("chat-archive:", []string{live.Chat}, map[string]any{"On": true}))
-	r.must("chat-delete-all")
+	r.must(r.deleteAll())
 	_, afterDel := r.mustList("", true, "")
 	if afterDel.Total != 0 || afterDel.Archived != 0 || len(afterDel.Rows) != 0 {
 		t.Fatalf("delete-all left chats: %+v", afterDel)
@@ -2925,7 +2944,7 @@ func TestDeletingTheOpenChatShowsAnEmptyOne(t *testing.T) {
 	}
 	// Opening the second and calling delete-all also shows a new empty one.
 	opened2 := x.must("chat-open:" + second)
-	delAll := x.must("chat-delete-all")
+	delAll := x.must(x.deleteAll())
 	if delAll.View <= opened2.View || delAll.Chat != "" || delAll.Title != "" || delAll.Rev != opened2.Rev+1 {
 		t.Fatalf("delete-all viewed: %+v", delAll)
 	}
@@ -2982,7 +3001,7 @@ func TestDeleteFreesStagedItemsAndThumbnails(t *testing.T) {
 		t.Fatalf("thumbC removed: %v", err)
 	}
 	// Delete-all frees C's thumb and draft too.
-	x.must("chat-delete-all")
+	x.must(x.deleteAll())
 	if _, err := os.Stat(thumbC); !os.IsNotExist(err) {
 		t.Fatalf("thumbC still exists: %v", err)
 	}
@@ -3006,10 +3025,9 @@ func TestHistoryWorksWhenFailedOrAtTheLimit(t *testing.T) {
 			`chat-rename:{"ID":"` + dummy + `","Title":"x"}`,
 			`chat-pin:{"ID":"` + dummy + `","On":true}`,
 			`chat-archive:{"IDs":["` + dummy + `"],"On":true}`,
-			`chat-delete:{"IDs":["` + dummy + `"]}`,
-			"chat-delete-all",
 		}
-		for _, req := range blockedReqs {
+		deletions := []string{u.idsJSON("chat-delete:", []string{dummy}, nil), u.deleteAll()}
+		for _, req := range append(deletions, blockedReqs...) {
 			if _, errName := u.call(req); errName != "InvalidAction" {
 				t.Fatalf("login %s: %q", req, errName)
 			}
@@ -3054,7 +3072,7 @@ func TestHistoryWorksWhenFailedOrAtTheLimit(t *testing.T) {
 		pin, _ := json.Marshal(map[string]any{"ID": chat, "On": true})
 		r.must("chat-pin:" + string(pin))
 		r.must(r.idsJSON("chat-archive:", []string{chat}, map[string]any{"On": true}))
-		r.must("chat-delete-all")
+		r.must(r.deleteAll())
 		_, empty := r.mustList("", true, "")
 		if empty.Total != 0 {
 			t.Fatalf("left: %+v", empty)
@@ -3283,7 +3301,7 @@ func TestDeletingViewedChatRestoresNewChatDraft(t *testing.T) {
 
 			var del chatReply
 			if deleteAll {
-				del = x.must("chat-delete-all")
+				del = x.must(x.deleteAll())
 			} else {
 				del = x.must(x.idsJSON("chat-delete:", []string{chatA}, nil))
 			}
@@ -3385,7 +3403,7 @@ func TestPartialDeleteCleansBrokerAndRaisesRev(t *testing.T) {
 		}
 		t.Cleanup(func() { _ = os.Chmod(profileDir, 0o700) })
 
-		if _, errName := x.call("chat-delete-all"); errName != "HistoryError" {
+		if _, errName := x.call(x.deleteAll()); errName != "HistoryError" {
 			t.Fatalf("got %q, want HistoryError", errName)
 		}
 		got := x.state()
@@ -3499,7 +3517,7 @@ func TestConcurrentSendRefusedDuringArchiveAndDelete(t *testing.T) {
 		{
 			name:     "delete-all",
 			openChat: false,
-			req:      func(x *histHarness, chat string) string { return "chat-delete-all" },
+			req:      func(x *histHarness, chat string) string { return x.deleteAll() },
 			hook: func(hs *hookedStore, entered, release chan struct{}) {
 				hs.onDeleteAll = func() error {
 					close(entered)
@@ -3798,7 +3816,7 @@ func TestInFlightComposeDroppedOnChatDelete(t *testing.T) {
 		}()
 		<-entered
 		x.must("chat-new")
-		x.must("chat-delete-all")
+		x.must(x.deleteAll())
 		close(release)
 		<-done
 		x.tr.mu.Lock()
@@ -3857,7 +3875,7 @@ func TestDeleteAllWindowDropsInFlightPaste(t *testing.T) {
 	}
 	x.tr.mu.Unlock()
 
-	x.must("chat-delete-all")
+	x.must(x.deleteAll())
 	x.tr.mu.Lock()
 	_, exists := x.tr.drafts[chatA]
 	stageDir := x.tr.stageDir
@@ -4039,7 +4057,7 @@ func TestMutatingChatRefusesNewRead(t *testing.T) {
 		{
 			name:     "delete-all",
 			openChat: false,
-			req:      func(x *histHarness, chat string) string { return "chat-delete-all" },
+			req:      func(x *histHarness, chat string) string { return x.deleteAll() },
 			hook: func(hs *hookedStore, entered, release chan struct{}) {
 				hs.onDeleteAll = func() error {
 					close(entered)
@@ -4216,7 +4234,7 @@ func TestFailedDeleteDropsInFlightReadAndKeepsDraft(t *testing.T) {
 		}
 		x.tr.mu.Unlock()
 
-		_, errName := x.call("chat-delete-all")
+		_, errName := x.call(x.deleteAll())
 		if errName != "HistoryError" {
 			t.Fatalf("got %q, want HistoryError", errName)
 		}
@@ -5557,7 +5575,7 @@ func TestExportHoldsNoLockWhileWriting(t *testing.T) {
 	x.event("done", "")
 	x.mustList("", false, "")
 	x.must(x.idsJSON("chat-delete:", []string{one}, nil))
-	x.must("chat-delete-all")
+	x.must(x.deleteAll())
 
 	x.wantExport(exportInfo{State: "running", Total: 2, Name: "a.zip", Folder: "/home/u"})
 	x.finish(call, nil)

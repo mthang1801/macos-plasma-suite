@@ -16,6 +16,8 @@ C.Popup {
     property real bodyHeight: 0
     // Room left free between a menu above and its anchor, for a notice there.
     property real bottomOffset: 0
+    // Slides over its anchor rather than scroll.
+    property bool whole: false
     // Whether the menu was opened or walked through with keys; a ring is drawn then.
     property bool keyboard: false
     default property alias body: holder.data
@@ -127,7 +129,7 @@ C.Popup {
     implicitHeight: bodyHeight + topPadding + bottomPadding
     // Never nothing: with no room on its side it covers its button.
     height: !live ? held.height : !panel ? implicitHeight
-        : Math.max(0, Math.min(implicitHeight, Math.max(room, least), panel.height - 2 * edge))
+        : Math.max(0, Math.min(implicitHeight, whole ? implicitHeight : Math.max(room, least), panel.height - 2 * edge))
     x: {
         if (!live)
             return held.x

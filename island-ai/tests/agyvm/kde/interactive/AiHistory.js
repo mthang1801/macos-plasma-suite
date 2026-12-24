@@ -53,6 +53,8 @@ function emptyShown(counts) {
         loaded: false,
         search: "",
         archived: false,
+        // The broker run the list is of; none for one of two runs.
+        run: "",
         rows: [],
         idMap: ({}),
         next: "",
@@ -151,6 +153,9 @@ function actionErrorText(errName) {
         return "Dừng câu trả lời trước."
     if (e === "org.example.NoRoom")
         return "Lịch sử đã đầy 50 MiB."
+    // Refused as asked: nothing was wrong with the store.
+    if (e === "org.example.InvalidAction" || e === "org.example.OtherRun")
+        return "Chưa thực hiện được. Hãy thử lại."
     if (e.indexOf("org.example.") === 0)
         return "Không lưu được lịch sử."
     return ""
@@ -283,6 +288,7 @@ function makeLoad(spec, cursor, maxBytes) {
         idMap: ({}),
         seenCursors: seen,
         firstRev: null,
+        firstRun: null,
         revRestarts: spec.revRestarts || 0,
         next: null
     }
@@ -350,6 +356,8 @@ function applyReply(load, shown, serial, data, error, maxBytes) {
     const pageRows = normalizeRows(data.Rows)
     const pageNext = String(data.Next || "")
     const hasRev = typeof data.Rev === "number" && isFinite(data.Rev)
+    // Rev starts over with each run, so two pages are of one list only if both agree.
+    const run = String(data.Run || "")
 
     if (load.kind === "reset") {
         const deduped = dedupeRows(pageRows, null)
@@ -359,6 +367,7 @@ function applyReply(load, shown, serial, data, error, maxBytes) {
             shown: withCounts({
                 loaded: true,
                 rev: data.Rev,
+                run: run,
                 search: load.search,
                 archived: load.archived,
                 rows: deduped.rows,
@@ -380,13 +389,15 @@ function applyReply(load, shown, serial, data, error, maxBytes) {
         const stalled = deduped.rows.length === 0
             || pageNext === load.cursor
             || (pageNext !== "" && Boolean(seen[pageNext]))
+        const sameRun = run === shown.run
         return {
             ignored: false,
             load: null,
             shown: withCounts({
                 loaded: true,
                 // Pages of two revisions make no list of now.
-                rev: data.Rev === shown.rev ? shown.rev : -1,
+                rev: sameRun && data.Rev === shown.rev ? shown.rev : -1,
+                run: sameRun ? run : "",
                 search: shown.search,
                 archived: shown.archived,
                 rows: shown.rows.concat(deduped.rows),
@@ -401,8 +412,9 @@ function applyReply(load, shown, serial, data, error, maxBytes) {
         }
     }
 
-    // Restart a multi-page reload on a differing Rev, at most twice.
-    if (load.firstRev !== null && hasRev && data.Rev !== load.firstRev && load.revRestarts < 2) {
+    // Restart a multi-page reload on a differing Rev or run, at most twice.
+    if ((load.firstRev !== null && hasRev && data.Rev !== load.firstRev
+            || load.firstRun !== null && run !== load.firstRun) && load.revRestarts < 2) {
         const restarted = makeLoad({
             search: load.search,
             archived: load.archived,
@@ -415,6 +427,7 @@ function applyReply(load, shown, serial, data, error, maxBytes) {
     }
 
     const firstRev = load.firstRev !== null ? load.firstRev : (hasRev ? data.Rev : null)
+    const firstRun = load.firstRun !== null ? load.firstRun : run
     const deduped = dedupeRows(pageRows, load.idMap)
     const accum = load.accum.concat(deduped.rows)
     const idMap = Object.assign({}, load.idMap, deduped.idMap)
@@ -429,17 +442,20 @@ function applyReply(load, shown, serial, data, error, maxBytes) {
             accum: accum,
             idMap: idMap,
             seenCursors: seen,
-            firstRev: firstRev
+            firstRev: firstRev,
+            firstRun: firstRun
         })
         return { ignored: false, load: cont, shown: shown, emit: true, mode: "none", added: [] }
     }
 
+    const oneList = (load.firstRev === null || data.Rev === load.firstRev) && run === firstRun
     return {
         ignored: false,
         load: null,
         shown: withCounts({
             loaded: true,
-            rev: load.firstRev === null || data.Rev === load.firstRev ? data.Rev : -1,
+            rev: oneList ? data.Rev : -1,
+            run: oneList ? run : "",
             search: load.search,
             archived: load.archived,
             rows: accum,

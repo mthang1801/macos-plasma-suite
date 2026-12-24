@@ -1163,6 +1163,8 @@ func validToken(token string) bool {
 func (t *trial) handleCancel() (string, *dbus.Error) {
 	t.mu.Lock()
 	switch {
+	case t.live != nil && t.live.writing:
+		t.live.cancelled = true
 	case t.view.State == "connecting":
 		// The worker ignores "cancel" while it opens a session.
 		if t.pending != nil {
@@ -1171,8 +1173,6 @@ func (t *trial) handleCancel() (string, *dbus.Error) {
 		if t.opening != nil && t.opening.model != nil {
 			t.opening.cancelled = true
 		}
-	case t.view.State == "streaming" && t.live != nil && t.live.writing:
-		t.live.cancelled = true
 	case t.view.State == "streaming":
 		tv := t.copyView()
 		t.mu.Unlock()

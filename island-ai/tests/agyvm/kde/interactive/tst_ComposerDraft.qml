@@ -785,6 +785,24 @@ Item {
             compare(scene.sentRequests, ["poll:0:0"])
         }
 
+        // Qt TestCase cannot hold an input method mid-word, so the transitions are driven here.
+        function test_a_draft_carried_while_a_word_is_composed_goes_along_after_it() {
+            const before = { drafts: { a: { text: "xin ch", cursor: 6 } }, sent: null, shownKey: "a", composerKey: "a",
+                             viewedChat: "a", viewNo: 1 }
+            const carried = AiDraft.resolveDraftReply(before, { View: 2, Chat: "", Carried: true }, "chat-carry", false, true)
+            compare(carried.composerKey, "a", "the field is left to the input method")
+            compare(carried.loadComposer, false)
+            // The word is committed into the field it was typed in.
+            carried.state.drafts.a = { text: "xin chào", cursor: 8 }
+            const done = AiDraft.finishComposing(carried.state)
+            compare(done.state.drafts["new"], { text: "xin chào", cursor: 8 })
+            compare(done.state.drafts.a, undefined)
+            compare(done.composerKey, "new")
+            compare(done.loadComposer, true)
+            const again = AiDraft.finishComposing(done.state)
+            compare(again.state.drafts["new"], { text: "xin chào", cursor: 8 }, "carried once")
+        }
+
         function test_no_idle_timers() {
             const chat = loadChat(false)
             chat.phase = "ready"

@@ -251,7 +251,7 @@ Item {
                 AiGlyph {
                     visible: button.glyph.length > 0
                     anchors.verticalCenter: parent.verticalCenter
-                    width: button.theme.icon
+                    width: button.glyph === "back" ? 20 : button.theme.icon
                     name: button.glyph || "close"
                     color: button.ink
                 }
