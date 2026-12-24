@@ -127,6 +127,16 @@ DockCase {
         compare(linesOf("log")[1], 'python ["--open"]');
     }
 
+    // An older program than the widgets: it ends with 2 and has done nothing.
+    function test_program_does_not_know_it() {
+        serving(1);
+        tryCompare(ctrl, "defaultsLoaded", true, 3000);
+        put("refuse", "");
+        ctrl.openTrash();
+        tryCompare(opened, "count", 1, 3000);
+        compare(linesOf("log").slice(1).join("\n"), 'agent ["dock", "open"]\npython ["--open"]');
+    }
+
     function test_python_without_agent() {
         make();
         agent.absent = true;

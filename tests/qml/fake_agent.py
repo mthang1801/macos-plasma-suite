@@ -32,9 +32,12 @@ As the agent it remembers for a minute what it has lost, whatever Plasma still h
 the deleted, the purged after a Clear ("Purged") and what was hidden when it last ended
 (CONTROL_DIR/hidden.json). Missing and Add leave those out until a Notify with that number comes.
 
-With --objects it serves org.macosglass.Agent.Audio1 and .Dock1. CONTROL_DIR/agent.json then holds:
-    "seq", "registration", "audio", "dock": the properties of each (absent: an older agent without it),
-    "replies": {method: {"value": text, "error": D-Bus name, "hang": true, "delay_ms": 0}}, "get_delay_ms"
+With --objects it serves org.macosglass.Agent.Audio1, .Dock1, .Menu1 and .Tools1. CONTROL_DIR/agent.json
+then holds:
+    "seq", "registration", "audio", "dock", "menu", "tools": the properties of each (absent: an older agent
+        without it), "get_delay_ms",
+    "replies": {method, or "method argument…": {"value": text, "error": D-Bus name, "hang": true,
+        "die": true (it ends, without an answer), "delay_ms": 0}}
 agent.log has one line per call: [method, arguments] as JSON; "getall" as above.
 
 fake_agent.py --match-rules   prints the number of match rules on the bus, without its own
@@ -194,26 +197,36 @@ OBJECTS = {
                "ToggleNightLight": ""}),
     "dock": ("/org/macosglass/Agent/Dock", "org.macosglass.Agent.Dock1",
              {"Ready": "b", "TrashCount": "u", "Program": "s", "LastError": "s"}, {}),
+    "menu": ("/org/macosglass/Agent/Menu", "org.macosglass.Agent.Menu1", {"Ready": "b", "LastError": "s"},
+             {"TopLevel": "ss", "SubMenu": "sss", "Trigger": "sss", "Search": "sssu", "FindSettings": "ss",
+              "HoldView": "s", "ReleaseView": "s"}),
+    "tools": ("/org/macosglass/Agent/Tools", "org.macosglass.Agent.Tools1",
+              {"Ready": "b", "LastError": "s", "Program": "s"}, {}),
 }
 DEFAULTS = {"b": False, "s": "", "u": 0}
+ALWAYS_READY = ("menu", "tools")
+WITHOUT_ANSWER = ("HoldView", "ReleaseView")
 
 
 class FakeObjects(FakeAgent):
-    """Audio1 and Dock1, each with the properties and answers of the control file."""
+    """Some objects, each with the properties and answers of the control file."""
 
     def register(self):
         for name, (path, iface, properties, methods) in OBJECTS.items():
             if name not in self.control:
                 continue
             xml = "".join(f'<property name="{p}" type="{t}" access="read"/>' for p, t in properties.items())
-            for method, argument in methods.items():
-                taken = f'<arg type="{argument}" direction="in"/>' if argument else ""
-                xml += f'<method name="{method}">{taken}<arg type="s" direction="out"/></method>'
+            for method, arguments in methods.items():
+                taken = "".join(f'<arg type="{argument}" direction="in"/>' for argument in arguments)
+                given = "" if method in WITHOUT_ANSWER else '<arg type="s" direction="out"/>'
+                xml += f'<method name="{method}">{taken}{given}</method>'
             node = Gio.DBusNodeInfo.new_for_xml(f'<node><interface name="{iface}">{xml}</interface></node>')
             self.bus.register_object(path, node.interfaces[0], self.on_call, None, None)
 
     def values(self):
-        return {(name, p): GLib.Variant(t, self.control[name].get(p, DEFAULTS[t]))
+        def default(name, p, t):
+            return True if p == "Ready" and name in ALWAYS_READY else DEFAULTS[t]
+        return {(name, p): GLib.Variant(t, self.control[name].get(p, default(name, p, t)))
                 for name, (_, _, properties, _) in OBJECTS.items() if name in self.control
                 for p, t in properties.items()}
 
@@ -240,14 +253,20 @@ class FakeObjects(FakeAgent):
             reply = GLib.Variant("(a{sv})", (found,))
             GLib.timeout_add(int(self.control.get("get_delay_ms", 0)), lambda: invocation.return_value(reply))
             return
-        self.log(json.dumps([method, list(args.unpack())]))
-        how = self.control.get("replies", {}).get(method, {})
+        words = list(args.unpack())
+        self.log(json.dumps([method, words]))
+        replies = self.control.get("replies", {})
+        how = replies.get(" ".join([method] + [str(word) for word in words]), replies.get(method, {}))
+        if how.get("die"):
+            os._exit(1)
         if how.get("hang"):
             return
 
         def answer():
             if "error" in how:
                 invocation.return_dbus_error(how["error"], "as told")
+            elif method in WITHOUT_ANSWER:
+                invocation.return_value(None)
             else:
                 invocation.return_value(GLib.Variant("(s)", (how.get("value", "{}"),)))
             return GLib.SOURCE_REMOVE

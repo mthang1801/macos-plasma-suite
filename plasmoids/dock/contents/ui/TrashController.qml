@@ -1,7 +1,7 @@
 import QtQuick
 import org.kde.plasma.plasma5support as Plasma5Support
 import "shared"
-import "DockCommand.js" as DockCommand
+import "shared/AgentCommand.js" as AgentCommand
 
 // The number of files in the trash, and what opens and empties it. While macosglass-agent is ready it says
 // the number the moment it changes; otherwise a helper counts every 15 s. The commands are those of the
@@ -104,7 +104,7 @@ Item {
     }
 
     function run(programArgs, helperArgs) {
-        execSource.connectSource(DockCommand.build(program, "dock " + programArgs, helperPath, helperArgs));
+        execSource.connectSource(AgentCommand.build(program, "dock " + programArgs, helperPath, helperArgs));
     }
 
     function refresh() {

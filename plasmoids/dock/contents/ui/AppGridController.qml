@@ -1,6 +1,6 @@
 import QtQuick
 import org.kde.plasma.plasma5support as Plasma5Support
-import "DockCommand.js" as DockCommand
+import "shared/AgentCommand.js" as AgentCommand
 
 Item {
     id: appGridCtrl
@@ -74,7 +74,7 @@ Item {
         }
         loading = true;
         const flag = forceRefresh === true ? " --refresh" : "";
-        execSource.connectSource(DockCommand.build(program, "apps list" + flag, scannerPath, "list" + flag));
+        execSource.connectSource(AgentCommand.build(program, "apps list" + flag, scannerPath, "list" + flag));
     }
 
     function ensureFresh() {
@@ -142,8 +142,8 @@ Item {
         if (target.length === 0 || scannerPath.length === 0) {
             return;
         }
-        const file = DockCommand.quote(target);
-        execSource.connectSource(DockCommand.build(program, "apps launch " + file, scannerPath, "launch " + file));
+        const file = AgentCommand.quote(target);
+        execSource.connectSource(AgentCommand.build(program, "apps launch " + file, scannerPath, "launch " + file));
         appLaunched(appEntry);
     }
 

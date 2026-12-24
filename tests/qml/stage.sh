@@ -40,10 +40,13 @@ cp -a "$SCRIPT_DIR"/*.qml "$DEST/"
 cp --remove-destination "$SCRIPT_DIR/stub_audio_bridge.py" \
     "$DEST/plasmoids/controlcenter/contents/code/audio_bridge.py"
 
-# The Dock's helpers must never reach the real trash, folders or applications.
-for helper in trash_helper apps_scanner; do
-    cp --remove-destination "$SCRIPT_DIR/stub_dock_helper.py" \
-        "$DEST/plasmoids/dock/contents/code/$helper.py"
+# The helpers must never reach the real trash, folders, applications, menus, network or theme.
+mkdir "$DEST/real"
+for helper in dock/trash_helper dock/apps_scanner topbar/appmenu_bridge notifications/widgets_helper \
+        controlcenter/theme_switcher controlcenter/suite_glass_sync; do
+    widget="${helper%/*}" name="${helper#*/}"
+    cp "$REPO_ROOT/plasmoids/$widget/contents/code/$name.py" "$DEST/real/"
+    cp --remove-destination "$SCRIPT_DIR/stub_helper.py" "$DEST/plasmoids/$widget/contents/code/$name.py"
 done
 
 # tst_SystemServicesController counts, holds and answers the probe through a stub in a second copy

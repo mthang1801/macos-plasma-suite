@@ -153,8 +153,9 @@ PlasmoidItem {
         }
     }
 
+    // While the menus of another window are on their way, the bar still shows the old ones.
     function openOrToggleAppMenu(entry, pill) {
-        if (!entry) {
+        if (!appMenuController.isCurrent(entry)) {
             return;
         }
         if (root.inPanel) {
@@ -197,7 +198,7 @@ PlasmoidItem {
     }
 
     function hoverSwitchAppMenu(entry, pill) {
-        if (!entry) {
+        if (!appMenuController.isCurrent(entry)) {
             return;
         }
         if (root.inPanel) {
@@ -233,7 +234,7 @@ PlasmoidItem {
         if (Plasmoid.configuration.showAppMenuBar && appMenuController.topMenus) {
             for (let i = 0; i < appMenuController.topMenus.length; ++i) {
                 const entry = appMenuController.topMenus[i];
-                if (entry && entry.enabled !== false) {
+                if (appMenuController.isCurrent(entry) && entry.enabled !== false) {
                     stops.push({ mode: "appmenu", key: entry.key, entry: entry });
                 }
             }

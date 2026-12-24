@@ -466,6 +466,37 @@ class FakeAgentTest(unittest.TestCase):
                 self.history_call(method, "(s)", "[]")
         self.assertIn('Missing []\n', self.read("agent.log"))
 
+    def objects(self, **control):
+        self.put(**control)
+        self.proc = subprocess.Popen([sys.executable, "-B", FAKE, "--objects", self.dir])
+        until(lambda: self.read("agent.pid") != "", "name owned")
+
+    def menu(self, method, signature, *args):
+        return self.bus.call_sync(
+            "org.macosglass.Agent", "/org/macosglass/Agent/Menu", "org.macosglass.Agent.Menu1", method,
+            GLib.Variant(signature, args), None, Gio.DBusCallFlags.NONE, 1000, None).unpack()
+
+    def test_objects_menu(self):
+        """Several arguments, answers by argument, and methods without an answer."""
+        self.objects(seq=1, menu={}, tools={"Program": "/p"}, replies={
+            "TopLevel": {"value": "any"}, "TopLevel :1.5 /a": {"value": "a"},
+            "Search :1.5 /a x y 12": {"value": "found"},
+            "Trigger": {"error": "org.freedesktop.DBus.Error.LimitsExceeded"}})
+        self.assertEqual(self.menu("TopLevel", "(ss)", ":1.5", "/a"), ("a",))
+        self.assertEqual(self.menu("TopLevel", "(ss)", ":1.6", "/a"), ("any",))
+        self.assertEqual(self.menu("Search", "(sssu)", ":1.5", "/a", "x y", 12), ("found",))
+        self.assertEqual(self.menu("HoldView", "(s)", "t-1"), ())
+        self.assertEqual(self.menu("ReleaseView", "(s)", "t-1"), ())
+        with self.assertRaisesRegex(GLib.Error, "LimitsExceeded"):
+            self.menu("Trigger", "(sss)", ":1.5", "/a", "1")
+        self.assertEqual([json.loads(line) for line in self.read("agent.log").splitlines()], [
+            ["TopLevel", [":1.5", "/a"]], ["TopLevel", [":1.6", "/a"]], ["Search", [":1.5", "/a", "x y", 12]],
+            ["HoldView", ["t-1"]], ["ReleaseView", ["t-1"]], ["Trigger", [":1.5", "/a", "1"]]])
+        program = self.bus.call_sync(
+            "org.macosglass.Agent", "/org/macosglass/Agent/Tools", "org.freedesktop.DBus.Properties", "GetAll",
+            GLib.Variant("(s)", ("org.macosglass.Agent.Tools1",)), None, Gio.DBusCallFlags.NONE, 1000, None)
+        self.assertEqual(program.unpack()[0], {"Ready": True, "Program": "/p", "LastError": ""})
+
     def test_refuses_the_user_bus(self):
         for address in ("", "unix:path=/run/user/1000/bus"):
             env = dict(os.environ, DBUS_SESSION_BUS_ADDRESS=address)

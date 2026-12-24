@@ -5,6 +5,7 @@ import org.kde.taskmanager as TaskManager
 import org.kde.bluezqt as BluezQt
 import org.kde.plasma.private.battery as Battery
 import org.kde.plasma.plasma5support as Plasma5Support
+import "shared"
 
 Item {
     id: ctrl
@@ -111,10 +112,6 @@ Item {
     signal failed()
     // What the user clicked will not come.
     signal clickFailed(bool newest)
-
-    function shellQuote(arg) {
-        return "'" + String(arg || "").replace(/'/g, "'\\''") + "'";
-    }
 
     QtObject {
         id: history
@@ -369,33 +366,13 @@ Item {
         engine: "executable"
         connectedSources: []
 
-        onNewData: function(sourceName, data) {
+        onNewData: function(sourceName) {
             disconnectSource(sourceName);
-            const raw = String(data.stdout || "").trim();
-            if (raw.length === 0) {
-                return;
-            }
-            let parsed = null;
-            try {
-                parsed = JSON.parse(raw);
-            } catch (e) {
-                return;
-            }
-            if (!parsed || typeof parsed !== "object") {
-                return;
-            }
-            if (sourceName.indexOf(" weather ") !== -1) {
-                parsed.loading = false;
-                ctrl.weatherData = parsed;
-                ctrl.lastWeatherFetchMs = Date.now();
-            } else if (sourceName.indexOf(" kdeconnect") !== -1) {
-                ctrl.kdeConnectDevices = Array.isArray(parsed.devices) ? parsed.devices : [];
-            } else if (sourceName.indexOf(" tzoffsets ") !== -1) {
-                if (parsed.offsets && typeof parsed.offsets === "object") {
-                    ctrl.worldClockOffsets = parsed.offsets;
-                }
-            }
         }
+    }
+
+    AgentProgram {
+        id: helpers
     }
 
     Timer {
@@ -1132,7 +1109,11 @@ Item {
         if (!showDevicesWidget || helperPath.length === 0) {
             return;
         }
-        execSource.connectSource("python3 -B " + shellQuote(helperPath) + " kdeconnect");
+        helpers.run("devices", ["devices"], helperPath, ["kdeconnect"], function(answer) {
+            if (answer) {
+                kdeConnectDevices = Array.isArray(answer.devices) ? answer.devices : [];
+            }
+        });
     }
 
     function refreshWeather(force) {
@@ -1141,13 +1122,14 @@ Item {
         }
         const loc = String(weatherLocation || "").trim();
         const unit = String(weatherUnit || "C").trim().toUpperCase() === "F" ? "F" : "C";
-        const forceFlag = force === true ? " --force" : "";
-        execSource.connectSource(
-            "python3 -B " + shellQuote(helperPath)
-            + " weather " + shellQuote(loc)
-            + " " + shellQuote(unit)
-            + forceFlag
-        );
+        const words = ["weather", loc, unit].concat(force === true ? ["--force"] : []);
+        helpers.run("weather", words, helperPath, words, function(answer) {
+            if (answer) {
+                answer.loading = false;
+                weatherData = answer;
+                lastWeatherFetchMs = Date.now();
+            }
+        });
     }
 
     function refreshWorldClocks() {
@@ -1159,10 +1141,11 @@ Item {
             worldClockOffsets = ({});
             return;
         }
-        execSource.connectSource(
-            "python3 -B " + shellQuote(helperPath)
-            + " tzoffsets " + shellQuote(zones)
-        );
+        helpers.run("zones", ["zones", zones], helperPath, ["tzoffsets", zones], function(answer) {
+            if (answer && answer.offsets && typeof answer.offsets === "object") {
+                worldClockOffsets = answer.offsets;
+            }
+        });
     }
 
     function onDrawerOpened() {

@@ -1,7 +1,7 @@
 import QtQuick
-import org.kde.plasma.plasma5support as Plasma5Support
-import "shared/CommandSlots.js" as CommandSlots
 
+// The menus in the bar: those of the application in front, or some of the bar's own when it has none.
+// What an application answers belongs to its service and path; entries of another one do nothing.
 Item {
     id: controller
 
@@ -58,7 +58,6 @@ Item {
     property int activeToplevelSeq: 0
     property int activeSubmenuSeq: 0
     property int activeFindSettingsSeq: 0
-    property var pendingCommands: new Map()
     property var desktopMetaCache: ({})
     property string currentDesktopFile: ""
     property string currentDesktopComment: ""
@@ -66,12 +65,6 @@ Item {
     property string lastSyncKey: ""
     property string lastWindowTargetKey: ""
     property int toplevelRetryCount: 0
-    property string holderToken: "tb-" + Date.now() + "-" + Math.floor(Math.random() * 1000000)
-    property string activeHolderCmd: ""
-    property int holderRestartCount: 0
-    property int bridgePort: 0
-    property string bridgeToken: ""
-    property int endpointRetryCount: 0
 
     signal closeRequested()
     signal runCommandRequested(string command)
@@ -79,82 +72,9 @@ Item {
     signal openSettingsRequested()
     signal primaryMenuReady(string menuKey)
 
-    readonly property string bridgePath: decodeURIComponent(
-        Qt.resolvedUrl("../code/appmenu_bridge.py").toString().replace(/^file:\/\//, "")
-    )
-
-    Plasma5Support.DataSource {
-        id: bridgeEngine
-        engine: "executable"
-        connectedSources: []
-
-        onNewData: function(sourceName, data) {
-            const meta = controller.pendingCommands.get(sourceName);
-            if (meta) {
-                controller.pendingCommands.delete(sourceName);
-            }
-            disconnectSource(sourceName);
-
-            if (!meta) {
-                return;
-            }
-
-            let parsed = null;
-            const rawOut = String(data.stdout || "").trim();
-            if (rawOut.length > 0) {
-                try {
-                    parsed = JSON.parse(rawOut);
-                } catch (e) {
-                    parsed = null;
-                }
-            }
-
-            controller.handleBridgeReply(meta, parsed);
-        }
-
-        onSourceRemoved: function(sourceName) {
-            CommandSlots.release(sourceName);
-        }
-    }
-
-    Plasma5Support.DataSource {
-        id: viewHolderEngine
-        engine: "executable"
-        connectedSources: []
-
-        onNewData: function(sourceName, _data) {
-            disconnectSource(sourceName);
-            if (sourceName === controller.activeHolderCmd) {
-                controller.activeHolderCmd = "";
-                controller.bridgePort = 0;
-                controller.bridgeToken = "";
-                if (controller.shouldHoldAppMenuView && controller.holderRestartCount < 5) {
-                    controller.holderRestartCount += 1;
-                    holderRestartTimer.restart();
-                }
-            }
-        }
-    }
-
-    Timer {
-        id: holderRestartTimer
-        interval: 2000
-        repeat: false
-        onTriggered: controller.syncAppMenuViewHolder()
-    }
-
-    Timer {
-        id: endpointDiscoverTimer
-        interval: 160
-        repeat: false
-        onTriggered: {
-            if (controller.shouldHoldAppMenuView && controller.activeHolderCmd.length > 0 && controller.bridgePort <= 0) {
-                controller.runBridge(["bridge-endpoint", controller.holderToken], {
-                    kind: "bridge-endpoint",
-                    token: controller.holderToken
-                });
-            }
-        }
+    MenuBridge {
+        id: bridge
+        hold: controller.shouldHoldAppMenuView
     }
 
     Timer {
@@ -190,14 +110,10 @@ Item {
         interval: 250
         repeat: false
         onTriggered: {
-            if (controller.enabled && controller.tracker.hasNativeAppMenu) {
+            if (controller.enabled && controller.hasNativeMenu()) {
                 controller.fetchNativeTopMenus();
             }
         }
-    }
-
-    function shQuote(val) {
-        return "'" + String(val === undefined || val === null ? "" : val).replace(/'/g, "'\\''") + "'";
     }
 
     function formatDisplayShortcut(rawShortcut) {
@@ -233,122 +149,54 @@ Item {
         return out;
     }
 
-    function syncAppMenuViewHolder() {
-        if (shouldHoldAppMenuView) {
-            if (activeHolderCmd.length === 0) {
-                const cmd = "exec python3 " + shQuote(bridgePath) + " hold-view " + shQuote(holderToken);
-                activeHolderCmd = cmd;
-                endpointRetryCount = 0;
-                viewHolderEngine.connectSource(cmd);
-                endpointDiscoverTimer.restart();
-            }
-        } else {
-            stopAppMenuViewHolder();
-        }
+    // Not tracker.hasNativeAppMenu: in a handler of what it is made of it can still have its last value.
+    function hasNativeMenu() {
+        return Boolean(tracker) && tracker.hasActiveWindow
+            && tracker.menuServiceName.length > 0 && tracker.menuObjectPath.length > 0;
     }
 
-    function stopAppMenuViewHolder() {
-        holderRestartTimer.stop();
-        endpointDiscoverTimer.stop();
-        holderRestartCount = 0;
-        endpointRetryCount = 0;
-        if (bridgePort > 0 && bridgeToken.length > 0) {
-            try {
-                const xhr = new XMLHttpRequest();
-                xhr.open("POST", "http://127.0.0.1:" + bridgePort + "/shutdown", true);
-                xhr.setRequestHeader("Content-Type", "application/json");
-                xhr.setRequestHeader("X-Bridge-Token", bridgeToken);
-                xhr.send("{}");
-            } catch (e) {}
+    // An entry of the bar's own, or one of the application that is in front now.
+    function isCurrent(entry) {
+        if (!entry) {
+            return false;
         }
-        bridgePort = 0;
-        bridgeToken = "";
-        if (activeHolderCmd.length > 0) {
-            const prev = activeHolderCmd;
-            activeHolderCmd = "";
-            viewHolderEngine.disconnectSource(prev);
-            runBridge(["release-view", holderToken], { kind: "release-view" });
-        }
+        return entry.service === undefined
+            || (entry.service === tracker.menuServiceName && entry.path === tracker.menuObjectPath);
     }
 
-    function callDaemon(endpoint, payload, meta, cliArgs) {
-        if (bridgePort > 0 && bridgeToken.length > 0) {
-            const seq = ++controller.reqSeq;
-            meta.seq = seq;
-            try {
-                const xhr = new XMLHttpRequest();
-                xhr.open("POST", "http://127.0.0.1:" + bridgePort + "/" + endpoint, true);
-                xhr.timeout = 1500;
-                xhr.setRequestHeader("Content-Type", "application/json");
-                xhr.setRequestHeader("X-Bridge-Token", bridgeToken);
-                xhr.onreadystatechange = function() {
-                    if (xhr.readyState !== XMLHttpRequest.DONE) {
-                        return;
-                    }
-                    if (xhr.status === 200) {
-                        let parsed = null;
-                        try {
-                            parsed = JSON.parse(xhr.responseText || "");
-                        } catch (e) {
-                            parsed = null;
-                        }
-                        controller.handleBridgeReply(meta, parsed);
-                    } else {
-                        controller.bridgePort = 0;
-                        controller.bridgeToken = "";
-                        if (controller.shouldHoldAppMenuView && controller.endpointRetryCount < 8) {
-                            endpointDiscoverTimer.restart();
-                        }
-                        if (cliArgs && cliArgs.length > 0) {
-                            controller.runBridgeWithSeq(cliArgs, meta, seq);
-                        } else {
-                            controller.handleBridgeReply(meta, null);
-                        }
-                    }
-                };
-                xhr.send(JSON.stringify(payload || {}));
-                return seq;
-            } catch (e) {
-                bridgePort = 0;
-                bridgeToken = "";
-            }
-        }
-        return runBridge(cliArgs, meta);
+    // The number of the request: only the last one of its kind is of interest.
+    function request(kind, args, meta) {
+        meta.kind = kind;
+        meta.seq = ++reqSeq;
+        bridge.ask(kind, args, function(answer) { controller.takeAnswer(meta, answer); });
+        return meta.seq;
     }
 
-    function runBridgeWithSeq(args, meta, seq) {
-        meta.seq = seq;
-        let base = "python3 " + shQuote(bridgePath);
-        for (let i = 0; i < args.length; ++i) {
-            base += " " + shQuote(args[i]);
+    // About the application in front.
+    function requestMenu(kind, args, meta) {
+        meta.service = tracker.menuServiceName;
+        meta.path = tracker.menuObjectPath;
+        return request(kind, [meta.service, meta.path].concat(args), meta);
+    }
+
+    // First the popup closes, which lets the bar follow the windows again: then another one may be in front.
+    function click(entry) {
+        const wanted = hasNativeMenu() && isCurrent(entry);
+        closeRequested();
+        if (wanted) {
+            request("trigger", [entry.service, entry.path, entry.id], {});
         }
-        const cmd = CommandSlots.acquire(base, "req");
-        pendingCommands.set(cmd, meta);
-        bridgeEngine.connectSource(cmd);
-        return seq;
     }
 
     function fetchNativeTopMenus() {
         if (!tracker) {
             return;
         }
-        const svc = tracker.menuServiceName;
-        const path = tracker.menuObjectPath;
-        if (!svc || !path) {
+        if (!hasNativeMenu()) {
             activateFallbackMenus();
             return;
         }
-        activeToplevelSeq = callDaemon(
-            "toplevel",
-            { service: svc, path: path },
-            { kind: "toplevel", service: svc, path: path },
-            ["toplevel", svc, path]
-        );
-    }
-
-    function runBridge(args, meta) {
-        const seq = ++controller.reqSeq;
-        return runBridgeWithSeq(args, meta, seq);
+        activeToplevelSeq = requestMenu("toplevel", [], {});
     }
 
     function currentDesktopRef() {
@@ -370,7 +218,7 @@ Item {
         }
     }
 
-    function normalizeNativeItems(rawItems) {
+    function normalizeNativeItems(rawItems, service, path) {
         const normalized = [];
         for (let i = 0; i < rawItems.length; ++i) {
             const it = rawItems[i];
@@ -382,6 +230,8 @@ Item {
                     id: it.id,
                     type: "item",
                     kind: "native",
+                    service: service,
+                    path: path,
                     label: String(it.label || ""),
                     subtitle: String(it.breadcrumb || ""),
                     iconName: String(it.iconName || ""),
@@ -453,30 +303,10 @@ Item {
         currentDesktopFile = "";
         currentDesktopComment = "";
         currentDesktopActions = [];
-        callDaemon(
-            "desktop-actions",
-            { ref: ref },
-            { kind: "desktop-actions", ref: ref },
-            ["desktop-actions", ref]
-        );
+        request("actions", [ref], { ref: ref });
     }
 
-    function handleBridgeReply(meta, parsed) {
-        if (meta.kind === "bridge-endpoint") {
-            if (meta.token !== holderToken || !shouldHoldAppMenuView) {
-                return;
-            }
-            if (parsed && parsed.ok && parsed.port > 0 && parsed.token) {
-                bridgePort = Number(parsed.port);
-                bridgeToken = String(parsed.token);
-                endpointRetryCount = 0;
-            } else if (endpointRetryCount < 8) {
-                endpointRetryCount += 1;
-                endpointDiscoverTimer.restart();
-            }
-            return;
-        }
-
+    function takeAnswer(meta, parsed) {
         if (meta.kind === "toplevel") {
             if (meta.seq !== activeToplevelSeq
                     || meta.service !== tracker.menuServiceName
@@ -498,7 +328,9 @@ Item {
                         label: String(it.label || ""),
                         enabled: it.enabled !== false,
                         hasSubmenu: it.hasSubmenu === true,
-                        kind: "native"
+                        kind: "native",
+                        service: meta.service,
+                        path: meta.path
                     });
                 }
                 if (overflowMenus.length > 0) {
@@ -508,20 +340,15 @@ Item {
                         label: "»",
                         enabled: true,
                         hasSubmenu: true,
-                        kind: "overflow"
+                        kind: "overflow",
+                        service: meta.service,
+                        path: meta.path
                     });
                 }
                 isNativeMenu = true;
                 topMenus = menus;
-                const svc = tracker.menuServiceName;
-                const path = tracker.menuObjectPath;
-                activeFindSettingsSeq = callDaemon(
-                    "find-settings",
-                    { service: svc, path: path },
-                    { kind: "find-settings", service: svc, path: path },
-                    ["find-settings", svc, path]
-                );
-            } else if (tracker.hasNativeAppMenu && toplevelRetryCount < 2) {
+                activeFindSettingsSeq = requestMenu("find-settings", [], {});
+            } else if (hasNativeMenu() && toplevelRetryCount < 2) {
                 toplevelRetryCount += 1;
                 toplevelRetryTimer.restart();
             } else {
@@ -538,17 +365,14 @@ Item {
                     || meta.path !== tracker.menuObjectPath) {
                 return;
             }
-            nativeSettingsItem = (parsed && parsed.ok && parsed.item) ? parsed.item : null;
-            return;
-        }
-
-        if (meta.kind === "release-view") {
+            nativeSettingsItem = (parsed && parsed.ok && parsed.item)
+                ? Object.assign({}, parsed.item, { service: meta.service, path: meta.path }) : null;
             return;
         }
 
         if (meta.kind === "submenu") {
             const items = (parsed && parsed.ok && Array.isArray(parsed.items))
-                ? normalizeNativeItems(parsed.items)
+                ? normalizeNativeItems(parsed.items, meta.service, meta.path)
                 : [];
             if (meta.target === "cascading") {
                 if (meta.seq !== activeCascadingSeq) {
@@ -586,12 +410,12 @@ Item {
             }
             searchLoading = false;
             searchResults = (parsed && parsed.ok && Array.isArray(parsed.items))
-                ? normalizeNativeItems(parsed.items)
+                ? normalizeNativeItems(parsed.items, meta.service, meta.path)
                 : [];
             return;
         }
 
-        if (meta.kind === "recent-items") {
+        if (meta.kind === "recent") {
             const rawRecent = (parsed && parsed.ok && Array.isArray(parsed.items)) ? parsed.items : [];
             recentItems = rawRecent;
             if (meta.forCascading && cascadingParentKey === "recent-items") {
@@ -602,7 +426,7 @@ Item {
             return;
         }
 
-        if (meta.kind === "desktop-actions") {
+        if (meta.kind === "actions") {
             desktopMetaCache[meta.ref] = parsed || { ok: false };
             if (meta.ref === currentDesktopRef() && !isNativeMenu) {
                 applyDesktopMeta(desktopMetaCache[meta.ref]);
@@ -642,6 +466,12 @@ Item {
             { key: "fb:help", id: -3, label: i18n("Help"), enabled: true, hasSubmenu: true, kind: "fallback-help" }
         ];
         ensureDesktopActionsLoaded();
+    }
+
+    // The tracker sets one property after the other: one question for all of them, and none about a mixture
+    // of two windows.
+    function syncSoon() {
+        Qt.callLater(syncTopMenus, false);
     }
 
     function syncTopMenus(force) {
@@ -703,7 +533,7 @@ Item {
             return;
         }
 
-        if (tracker.hasNativeAppMenu) {
+        if (hasNativeMenu()) {
             toplevelRetryCount = 0;
             toplevelRetryTimer.stop();
             fetchNativeTopMenus();
@@ -1115,7 +945,7 @@ Item {
     }
 
     function openTopMenu(entry, keepPreviousWhileFetching) {
-        if (!entry) {
+        if (!isCurrent(entry)) {
             return;
         }
         closeCascading();
@@ -1138,6 +968,8 @@ Item {
                     id: it.id,
                     type: "item",
                     kind: "native",
+                    service: entry.service,
+                    path: entry.path,
                     label: String(it.label || ""),
                     subtitle: "",
                     iconName: "",
@@ -1166,14 +998,8 @@ Item {
             }
             loadingMenu = false;
             loadingDelayTimer.restart();
-            const svc = tracker.menuServiceName;
-            const path = tracker.menuObjectPath;
-            activeSubmenuSeq = callDaemon(
-                "submenu",
-                { service: svc, path: path, parentId: entry.id },
-                { kind: "submenu", target: "primary", parentId: entry.id, menuKey: entry.key, menuTitle: entry.label },
-                ["submenu", svc, path, String(entry.id)]
-            );
+            activeSubmenuSeq = requestMenu("submenu", [entry.id],
+                { target: "primary", menuKey: entry.key, menuTitle: entry.label });
         } else {
             pendingMenuKey = "";
             pendingMenuTitle = "";
@@ -1189,7 +1015,7 @@ Item {
     }
 
     function enterSubmenu(item) {
-        if (!item || !item.hasSubmenu) {
+        if (!isCurrent(item) || !item.hasSubmenu) {
             return;
         }
         const nextStack = submenuStack.slice();
@@ -1205,14 +1031,8 @@ Item {
         currentMenuItems = [];
         loadingMenu = false;
         loadingDelayTimer.restart();
-        const svc = tracker.menuServiceName;
-        const path = tracker.menuObjectPath;
-        activeSubmenuSeq = callDaemon(
-            "submenu",
-            { service: svc, path: path, parentId: item.id },
-            { kind: "submenu", target: "primary", parentId: item.id, menuKey: activeMenuKey, menuTitle: item.label },
-            ["submenu", svc, path, String(item.id)]
-        );
+        activeSubmenuSeq = requestMenu("submenu", [item.id],
+            { target: "primary", menuKey: activeMenuKey, menuTitle: item.label });
     }
 
     function goBackSubmenu() {
@@ -1262,16 +1082,11 @@ Item {
                 cascadingDelayTimer.restart();
             }
         }
-        callDaemon(
-            "recent-items",
-            { limit: 10 },
-            { kind: "recent-items", forCascading: forCascading === true },
-            ["recent-items", "10"]
-        );
+        request("recent", [10], { forCascading: forCascading === true });
     }
 
     function openCascadingSubmenu(item) {
-        if (!item || !item.hasSubmenu) {
+        if (!isCurrent(item) || !item.hasSubmenu) {
             return;
         }
         const key = cascadingKeyForItem(item);
@@ -1318,9 +1133,7 @@ Item {
         if (item.kind !== "native") {
             return;
         }
-        const svc = tracker.menuServiceName;
-        const path = tracker.menuObjectPath;
-        if (!svc || !path) {
+        if (!hasNativeMenu()) {
             return;
         }
         cascadingOpen = true;
@@ -1331,16 +1144,11 @@ Item {
         cascadingItems = [];
         cascadingLoading = false;
         cascadingDelayTimer.restart();
-        activeCascadingSeq = callDaemon(
-            "submenu",
-            { service: svc, path: path, parentId: item.id },
-            { kind: "submenu", target: "cascading", parentId: item.id },
-            ["submenu", svc, path, String(item.id)]
-        );
+        activeCascadingSeq = requestMenu("submenu", [item.id], { target: "cascading" });
     }
 
     function enterCascadingDeeper(item) {
-        if (!item || !item.hasSubmenu || item.kind !== "native") {
+        if (!isCurrent(item) || !item.hasSubmenu || item.kind !== "native") {
             return;
         }
         const nextStack = cascadingStack.slice();
@@ -1355,14 +1163,7 @@ Item {
         cascadingItems = [];
         cascadingLoading = false;
         cascadingDelayTimer.restart();
-        const svc = tracker.menuServiceName;
-        const path = tracker.menuObjectPath;
-        activeCascadingSeq = callDaemon(
-            "submenu",
-            { service: svc, path: path, parentId: item.id },
-            { kind: "submenu", target: "cascading", parentId: item.id },
-            ["submenu", svc, path, String(item.id)]
-        );
+        activeCascadingSeq = requestMenu("submenu", [item.id], { target: "cascading" });
     }
 
     function goBackCascading() {
@@ -1464,19 +1265,12 @@ Item {
         if (q.length === 0 || !isNativeMenu) {
             return;
         }
-        const svc = tracker.menuServiceName;
-        const path = tracker.menuObjectPath;
-        if (!svc || !path) {
+        if (!hasNativeMenu()) {
             searchLoading = false;
             searchResults = [];
             return;
         }
-        activeSearchSeq = callDaemon(
-            "search",
-            { service: svc, path: path, query: q, limit: 12 },
-            { kind: "search", service: svc, path: path, query: q },
-            ["search", svc, path, q, "12"]
-        );
+        activeSearchSeq = requestMenu("search", [q, 12], {});
     }
 
     function clearActiveMenu() {
@@ -1495,20 +1289,8 @@ Item {
     }
 
     function triggerNativeSettings() {
-        if (!nativeSettingsItem || !tracker.hasNativeAppMenu) {
-            return;
-        }
-        const svc = tracker.menuServiceName;
-        const path = tracker.menuObjectPath;
-        const itemId = String(nativeSettingsItem.id);
-        closeRequested();
-        if (svc.length > 0 && path.length > 0) {
-            callDaemon(
-                "trigger",
-                { service: svc, path: path, itemId: nativeSettingsItem.id },
-                { kind: "trigger", itemId: nativeSettingsItem.id },
-                ["trigger", svc, path, itemId]
-            );
+        if (nativeSettingsItem && hasNativeMenu()) {
+            click(nativeSettingsItem);
         }
     }
 
@@ -1525,28 +1307,12 @@ Item {
             return;
         }
         if (item.kind === "native") {
-            const svc = tracker.menuServiceName;
-            const path = tracker.menuObjectPath;
-            const itemId = String(item.id);
-            closeRequested();
-            if (svc.length > 0 && path.length > 0) {
-                callDaemon(
-                    "trigger",
-                    { service: svc, path: path, itemId: item.id },
-                    { kind: "trigger", itemId: item.id },
-                    ["trigger", svc, path, itemId]
-                );
-            }
+            click(item);
             return;
         }
         if (item.kind === "open-path") {
             closeRequested();
-            callDaemon(
-                "open-path",
-                { path: item.path },
-                { kind: "open-path" },
-                ["open-path", item.path]
-            );
+            request("open", [item.path], {});
             return;
         }
         if (item.kind === "activate-window") {
@@ -1556,12 +1322,7 @@ Item {
         }
         if (item.kind === "desktop-action") {
             closeRequested();
-            callDaemon(
-                "launch-action",
-                { desktopFile: item.desktopFile, actionId: item.actionId },
-                { kind: "launch-action" },
-                ["launch-action", item.desktopFile, item.actionId]
-            );
+            request("launch", [item.desktopFile, item.actionId], {});
             return;
         }
         if (item.kind === "window-action") {
@@ -1589,7 +1350,6 @@ Item {
 
     onEnabledChanged: syncTopMenus(true)
     onTrackerChanged: syncTopMenus(true)
-    onShouldHoldAppMenuViewChanged: syncAppMenuViewHolder()
     onFallbackEnabledChanged: syncTopMenus(true)
     onEnableDesktopMenuChanged: syncTopMenus(true)
     onShortcutStyleChanged: {
@@ -1617,11 +1377,11 @@ Item {
     Connections {
         target: controller.tracker
 
-        function onHasActiveWindowChanged() { controller.syncTopMenus(false); }
-        function onAppIdChanged() { controller.syncTopMenus(false); }
-        function onMenuServiceNameChanged() { controller.syncTopMenus(false); }
-        function onMenuObjectPathChanged() { controller.syncTopMenus(false); }
-        function onLauncherUrlChanged() { controller.syncTopMenus(false); }
+        function onHasActiveWindowChanged() { controller.syncSoon(); }
+        function onAppIdChanged() { controller.syncSoon(); }
+        function onMenuServiceNameChanged() { controller.syncSoon(); }
+        function onMenuObjectPathChanged() { controller.syncSoon(); }
+        function onLauncherUrlChanged() { controller.syncSoon(); }
 
         function onIsMaximizedChanged() {
             if (controller.activeMenuKey.indexOf("fb:") === 0) controller.rebuildFallbackMenu(controller.activeMenuKey);
@@ -1640,10 +1400,6 @@ Item {
         }
     }
 
-    Component.onCompleted: {
-        syncAppMenuViewHolder();
-        syncTopMenus(true);
-    }
-    Component.onDestruction: stopAppMenuViewHolder()
+    Component.onCompleted: syncTopMenus(true)
 }
 

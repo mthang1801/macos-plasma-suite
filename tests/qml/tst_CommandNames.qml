@@ -33,30 +33,6 @@ Item {
         }
     }
 
-    // Minimal stub for AppMenuController's required tracker property.
-    QtObject {
-        id: appMenuTracker
-        property bool hasActiveWindow: false
-        property string appId: ""
-        property string appName: ""
-        property string menuServiceName: ""
-        property string menuObjectPath: ""
-        property string launcherUrl: ""
-        property bool hasNativeAppMenu: false
-        property bool isMaximized: false
-        property bool isFullScreen: false
-        property bool isKeepAbove: false
-        property bool isOnAllVirtualDesktops: false
-        property bool hasMinimizedWindows: false
-        property bool isClosable: false
-        property bool isMaximizable: false
-        property bool isMinimizable: false
-        property bool isFullScreenable: false
-        property bool isVirtualDesktopsChangeable: false
-        property bool canLaunchNewInstance: false
-        property var sameAppWindows: []
-    }
-
     // Idle observer receives permanent keys for every command run on the executable engine.
     Plasma5Support.DataSource {
         id: observer
@@ -599,10 +575,8 @@ Item {
                 "stat", IslandSlots
             );
             verifyControllerWiring(
-                "plasmoids/topbar/contents/ui/AppMenuController.qml",
-                { tracker: appMenuTracker, registerAppMenuView: false },
-                "pendingCommands",
-                function(ctrl) { ctrl.runBridgeWithSeq(["noop"], { kind: "noop" }, 1); },
+                "plasmoids/topbar/contents/ui/MenuBridge.qml", {}, "running",
+                function(ctrl) { ctrl.script("noop", [], function() {}); },
                 "req", TopbarSlots
             );
         }
