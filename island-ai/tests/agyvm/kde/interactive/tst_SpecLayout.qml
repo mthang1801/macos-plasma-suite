@@ -5,6 +5,7 @@ import QtQuick.Templates as T
 import QtTest
 import "AiDraft.js" as AiDraft
 import "drawing.js" as Drawing
+import "codeBlock.js" as CodeBlock
 
 Item {
     id: scene
@@ -2034,6 +2035,7 @@ Item {
             settings.forceActiveFocus()
             keyClick(Qt.Key_Tab)
             tryCompare(outline, "visible", true, 500)
+            CodeBlock.waitPlaced(spec, copyCode[0])
             mouseClick(copyCode[0], copyCode[0].width / 2, copyCode[0].height / 2)
             tryCompare(copyCode[0], "text", "Đã chép", 500)
             compare(outline.visible, false, "Clicking copyCode must clear keyboard outline")
@@ -3292,6 +3294,7 @@ Item {
                     check(findAll(list, n => n.objectName === "blockText" && String(n.text) === drawn.lead.text, [], [], false)[0], "lead")
                     check(findAll(list, n => n.objectName === "blockText" && String(n.text) === drawn.tail.text, [], [], false)[0], "tail")
                 }
+                CodeBlock.waitPlaced(spec, byName(list, "codeBlock"))
                 check(byName(list, "codeBlock"), "code")
                 check(byName(list, "codeBar"), "codeBar")
                 check(byName(list, "codeLang"), "codeLang")

@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Layouts
 import QtQuick.Templates as T
 import QtTest
+import "codeBlock.js" as CodeBlock
 
 Item {
     id: scene
@@ -23,6 +24,7 @@ Item {
     }
 
     TestCase {
+        id: footTest
         name: "AgentFootprint"
         when: windowShown
 
@@ -803,6 +805,7 @@ Item {
             const lineH = codeEdit.implicitHeight / 6
             const heldY = list.contentY
 
+            CodeBlock.waitPlaced(footTest, codeEdit)
             // Horizontal drag on line 1 during streaming must hold position and keep selection on line 1.
             mousePress(codeEdit, 10, lineH * 0.5)
             mouseMove(codeEdit, 110, lineH * 0.5)
@@ -845,6 +848,7 @@ Item {
             const codeEdit2 = findCodeEdit()
             verify(codeEdit2 !== null)
             const lineH2 = codeEdit2.implicitHeight / 6
+            CodeBlock.waitPlaced(footTest, codeEdit2)
             mousePress(codeEdit2, 10, lineH2 * 0.5)
             mouseMove(codeEdit2, 110, lineH2 * 0.5)
             mouseRelease(codeEdit2, 110, lineH2 * 0.5)
@@ -864,6 +868,7 @@ Item {
             // Clicking copyCode while following must leave followTail=true.
             const copyBtn = findAll(list, n => n.objectName === "copyCode", [], [], false)[0]
             verify(copyBtn !== null)
+            CodeBlock.waitPlaced(footTest, copyBtn)
             mouseClick(copyBtn)
             wait(20)
             compare(panel.followTail, true, "Clicking copyCode must not break followTail")
@@ -1149,6 +1154,7 @@ Item {
 
             const copyBtn = findAll(list, n => n.objectName === "copyCode", [], [], false)[0]
             verify(copyBtn !== null)
+            CodeBlock.waitPlaced(footTest, copyBtn)
             mouseClick(copyBtn)
             tryCompare(copyBtn, "text", "Đã chép", 500)
             const activeTimers = findTimers(codeBlocks[1], [], []).filter(t => t.running)
@@ -1189,14 +1195,22 @@ Item {
                 oldBlocks.push({ ID: i, Conversation: 1, Role: i % 2 ? "user" : "assistant", Kind: "text", Text: "Old row " + i, Language: "" })
             oldBlocks.push({ ID: 11, Conversation: 1, Role: "assistant", Kind: "code", Text: codeBody, Language: "txt" })
             chat.acceptPage({ State: "ready", Model: "gemini", Used: 1, Next: "11:0", More: false, Delta: "", Blocks: oldBlocks }, true)
-            waitForPolish(popupLayout)
-            wait(50)
-            tryVerify(() => list.atYEnd, 500)
+            // What a busy computer can do: the panel's tail layout runs before the next frame.
+            const tail = findTimers(chat, [], []).find(t => t.objectName === "tailLayout")
+            tail.stop()
+            panel.settle()
+            verifyNoTimers()
+            verify(!panel.needsLayoutPass)
+            verify(panel.endShown())
             const codeEdit = findAll(list, n => n instanceof TextEdit, [], [], false)[0]
             verify(codeEdit !== null)
             const lineH = codeEdit.implicitHeight / 3
+            CodeBlock.waitPlaced(footTest, codeEdit)
+            const lineY = codeEdit.mapToItem(list, 8, lineH * 0.5).y
+            verify(lineY >= 0 && lineY <= list.height, "the first line is outside the view: " + lineY)
             mousePress(codeEdit, 8, lineH * 0.5)
             mouseMove(codeEdit, 90, lineH * 0.5)
+            tryVerify(() => codeEdit.selectedText.length > 0 && panel.holdingCode, 500, "the drag selected nothing")
             mouseRelease(codeEdit, 90, lineH * 0.5)
             wait(20)
             verify(codeEdit.selectedText.length > 0, "Expected held code selection before replace")
@@ -1236,6 +1250,7 @@ Item {
             const codeEdit = findAll(list, n => n instanceof TextEdit, [], [], false)[0]
             verify(codeEdit !== null)
             const lineH = codeEdit.implicitHeight / 3
+            CodeBlock.waitPlaced(footTest, codeEdit)
             mousePress(codeEdit, 8, lineH * 0.5)
             mouseMove(codeEdit, 90, lineH * 0.5)
             mouseRelease(codeEdit, 90, lineH * 0.5)
@@ -1289,6 +1304,7 @@ Item {
             const codeEdit = findAll(list, n => n instanceof TextEdit, [], [], false)[0]
             verify(codeEdit !== null)
             const lineH = codeEdit.implicitHeight / 3
+            CodeBlock.waitPlaced(footTest, codeEdit)
             mousePress(codeEdit, 8, lineH * 0.5)
             mouseMove(codeEdit, 90, lineH * 0.5)
             mouseRelease(codeEdit, 90, lineH * 0.5)
@@ -1337,6 +1353,7 @@ Item {
             const codeEdit = findAll(list, n => n instanceof TextEdit, [], [], false)[0]
             verify(codeEdit !== null)
             const lineH = codeEdit.implicitHeight / 4
+            CodeBlock.waitPlaced(footTest, codeEdit)
             mousePress(codeEdit, 8, lineH * 0.5)
             mouseMove(codeEdit, 90, lineH * 0.5)
             mouseRelease(codeEdit, 90, lineH * 0.5)
@@ -1698,6 +1715,7 @@ Item {
 
         function selectFirstLine(codeEdit, lines) {
             const y = codeEdit.implicitHeight / lines / 2
+            CodeBlock.waitPlaced(footTest, codeEdit)
             mousePress(codeEdit, 8, y)
             mouseMove(codeEdit, 90, y)
             mouseRelease(codeEdit, 90, y)

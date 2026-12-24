@@ -2,10 +2,47 @@
 .import QtQuick 2.15 as Quick
 
 var serialSeq = 0
+var maxSelectIds = 1000
 
 function nextSerial() {
     serialSeq += 1
     return serialSeq
+}
+
+// The chosen conversations are the keys of a map, so they outlive their rows.
+function withToggled(map, id) {
+    const next = Object.assign({}, map)
+    if (next[id])
+        delete next[id]
+    else
+        next[id] = true
+    return next
+}
+
+function withRows(map, rows) {
+    const next = Object.assign({}, map)
+    for (let i = 0; i < rows.length; ++i)
+        next[rows[i].id] = true
+    return next
+}
+
+function without(map, ids) {
+    const next = Object.assign({}, map)
+    for (let i = 0; i < ids.length; ++i)
+        delete next[ids[i]]
+    return next
+}
+
+function allChosen(map, rows) {
+    return rows.every(row => map[row.id] === true)
+}
+
+// Where the focus of row id goes once the rows of gone have left the list.
+function survivors(rows, id, gone) {
+    const at = Math.max(0, rows.findIndex(row => row.id === id))
+    const stays = row => !gone[row.id]
+    const next = rows.slice(at + 1).find(stays), prev = rows.slice(0, at).reverse().find(stays)
+    return { id: gone[id] ? "" : id, nextId: next ? next.id : "", prevId: prev ? prev.id : "" }
 }
 
 // The counts belong to the profile, not to a question: a failed reload keeps them.
@@ -103,7 +140,7 @@ function cleanTitle(raw, maxRunes) {
 
 // The page's own number at the end of an action request.
 function actionNo(req) {
-    const m = /,"No":(\d+)\}$/.exec(String(req || ""))
+    const m = /[{,]"No":(\d+)\}$/.exec(String(req || ""))
     return m ? Number(m[1]) : 0
 }
 
@@ -238,7 +275,6 @@ function makeLoad(spec, cursor, maxBytes) {
         verb: formatVerb(spec.search, spec.archived, cur, maxBytes),
         search: spec.search,
         archived: Boolean(spec.archived),
-        rev: spec.rev,
         kind: spec.kind,
         keepPlace: Boolean(spec.keepPlace),
         target: spec.target || 0,
@@ -262,7 +298,6 @@ function requestLoad(load, spec, maxBytes) {
     copy.next = {
         search: spec.search,
         archived: Boolean(spec.archived),
-        rev: spec.rev,
         kind: spec.kind,
         keepPlace: Boolean(spec.keepPlace),
         target: spec.target || 0,
@@ -274,12 +309,11 @@ function requestLoad(load, spec, maxBytes) {
 
 // Page 1 of the question asked now: in place when the rows shown answer it,
 // from the top otherwise.
-function loadSpec(shown, search, archived, rev) {
+function loadSpec(shown, search, archived) {
     const same = shown.rows.length > 0 && shown.search === search && shown.archived === archived
     return {
         search: search,
         archived: archived,
-        rev: rev,
         kind: same ? "refresh" : "reset",
         keepPlace: same,
         target: same ? shown.rows.length : 0
@@ -324,6 +358,7 @@ function applyReply(load, shown, serial, data, error, maxBytes) {
             load: null,
             shown: withCounts({
                 loaded: true,
+                rev: data.Rev,
                 search: load.search,
                 archived: load.archived,
                 rows: deduped.rows,
@@ -350,6 +385,8 @@ function applyReply(load, shown, serial, data, error, maxBytes) {
             load: null,
             shown: withCounts({
                 loaded: true,
+                // Pages of two revisions make no list of now.
+                rev: data.Rev === shown.rev ? shown.rev : -1,
                 search: shown.search,
                 archived: shown.archived,
                 rows: shown.rows.concat(deduped.rows),
@@ -369,7 +406,6 @@ function applyReply(load, shown, serial, data, error, maxBytes) {
         const restarted = makeLoad({
             search: load.search,
             archived: load.archived,
-            rev: load.rev,
             kind: "refresh",
             keepPlace: true,
             target: load.target,
@@ -403,6 +439,7 @@ function applyReply(load, shown, serial, data, error, maxBytes) {
         load: null,
         shown: withCounts({
             loaded: true,
+            rev: load.firstRev === null || data.Rev === load.firstRev ? data.Rev : -1,
             search: load.search,
             archived: load.archived,
             rows: accum,

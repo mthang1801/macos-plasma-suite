@@ -11,6 +11,8 @@ Item {
     property bool showsChat: false
     property bool historyOpen: false
     property bool historyArchived: false
+    property bool historySelecting: false
+    property bool historySelectAllEnabled: false
     property bool historyMenuOpen: false
     property bool newEnabled: false
     property bool settingsVisible: true
@@ -21,6 +23,8 @@ Item {
     signal historyClicked()
     signal newClicked()
     signal backClicked()
+    signal selectCloseClicked()
+    signal selectAllClicked()
     signal historyMoreClicked(Item anchor)
 
     // Beside a conversation title the words stay only in a wide panel, and
@@ -41,11 +45,21 @@ Item {
         HeadButton {
             id: backBtn
             objectName: "aiHeaderBack"
-            visible: header.historyOpen
+            visible: header.historyOpen && !header.historySelecting
             theme: header.theme
             glyph: "back"
             Accessible.name: header.historyArchived ? "Quay lại lịch sử" : "Quay lại"
             onClicked: header.backClicked()
+        }
+
+        HeadButton {
+            id: selectCloseBtn
+            objectName: "aiHeaderSelectClose"
+            visible: header.historyOpen && header.historySelecting
+            theme: header.theme
+            glyph: "close"
+            Accessible.name: "Thoát chế độ chọn"
+            onClicked: header.selectCloseClicked()
         }
 
     component HeadButton: T.AbstractButton {
@@ -57,9 +71,10 @@ Item {
         property string wordsName
         property bool iconOnly: false
         property bool active: false
+        property bool accentInk: false
         // Down to whole pixels: a layout would round up and take it from the title.
-        readonly property real wordsWidth: Math.max(theme.control, Math.floor(theme.icon + 4 + word.implicitWidth + 16))
-        readonly property color ink: !enabled ? theme.disabled : active ? theme.accent : theme.secondary
+        readonly property real wordsWidth: Math.max(theme.control, Math.floor((glyph.length > 0 ? theme.icon + 4 : 0) + word.implicitWidth + 16))
+        readonly property color ink: !enabled ? theme.disabled : (active || accentInk) ? theme.accent : theme.secondary
 
         implicitWidth: iconOnly || words.length === 0 ? theme.control : wordsWidth
         implicitHeight: theme.control
@@ -72,8 +87,14 @@ Item {
         function byKey() {
             focusReason = Qt.ShortcutFocusReason
         }
-        Keys.onReturnPressed: { byKey(); clicked() }
-        Keys.onEnterPressed: { byKey(); clicked() }
+        function pressKey(event) {
+            if (!event.isAutoRepeat) {
+                byKey()
+                clicked()
+            }
+        }
+        Keys.onReturnPressed: event => pressKey(event)
+        Keys.onEnterPressed: event => pressKey(event)
         Keys.onSpacePressed: event => { byKey(); event.accepted = false }
 
         contentItem: Item {
@@ -82,9 +103,10 @@ Item {
                 spacing: 4
 
                 AiGlyph {
+                    visible: button.glyph.length > 0
                     anchors.verticalCenter: parent.verticalCenter
                     width: button.theme.icon
-                    name: button.glyph
+                    name: button.glyph || "close"
                     color: button.ink
                 }
 
@@ -184,7 +206,7 @@ Item {
     HeadButton {
         id: moreBtn
         objectName: "aiHeaderMore"
-        visible: header.historyOpen && !header.historyArchived
+        visible: header.historyOpen && !header.historyArchived && !header.historySelecting
         theme: header.theme
         glyph: "more"
         active: header.historyMenuOpen
@@ -192,6 +214,20 @@ Item {
         Accessible.role: Accessible.ButtonMenu
         Keys.onDownPressed: if (!header.historyMenuOpen) { byKey(); header.historyMoreClicked(moreBtn) }
         onClicked: header.historyMoreClicked(moreBtn)
+    }
+
+    HeadButton {
+        id: selectAllBtn
+        objectName: "aiHeaderSelectAll"
+        visible: header.historyOpen && header.historySelecting
+        enabled: visible && header.historySelectAllEnabled
+        theme: header.theme
+        glyph: ""
+        words: "Chọn tất cả"
+        wordsName: "aiHeaderSelectAllText"
+        accentInk: true
+        Accessible.name: words
+        onClicked: header.selectAllClicked()
     }
 
     HeadButton {

@@ -24,25 +24,67 @@ Item {
     property bool selectManyEnabled: true
     property bool downloadEnabled: true
     property bool deleteAllEnabled: true
+    // null, or { State, Done, Total, Name, Folder } as the broker sends it.
+    property var exportState: null
+    property string exportFormat: "zip"
     // A property of its own, so that a test can stand in for an input method.
     property bool searchComposing: searchInput.inputMethodComposing
     readonly property bool listHovered: thumbHover.hovered
 
     readonly property int maxSearchBytes: 1024
     readonly property int undoDurationMs: 6000
-    // Only "elsewhere" uses the top slot; undo and error strips sit below the list.
+    // One export at a time.
+    readonly property bool canDownload: downloadEnabled && !(exportState && exportState.State === "running")
+    // A conversation that is only being opened has no ID yet.
+    readonly property bool answerRuns: liveChat !== "" || phase === "connecting" || phase === "streaming"
+    // What is shown is what is stored: "Chọn tất cả" and "Xóa toàn bộ" ask for it.
+    // A reply may know of a change before the tab does.
+    readonly property int shownRev: shown.loaded ? shown.rev : -1
+    readonly property bool current: shown.loaded && shownRev >= rev && Object.keys(openActions).length === 0
+    readonly property bool canDeleteAll: deleteAllEnabled && !answerRuns && totalCount > 0 && current
+    readonly property bool confirmingAll: askAllActive
+    readonly property bool deletingAll: Object.values(openActions).some(info => info.kind === "delete-all")
+    // Above the list: the question about all, the search field, "elsewhere".
+    // Below it: strips and the selection bar.
     readonly property bool topStripVisible: active && waitingStripSpec !== null
-    readonly property int bodyTop: theme.search + theme.gap + (topStripVisible ? topStrip.implicitHeight + theme.gap : 0)
-    readonly property int bottomStripCount: (nextError ? 1 : 0) + (actionErrorText !== "" ? 1 : 0) + (undoItem !== null ? 1 : 0)
-    readonly property real nextErrH: nextError ? nextErrorStrip.implicitHeight : 0
-    readonly property real actErrH: actionErrorText !== "" ? actionErrorStrip.implicitHeight : 0
-    readonly property real undoH: undoItem !== null ? undoStrip.implicitHeight : 0
-    readonly property real bottomStackH: nextErrH + actErrH + undoH + Math.max(0, bottomStripCount - 1) * theme.gap
-    readonly property real bottomReserve: bottomStripCount > 0 ? bottomStackH + (!wide ? theme.pad : 0) + theme.gap : 0
+    readonly property real searchTop: askAllActive ? deleteAllAsk.implicitHeight + theme.gap : 0
+    readonly property int bodyTop: searchTop + theme.search + theme.gap + (topStripVisible ? topStrip.implicitHeight + theme.gap : 0)
+    readonly property bool selectLiveVisible: selectMode && hasLiveSelected
+    // The room below the list that leaves the search field free, and one row or
+    // the whole of what stands for an empty list. Each strip takes its height and
+    // a gap. When they do not all fit, the download strip waits first, then the
+    // paging error, then the undo strip.
+    readonly property real stripRoom: height - bodyTop - (!wide ? theme.pad : 0)
+        - (rowsModel.count > 0 || hasError ? theme.item : centerColumn.implicitHeight)
+    readonly property real actErrH: actionErrorText !== "" ? actionErrorStrip.implicitHeight + theme.gap : 0
+    readonly property real liveWarnH: selectLiveVisible ? selectLiveStrip.implicitHeight + theme.gap : 0
+    readonly property real barH: selectMode ? historyBar.implicitHeight + theme.gap : 0
+    readonly property real fixedH: actErrH + liveWarnH + barH
+    readonly property bool undoVisible: undoItem !== null && fixedH + undoStrip.implicitHeight + theme.gap <= stripRoom
+    readonly property real undoH: undoVisible ? undoStrip.implicitHeight + theme.gap : 0
+    readonly property bool nextErrorVisible: nextError && (undoVisible || undoItem === null)
+        && fixedH + undoH + nextErrorStrip.implicitHeight + theme.gap <= stripRoom
+    readonly property real nextErrH: nextErrorVisible ? nextErrorStrip.implicitHeight + theme.gap : 0
+    readonly property bool exportVisible: exportStrip.shows && (undoVisible || undoItem === null)
+        && (nextErrorVisible || !nextError)
+        && fixedH + undoH + nextErrH + exportStrip.implicitHeight + theme.gap <= stripRoom
+    readonly property real exportH: exportVisible ? exportStrip.implicitHeight + theme.gap : 0
+    readonly property real bottomStackH: Math.max(0, fixedH + undoH + nextErrH + exportH - theme.gap)
+    readonly property real bottomReserve: bottomStackH > 0 ? bottomStackH + (!wide ? theme.pad : 0) + theme.gap : 0
     readonly property bool canQuery: phase !== "login" && phase !== "closed"
     readonly property bool active: completed && visible && canQuery
     readonly property bool isLoading: !hasError && !shown.loaded
-    readonly property string pageTitle: archived ? "Đã lưu trữ" : "Lịch sử"
+    readonly property string pageTitle: selectMode ? ("Đã chọn " + selectedCount) : (archived ? "Đã lưu trữ" : "Lịch sử")
+    readonly property bool selecting: selectMode
+    readonly property var selectedIds: Object.keys(selectedMap)
+    readonly property int selectedCount: selectedIds.length
+    readonly property bool selectAllEnabled: active && selectMode && !hasError && current && rowsModel.count > 0
+        && (load === null || load.kind === "next")
+        && shown.search === query && Logic.cleanSearch(searchInput.text, maxSearchBytes) === query
+    readonly property bool selectingAll: selectAllRun !== null
+    readonly property bool confirmingMany: confirmManyActive
+    readonly property bool hasLiveSelected: Boolean(selectedMap[liveChat])
+    readonly property bool bulkPending: Object.values(openActions).some(info => info.kind === "archive-many" || info.kind === "delete-many")
     readonly property int rowCount: rowsModel.count
     readonly property string searchText: searchInput.text
     readonly property alias historyMenuItem: historyMenu
@@ -63,9 +105,16 @@ Item {
     signal renameRequested(string id, string title, int no)
     signal pinRequested(string id, bool on, int no)
     signal archiveRequested(string id, bool on, int no)
+    signal archiveManyRequested(var ids, int no)
     signal deleteRequested(string id, int no)
-    signal deleteAllRequested()
+    signal deleteManyRequested(var ids, int no)
+    signal deleteAllRequested(int no)
+    signal exportCancelRequested()
+    signal exportCloseRequested()
+    signal exportFolderRequested(string folder)
+    signal exportRetryRequested()
     signal downloadRequested(string id)
+    signal downloadManyRequested(var ids)
     signal downloadAllRequested()
     signal selectManyRequested()
 
@@ -102,6 +151,14 @@ Item {
     property double undoStartedAt: 0
     property string actionErrorText: ""
     property var openActions: ({})
+    property bool selectMode: false
+    property var selectedMap: ({})
+    property bool confirmManyActive: false
+    // "Chọn tất cả" while it loads pages: whether all it met were chosen before.
+    property var selectAllRun: null
+    property bool askAllActive: false
+    property string lastRowFocusId: ""
+    property int selectGen: 0
 
     // What had the focus on this page, and so where it goes when that goes away.
     property Item focused: null
@@ -145,11 +202,17 @@ Item {
     }
 
     function hasOpenAction(id) {
-        return Object.values(openActions).some(info => info.id === id)
+        return Object.values(openActions).some(info => info.id === id || info.ids !== undefined && info.ids.includes(id))
+    }
+
+    // What the last action left to read goes with the next one.
+    function noteAction() {
+        actionErrorText = ""
+        exportStrip.close()
     }
 
     function beginAction(id, kind, extra) {
-        actionErrorText = ""
+        noteAction()
         const no = Logic.nextSerial()
         const info = Object.assign(neighborsOf(id), { kind: kind, archived: history.archived }, extra)
         openActions = Object.assign({}, openActions, { [no]: info })
@@ -220,11 +283,15 @@ Item {
             && item.objectName !== "aiHistorySlot" && item !== Window.window.contentItem && !Logic.isWithin(history, item)
     }
 
-    // A confirmation needs the focus in its row; a rename also outlives the
+    // A confirmation needs the focus in its row or bar; a rename also outlives the
     // search field, the header and another window.
     function endLeftWork() {
         const cur = Window.activeFocusItem, id = rowIdOf(cur)
         const inBody = Logic.isWithin(cur, history) && !Logic.isWithin(cur, searchBox)
+        if (confirmManyActive && !(cur && historyBar.inConfirm(cur)))
+            cancelDeleteMany()
+        if (askAllActive && !Logic.isWithin(cur, deleteAllAsk))
+            endDeleteAll()
         if (confirmRowId !== "" ? id !== confirmRowId : editingRowId !== "" && inBody && id !== editingRowId)
             endWork()
     }
@@ -246,12 +313,20 @@ Item {
         const cur = Window.activeFocusItem
         if (!cur || !usable(cur)) return
         const id = rowIdOf(cur)
+        if (id !== "")
+            lastRowFocusId = id
         if (undoItem && undoStrip.containsItem(cur))
             held = { id: undoItem.id, nextId: undoItem.nextId, prevId: undoItem.prevId, byKey: cur.visualFocus === true }
+        else if (Logic.isWithin(cur, exportStrip) || askAllActive && Logic.isWithin(cur, deleteAllAsk)
+                || selectMode && (Logic.isWithin(cur, historyBar) || selectLiveStrip.containsItem(cur)))
+            held = Object.assign(neighborsOf(lastRowFocusId), { byKey: cur.visualFocus === true })
         else if (Logic.isWithin(cur, history))
             held = Object.assign(neighborsOf(id), { byKey: cur.visualFocus === true || id !== "" && id === editingRowId })
-        else if (!Logic.isWithin(cur, rowMenu.contentItem.parent))
+        else if (!Logic.isWithin(cur, rowMenu.contentItem.parent)) {
             held = null
+            if (!selectMode && cur.objectName !== "aiHeaderMore" && !Logic.isWithin(cur, historyMenu.contentItem.parent))
+                lastRowFocusId = ""
+        }
     }
 
     // The only move of the focus that no key or click asked for: what had it is
@@ -329,7 +404,7 @@ Item {
     }
 
     function beginWork(id, confirm) {
-        if (!active || !id || hasOpenAction(id)) return
+        if (!active || selectMode || !id || hasOpenAction(id)) return
         const idx = findRowIndex(id)
         if (idx < 0) return
         closeMenus()
@@ -391,12 +466,180 @@ Item {
         return no
     }
 
+    function startSelecting() {
+        if (!active || archived || shown.archived || selectMode) return
+        const byKey = historyMenu.opened ? historyMenu.keyboard : activeFocusByKey()
+        const prevId = (held && held.id) ? held.id : lastRowFocusId
+        closeMenus()
+        endDeleteAll()
+        syncing = true
+        endWork(); noteAction()
+        clearSelection()
+        selectMode = true
+        let idx = findRowIndex(prevId)
+        if (idx < 0 && rowsModel.count > 0) idx = 0
+        if (idx >= 0) focusRow(idx, byKey ? Qt.TabFocusReason : Qt.MouseFocusReason)
+        else focusItem(searchInput, byKey ? Qt.TabFocusReason : Qt.MouseFocusReason)
+        syncing = false
+        noteFocus()
+    }
+
+    function endSelecting(byKey) {
+        if (!selectMode) return
+        const cur = Window.activeFocusItem
+        const vanishing = cur !== null && (Logic.isWithin(cur, historyBar) || selectLiveStrip.containsItem(cur)
+            || cur.objectName === "aiHeaderSelectClose" || cur.objectName === "aiHeaderSelectAll")
+        const target = held || (lastRowFocusId !== "" ? neighborsOf(lastRowFocusId) : {})
+        const useKey = byKey === undefined ? Boolean((vanishing && cur && cur.visualFocus) || target.byKey) : Boolean(byKey)
+        syncing = true
+        selectMode = false
+        clearSelection()
+        lastRowFocusId = ""
+        if (vanishing || (cur && !usable(cur)))
+            land(Object.assign({}, target, { byKey: useKey }))
+        syncing = false
+        noteFocus()
+    }
+
+    function clearSelection() {
+        selectGen += 1
+        confirmManyActive = false; selectAllRun = null; selectedMap = ({})
+    }
+
+    function toggleSelected(id) {
+        if (!active || !selectMode || !id) return
+        selectAllRun = null
+        selectedMap = Logic.withToggled(selectedMap, id)
+    }
+
+    function toggleAll() {
+        if (!selectAllEnabled || selectingAll) return
+        selectAllRun = { allChosen: true }
+        chooseShown(shown.rows)
+    }
+
+    // Takes in the rows that came; with no page left, all chosen before turns to none.
+    function chooseShown(added) {
+        selectAllRun = { allChosen: selectAllRun.allChosen && Logic.allChosen(selectedMap, added) }
+        selectedMap = Logic.withRows(selectedMap, added)
+        if (load !== null) return
+        if (shown.next !== "" && !shown.stalled) {
+            loadNext()
+            return
+        }
+        if (selectAllRun.allChosen)
+            selectedMap = Logic.without(selectedMap, shown.rows.map(row => row.id))
+        selectAllRun = null
+    }
+
+    // Common to the actions on all chosen: nothing is sent above the broker's limit.
+    function canActOnSelection() {
+        return active && selectMode && !selectingAll && selectedCount > 0 && selectedCount <= Logic.maxSelectIds
+    }
+
+    function beginBulk(kind, byKey) {
+        const k = byKey === undefined ? activeFocusByKey() : Boolean(byKey)
+        const at = Logic.survivors(shown.rows, lastRowFocusId, selectedMap)
+        const no = beginAction(selectedIds[0], kind, { ids: selectedIds, at: at, byKey: k, selectGen: selectGen })
+        held = Object.assign({ byKey: k }, at) // the chosen rows may leave before the reply does
+        return no
+    }
+
+    function requestArchiveMany(byKey) {
+        if (!canActOnSelection() || bulkPending || hasLiveSelected) return
+        const ids = selectedIds, no = beginBulk("archive-many", byKey)
+        archiveManyRequested(ids, no)
+    }
+
+    function requestDownload(id) {
+        if (!active || !canDownload) return
+        noteAction()
+        downloadRequested(id)
+    }
+
+    function requestDownloadAll() {
+        if (!active || !canDownload || totalCount === 0) return
+        noteAction()
+        downloadAllRequested()
+    }
+
+    function requestDownloadMany() {
+        if (!canActOnSelection() || !canDownload) return
+        noteAction()
+        downloadManyRequested(selectedIds)
+    }
+
+    function beginDeleteAll(byKey) {
+        if (!active || selectMode || !canDeleteAll || deletingAll) return
+        closeMenus()
+        syncing = true
+        endWork(); noteAction()
+        askAllActive = true
+        deleteAllAsk.focusCancel(byKey)
+        syncing = false
+        noteFocus()
+    }
+
+    // The focus moves only if the question had it.
+    function endDeleteAll(byKey) {
+        if (!askAllActive) return
+        const had = Logic.isWithin(Window.activeFocusItem, deleteAllAsk)
+        const k = byKey === undefined ? activeFocusByKey() : Boolean(byKey)
+        syncing = true
+        askAllActive = false
+        if (had)
+            land(Object.assign(neighborsOf(lastRowFocusId), { byKey: k }))
+        syncing = false
+        noteFocus()
+    }
+
+    function confirmDeleteAll(byKey) {
+        if (!active || !askAllActive || !canDeleteAll || deletingAll) return
+        const no = beginAction("", "delete-all", { byKey: Boolean(byKey) })
+        deleteAllRequested(no)
+    }
+
+    function beginDeleteMany(byKey) {
+        if (!canActOnSelection() || bulkPending || hasLiveSelected) return
+        noteAction()
+        syncing = true
+        confirmManyActive = true
+        historyBar.focusCancel(byKey === undefined ? activeFocusByKey() : Boolean(byKey))
+        syncing = false
+        noteFocus()
+    }
+
+    // The focus moves only if the question had it.
+    function cancelDeleteMany(byKey) {
+        if (!confirmManyActive) return
+        const had = historyBar.inConfirm(Window.activeFocusItem)
+        const k = byKey === undefined ? activeFocusByKey() : Boolean(byKey)
+        syncing = true
+        confirmManyActive = false
+        if (had) {
+            if (historyBar.deleteButton.enabled)
+                focusItem(historyBar.deleteButton, k ? Qt.TabFocusReason : Qt.MouseFocusReason)
+            else
+                land(Object.assign({}, held || {}, { byKey: k }))
+        }
+        syncing = false
+        noteFocus()
+    }
+
+    function confirmDeleteMany(byKey) {
+        if (!confirmManyActive || !canActOnSelection() || bulkPending || hasLiveSelected) return
+        const ids = selectedIds, no = beginBulk("delete-many", byKey)
+        deleteManyRequested(ids, no)
+    }
+
     function requestPin(id, on, byKey) {
+        if (selectMode) return
         const no = startRowAction(id, "pin", { on: Boolean(on) }, byKey)
         if (no) pinRequested(id, Boolean(on), no)
     }
 
     function requestArchive(id, on, byKey) {
+        if (selectMode) return
         const row = shown.rows[findRowIndex(id)]
         const no = startRowAction(id, "archive", { title: row ? row.title : "", on: Boolean(on) }, byKey)
         if (no) archiveRequested(id, Boolean(on), no)
@@ -418,12 +661,25 @@ Item {
             const undone = undoItem && undoItem.id === info.id
             if (info.kind === "delete" && undone)
                 clearUndo()
-            if (info.archived === history.archived) {
+            const takesAway = info.kind.indexOf("delete") === 0 || info.kind.indexOf("archive") === 0 && info.on !== false
+            const many = info.ids !== undefined
+            if (info.kind === "delete-all") {
+                clearUndo()
+                endDeleteAll(info.byKey)
+                emptyInput(); query = ""
+            } else if (info.archived !== history.archived) {
+                // The list the action was on is gone.
+            } else if (many && selectMode && info.selectGen === selectGen) {
+                held = Object.assign({ byKey: info.byKey, follow: true }, info.at)
+                endSelecting(info.byKey)
+            } else {
+                if (selectMode && takesAway)
+                    selectedMap = Logic.without(selectedMap, info.ids || [info.id])
                 if (info.kind === "archive" && info.on && !history.archived)
                     showUndo(info.id, info.title || "", info)
                 else if (info.kind === "archive" && !info.on && undone)
                     clearUndo()
-                if (held && held.id === info.id) {
+                if (!many && held && held.id === info.id) {
                     held.byKey = info.byKey
                     held.follow = true
                     if (info.kind === "delete") held.id = ""
@@ -444,6 +700,12 @@ Item {
                 syncUndoHover()
             if (info.kind === "delete" && confirmRowId === info.id)
                 cancelWork(info.byKey)
+            if (info.kind === "delete-all")
+                endDeleteAll(info.byKey)
+            if (info.kind === "delete-many")
+                cancelDeleteMany(info.byKey)
+            if (info.ids !== undefined)
+                noteFocus()
             const msg = Logic.actionErrorText(errName)
             if (msg !== "" && info.archived === history.archived)
                 actionErrorText = msg
@@ -459,15 +721,18 @@ Item {
     }
 
     // Every load of page 1 starts here: search, archive, rev, retry and coming back.
-    function refresh() { startLoad(Logic.loadSpec(shown, query, archived, rev)) }
-    function loadNext() { startLoad({ search: shown.search, archived: shown.archived, rev: rev, kind: "next", keepPlace: true, target: 0, cursor: shown.next }) }
+    function refresh() { startLoad(Logic.loadSpec(shown, query, archived)) }
+    function loadNext() { startLoad({ search: shown.search, archived: shown.archived, kind: "next", keepPlace: true, target: 0, cursor: shown.next }) }
     function emptyInput() { searchDebounce.stop(); Qt.inputMethod.reset(); suppressSearch = true; searchInput.text = ""; suppressSearch = false }
 
     function deactivate() {
         closeMenus()
         held = null
+        lastRowFocusId = ""
         syncing = true
-        clearUndo(); endWork(); actionErrorText = ""; openActions = ({})
+        selectMode = false; clearSelection()
+        askAllActive = false
+        clearUndo(); endWork(); noteAction(); openActions = ({})
         emptyInput(); query = ""; load = null; shown = Logic.emptyShown()
         hasError = false; nextError = false; groupHeadingCount = 0
         rowsModel.clear()
@@ -484,25 +749,32 @@ Item {
     function applySearch(text) {
         if (!active) return
         const next = Logic.cleanSearch(text, maxSearchBytes)
+        if (next !== query) selectAllRun = null
         if (next === query && !hasError) return
         query = next; hasError = false; closeRowMenu(); refresh()
     }
 
     function clearSearch() { emptyInput(); applySearch(""); focusSearch() }
     function focusSearch() { if (active) focusItem(searchInput, Qt.TabFocusReason) }
+    // The broker did not take "Hủy": it can be pressed again.
+    function exportCancelFailed() { exportStrip.cancelAsked = false }
 
     function applyArchivedChange() {
         if (!active) return
         closeMenus()
         // The list on screen goes away as a whole.
         const cur = Window.activeFocusItem
-        const gone = cur !== null && (rowIdOf(cur) !== "" || undoStrip.containsItem(cur))
+        const gone = cur !== null && (rowIdOf(cur) !== "" || undoStrip.containsItem(cur)
+            || Logic.isWithin(cur, deleteAllAsk) || Logic.isWithin(cur, exportStrip))
         const byKey = gone && (cur.visualFocus === true || editingRowId !== "")
         held = null
+        lastRowFocusId = ""
         syncing = true
+        selectMode = false; clearSelection()
+        askAllActive = false
         endWork()
         if (gone) focusItem(searchInput, byKey ? Qt.TabFocusReason : Qt.MouseFocusReason)
-        clearUndo(); actionErrorText = ""
+        clearUndo(); noteAction()
         syncing = false
         emptyInput(); query = ""; hasError = false
         noteFocus()
@@ -516,6 +788,9 @@ Item {
         if (rowMenuOpen || historyMenuOpen) closeMenus()
         else if (editingRowId !== "") cancelRename(true)
         else if (confirmRowId !== "") cancelDelete(true)
+        else if (askAllActive) endDeleteAll(true)
+        else if (confirmManyActive) cancelDeleteMany(true)
+        else if (selectMode) endSelecting(true)
         else if (searchInput.text.length > 0) clearSearch()
         else if (archived) setArchived(false)
         else close()
@@ -627,11 +902,15 @@ Item {
             return
         load = res.load
         if (res.emit) {
+            // The list on screen is old as soon as a newer one is told of.
+            if (data && data.Rev > shownRev)
+                shown = Object.assign({}, shown, { rev: -1 })
             request(load.serial, load.verb)
             return
         }
         shown = res.shown
         if (res.mode === "error-full") {
+            selectAllRun = null
             hasError = true
             groupHeadingCount = 0
             syncing = true
@@ -643,6 +922,7 @@ Item {
             return
         }
         if (res.mode === "error-next") {
+            selectAllRun = null
             nextError = true
             return
         }
@@ -654,6 +934,22 @@ Item {
             applyRows(shown.rows, false)
         else if (res.mode === "apply-next")
             appendRows(res.added, shown.rows)
+        // Only further pages of the same list go on with "Chọn tất cả".
+        if (selectAllRun !== null && res.mode === "apply-next" && current)
+            chooseShown(res.added)
+        else
+            selectAllRun = null
+        if (res.mode === "apply-next" && shown.rev < 0)
+            refresh()
+        if (selectMode && shown.loaded && !shown.archived) {
+            // Gone: all when the counts leave the main list empty, else those
+            // that the whole unfiltered list lacks.
+            const gone = shown.totalCount === shown.archivedCount ? selectedIds
+                : shown.search !== "" || shown.next !== "" || shown.stalled ? []
+                : selectedIds.filter(id => !shown.idMap[id])
+            if (gone.length > 0)
+                selectedMap = Logic.without(selectedMap, gone)
+        }
         if (load === null)
             maybeLoadMore()
     }
@@ -683,7 +979,7 @@ Item {
 
     // The menu reads title, pin and live state from the shown row, so they never go stale.
     function openRowMenu(anchor, id, title, pinned, isLive) {
-        if (!active || !anchor)
+        if (!active || selectMode || !anchor)
             return
         if (rowMenu.opened && menuRowId === id) {
             rowMenu.close()
@@ -744,6 +1040,14 @@ Item {
     }
 
     onRevChanged: refresh()
+    // The question named a number, and nothing is deleted while an answer runs.
+    onSelectedCountChanged: cancelDeleteMany()
+    onHasLiveSelectedChanged: cancelDeleteMany()
+    // An answer began or the list changed under the question; while it deletes, the
+    // reply ends it.
+    onCanDeleteAllChanged: if (!canDeleteAll && !deletingAll) endDeleteAll()
+    onShownRevChanged: if (!deletingAll) endDeleteAll()
+    onTotalCountChanged: if (!deletingAll) endDeleteAll()
 
     Keys.onEscapePressed: event => {
         event.accepted = history.handleEscape()
@@ -774,10 +1078,22 @@ Item {
         color: history.theme.text
     }
 
+    // Ahead of the search field, so that Tab goes through it first.
+    AiDeleteAll {
+        id: deleteAllAsk
+        visible: history.askAllActive
+        width: history.width
+        theme: history.theme
+        count: history.totalCount
+        onCancelRequested: byKey => history.endDeleteAll(byKey)
+        onConfirmRequested: byKey => history.confirmDeleteAll(byKey)
+    }
+
     // Search bar.
     Rectangle {
         id: searchBox
         objectName: "aiHistorySearch"
+        y: history.searchTop
         width: history.width
         height: history.theme.search
         radius: history.theme.button
@@ -834,6 +1150,8 @@ Item {
                         history.suppressSearch = false
                     }
                 }
+                if (Logic.cleanSearch(text, history.maxSearchBytes) !== history.query)
+                    history.selectAllRun = null
                 searchDebounce.restart()
             }
             Keys.onEscapePressed: event => {
@@ -898,7 +1216,7 @@ Item {
         id: topStrip
         objectName: "aiHistoryTopStrip"
         visible: history.topStripVisible
-        y: history.theme.search + history.theme.gap
+        y: history.searchTop + history.theme.search + history.theme.gap
         width: history.width
         theme: history.theme
         kind: history.waitingStripSpec ? history.waitingStripSpec.kind : "info"
@@ -931,9 +1249,10 @@ Item {
         y: history.bodyTop
         width: history.width
         height: Math.max(0, history.height - history.bodyTop
-            - (history.bottomStripCount > 0 ? history.bottomReserve : (history.wide ? 0 : history.theme.pad)))
+            - (history.bottomReserve > 0 ? history.bottomReserve : (history.wide ? 0 : history.theme.pad)))
 
         Column {
+            id: centerColumn
             anchors.centerIn: parent
             width: parent.width
             spacing: history.theme.gap
@@ -1046,7 +1365,7 @@ Item {
         width: history.width
         // Match drawing CSS: .wide .running + .history-list { margin-bottom: 4px }
         height: Math.max(0, history.height - history.bodyTop - history.bottomReserve
-            - (history.wide && history.bottomStripCount === 0 && history.topStripVisible ? 4 : 0))
+            - (history.wide && history.bottomReserve === 0 && history.topStripVisible ? 4 : 0))
 
         ListView {
             id: historyList
@@ -1130,13 +1449,20 @@ Item {
                     archived: history.shown.archived
                     isCurrent: history.viewedChat !== "" && slot.chatId === history.viewedChat
                     isLive: history.liveChat !== "" && slot.chatId === history.liveChat
+                    selecting: history.selectMode
+                    selected: history.selectMode && Boolean(history.selectedMap[slot.chatId])
                     menuOpen: history.rowMenuOpen && history.menuRowId === slot.chatId
                     renameSpec: history.renameState && history.renameState.id === slot.chatId ? history.renameState : null
                     canSaveRename: history.editingRowId === slot.chatId && history.canSaveRename
                     confirming: history.confirmRowId === slot.chatId
                     inView: slot.y + y >= historyList.contentY - 0.5
                         && slot.y + y + height <= historyList.contentY + historyList.height + 0.5
-                    onClicked: if (!renaming && !confirming) history.open(slot.chatId)
+                    onClicked: {
+                        if (history.selectMode)
+                            history.toggleSelected(slot.chatId)
+                        else if (!renaming && !confirming)
+                            history.open(slot.chatId)
+                    }
                     onMoreClicked: anchor => history.openRowMenu(anchor, slot.chatId, slot.title, slot.pinned, rowControl.isLive)
                     onRenameEdited: (text, cursor, selStart, selEnd) => history.updateRename(slot.chatId, text, cursor, selStart, selEnd)
                     onRenameSaveRequested: byKey => history.commitRename(byKey)
@@ -1177,16 +1503,16 @@ Item {
     Item {
         id: bottomStrips
         objectName: "aiHistoryBottomStrips"
-        visible: history.bottomStripCount > 0
+        visible: history.bottomStackH > 0
         anchors.bottom: parent.bottom
-        anchors.bottomMargin: history.bottomStripCount > 0 && !history.wide ? history.theme.pad : 0
+        anchors.bottomMargin: history.bottomStackH > 0 && !history.wide ? history.theme.pad : 0
         width: history.width
         height: history.bottomStackH
 
         AiStrip {
             id: nextErrorStrip
             objectName: "aiHistoryNextError"
-            visible: history.nextError
+            visible: history.nextErrorVisible
             y: 0
             width: parent.width
             theme: history.theme
@@ -1202,7 +1528,7 @@ Item {
             id: actionErrorStrip
             objectName: "aiHistoryActionError"
             visible: history.actionErrorText !== ""
-            y: history.nextErrH > 0 ? history.nextErrH + history.theme.gap : 0
+            y: history.nextErrH
             width: parent.width
             theme: history.theme
             kind: "error"
@@ -1211,10 +1537,22 @@ Item {
         }
 
         AiStrip {
+            id: selectLiveStrip
+            objectName: "aiHistorySelectLiveStrip"
+            visible: history.selectLiveVisible
+            y: history.nextErrH + history.actErrH + history.undoH + history.exportH
+            width: parent.width
+            theme: history.theme
+            kind: "warning"
+            text: "Dừng câu trả lời trước."
+            actions: []
+        }
+
+        AiStrip {
             id: undoStrip
             objectName: "aiHistoryUndoStrip"
-            visible: history.undoItem !== null
-            y: history.bottomStackH - history.undoH
+            visible: history.undoVisible
+            y: history.nextErrH + history.actErrH
             width: parent.width
             theme: history.theme
             kind: "shelf"
@@ -1230,6 +1568,40 @@ Item {
                 enabled: history.undoItem !== null
                 onHoveredChanged: history.syncUndoHover()
             }
+        }
+
+        AiExportStrip {
+            id: exportStrip
+            visible: history.exportVisible
+            y: history.nextErrH + history.actErrH + history.undoH
+            width: parent.width
+            theme: history.theme
+            exportState: history.exportState
+            format: history.exportFormat
+            onCancelRequested: history.exportCancelRequested()
+            onCloseRequested: history.exportCloseRequested()
+            onFolderRequested: folder => history.exportFolderRequested(folder)
+            onRetryRequested: history.exportRetryRequested()
+        }
+
+        AiHistoryBar {
+            id: historyBar
+            visible: history.selectMode
+            y: history.nextErrH + history.actErrH + history.undoH + history.exportH + history.liveWarnH
+            width: parent.width
+            theme: history.theme
+            selectedCount: history.selectedCount
+            maxCount: Logic.maxSelectIds
+            hasLive: history.hasLiveSelected
+            loadingAll: history.selectingAll
+            pending: history.bulkPending
+            downloadEnabled: history.canDownload
+            confirming: history.confirmManyActive
+            onDownloadRequested: history.requestDownloadMany()
+            onArchiveRequested: byKey => history.requestArchiveMany(byKey)
+            onDeleteRequested: byKey => history.beginDeleteMany(byKey)
+            onConfirmCancelRequested: byKey => history.cancelDeleteMany(byKey)
+            onConfirmDeleteRequested: byKey => history.confirmDeleteMany(byKey)
         }
     }
 
@@ -1248,8 +1620,11 @@ Item {
                 objectName: "aiHistoryMenuSelect"
                 text: "Chọn nhiều…"
                 icon: "checkboxOn"
-                enabled: history.selectManyEnabled
-                onTriggered: history.selectManyRequested()
+                enabled: history.selectManyEnabled && !history.shown.archived
+                onTriggered: {
+                    history.startSelecting()
+                    history.selectManyRequested()
+                }
             },
             AiMenuEntry {
                 objectName: "aiHistoryMenuArchive"
@@ -1261,8 +1636,8 @@ Item {
                 objectName: "aiHistoryMenuDownloadAll"
                 text: "Tải tất cả (.zip)…"
                 icon: "download"
-                enabled: history.downloadEnabled
-                onTriggered: history.downloadAllRequested()
+                enabled: history.canDownload && history.totalCount > 0
+                onTriggered: history.requestDownloadAll()
             },
             AiMenuEntry {
                 separator: true
@@ -1272,8 +1647,8 @@ Item {
                 text: "Xóa toàn bộ lịch sử…"
                 icon: "trash"
                 danger: true
-                enabled: history.deleteAllEnabled
-                onTriggered: history.deleteAllRequested()
+                enabled: history.canDeleteAll && !history.deletingAll
+                onTriggered: history.beginDeleteAll(historyMenu.keyboard)
             }
         ]
     }
@@ -1283,7 +1658,7 @@ Item {
     AiMenuEntry { id: renameEntry; text: "Đổi tên"; icon: "pencil"; onTriggered: history.beginRename(history.menuRowId) }
     AiMenuEntry { id: archiveEntry; text: "Lưu trữ"; icon: "archive"; enabled: !history.menuRowLive; onTriggered: history.requestArchive(history.menuRowId, true, rowMenu.keyboard) }
     AiMenuEntry { id: unarchiveEntry; text: "Bỏ lưu trữ"; icon: "unarchive"; onTriggered: history.requestArchive(history.menuRowId, false, rowMenu.keyboard) }
-    AiMenuEntry { id: downloadEntry; text: "Tải xuống…"; icon: "download"; enabled: history.downloadEnabled; onTriggered: history.downloadRequested(history.menuRowId) }
+    AiMenuEntry { id: downloadEntry; text: "Tải xuống…"; icon: "download"; enabled: history.canDownload; onTriggered: history.requestDownload(history.menuRowId) }
     AiMenuEntry { id: ruleEntry; separator: true }
     AiMenuEntry { id: deleteEntry; text: "Xóa…"; icon: "trash"; danger: true; enabled: history.shown.archived || !history.menuRowLive; onTriggered: history.beginDelete(history.menuRowId) }
     AiMenuEntry { id: busyEntry; text: "Dừng câu trả lời trước."; note: true }

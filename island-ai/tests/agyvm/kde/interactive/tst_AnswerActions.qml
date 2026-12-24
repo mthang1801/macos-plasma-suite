@@ -4,6 +4,7 @@ import QtQuick.Templates as T
 import QtQuick.Window
 import QtTest
 import "drawing.js" as Drawing
+import "codeBlock.js" as CodeBlock
 
 TestCase {
     id: tc
@@ -1339,6 +1340,7 @@ TestCase {
         const copyCode = findByName(hostPanel, "copyCode")
         verify(copyCode !== null)
         compare(copyCode.Accessible.name, "Sao chép")
+        CodeBlock.waitPlaced(tc, copyCode)
         mouseClick(copyCode)
         tryCompare(copyCode, "text", "Đã chép", 500)
         compare(copyCode.Accessible.name, "Đã chép")

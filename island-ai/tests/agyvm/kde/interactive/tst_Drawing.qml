@@ -103,6 +103,17 @@ TestCase {
             { tag: "row-menu", names: ["search", "group0", "group5", "row0", "row20", "rowMenu",
                                        "menuRow0", "menuRow4"] },
             { tag: "archived", names: ["shelf", "shelfAction0"] },
+            { tag: "select-none", names: ["head", "close", "title", "selectAll", "body", "row0", "rowBox0",
+                                          "shelf", "shelfAction0", "shelfAction1", "shelfAction2"] },
+            { tag: "select-many", names: ["head", "close", "title", "selectAll", "body", "row2", "rowBox2",
+                                          "shelf", "shelfAction0", "shelfAction1", "shelfAction2"] },
+            { tag: "delete-many", names: ["head", "close", "title", "selectAll", "body", "row2", "rowBox2",
+                                          "shelf", "shelfText", "shelfAction0", "shelfAction1"] },
+            { tag: "zip-progress", names: ["shelf", "shelfIcon", "shelfText", "shelfAction0"] },
+            { tag: "zip-done", names: ["shelf", "shelfIcon", "shelfText", "shelfMeta", "shelfAction0"] },
+            { tag: "download-failed", names: ["shelf", "shelfIcon", "shelfText", "shelfAction0"] },
+            { tag: "delete-all", names: ["search", "dialog", "dialogIcon", "dialogTitle", "dialogText",
+                                         "dialogAction0", "dialogAction1"] },
             { tag: "waiting", names: ["strip", "stripAction0", "stripAction1"] }
         ]
     }

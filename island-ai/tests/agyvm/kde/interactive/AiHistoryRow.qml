@@ -16,6 +16,8 @@ T.AbstractButton {
     property bool archived: false
     property bool isCurrent: false
     property bool isLive: false
+    property bool selecting: false
+    property bool selected: false
     property bool menuOpen: false
     property bool menuByKey: false
     property bool closingMenu: false
@@ -34,7 +36,7 @@ T.AbstractButton {
     readonly property string metaText: modelName && timeText ? modelName + " · " + timeText : (modelName || timeText)
     readonly property bool showPin: pinned && !archived
     // Keep moreBtn visible across AiPopup.dismiss() so Esc can restore focus to it.
-    readonly property bool showMore: hovered || menuOpen || closingMenu || visualFocus || moreBtn.visualFocus || menuByKey
+    readonly property bool showMore: !selecting && (hovered || menuOpen || closingMenu || visualFocus || moreBtn.visualFocus || menuByKey)
 
     signal moreClicked(Item anchor)
     signal renameEdited(string text, int cursor, int selStart, int selEnd)
@@ -45,7 +47,7 @@ T.AbstractButton {
     signal stepFocus(int index, int delta)
 
     function openMore(byKey) {
-        if (renaming || confirming)
+        if (renaming || confirming || selecting)
             return
         menuByKey = byKey
         if (byKey) {
@@ -119,7 +121,10 @@ T.AbstractButton {
     // Out of the Tab order while in work, once the focus has left the row itself.
     focusPolicy: (renaming || confirming) && !activeFocus ? Qt.NoFocus : Qt.StrongFocus
     activeFocusOnTab: !(renaming || confirming) || activeFocus
-    Accessible.role: Accessible.ListItem
+    Accessible.role: row.selecting ? Accessible.CheckBox : Accessible.ListItem
+    Accessible.checkable: row.selecting
+    Accessible.checked: row.selecting && row.selected
+    Accessible.onToggleAction: if (row.selecting) row.clicked()
     Accessible.name: title
         + ((isLive ? modelName : metaText) ? ", " + (isLive ? modelName : metaText) : "")
         + (showPin ? ", Đã ghim" : "")
@@ -135,7 +140,7 @@ T.AbstractButton {
             clicked()
     }
     Keys.onMenuPressed: event => {
-        if (renaming || confirming)
+        if (renaming || confirming || selecting)
             return
         openMore(true)
         event.accepted = true
@@ -155,7 +160,7 @@ T.AbstractButton {
 
     TapHandler {
         acceptedButtons: Qt.RightButton
-        enabled: !row.renaming && !row.confirming
+        enabled: !row.renaming && !row.confirming && !row.selecting
         onTapped: row.openMore(false)
     }
 
@@ -163,7 +168,7 @@ T.AbstractButton {
         radius: row.theme.button
         color: row.confirming ? row.theme.errTint
             : row.renaming ? row.theme.raised
-            : row.isCurrent ? row.theme.bubble
+            : (row.selecting ? row.selected : row.isCurrent) ? row.theme.bubble
             : (row.hovered || row.menuOpen) ? row.theme.hover : "transparent"
         border.width: (row.renaming || row.visualFocus) ? row.theme.focus : 0
         border.color: row.theme.accent
@@ -173,10 +178,27 @@ T.AbstractButton {
         readonly property real rightEdge: rightSide.visible && rightSide.width > 0
             ? rightSide.x - row.theme.gap : width - 8
 
+        Item {
+            objectName: "aiHistoryRowBox"
+            visible: row.selecting && !row.renaming && !row.confirming
+            x: 8
+            width: row.theme.target
+            height: row.theme.target
+            anchors.verticalCenter: parent.verticalCenter
+            Accessible.ignored: true
+
+            AiGlyph {
+                anchors.centerIn: parent
+                width: row.theme.box
+                name: row.selected ? "checkboxOn" : "checkboxOff"
+                color: row.selected ? row.theme.accent : row.theme.secondary
+            }
+        }
+
         Column {
             id: summary
             visible: !row.renaming && !row.confirming
-            x: 8
+            x: row.selecting ? 8 + row.theme.target + row.theme.gap : 8
             width: Math.max(0, parent.rightEdge - x)
             anchors.verticalCenter: parent.verticalCenter
             spacing: 0
@@ -258,14 +280,16 @@ T.AbstractButton {
         Item {
             id: rightSide
             readonly property bool hasPin: row.showPin
-            readonly property bool hasMark: row.isCurrent
+            readonly property bool hasMark: !row.selecting && row.isCurrent
+            readonly property bool hasOpenTag: row.selecting && row.isCurrent
             readonly property bool hasMore: row.showMore
             readonly property real pinW: hasPin ? row.theme.target : 0
             readonly property real markW: hasMark ? row.theme.icon : 0
+            readonly property real openTagW: hasOpenTag ? Math.ceil(openTagLabel.implicitWidth) : 0
             readonly property real moreW: hasMore ? row.theme.target : 0
-            readonly property int count: (hasPin ? 1 : 0) + (hasMark ? 1 : 0) + (hasMore ? 1 : 0)
+            readonly property int count: (hasPin ? 1 : 0) + (hasMark ? 1 : 0) + (hasOpenTag ? 1 : 0) + (hasMore ? 1 : 0)
             // Compute positions synchronously so toggling the menu button never lags a frame.
-            width: pinW + markW + moreW + Math.max(0, count - 1) * row.theme.gap
+            width: pinW + markW + openTagW + moreW + Math.max(0, count - 1) * row.theme.gap
             height: row.theme.target
             x: parent.width - 8 - width
             anchors.verticalCenter: parent.verticalCenter
@@ -299,6 +323,26 @@ T.AbstractButton {
                 color: row.theme.accent
             }
 
+            Text {
+                id: openTagLabel
+                objectName: "aiHistoryRowOpen"
+                visible: rightSide.hasOpenTag
+                x: (rightSide.hasPin ? rightSide.pinW + row.theme.gap : 0)
+                    + (rightSide.hasMark ? rightSide.markW + row.theme.gap : 0)
+                height: row.theme.metaLine
+                anchors.verticalCenter: parent.verticalCenter
+                verticalAlignment: Text.AlignVCenter
+                text: "Đang mở"
+                textFormat: Text.PlainText
+                font.family: row.theme.sansFamily
+                font.pixelSize: row.theme.metaSize
+                font.weight: Font.Normal
+                lineHeightMode: Text.FixedHeight
+                lineHeight: row.theme.metaLine
+                color: row.theme.secondary
+                Accessible.ignored: true
+            }
+
             T.AbstractButton {
                 id: moreBtn
                 objectName: "aiHistoryRowMore"
@@ -306,6 +350,7 @@ T.AbstractButton {
                 enabled: rightSide.hasMore
                 x: (rightSide.hasPin ? rightSide.pinW + row.theme.gap : 0)
                     + (rightSide.hasMark ? rightSide.markW + row.theme.gap : 0)
+                    + (rightSide.hasOpenTag ? rightSide.openTagW + row.theme.gap : 0)
                 width: row.theme.target
                 height: row.theme.target
                 anchors.verticalCenter: parent.verticalCenter

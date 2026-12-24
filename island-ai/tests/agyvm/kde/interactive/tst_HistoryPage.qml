@@ -80,8 +80,21 @@ Item {
         property var seenSerials: ({})
         property int destroyedCount: 0
         property var otherWindow: null
+        property var tempHeader: null
+
+        Component {
+            id: selectHeaderComponent
+            AiHeader {
+                theme: sharedTheme
+                historyOpen: true
+            }
+        }
 
         function cleanup() {
+            if (tempHeader) {
+                tempHeader.destroy()
+                tempHeader = null
+            }
             if (otherWindow) {
                 otherWindow.destroy()
                 otherWindow = null
@@ -3918,6 +3931,1936 @@ Item {
                 }
             }
             page.closeMenus()
+        }
+
+        // ---- selection mode ----
+
+        function watchBulk(page) {
+            const log = watchPage(page)
+            log.archiveMany = []
+            log.deleteMany = []
+            log.downloadMany = []
+            page.archiveManyRequested.connect((ids, no) => {
+                const req = "chat-archive:" + JSON.stringify({ IDs: ids, On: true, No: no })
+                log.archiveMany.push({ ids: ids.slice(), no: no, req: req })
+                log.sent.push(req)
+            })
+            page.deleteManyRequested.connect((ids, no) => {
+                const req = "chat-delete:" + JSON.stringify({ IDs: ids, No: no })
+                log.deleteMany.push({ ids: ids.slice(), no: no, req: req })
+                log.sent.push(req)
+            })
+            page.downloadManyRequested.connect(ids => {
+                log.downloadMany.push(ids.slice())
+            })
+            return log
+        }
+
+        function makeHeaderFor(page, dark, size) {
+            const w = Number(size)
+            const pad = w >= 520 ? 16 : 12
+            if (tempHeader) {
+                tempHeader.destroy()
+                tempHeader = null
+            }
+            const hdr = selectHeaderComponent.createObject(drawnPanel, {
+                x: pad,
+                y: pad,
+                width: w - 2 * pad,
+                theme: sharedTheme,
+                title: Qt.binding(() => page.pageTitle),
+                historyOpen: true,
+                historyArchived: Qt.binding(() => page.archived),
+                historySelecting: Qt.binding(() => page.selecting),
+                historySelectAllEnabled: Qt.binding(() => page.selectAllEnabled),
+                historyMenuOpen: Qt.binding(() => page.historyMenuOpen)
+            })
+            verify(hdr !== null, "failed to create AiHeader")
+            hdr.selectCloseClicked.connect(() => page.endSelecting(false))
+            hdr.selectAllClicked.connect(() => page.toggleAll())
+            tempHeader = hdr
+            return hdr
+        }
+
+        function enterSelectionByMenu(page) {
+            page.openHistoryMenu(moreAnchor)
+            tryVerify(() => page.historyMenuOpen, 1000, "history menu did not open")
+            const entry = findByName(page.historyMenuItem.contentItem, "aiHistoryMenuSelect")
+            verify(entry !== null, "missing aiHistoryMenuSelect")
+            mouseClick(entry)
+            tryVerify(() => page.selecting === true, 1000, "Chọn nhiều… did not enter selection mode")
+            waitForPolish(drawnPanel)
+        }
+
+        function makeBulkRows(count, start) {
+            const rows = []
+            const from = start || 1
+            for (let i = 0; i < count; ++i) {
+                const n = from + i
+                rows.push(makeRow(hexId(n), "Cuộc " + n, "Hydrogen", "10:00", "today", false, ""))
+            }
+            return rows
+        }
+
+        function test_download_states_match_drawing_data() {
+            return makeCases(["select-none", "select-many", "delete-many",
+                              "zip-progress", "zip-done", "download-failed", "delete-all"])
+        }
+
+        function test_download_states_match_drawing(d) {
+            const state = d.of + d.suffix
+            const drawn = Drawing.states[state]
+            if (d.of === "zip-progress" || d.of === "zip-done" || d.of === "download-failed"
+                    || d.of === "delete-all") {
+                matchDownloadState(d, state, drawn)
+                return
+            }
+            const page = loadPage(d.dark, d.size, { viewedChat: hexId(2) })
+            const hdr = makeHeaderFor(page, d.dark, d.size)
+            page.refresh()
+            verify(requests.length >= 1, state + ": expected initial request")
+            sendReply(page, requests.shift(), {
+                Rows: historyDataset(),
+                Next: "",
+                Archived: 3,
+                Total: 21,
+                Rev: 1
+            }, "")
+            tryVerify(() => page.rowCount === 21, 1000, state + ": rows did not load")
+            waitForPolish(drawnPanel)
+
+            enterSelectionByMenu(page)
+            const listView = listOf(page)
+            verify(listView !== null, state + ": missing list")
+
+            if (d.of === "select-many" || d.of === "delete-many") {
+                const delta = Drawing.states["select-none-light-" + d.size].group2.y - drawn.group2.y
+                listView.contentY = listView.originY + delta
+                listView.forceLayout()
+                waitForPolish(drawnPanel)
+                for (const idx of [2, 3, 4]) {
+                    const slot = listView.itemAtIndex(idx)
+                    verify(slot !== null, state + ": missing row " + idx)
+                    mouseClick(slot.rowItem)
+                }
+                tryVerify(() => page.selectedCount === 3, 1000, state + ": expected 3 selected")
+                if (d.of === "delete-many") {
+                    const delBtn = findByName(page, "aiHistoryBarDelete")
+                    verify(delBtn !== null, state + ": missing aiHistoryBarDelete")
+                    mouseClick(delBtn)
+                    tryVerify(() => page.confirmingMany === true, 1000, state + ": delete confirmation did not open")
+                    const cancelBtn = findByName(page, "aiHistoryBarConfirmCancel")
+                    tryVerify(() => cancelBtn && cancelBtn.activeFocus, 1000, state + ": Hủy must have focus")
+                }
+            }
+
+            waitForPolish(drawnPanel)
+            listView.forceLayout()
+            const closeBtn = findByName(hdr, "aiHeaderSelectClose")
+            const selectAllBtn = findByName(hdr, "aiHeaderSelectAll")
+            tryVerify(() => closeBtn && closeBtn.visible && selectAllBtn && selectAllBtn.visible
+                && selectAllBtn.x > 100 && Math.abs(closeBtn.y - (hdr.height - closeBtn.height) / 2) <= 1,
+                1000, state + ": header buttons did not lay out (close=" + (closeBtn ? closeBtn.x + "," + closeBtn.y : "null")
+                + " all=" + (selectAllBtn ? selectAllBtn.x + "," + selectAllBtn.y : "null") + ")")
+            waitForPolish(drawnPanel)
+
+            const found = []
+            const check = (item, name) => {
+                const diff = drawing.differences(item, state, name)
+                if (diff)
+                    found.push(diff)
+            }
+
+            check(hdr, "head")
+            check(closeBtn, "close")
+            if (closeBtn)
+                checkGlyph(findGlyphIn(closeBtn), "close", drawn.close.fg, state + " close")
+            check(findByName(hdr, "aiHeaderBrand"), "title")
+            check(findByName(hdr, "aiHeaderTitle"), "titleText")
+            check(selectAllBtn, "selectAll")
+
+            check(findByName(page, "aiHistorySearch"), "search")
+            check(findByName(page, "aiHistorySearchIcon"), "searchIcon")
+            check(findByName(page, "aiHistorySearchHint"), "searchText")
+            check(findByName(page, "aiHistoryBody"), "body")
+
+            for (let i = 0; i < 6; ++i) {
+                const gName = "group" + i
+                if (!drawn[gName] || drawn[gName].clipped)
+                    continue
+                const matches = findAllByName(listView, "aiHistoryGroup").filter(g => g.visible && g.text === drawn[gName].text)
+                if (matches.length !== 1)
+                    found.push(state + " " + gName + ": found " + matches.length)
+                else
+                    check(matches[0], gName)
+            }
+
+            for (let i = 0; i < 21; ++i) {
+                const rName = "row" + i
+                if (!drawn[rName] || drawn[rName].clipped)
+                    continue
+                const slot = listView.itemAtIndex(i)
+                verify(slot !== null, state + ": missing delegate " + i)
+                const row = slot.rowItem
+                check(row, rName)
+                check(findByName(row, "aiHistoryRowBox"), "rowBox" + i)
+                const boxGlyph = findGlyphIn(findByName(row, "aiHistoryRowBox"))
+                const wantChecked = d.of !== "select-none" && i >= 2 && i <= 4
+                checkGlyph(boxGlyph, wantChecked ? "checkboxOn" : "checkboxOff", drawn["rowBox" + i].fg, state + " rowBox" + i)
+                check(findByName(row, "aiHistoryRowTitle"), "rowTitle" + i)
+                check(findByName(row, "aiHistoryRowMeta"), "rowMeta" + i)
+                if (drawn["rowPin" + i])
+                    check(findByName(row, "aiHistoryRowPin"), "rowPin" + i)
+                if (drawn["rowOpen" + i])
+                    check(findByName(row, "aiHistoryRowOpen"), "rowOpen" + i)
+            }
+
+            check(findByName(page, "aiScrollThumb"), "thumb")
+            check(findByName(page, "aiHistoryBar"), "shelf")
+            if (d.of === "delete-many") {
+                check(findByName(page, "aiHistoryBarConfirmText"), "shelfText")
+                check(findByName(page, "aiHistoryBarConfirmCancel"), "shelfAction0")
+                check(findByName(page, "aiHistoryBarConfirmDelete"), "shelfAction1")
+            } else {
+                const a0 = findByName(page, "aiHistoryBarDownload")
+                const a1 = findByName(page, "aiHistoryBarArchive")
+                const a2 = findByName(page, "aiHistoryBarDelete")
+                check(a0, "shelfAction0")
+                check(a1, "shelfAction1")
+                check(a2, "shelfAction2")
+                if (a0) checkGlyph(findGlyphIn(a0), "download", drawn.shelfAction0.fg, state + " shelfAction0")
+                if (a1) checkGlyph(findGlyphIn(a1), "archive", drawn.shelfAction1.fg, state + " shelfAction1")
+                if (a2) checkGlyph(findGlyphIn(a2), "trash", drawn.shelfAction2.fg, state + " shelfAction2")
+            }
+
+            compare(found.join("\n"), "", state)
+        }
+
+        function test_selection_survives_paging_and_search() {
+            const page = loadPage(false, "366", { viewedChat: hexId(2) })
+            const log = watchBulk(page)
+            page.refresh()
+            const p1 = makeBulkRows(20, 1)
+            const p2 = makeBulkRows(10, 21)
+            sendReply(page, requests.shift(), { Rows: p1, Next: "cur2", Archived: 0, Total: 30, Rev: 1 }, "")
+            tryVerify(() => page.rowCount === 20, 1000)
+
+            enterSelectionByMenu(page)
+            mouseClick(rowOf(page, 1))
+            compare(page.selectedCount, 1)
+
+            // Load page 2 by scrolling to bottom.
+            const list = listOf(page)
+            list.contentY = Math.max(list.originY, list.originY + list.contentHeight - list.height)
+            tryVerify(() => requests.length >= 1, 1000, "next page not requested")
+            sendReply(page, requests.shift(), { Rows: p2, Next: "", Archived: 0, Total: 30, Rev: 1 }, "")
+            tryVerify(() => page.rowCount === 30, 1000)
+            compare(page.selectedCount, 1)
+            list.positionViewAtIndex(25, ListView.Contain)
+            list.forceLayout()
+            mouseClick(rowOf(page, 26))
+            compare(page.selectedCount, 2)
+
+            // Search hides both selected rows, count stays 2.
+            const search = findByName(page, "aiHistorySearchInput")
+            search.text = "Cuộc 3"
+            tryVerify(() => requests.length >= 1, 1000, "search not requested")
+            sendReply(page, requests.shift(), { Rows: [makeRow(hexId(3), "Cuộc 3", "Hydrogen", "10:00", "today", false, "")], Next: "", Archived: 0, Total: 30, Rev: 1 }, "")
+            tryVerify(() => page.rowCount === 1, 1000)
+            compare(page.selectedCount, 2)
+            compare(rowOf(page, 3).selected, false)
+            mouseClick(rowOf(page, 3))
+            compare(page.selectedCount, 3)
+
+            // Reload while searching keeps all 3.
+            requests = []
+            page.rev += 1
+            tryVerify(() => requests.length === 1, 1000)
+            sendReply(page, requests.shift(), { Rows: [makeRow(hexId(3), "Cuộc 3", "Hydrogen", "10:00", "today", false, "")], Next: "", Archived: 0, Total: 30, Rev: 2 }, "")
+            tryVerify(() => page.rowCount === 1, 1000)
+            compare(page.selectedCount, 3)
+
+            // Clear search and verify all 3 remain checked.
+            page.clearSearch()
+            tryVerify(() => requests.length >= 1, 1000)
+            sendReply(page, requests.shift(), { Rows: p1.concat(p2), Next: "", Archived: 0, Total: 30, Rev: 2 }, "")
+            tryVerify(() => page.rowCount === 30, 1000)
+            compare(page.selectedCount, 3)
+            list.positionViewAtBeginning()
+            list.forceLayout()
+            compare(rowOf(page, 1).selected, true)
+            compare(rowOf(page, 3).selected, true)
+
+            mouseClick(findByName(page, "aiHistoryBarDownload"))
+            compare(log.downloadMany.length, 1)
+            compare(log.downloadMany[0].slice().sort(), [hexId(1), hexId(3), hexId(26)].sort())
+            verify(page.selecting, "downloadManyRequested must not exit selection mode")
+        }
+
+        function test_live_chat_in_selection_locks_archive_and_delete() {
+            const page = openPage(4, { liveChat: hexId(2) })
+            const log = watchBulk(page)
+            enterSelectionByMenu(page)
+
+            const dl = findByName(page, "aiHistoryBarDownload")
+            const arch = findByName(page, "aiHistoryBarArchive")
+            const del = findByName(page, "aiHistoryBarDelete")
+            mouseClick(rowOf(page, 1))
+            compare(dl.enabled, true)
+            compare(arch.enabled, true)
+            compare(del.enabled, true)
+            compare(findByName(page, "aiHistorySelectLiveStrip").visible, false)
+
+            // Selecting the live chat locks archive and delete, shows strip, keeps zip on.
+            mouseClick(rowOf(page, 2))
+            compare(page.hasLiveSelected, true)
+            compare(dl.enabled, true)
+            compare(arch.enabled, false)
+            compare(del.enabled, false)
+            const strip = findByName(page, "aiHistorySelectLiveStrip")
+            verify(strip.visible, "live warning strip must show")
+            compare(findByName(strip, "aiStripText").text, "Dừng câu trả lời trước.")
+            mouseClick(dl)
+            compare(log.downloadMany.length, 1)
+            compare(log.downloadMany[0].slice().sort(), [hexId(1), hexId(2)].sort())
+            page.requestArchiveMany(false)
+            page.beginDeleteMany(false)
+            compare(log.archiveMany.length, 0)
+            compare(page.confirmingMany, false)
+
+            // Live chat starting on an already-selected row dismisses confirmation.
+            mouseClick(rowOf(page, 2))
+            compare(strip.visible, false)
+            mouseClick(del)
+            compare(page.confirmingMany, true)
+            page.liveChat = hexId(1)
+            compare(page.confirmingMany, false)
+            compare(arch.enabled, false)
+            compare(del.enabled, false)
+            verify(strip.visible)
+            page.liveChat = ""
+            compare(strip.visible, false)
+            compare(arch.enabled, true)
+            compare(del.enabled, true)
+        }
+
+        function test_esc_leaves_selection_first() {
+            const page = openPage(5)
+            let closed = 0
+            page.close.connect(() => { closed += 1 })
+            enterSelectionByMenu(page)
+            mouseClick(rowOf(page, 1))
+            mouseClick(rowOf(page, 2))
+            mouseClick(findByName(page, "aiHistoryBarDelete"))
+            compare(page.confirmingMany, true)
+            verify(findByName(page, "aiHistoryBarConfirmCancel").activeFocus)
+
+            keyClick(Qt.Key_Escape)
+            compare(page.confirmingMany, false)
+            compare(page.selecting, true)
+            compare(page.selectedCount, 2)
+            compare(closed, 0)
+
+            keyClick(Qt.Key_Escape)
+            compare(page.selecting, false)
+            compare(page.selectedCount, 0)
+            compare(closed, 0)
+
+            keyClick(Qt.Key_Escape)
+            compare(closed, 1)
+
+            // Selection mode exits before clearing search; IME composing blocks Escape.
+            enterSelectionByMenu(page)
+            const search = findByName(page, "aiHistorySearchInput")
+            search.forceActiveFocus(Qt.TabFocusReason)
+            search.text = "Cuộc"
+            page.searchComposing = true
+            keyClick(Qt.Key_Escape)
+            compare(page.selecting, true)
+            page.searchComposing = false
+            keyClick(Qt.Key_Escape)
+            compare(page.selecting, false)
+            compare(search.text, "Cuộc")
+        }
+
+        function test_choose_all_over_several_pages() {
+            const page = loadPage(false, "366", { viewedChat: hexId(2) })
+            page.refresh()
+            const p1 = makeBulkRows(2, 1)
+            const p2 = makeBulkRows(2, 3)
+            const p3 = makeBulkRows(2, 5)
+            sendReply(page, requests.shift(), { Rows: p1, Next: "c2", Archived: 0, Total: 6, Rev: 1 }, "")
+            tryVerify(() => page.rowCount === 2, 1000)
+
+            enterSelectionByMenu(page)
+            const dl = findByName(page, "aiHistoryBarDownload")
+            const arch = findByName(page, "aiHistoryBarArchive")
+            const del = findByName(page, "aiHistoryBarDelete")
+
+            // toggleAll loads pages 2 and 3, locking bar buttons while loading.
+            page.toggleAll()
+            compare(page.selectingAll, true)
+            compare(page.selectedCount, 2)
+            compare(dl.enabled, false)
+            compare(arch.enabled, false)
+            compare(del.enabled, false)
+            tryVerify(() => requests.length === 1, 1000)
+            compare(parseHistoryVerb(requests[0]).Cursor, "c2")
+            sendReply(page, requests.shift(), { Rows: p2, Next: "c3", Archived: 0, Total: 6, Rev: 1 }, "")
+            tryVerify(() => requests.length === 1, 1000)
+            compare(page.selectingAll, true)
+            compare(page.selectedCount, 4)
+            compare(dl.enabled, false)
+            compare(parseHistoryVerb(requests[0]).Cursor, "c3")
+            sendReply(page, requests.shift(), { Rows: p3, Next: "", Archived: 0, Total: 6, Rev: 1 }, "")
+            tryVerify(() => !page.selectingAll, 1000)
+            compare(page.selectedCount, 6)
+            compare(dl.enabled, true)
+            compare(arch.enabled, true)
+            compare(del.enabled, true)
+
+            // Pressing again chooses none.
+            page.toggleAll()
+            compare(page.selectedCount, 0)
+            compare(dl.enabled, false)
+
+            // Failed page stops loading and keeps what was already chosen.
+            page.endSelecting(false)
+            page.visible = false
+            requests = []
+            page.visible = true
+            tryVerify(() => requests.length === 1, 1000)
+            sendReply(page, requests.shift(), { Rows: p1, Next: "c2", Archived: 0, Total: 6, Rev: 2 }, "")
+            tryVerify(() => page.rowCount === 2, 1000)
+            enterSelectionByMenu(page)
+            page.toggleAll()
+            compare(page.selectingAll, true)
+            tryVerify(() => requests.length === 1, 1000)
+            sendReply(page, requests.shift(), null, "org.example.HistoryError")
+            tryVerify(() => !page.selectingAll, 1000)
+            compare(page.selectedCount, 2)
+            compare(dl.enabled, true)
+
+            // Changing search while loading stops it and keeps what was chosen.
+            page.retryNext()
+            tryVerify(() => requests.length === 1, 1000)
+            // Restart toggleAll with pending next load.
+            page.toggleAll()
+            compare(page.selectingAll, true)
+            const search = findByName(page, "aiHistorySearchInput")
+            search.text = "Cuộc 5"
+            compare(page.selectingAll, false)
+            sendReply(page, requests.shift(), { Rows: p2, Next: "c3", Archived: 0, Total: 6, Rev: 2 }, "")
+            compare(page.selectedCount, 2)
+        }
+
+        function test_selection_drops_vanished_row() {
+            const page = openPage(4)
+            enterSelectionByMenu(page)
+            mouseClick(rowOf(page, 1))
+            mouseClick(rowOf(page, 2))
+            mouseClick(rowOf(page, 3))
+            compare(page.selectedCount, 3)
+
+            // Confirming delete, then row 2 vanishes on reload: dropped and confirm closed.
+            mouseClick(findByName(page, "aiHistoryBarDelete"))
+            compare(page.confirmingMany, true)
+            reload(page, [
+                makeRow(hexId(1), "Cuộc 1", "Hydrogen", "10:00", "today", false, ""),
+                makeRow(hexId(3), "Cuộc 3", "Hydrogen", "10:00", "today", false, ""),
+                makeRow(hexId(4), "Cuộc 4", "Hydrogen", "10:00", "today", false, "")
+            ])
+            compare(page.confirmingMany, false)
+            compare(page.selectedCount, 2)
+            compare(rowOf(page, 1).selected, true)
+            compare(rowOf(page, 3).selected, true)
+
+            // Failed full reload keeps existing selection.
+            requests = []
+            page.rev += 1
+            sendReply(page, requests.shift(), null, "org.example.HistoryError")
+            tryVerify(() => page.hasError, 1000)
+            compare(page.selectedCount, 2)
+        }
+
+        function test_selection_1000_limit() {
+            const page = loadPage(false, "366", { viewedChat: "" })
+            const log = watchBulk(page)
+            page.refresh()
+            const rows1001 = makeBulkRows(1001, 1)
+            sendReply(page, requests.shift(), { Rows: rows1001, Next: "", Archived: 0, Total: 1001, Rev: 1 }, "")
+            tryVerify(() => page.rowCount === 1001, 1000)
+
+            enterSelectionByMenu(page)
+            page.toggleAll()
+            compare(page.selectedCount, 1001)
+            const dl = findByName(page, "aiHistoryBarDownload")
+            const arch = findByName(page, "aiHistoryBarArchive")
+            const del = findByName(page, "aiHistoryBarDelete")
+            compare(dl.enabled, false)
+            compare(arch.enabled, false)
+            compare(del.enabled, false)
+            page.requestDownloadMany()
+            page.requestArchiveMany(false)
+            page.beginDeleteMany(false)
+            compare(log.downloadMany.length, 0)
+            compare(log.archiveMany.length, 0)
+            compare(page.confirmingMany, false)
+
+            // Dropping to 1000 re-enables all three buttons.
+            page.toggleSelected(hexId(1001))
+            compare(page.selectedCount, 1000)
+            compare(dl.enabled, true)
+            compare(arch.enabled, true)
+            compare(del.enabled, true)
+        }
+
+        function test_selection_keyboard_and_focus() {
+            const page = openPage(5)
+            const log = watchBulk(page)
+            // Initial focus stays on the row that had it.
+            rowOf(page, 3).forceActiveFocus(Qt.TabFocusReason)
+            page.startSelecting()
+            compare(describe(focused()), "aiHistoryRow@Cuộc 3")
+
+            // Rows are checkboxes; Space, Return and click toggle; never open/menu/rename/pin.
+            compare(rowOf(page, 3).Accessible.role, Accessible.CheckBox)
+            compare(rowOf(page, 3).Accessible.checked, false)
+            keyClick(Qt.Key_Space)
+            compare(rowOf(page, 3).selected, true)
+            compare(rowOf(page, 3).Accessible.checked, true)
+            keyClick(Qt.Key_Return)
+            compare(rowOf(page, 3).selected, false)
+            keyClick(Qt.Key_Enter)
+            compare(rowOf(page, 3).selected, true)
+            compare(log.opened.length, 0)
+            keyClick(Qt.Key_Menu)
+            compare(page.rowMenuOpen, false)
+            page.beginRename(hexId(3))
+            compare(page.editingRowId, "")
+            page.requestPin(hexId(3), true, true)
+            compare(log.sent.length, 0)
+            mouseClick(rowOf(page, 3), 20, 20, Qt.RightButton)
+            compare(page.rowMenuOpen, false)
+
+            // Entering with no focused row focuses the first row.
+            page.endSelecting(true)
+            headerButton.forceActiveFocus(Qt.TabFocusReason)
+            page.startSelecting()
+            compare(describe(focused()), "aiHistoryRow@Cuộc 1")
+
+            // Delete confirmation focus starts on Hủy; HHH guards Xóa.
+            keyClick(Qt.Key_Space)
+            compare(page.selectedCount, 1)
+            const del = findByName(page, "aiHistoryBarDelete")
+            del.forceActiveFocus(Qt.TabFocusReason)
+            keyPress(Qt.Key_Space)
+            keyRelease(Qt.Key_Space)
+            const cancelBtn = findByName(page, "aiHistoryBarConfirmCancel")
+            const confirmDelBtn = findByName(page, "aiHistoryBarConfirmDelete")
+            verify(page.confirmingMany)
+            verify(cancelBtn.activeFocus)
+
+            // Leaving confirmation to another row ends it without deleting.
+            rowOf(page, 2).forceActiveFocus(Qt.TabFocusReason)
+            compare(page.confirmingMany, false)
+            compare(log.deleteMany.length, 0)
+
+            // Key released on confirm Xóa without beginning on it does not delete.
+            page.beginDeleteMany(true)
+            keyClick(Qt.Key_Tab)
+            verify(confirmDelBtn.activeFocus)
+            keyRelease(Qt.Key_Space)
+            compare(log.deleteMany.length, 0)
+
+            // Fresh press on confirm Xóa deletes.
+            keyClick(Qt.Key_Return)
+            compare(log.deleteMany.length, 1)
+        }
+
+        function test_selection_refused_and_accepted_actions() {
+            const page = openPage(5)
+            const log = watchBulk(page)
+            enterSelectionByMenu(page)
+            mouseClick(rowOf(page, 1))
+            mouseClick(rowOf(page, 2))
+            compare(page.selectedCount, 2)
+
+            const cases = [
+                { err: "org.example.ChatBusy", text: "Dừng câu trả lời trước." },
+                { err: "org.example.NoRoom", text: "Lịch sử đã đầy 50 MiB." },
+                { err: "org.example.HistoryError", text: "Không lưu được lịch sử." },
+                { err: "", text: "" }
+            ]
+            for (const c of cases) {
+                page.requestArchiveMany(true)
+                const sent = log.archiveMany[log.archiveMany.length - 1]
+                verify(sent.no > 0)
+                // Wrong action number is ignored.
+                const wrong = "chat-archive:" + JSON.stringify({ IDs: sent.ids, On: true, No: sent.no + 999 })
+                page.actionFailed(wrong, "org.example.NoRoom")
+                compare(page.actionErrorText, "")
+                page.actionFailed(sent.req, c.err)
+                compare(page.selecting, true)
+                compare(page.selectedCount, 2)
+                compare(page.actionErrorText, c.text)
+                if (requests.length)
+                    sendReply(page, requests.shift(), listData(page, plainRows(5)), "")
+            }
+
+            // A late reply from an earlier selection session does not end a new one.
+            enterSelectionByMenu(page)
+            mouseClick(rowOf(page, 1))
+            page.requestArchiveMany(true)
+            const oldArch = log.archiveMany[log.archiveMany.length - 1]
+            page.endSelecting(false)
+            enterSelectionByMenu(page)
+            mouseClick(rowOf(page, 3))
+            page.actionSucceeded(oldArch.req, 3, 4)
+            compare(page.selecting, true)
+            compare(page.selectedCount, 1)
+
+            // Accepted archive-many ends selection with no undo strip.
+            const before = log.archiveMany.length
+            page.requestArchiveMany(true)
+            compare(log.archiveMany.length, before + 1, "no new request was sent")
+            const arch = log.archiveMany[log.archiveMany.length - 1]
+            page.actionSucceeded(arch.req, 1, 2)
+            compare(page.selecting, false)
+            compare(page.selectedCount, 0)
+            compare(page.undoItem, null)
+
+            // Accepted delete-many ends selection with no undo strip.
+            enterSelectionByMenu(page)
+            mouseClick(rowOf(page, 1))
+            page.beginDeleteMany(true)
+            keyClick(Qt.Key_Tab)
+            keyClick(Qt.Key_Return)
+            const del = log.deleteMany[log.deleteMany.length - 1]
+            page.actionFailed(del.req, "org.example.ChatBusy")
+            compare(page.confirmingMany, false)
+            compare(page.selecting, true)
+            compare(page.actionErrorText, "Dừng câu trả lời trước.")
+            page.beginDeleteMany(true)
+            keyClick(Qt.Key_Tab)
+            keyClick(Qt.Key_Return)
+            const del2 = log.deleteMany[log.deleteMany.length - 1]
+            page.actionSucceeded(del2.req, 2, 3)
+            compare(page.selecting, false)
+            compare(page.selectedCount, 0)
+            compare(page.undoItem, null)
+        }
+
+        function test_closing_page_or_tab_in_selection() {
+            const page = openPage(5)
+            enterSelectionByMenu(page)
+            mouseClick(rowOf(page, 1))
+            mouseClick(findByName(page, "aiHistoryBarDelete"))
+            compare(page.selecting, true)
+            compare(page.confirmingMany, true)
+            compare(page.selectedCount, 1)
+
+            // Hiding tab/page clears selection mode and confirmation.
+            page.visible = false
+            compare(page.selecting, false)
+            compare(page.confirmingMany, false)
+            compare(page.selectedCount, 0)
+            page.visible = true
+            tryVerify(() => requests.length >= 1, 1000)
+            sendReply(page, requests.shift(), listData(page, plainRows(5)), "")
+            tryVerify(() => page.rowCount === 5, 1000)
+            compare(page.selecting, false)
+
+            // Sign-out clears selection mode.
+            enterSelectionByMenu(page)
+            mouseClick(rowOf(page, 2))
+            page.phase = "login"
+            compare(page.selecting, false)
+            compare(page.selectedCount, 0)
+
+            // Closing loader destroys cleanly.
+            loader.setSource("")
+            compare(loader.item, null)
+        }
+
+        function chooseForDelete(page, numbers) {
+            for (const n of numbers)
+                page.toggleSelected(hexId(n))
+            const del = findByName(page, "aiHistoryBarDelete")
+            del.forceActiveFocus(Qt.TabFocusReason)
+            keyClick(Qt.Key_Space)
+            keyClick(Qt.Key_Tab)
+        }
+
+        function test_double_click_on_delete_does_not_delete() {
+            const page = openPage(5)
+            const log = watchBulk(page)
+            enterSelectionByMenu(page)
+            mouseClick(rowOf(page, 1))
+            waitForPolish(drawnPanel)
+            const del = findByName(page, "aiHistoryBarDelete")
+            const confirm = findByName(page, "aiHistoryBarConfirmDelete")
+            const bar = findByName(page, "aiHistoryBar")
+            mouseClick(del, del.width - 24, del.height / 2)
+            tryVerify(() => page.confirmingMany && confirm.visible && confirm.x >= 0, 1000)
+            waitForPolish(drawnPanel)
+            const second = confirm.mapToItem(del, confirm.width / 2, confirm.height / 2)
+            verify(del.contains(second), "the second click of the test must be where the first one can be")
+            mouseClick(confirm)
+            compare(log.deleteMany.length, 0, "a double click must not delete")
+            compare(page.confirmingMany, true)
+            tryVerify(() => !confirm.guarded, 3000)
+            mouseClick(confirm)
+            compare(log.deleteMany.length, 1)
+        }
+
+        function test_focus_after_deleting_chosen_rows_data() {
+            return [
+                { tag: "middle", chosen: [2, 3, 4], from: 3, left: [1, 5], want: 5, reloadFirst: false },
+                { tag: "last", chosen: [3, 4, 5], from: 4, left: [1, 2], want: 2, reloadFirst: false },
+                { tag: "reload-before-reply", chosen: [2, 3, 4], from: 3, left: [1, 5], want: 5, reloadFirst: true },
+                { tag: "own-row-kept", chosen: [2, 3], from: 4, left: [1, 4, 5], want: 4, reloadFirst: false }
+            ]
+        }
+
+        function test_focus_after_deleting_chosen_rows(d) {
+            const page = openPage(5)
+            const log = watchBulk(page)
+            rowOf(page, d.from).forceActiveFocus(Qt.TabFocusReason)
+            page.startSelecting()
+            chooseForDelete(page, d.chosen)
+            keyClick(Qt.Key_Return)
+            compare(log.deleteMany.length, 1)
+            const rows = d.left.map(n => makeRow(hexId(n), "Cuộc " + n, "Hydrogen", "10:00", "today", false, ""))
+            if (d.reloadFirst) {
+                reload(page, rows)
+                page.actionSucceeded(log.deleteMany[0].req, 1, 2)
+            } else {
+                page.actionSucceeded(log.deleteMany[0].req, 1, 2)
+                reload(page, rows)
+            }
+            compare(page.selecting, false)
+            tryVerify(() => describe(focused()) === "aiHistoryRow@Cuộc " + d.want, 1000,
+                      "focus is on " + describe(focused()))
+        }
+
+        function test_late_bulk_success_drops_its_ids_from_a_new_selection() {
+            const page = loadPage(false, "366", { viewedChat: "" })
+            const log = watchBulk(page)
+            page.refresh()
+            sendReply(page, requests.shift(), { Rows: makeBulkRows(20, 1), Next: "c2", Archived: 0, Total: 40, Rev: 1 }, "")
+            tryVerify(() => page.rowCount === 20, 1000)
+            enterSelectionByMenu(page)
+            chooseForDelete(page, [1])
+            keyClick(Qt.Key_Return)
+            compare(log.deleteMany.length, 1)
+            page.endSelecting(false)
+            enterSelectionByMenu(page)
+            page.toggleSelected(hexId(1))
+            page.toggleSelected(hexId(2))
+            page.actionSucceeded(log.deleteMany[0].req, 1, 2)
+            compare(page.selecting, true)
+            compare(page.selectedCount, 1)
+        }
+
+        function test_choose_all_during_a_reload() {
+            const page = loadPage(false, "366", { viewedChat: "" })
+            page.refresh()
+            const p1 = makeBulkRows(20, 1)
+            sendReply(page, requests.shift(), { Rows: p1, Next: "c2", Archived: 0, Total: 30, Rev: 1 }, "")
+            tryVerify(() => page.rowCount === 20, 1000)
+            enterSelectionByMenu(page)
+            requests = []
+            page.rev += 1
+            compare(requests.length, 1)
+            compare(page.selectAllEnabled, false, "the list is being read again")
+            sendReply(page, requests.shift(), { Rows: p1, Next: "c2", Archived: 0, Total: 30, Rev: 2 }, "")
+            page.toggleAll()
+            tryVerify(() => requests.length === 1, 1000, "the next page was not asked for")
+            compare(parseHistoryVerb(requests[0]).Cursor, "c2")
+            sendReply(page, requests.shift(), { Rows: makeBulkRows(10, 21), Next: "", Archived: 0, Total: 30, Rev: 2 }, "")
+            tryVerify(() => !page.selectingAll, 1000)
+            compare(page.selectedCount, 30)
+        }
+
+        function test_choose_all_again_chooses_none_when_pages_were_dropped() {
+            const page = loadPage(false, "366", { viewedChat: "" })
+            page.refresh()
+            const first = { Rows: makeBulkRows(20, 1), Next: "c2", Archived: 0, Total: 30, Rev: 1 }
+            const second = { Rows: makeBulkRows(10, 21), Next: "", Archived: 0, Total: 30, Rev: 1 }
+            sendReply(page, requests.shift(), first, "")
+            tryVerify(() => page.rowCount === 20, 1000)
+            enterSelectionByMenu(page)
+            page.toggleAll()
+            tryVerify(() => requests.length === 1, 1000)
+            sendReply(page, requests.shift(), second, "")
+            tryVerify(() => page.selectedCount === 30 && !page.selectingAll, 1000)
+            // A search and its end leave only the first page on screen.
+            const search = findByName(page, "aiHistorySearchInput")
+            search.text = "Cuộc 7"
+            tryVerify(() => requests.length === 1, 1000)
+            sendReply(page, requests.shift(), { Rows: makeBulkRows(1, 7), Next: "", Archived: 0, Total: 30, Rev: 1 }, "")
+            page.clearSearch()
+            tryVerify(() => requests.length === 1, 1000)
+            sendReply(page, requests.shift(), first, "")
+            tryVerify(() => page.rowCount === 20, 1000)
+            compare(page.selectedCount, 30)
+            page.toggleAll()
+            tryVerify(() => requests.length === 1, 1000)
+            sendReply(page, requests.shift(), second, "")
+            tryVerify(() => !page.selectingAll, 1000)
+            compare(page.selectedCount, 0)
+        }
+
+        function test_header_close_returns_to_the_row_data() {
+            return [{ tag: "mouse", byKey: false }, { tag: "keyboard", byKey: true }]
+        }
+
+        function test_header_close_returns_to_the_row(d) {
+            const page = openPage(5)
+            const hdr = makeHeaderFor(page, false, "366")
+            enterSelectionByMenu(page)
+            mouseClick(rowOf(page, 3))
+            const close = findByName(hdr, "aiHeaderSelectClose")
+            tryVerify(() => close.visible && close.width > 0
+                && Math.abs(close.y - (hdr.height - close.height) / 2) <= 1, 1000)
+            waitForPolish(hdr)
+            waitForRendering(hdr)
+            if (d.byKey) {
+                close.forceActiveFocus(Qt.TabFocusReason)
+                keyClick(Qt.Key_Return)
+            } else {
+                mouseClick(close)
+            }
+            compare(page.selecting, false)
+            compare(describe(focused()), "aiHistoryRow@Cuộc 3")
+        }
+
+        function test_screen_reader_can_toggle_a_row() {
+            const page = openPage(3)
+            enterSelectionByMenu(page)
+            rowOf(page, 2).Accessible.toggleAction()
+            compare(rowOf(page, 2).selected, true)
+            rowOf(page, 2).Accessible.toggleAction()
+            compare(rowOf(page, 2).selected, false)
+        }
+
+        // ---- downloads and delete all ----
+
+        function exportOf(state, done, total, name) {
+            return { State: state, Done: done === undefined ? 0 : done, Total: total === undefined ? 24 : total,
+                     Name: name || "island-ai-2026-12-23.zip", Folder: "/home/u/Downloads" }
+        }
+
+        function watchExport(page) {
+            const log = { cancel: 0, close: 0, retry: 0, folders: [], deleteAll: [] }
+            page.exportCancelRequested.connect(() => { log.cancel += 1 })
+            page.exportCloseRequested.connect(() => { log.close += 1 })
+            page.exportRetryRequested.connect(() => { log.retry += 1 })
+            page.exportFolderRequested.connect(folder => { log.folders.push(folder) })
+            page.deleteAllRequested.connect(no => {
+                log.deleteAll.push({ no: no, req: "chat-delete-all:" + JSON.stringify({ No: no }) })
+            })
+            return log
+        }
+
+        function stripPart(page, name) {
+            const strip = findByName(page, "aiExportStrip")
+            verify(strip !== null, "missing aiExportStrip")
+            return name ? findByName(strip, name) : strip
+        }
+
+        function menuEntry(page, name) {
+            page.openHistoryMenu(moreAnchor)
+            tryVerify(() => page.historyMenuOpen, 1000, "history menu did not open")
+            const entry = findByName(page.historyMenuItem.contentItem, name)
+            verify(entry !== null, "missing " + name)
+            return entry
+        }
+
+        function entryEnabled(page, name) {
+            const on = menuEntry(page, name).enabled
+            page.closeMenus()
+            tryVerify(() => !page.historyMenuOpen, 1000)
+            return on
+        }
+
+        function askDeleteAll(page) {
+            mouseClick(menuEntry(page, "aiHistoryMenuDeleteAll"))
+            tryVerify(() => page.confirmingAll === true, 1000, "Xóa toàn bộ lịch sử… did not ask")
+            waitForPolish(drawnPanel)
+        }
+
+        function matchDownloadState(d, state, drawn) {
+            const page = loadPage(d.dark, d.size, { viewedChat: hexId(2) })
+            const hdr = makeHeaderFor(page, d.dark, d.size)
+            page.refresh()
+            sendReply(page, requests.shift(), { Rows: historyDataset(), Next: "", Archived: 3, Total: 24, Rev: 1 }, "")
+            tryVerify(() => page.rowCount === 21, 1000, state + ": rows did not load")
+            waitForPolish(drawnPanel)
+            if (d.of === "zip-progress")
+                page.exportState = exportOf("running", 12)
+            else if (d.of === "zip-done")
+                page.exportState = exportOf("done", 24)
+            else if (d.of === "download-failed")
+                page.exportState = exportOf("failed", 3)
+            else
+                askDeleteAll(page)
+            const listView = listOf(page)
+            tryVerify(() => {
+                const back = findByName(hdr, "aiHeaderBack")
+                return back.visible && Math.abs(back.y - (hdr.height - back.height) / 2) <= 1
+                    && findByName(hdr, "aiHeaderMore").x > 100
+            }, 1000, state + ": header did not lay out")
+            waitForPolish(drawnPanel)
+            listView.forceLayout()
+
+            const found = []
+            const check = (item, name) => {
+                const diff = drawing.differences(item, state, name)
+                if (diff)
+                    found.push(diff)
+            }
+            check(hdr, "head")
+            check(findByName(hdr, "aiHeaderBack"), "back")
+            check(findByName(hdr, "aiHeaderTitle"), "titleText")
+            check(findByName(hdr, "aiHeaderMore"), "more")
+            check(findByName(page, "aiHistorySearch"), "search")
+            check(findByName(page, "aiHistorySearchIcon"), "searchIcon")
+            check(findByName(page, "aiHistorySearchHint"), "searchText")
+            check(findByName(page, "aiHistoryBody"), "body")
+            for (let i = 0; i < 6; ++i) {
+                const gName = "group" + i
+                if (!drawn[gName] || drawn[gName].clipped)
+                    continue
+                const matches = findAllByName(listView, "aiHistoryGroup").filter(g => g.visible && g.text === drawn[gName].text)
+                if (matches.length !== 1)
+                    found.push(state + " " + gName + ": found " + matches.length)
+                else
+                    check(matches[0], gName)
+            }
+            for (let i = 0; i < 21; ++i) {
+                if (!drawn["row" + i] || drawn["row" + i].clipped)
+                    continue
+                const slot = listView.itemAtIndex(i)
+                verify(slot !== null, state + ": missing delegate " + i)
+                check(slot.rowItem, "row" + i)
+                check(findByName(slot.rowItem, "aiHistoryRowTitle"), "rowTitle" + i)
+                check(findByName(slot.rowItem, "aiHistoryRowMeta"), "rowMeta" + i)
+            }
+            check(findByName(page, "aiScrollThumb"), "thumb")
+
+            if (d.of === "delete-all") {
+                check(findByName(page, "aiDeleteAll"), "dialog")
+                const icon = findByName(page, "aiDeleteAllIcon")
+                check(icon, "dialogIcon")
+                checkGlyph(icon, "warning", drawn.dialogIcon.fg, state + " dialogIcon")
+                check(findByName(page, "aiDeleteAllTitle"), "dialogTitle")
+                check(findByName(page, "aiDeleteAllText"), "dialogText")
+                check(findByName(page, "aiDeleteAllCancel"), "dialogAction0")
+                check(findByName(page, "aiDeleteAllConfirm"), "dialogAction1")
+            } else {
+                check(stripPart(page), "shelf")
+                const icon = stripPart(page, "aiExportStripIcon")
+                check(icon, "shelfIcon")
+                checkGlyph(icon, d.of === "zip-progress" ? "download" : d.of === "zip-done" ? "check" : "error",
+                           drawn.shelfIcon.fg, state + " shelfIcon")
+                check(stripPart(page, "aiExportStripText"), "shelfText")
+                if (d.of === "zip-done")
+                    check(stripPart(page, "aiExportStripMeta"), "shelfMeta")
+                else
+                    compare(stripPart(page, "aiExportStripMeta").visible, false)
+                check(stripPart(page, "aiExportStripAction"), "shelfAction0")
+            }
+            compare(found.join("\n"), "", state)
+        }
+
+        function test_export_progress_blocks_only_another_download() {
+            const page = openPage(5)
+            const log = watchExport(page)
+            const bulk = watchBulk(page)
+            verify(entryEnabled(page, "aiHistoryMenuDownloadAll"))
+
+            // A single .md in work shows nothing, but no other download starts.
+            page.exportFormat = "md"
+            page.exportState = exportOf("running", 0, 1, "Cuộc 1.md")
+            compare(stripPart(page).visible, false)
+            compare(entryEnabled(page, "aiHistoryMenuDownloadAll"), false)
+
+            page.exportFormat = "zip"
+            page.exportState = exportOf("running", 12)
+            const strip = stripPart(page)
+            compare(strip.visible, true)
+            compare(stripPart(page, "aiExportStripText").text, "Đang tạo tệp zip… 12/24")
+            compare(strip.Accessible.role, Accessible.ProgressBar)
+            compare(strip.Accessible.name, "Đang tạo tệp zip… 12/24")
+            compare(strip.value, 12)
+            compare(strip.minimumValue, 0)
+            compare(strip.maximumValue, 24)
+            const bar = stripPart(page, "aiExportProgressDone")
+            fuzzyCompare(bar.width, strip.width / 2, 0.5)
+            compare(entryEnabled(page, "aiHistoryMenuDownloadAll"), false)
+
+            const row = rowOf(page, 1)
+            page.openRowMenu(row.moreButton, hexId(1), "Cuộc 1", false, false)
+            tryVerify(() => page.rowMenuOpen, 1000)
+            const texts = page.rowMenuItem.entries.filter(e => e.text === "Tải xuống…")
+            compare(texts.length, 1)
+            compare(texts[0].enabled, false)
+            page.closeMenus()
+
+            enterSelectionByMenu(page)
+            mouseClick(rowOf(page, 1))
+            compare(findByName(page, "aiHistoryBarDownload").enabled, false)
+            compare(findByName(page, "aiHistoryBarArchive").enabled, true)
+            compare(findByName(page, "aiHistoryBarDelete").enabled, true)
+            page.requestDownloadMany()
+            compare(bulk.downloadMany.length, 0)
+            page.exportState = null
+            compare(findByName(page, "aiHistoryBarDownload").enabled, true)
+            compare(log.close, 0)
+        }
+
+        function test_export_cancel_is_asked_once() {
+            const page = openPage(5)
+            const log = watchExport(page)
+            page.exportState = exportOf("running", 1)
+            const cancel = stripPart(page, "aiExportStripAction")
+            compare(cancel.text, "Hủy")
+            cancel.forceActiveFocus(Qt.TabFocusReason)
+            keyClick(Qt.Key_Return)
+            compare(log.cancel, 1)
+            compare(cancel.enabled, false)
+            tryVerify(() => isUsable(page, focused()), 1000, "focus is on " + describe(focused()))
+            page.exportState = exportOf("running", 2)
+            compare(cancel.enabled, false)
+            mouseClick(cancel)
+            compare(log.cancel, 1)
+            page.exportState = null
+            compare(stripPart(page).visible, false)
+            page.exportState = exportOf("running", 0)
+            compare(cancel.enabled, true)
+        }
+
+        function test_export_done_is_closed_by_opening_the_folder() {
+            const page = openPage(5)
+            const log = watchExport(page)
+            const req = watchPage(page)
+            page.exportState = exportOf("done", 24)
+            compare(stripPart(page, "aiExportStripText").text, "Đã lưu island-ai-2026-12-23.zip")
+            compare(stripPart(page, "aiExportStripMeta").text, "Không gồm tệp đính kèm.")
+            const open = stripPart(page, "aiExportStripAction")
+            compare(open.text, "Mở thư mục")
+            open.forceActiveFocus(Qt.TabFocusReason)
+            keyClick(Qt.Key_Return)
+            compare(log.folders, ["/home/u/Downloads"])
+            compare(log.close, 1)
+            compare(stripPart(page).visible, false)
+            tryVerify(() => isUsable(page, focused()), 1000, "focus is on " + describe(focused()))
+            // The same state again, then another action: nothing more is asked.
+            page.exportState = exportOf("done", 24)
+            compare(stripPart(page).visible, false)
+            page.requestPin(hexId(1), true, false)
+            compare(req.sent.length, 1)
+            compare(log.close, 1)
+        }
+
+        function test_export_result_goes_with_the_next_action_data() {
+            const out = []
+            for (const state of ["done", "failed"])
+                for (const action of ["pin", "archive", "delete", "rename", "select", "download", "downloadAll", "deleteAll"])
+                    out.push({ tag: state + "-" + action, state: state, action: action })
+            return out
+        }
+
+        function test_export_result_goes_with_the_next_action(d) {
+            const page = openPage(5)
+            const log = watchExport(page)
+            page.exportState = exportOf(d.state, 24)
+            compare(stripPart(page).visible, true)
+            // A search is not an action.
+            page.applySearch("x")
+            page.applySearch("")
+            requests = []
+            compare(log.close, 0)
+            if (d.action === "pin")
+                page.requestPin(hexId(1), true, false)
+            else if (d.action === "archive")
+                page.requestArchive(hexId(1), true, false)
+            else if (d.action === "delete") {
+                page.beginDelete(hexId(1))
+                page.confirmDelete(true)
+            } else if (d.action === "rename") {
+                page.beginRename(hexId(1))
+                page.commitRename(true)
+            } else if (d.action === "select")
+                page.startSelecting()
+            else if (d.action === "download" || d.action === "downloadAll") {
+                const entries = d.action === "download" ? null : menuEntry(page, "aiHistoryMenuDownloadAll")
+                if (entries)
+                    mouseClick(entries)
+                else {
+                    page.openRowMenu(rowOf(page, 1).moreButton, hexId(1), "Cuộc 1", false, false)
+                    tryVerify(() => page.rowMenuOpen, 1000)
+                    const menu = page.rowMenuItem
+                    menu.activate(menu.entries.findIndex(e => e.text === "Tải xuống…"))
+                }
+            } else
+                askDeleteAll(page)
+            compare(log.close, 1)
+            compare(stripPart(page).visible, false)
+        }
+
+        function test_export_result_closes_with_the_page_data() {
+            return [
+                { tag: "done-hidden", state: "done", how: "hide", asks: 1 },
+                { tag: "failed-hidden", state: "failed", how: "hide", asks: 1 },
+                { tag: "done-destroyed", state: "done", how: "destroy", asks: 1 },
+                { tag: "done-sign-out", state: "done", how: "login", asks: 1 },
+                { tag: "running-hidden", state: "running", how: "hide", asks: 0 },
+                { tag: "running-destroyed", state: "running", how: "destroy", asks: 0 }
+            ]
+        }
+
+        function test_export_result_closes_with_the_page(d) {
+            const page = openPage(5)
+            const log = watchExport(page)
+            page.exportState = exportOf(d.state, 12)
+            if (d.how === "hide")
+                page.visible = false
+            else if (d.how === "login")
+                page.phase = "login"
+            else
+                loader.setSource("")
+            tryVerify(() => log.close === d.asks, 1000, "asked " + log.close + " times")
+            wait(0)
+            compare(log.close, d.asks)
+        }
+
+        function test_export_failed_offers_another_try() {
+            const page = openPage(5)
+            const log = watchExport(page)
+            page.exportState = exportOf("failed", 3)
+            compare(stripPart(page, "aiExportStripText").text,
+                    "Không lưu được tệp. Kiểm tra dung lượng hoặc chọn thư mục khác.")
+            const retry = stripPart(page, "aiExportStripAction")
+            compare(retry.text, "Thử lại")
+            mouseClick(retry)
+            compare(log.retry, 1)
+            compare(log.close, 0)
+            compare(stripPart(page).visible, true)
+            // A dialog that was cancelled leaves it; the new export replaces it.
+            page.exportState = null
+            page.exportState = exportOf("running", 0)
+            compare(stripPart(page, "aiExportStripAction").text, "Hủy")
+        }
+
+        function test_export_md_result_is_shown_like_the_zip() {
+            const page = openPage(5)
+            page.exportFormat = "md"
+            page.exportState = exportOf("done", 1, 1, "Cuộc 1.md")
+            compare(stripPart(page).visible, true)
+            compare(stripPart(page, "aiExportStripText").text, "Đã lưu Cuộc 1.md")
+            page.exportState = exportOf("failed", 0, 1, "Cuộc 1.md")
+            compare(stripPart(page).visible, true)
+        }
+
+        function test_export_name_is_cut_in_the_middle() {
+            const page = openPage(5)
+            page.exportState = exportOf("done", 24, 24, "bao-cao-" + "rat-dai-".repeat(20) + "2026.zip")
+            const words = stripPart(page, "aiExportStripText")
+            const open = stripPart(page, "aiExportStripAction")
+            compare(words.elide, Text.ElideMiddle)
+            verify(words.truncated, "a long name must be cut")
+            compare(words.lineCount, 1)
+            verify(words.mapToItem(open, words.width, 0).x <= 0, "the name must not reach under the button")
+        }
+
+        function test_export_name_stays_on_one_line() {
+            const page = openPage(5)
+            page.exportState = exportOf("done", 1, 1, "a\nb\u2028c.zip")
+            compare(stripPart(page, "aiExportStripText").text, "Đã lưu a b c.zip")
+            compare(stripPart(page, "aiExportStripText").lineCount, 1)
+        }
+
+        function test_export_end_is_announced_once() {
+            const page = openPage(5)
+            const said = []
+            stripPart(page).announce = text => said.push(text)
+            page.exportState = exportOf("running", 1)
+            page.exportState = exportOf("running", 2)
+            compare(said.length, 0)
+            page.exportState = exportOf("done", 24)
+            page.exportState = exportOf("done", 24)
+            compare(said, ["Đã lưu island-ai-2026-12-23.zip. Không gồm tệp đính kèm."])
+            page.exportState = null
+            page.exportState = exportOf("failed", 3)
+            page.exportState = exportOf("failed", 3)
+            compare(said.length, 2)
+            compare(said[1], "Không lưu được tệp. Kiểm tra dung lượng hoặc chọn thư mục khác.")
+        }
+
+        // Every strip on screen, from the top; none may reach into another or into the list.
+        function checkStack(page) {
+            waitForPolish(drawnPanel)
+            const boxes = []
+            for (const name of ["aiHistoryNextError", "aiHistoryActionError", "aiHistoryUndoStrip",
+                                "aiExportStrip", "aiHistorySelectLiveStrip", "aiHistoryBar"]) {
+                const item = findByName(page, name)
+                if (item && item.visible)
+                    boxes.push({ name: name, top: item.mapToItem(page, 0, 0).y, height: item.height })
+            }
+            boxes.sort((a, b) => a.top - b.top)
+            const body = findByName(page, "aiHistoryBody")
+            let edge = body.visible ? body.y + body.height : page.bodyTop
+            for (const box of boxes) {
+                verify(box.top >= edge - 0.5, box.name + " at " + box.top + " covers what ends at " + edge)
+                edge = box.top + box.height
+            }
+            verify(edge <= page.height + 0.5, "the strips leave the page: " + edge + " > " + page.height)
+            return boxes.map(b => b.name)
+        }
+
+        function test_strips_stand_together_and_export_gives_way() {
+            const page = loadPage(false, "366", { viewedChat: "" })
+            const log = watchBulk(page)
+            page.refresh()
+            sendReply(page, requests.shift(), { Rows: makeBulkRows(20, 1), Next: "c2", Archived: 0, Total: 40, Rev: 1 }, "")
+            tryVerify(() => page.rowCount === 20, 1000)
+            page.requestArchive(hexId(1), true, false)
+            page.actionSucceeded(log.sent[log.sent.length - 1], 1, 2)
+            page.requestPin(hexId(2), true, false)
+            page.actionFailed(log.sent[log.sent.length - 1] || "", "")
+            page.exportState = exportOf("running", 12)
+            compare(checkStack(page), ["aiHistoryUndoStrip", "aiExportStrip"])
+
+            // A refused action beside them: still room for a row.
+            page.requestArchive(hexId(3), true, false)
+            page.actionFailed(log.sent[log.sent.length - 1], "org.example.ChatBusy")
+            compare(checkStack(page), ["aiHistoryActionError", "aiHistoryUndoStrip", "aiExportStrip"])
+            verify(findByName(page, "aiHistoryBody").height >= sharedTheme.item)
+            // The reloads the refused actions asked for have to end before a further page is asked for.
+            while (requests.length)
+                sendReply(page, requests.shift(), { Rows: makeBulkRows(20, 1), Next: "c2", Archived: 0, Total: 40, Rev: 1 }, "")
+
+            // And a page that did not come: the download strip is the one to wait.
+            requests = []
+            const list = listOf(page)
+            list.contentY = Math.max(list.originY, list.originY + list.contentHeight - list.height)
+            tryVerify(() => requests.length >= 1, 1000)
+            sendReply(page, requests.pop(), null, "org.example.HistoryError")
+            compare(checkStack(page), ["aiHistoryNextError", "aiHistoryActionError", "aiHistoryUndoStrip"])
+            page.retryNext()
+            compare(checkStack(page), ["aiHistoryActionError", "aiHistoryUndoStrip", "aiExportStrip"])
+        }
+
+        function test_export_strip_stands_above_the_selection_bar() {
+            const page = openPage(5, { liveChat: hexId(2) })
+            page.exportState = exportOf("running", 12)
+            enterSelectionByMenu(page)
+            mouseClick(rowOf(page, 2))
+            compare(checkStack(page), ["aiExportStrip", "aiHistorySelectLiveStrip", "aiHistoryBar"])
+        }
+
+        function test_delete_all_is_off_without_need_or_while_answering() {
+            const page = openPage(3)
+            verify(entryEnabled(page, "aiHistoryMenuDeleteAll"))
+            page.liveChat = hexId(1)
+            compare(entryEnabled(page, "aiHistoryMenuDeleteAll"), false)
+            page.liveChat = ""
+            // A new conversation that is being opened has no ID yet.
+            for (const phase of ["connecting", "streaming"]) {
+                page.phase = phase
+                compare(entryEnabled(page, "aiHistoryMenuDeleteAll"), false, phase)
+            }
+            page.phase = "ready"
+            verify(entryEnabled(page, "aiHistoryMenuDeleteAll"))
+            requests = []
+            page.rev += 1
+            sendReply(page, requests.shift(), { Rows: [], Next: "", Archived: 0, Total: 0, Rev: 2 }, "")
+            compare(entryEnabled(page, "aiHistoryMenuDeleteAll"), false)
+        }
+
+        function test_delete_all_asks_first() {
+            const page = openPage(5)
+            const log = watchExport(page)
+            let closed = 0
+            page.close.connect(() => { closed += 1 })
+            rowOf(page, 3).forceActiveFocus(Qt.TabFocusReason)
+            askDeleteAll(page)
+            const cancel = findByName(page, "aiDeleteAllCancel")
+            const confirm = findByName(page, "aiDeleteAllConfirm")
+            tryVerify(() => cancel.activeFocus, 1000, "focus is on " + describe(focused()))
+            compare(findByName(page, "aiDeleteAllTitle").text, "Xóa tất cả 6 cuộc trò chuyện?")
+            compare(page.rowCount, 5)
+            verify(findByName(page, "aiHistoryBody").visible)
+            verify(findByName(page, "aiHistorySearch").y >= findByName(page, "aiDeleteAll").height)
+
+            keyClick(Qt.Key_Escape)
+            compare(page.confirmingAll, false)
+            compare(closed, 0)
+            compare(describe(focused()), "aiHistoryRow@Cuộc 3")
+
+            askDeleteAll(page)
+            mouseClick(cancel)
+            compare(page.confirmingAll, false)
+            compare(describe(focused()), "aiHistoryRow@Cuộc 3")
+            compare(log.deleteAll.length, 0)
+        }
+
+        function test_delete_all_ends_when_left_data() {
+            return ["search", "row", "header", "answer", "hidden", "archive", "select", "nothing-left"]
+                .map(tag => ({ tag: tag }))
+        }
+
+        function test_delete_all_ends_when_left(d) {
+            const page = openPage(5)
+            const log = watchExport(page)
+            askDeleteAll(page)
+            if (d.tag === "search")
+                findByName(page, "aiHistorySearchInput").forceActiveFocus(Qt.TabFocusReason)
+            else if (d.tag === "row")
+                rowOf(page, 2).forceActiveFocus(Qt.TabFocusReason)
+            else if (d.tag === "header")
+                headerButton.forceActiveFocus(Qt.TabFocusReason)
+            else if (d.tag === "answer")
+                page.liveChat = hexId(1)
+            else if (d.tag === "hidden")
+                page.visible = false
+            else if (d.tag === "archive")
+                page.archived = true
+            else if (d.tag === "select")
+                page.startSelecting()
+            else {
+                requests = []
+                page.rev += 1
+                sendReply(page, requests.shift(), { Rows: [], Next: "", Archived: 0, Total: 0, Rev: 2 }, "")
+            }
+            compare(page.confirmingAll, false)
+            compare(log.deleteAll.length, 0)
+            if (d.tag === "row")
+                compare(describe(focused()), "aiHistoryRow@Cuộc 2")
+            else if (d.tag === "answer" || d.tag === "nothing-left" || d.tag === "archive")
+                tryVerify(() => isUsable(page, focused()), 1000, "focus is on " + describe(focused()))
+        }
+
+        function test_delete_all_is_not_hit_by_a_double_click() {
+            const page = openPage(5)
+            const log = watchExport(page)
+            askDeleteAll(page)
+            const confirm = findByName(page, "aiDeleteAllConfirm")
+            mouseClick(confirm)
+            compare(log.deleteAll.length, 0)
+            compare(page.confirmingAll, true)
+            tryVerify(() => !confirm.guarded, 3000)
+            mouseClick(confirm)
+            compare(log.deleteAll.length, 1)
+            verify(log.deleteAll[0].no > 0)
+            mouseClick(confirm)
+            compare(log.deleteAll.length, 1, "one question, one deletion")
+        }
+
+        function test_delete_all_takes_a_press_that_began_on_it() {
+            const page = openPage(5)
+            const log = watchExport(page)
+            askDeleteAll(page)
+            const cancel = findByName(page, "aiDeleteAllCancel")
+            const confirm = findByName(page, "aiDeleteAllConfirm")
+            tryVerify(() => cancel.activeFocus, 1000)
+            tryVerify(() => !confirm.guarded, 3000)
+            mousePress(cancel)
+            mouseMove(confirm)
+            mouseRelease(confirm)
+            compare(log.deleteAll.length, 0)
+            tryVerify(() => page.confirmingAll, 1000)
+            cancel.forceActiveFocus(Qt.TabFocusReason)
+            keyPress(Qt.Key_Space)
+            keyClick(Qt.Key_Tab)
+            verify(confirm.activeFocus)
+            keyRelease(Qt.Key_Space)
+            compare(log.deleteAll.length, 0)
+            keyClick(Qt.Key_Return)
+            compare(log.deleteAll.length, 1)
+        }
+
+        function test_delete_all_replies() {
+            const page = openPage(5)
+            const log = watchExport(page)
+            const send = () => {
+                askDeleteAll(page)
+                tryVerify(() => findByName(page, "aiDeleteAllCancel").activeFocus, 1000)
+                keyClick(Qt.Key_Tab)
+                keyClick(Qt.Key_Return)
+                return log.deleteAll[log.deleteAll.length - 1]
+            }
+            const cases = [
+                { err: "org.example.ChatBusy", text: "Dừng câu trả lời trước." },
+                { err: "org.example.HistoryError", text: "Không lưu được lịch sử." },
+                { err: "", text: "" }
+            ]
+            for (const c of cases) {
+                const sent = send()
+                page.actionFailed("chat-delete-all:" + JSON.stringify({ No: sent.no + 999 }), "org.example.NoRoom")
+                compare(page.confirmingAll, true)
+                compare(page.actionErrorText, "")
+                page.actionFailed(sent.req, c.err)
+                compare(page.confirmingAll, false)
+                compare(page.actionErrorText, c.text)
+                tryVerify(() => isUsable(page, focused()), 1000, "focus is on " + describe(focused()))
+                while (requests.length)
+                    sendReply(page, requests.shift(), listData(page, plainRows(5)), "")
+            }
+
+            const sent = send()
+            requests = []
+            page.actionSucceeded(sent.req, 1, 1)
+            compare(page.confirmingAll, false)
+            compare(requests.length, 1)
+            sendReply(page, requests.shift(), { Rows: [], Next: "", Archived: 0, Total: 0, Rev: 2 }, "")
+            tryVerify(() => page.rowCount === 0, 1000)
+            compare(findByName(page, "aiHistoryCenterTitle").visible, true)
+            compare(page.undoItem, null)
+            compare(describe(focused()), "aiHistorySearchInput")
+        }
+
+        // ---- choosing by hand, the question, and room for the strips ----
+
+        function searchFor(page, text) {
+            findByName(page, "aiHistorySearchInput").text = text
+            tryVerify(() => requests.length === 1, 1000, "the search was not asked for")
+        }
+
+        function answer(page, rows, total, archived, next) {
+            sendReply(page, requests.shift(), pageReply(rows, next, page.rev, archived, total), "")
+            waitForPolish(drawnPanel)
+        }
+
+        function test_a_toggle_by_hand_ends_choose_all_data() {
+            return [{ tag: "reload" }, { tag: "next-page" }]
+        }
+
+        function test_a_toggle_by_hand_ends_choose_all(d) {
+            const page = openPage(0)
+            reload(page, [])
+            page.rev += 1
+            answer(page, makeBulkRows(20, 1), 30, 0, "c2")
+            enterSelectionByMenu(page)
+            requests = []
+            page.toggleAll()
+            compare(page.selectingAll, true)
+            compare(requests.length, 1)
+            if (d.tag === "reload")
+                page.rev += 1
+            mouseClick(rowOf(page, 1))
+            compare(page.selectedCount, 19)
+            compare(page.selectingAll, false)
+            answer(page, makeBulkRows(10, 21), 30, 0, "")
+            if (d.tag === "reload")
+                answer(page, makeBulkRows(20, 1), 30, 0, "c2")
+            compare(page.selectedCount, 19)
+            compare(rowOf(page, 1).selected, false)
+        }
+
+        function test_a_second_press_leaves_a_running_choose_all_alone() {
+            const page = openPage(0)
+            page.rev += 1
+            answer(page, makeBulkRows(20, 1), 30, 0, "c2")
+            enterSelectionByMenu(page)
+            requests = []
+            page.toggleAll()
+            page.toggleAll()
+            compare(page.selectingAll, true)
+            compare(requests.length, 1)
+            answer(page, makeBulkRows(10, 21), 30, 0, "")
+            compare(page.selectedCount, 30)
+        }
+
+        function test_the_archive_ends_choose_all() {
+            const page = openPage(0)
+            page.rev += 1
+            answer(page, makeBulkRows(20, 1), 30, 0, "c2")
+            enterSelectionByMenu(page)
+            requests = []
+            page.toggleAll()
+            page.archived = true
+            compare(page.selectingAll, false)
+            page.archived = false
+            while (requests.length)
+                answer(page, makeBulkRows(20, 1), 30, 0, "c2")
+            compare(page.selecting, false)
+            compare(page.selectedCount, 0)
+            compare(requests.length, 0)
+        }
+
+        function test_an_archived_row_is_not_chosen_again_by_choose_all() {
+            const page = openPage(0)
+            const log = watchBulk(page)
+            page.rev += 1
+            answer(page, makeBulkRows(20, 1), 30, 0, "c2")
+            page.requestArchive(hexId(1), true, false)
+            enterSelectionByMenu(page)
+            requests = []
+            page.toggleAll()
+            compare(page.selectedCount, 0, "not while the row is on its way out")
+            page.actionSucceeded(log.sent[0], 1, 1)
+            compare(page.selectAllEnabled, false)
+            answer(page, makeBulkRows(20, 2), 29, 1, "c2")
+            page.toggleAll()
+            answer(page, makeBulkRows(9, 22), 29, 1, "")
+            compare(page.selectingAll, false)
+            compare(page.selectedCount, 29)
+        }
+
+        function test_the_question_ends_when_the_selection_changes() {
+            const page = openPage(5)
+            const log = watchBulk(page)
+            page.requestArchive(hexId(1), true, false)
+            enterSelectionByMenu(page)
+            for (const n of [1, 2, 3])
+                page.toggleSelected(hexId(n))
+            page.beginDeleteMany(false)
+            compare(page.confirmingMany, true)
+            page.actionSucceeded(log.sent[0], 1, 2)
+            compare(page.selectedCount, 2)
+            compare(page.confirmingMany, false)
+            compare(log.deleteMany.length, 0)
+        }
+
+        function test_no_selecting_while_archived_rows_are_still_shown() {
+            const page = openPage(3)
+            page.archived = true
+            answer(page, archiveDataset(), 6, 3, "")
+            page.archived = false
+            compare(requests.length, 1)
+            compare(entryEnabled(page, "aiHistoryMenuSelect"), false)
+            page.startSelecting()
+            compare(page.selecting, false)
+            answer(page, plainRows(3), 6, 3, "")
+            compare(entryEnabled(page, "aiHistoryMenuSelect"), true)
+        }
+
+        function test_choose_all_waits_for_the_result_of_the_search() {
+            const page = openPage(5)
+            enterSelectionByMenu(page)
+            compare(page.selectAllEnabled, true)
+            findByName(page, "aiHistorySearchInput").text = "Cuộc 1"
+            compare(page.selectAllEnabled, false, "before the debounce")
+            page.toggleAll()
+            compare(page.selectedCount, 0)
+            tryVerify(() => requests.length === 1, 1000)
+            compare(page.selectAllEnabled, false, "before the reply")
+            answer(page, plainRows(1), 6, 0, "")
+            compare(page.selectAllEnabled, true)
+            page.clearSearch()
+            compare(page.selectAllEnabled, false, "after clearing")
+        }
+
+        function test_a_late_refusal_leaves_the_focus_in_the_search_field_data() {
+            return [{ tag: "refused", err: "org.example.ChatBusy" }, { tag: "lost", err: "" }]
+        }
+
+        function test_a_late_refusal_leaves_the_focus_in_the_search_field(d) {
+            const page = openPage(5)
+            const log = watchBulk(page)
+            enterSelectionByMenu(page)
+            chooseForDelete(page, [1, 2])
+            keyClick(Qt.Key_Return)
+            compare(log.deleteMany.length, 1)
+            const search = findByName(page, "aiHistorySearchInput")
+            search.forceActiveFocus(Qt.MouseFocusReason)
+            compare(page.confirmingMany, false)
+            page.actionFailed(log.deleteMany[0].req, d.err)
+            compare(describe(focused()), "aiHistorySearchInput")
+        }
+
+        function test_an_empty_main_list_leaves_nothing_chosen_data() {
+            return [{ tag: "nothing-left", total: 0, archived: 0 }, { tag: "only-archived", total: 2, archived: 2 }]
+        }
+
+        function test_an_empty_main_list_leaves_nothing_chosen(d) {
+            const page = openPage(5)
+            const log = watchBulk(page)
+            searchFor(page, "Cuộc 1")
+            answer(page, plainRows(1), 1, 0, "")
+            enterSelectionByMenu(page)
+            chooseForDelete(page, [1])
+            keyClick(Qt.Key_Return)
+            requests = []
+            page.actionFailed(log.deleteMany[0].req, "")
+            answer(page, [], d.total, d.archived, "")
+            compare(page.selectedCount, 0)
+            compare(findByName(page, "aiHistoryBarDelete").enabled, false)
+            compare(findByName(page, "aiHistoryBarDownload").enabled, false)
+        }
+
+        function test_the_unfiltered_list_drops_what_a_lost_reply_deleted() {
+            const page = openPage(3)
+            const log = watchBulk(page)
+            searchFor(page, "Cuộc")
+            answer(page, plainRows(3), 3, 0, "")
+            enterSelectionByMenu(page)
+            chooseForDelete(page, [1, 2])
+            keyClick(Qt.Key_Return)
+            requests = []
+            page.actionFailed(log.deleteMany[0].req, "")
+            answer(page, plainRows(3).slice(2), 1, 0, "")
+            page.clearSearch()
+            answer(page, plainRows(3).slice(2), 1, 0, "")
+            compare(page.selectedCount, 0)
+        }
+
+        function test_delete_all_from_a_search_ends_on_the_empty_page_data() {
+            return [{ tag: "same-rev", newRev: 1 }, { tag: "new-rev", newRev: 2 }]
+        }
+
+        function test_delete_all_from_a_search_ends_on_the_empty_page(d) {
+            const page = openPage(5)
+            const log = watchExport(page)
+            searchFor(page, "Cuộc 1")
+            answer(page, plainRows(1), 6, 0, "")
+            askDeleteAll(page)
+            keyClick(Qt.Key_Tab)
+            keyClick(Qt.Key_Return)
+            requests = []
+            page.actionSucceeded(log.deleteAll[0].req, 1, d.newRev)
+            page.rev = d.newRev
+            compare(requests.length, 1)
+            compare(parseHistoryVerb(requests[0]).Search, "")
+            compare(page.searchText, "")
+            answer(page, [], 0, 0, "")
+            compare(findByName(page, "aiHistoryCenterTitle").visible, true)
+            compare(findByName(page, "aiHistoryCenterText").visible, false)
+        }
+
+        function undoTimerRuns(page) {
+            for (let i = 0; i < page.resources.length; ++i)
+                if (page.resources[i].objectName === "aiHistoryUndoTimer")
+                    return page.resources[i].running
+            fail("missing aiHistoryUndoTimer")
+        }
+
+        // A page with an archive to undo and a further page that did not come.
+        function openWithUndoAndPageError(log, page) {
+            page.refresh()
+            answer(page, makeBulkRows(20, 1), 40, 0, "c2")
+            page.requestArchive(hexId(1), true, false)
+            page.actionSucceeded(log.sent[log.sent.length - 1], 1, 2)
+            requests = []
+            const list = listOf(page)
+            list.contentY = Math.max(list.originY, list.originY + list.contentHeight - list.height)
+            tryVerify(() => requests.length >= 1, 1000)
+            sendReply(page, requests.pop(), null, "org.example.HistoryError")
+        }
+
+        function test_the_paging_error_waits_for_the_question_about_all() {
+            const page = loadPage(false, "366", { viewedChat: "" })
+            const log = watchBulk(page)
+            openWithUndoAndPageError(log, page)
+            compare(checkStack(page), ["aiHistoryNextError", "aiHistoryUndoStrip"])
+            askDeleteAll(page)
+            compare(checkStack(page), ["aiHistoryUndoStrip"])
+            verify(findByName(page, "aiHistoryBody").height >= sharedTheme.item, "no room for a row")
+            keyClick(Qt.Key_Escape)
+            compare(checkStack(page), ["aiHistoryNextError", "aiHistoryUndoStrip"])
+        }
+
+        function test_the_undo_strip_waits_last_and_keeps_its_time() {
+            const page = loadPage(false, "366", { viewedChat: "" })
+            const log = watchBulk(page)
+            openWithUndoAndPageError(log, page)
+            loader.height = 262
+            askDeleteAll(page)
+            compare(checkStack(page), [])
+            verify(findByName(page, "aiHistoryBody").height >= sharedTheme.item, "no room for a row")
+            verify(page.undoItem !== null)
+            verify(undoTimerRuns(page), "the undo lost its time")
+            keyClick(Qt.Key_Escape)
+            compare(checkStack(page), ["aiHistoryNextError", "aiHistoryUndoStrip"])
+        }
+
+        function test_selecting_keeps_the_undo_above_the_bar_data() {
+            return [{ tag: "before", late: false }, { tag: "late-reply", late: true }]
+        }
+
+        function test_selecting_keeps_the_undo_above_the_bar(d) {
+            const page = openPage(5, { liveChat: hexId(2) })
+            const log = watchBulk(page)
+            page.requestArchive(hexId(1), true, false)
+            if (!d.late)
+                page.actionSucceeded(log.sent[0], 1, 1)
+            enterSelectionByMenu(page)
+            if (d.late)
+                page.actionSucceeded(log.sent[0], 1, 1)
+            verify(page.undoItem !== null, "the undo is gone")
+            verify(undoTimerRuns(page), "the undo lost its time")
+            compare(checkStack(page), ["aiHistoryUndoStrip", "aiHistoryBar"])
+            mouseClick(rowOf(page, 2))
+            compare(checkStack(page), ["aiHistoryUndoStrip", "aiHistorySelectLiveStrip", "aiHistoryBar"])
+            verify(findByName(page, "aiHistoryBody").height >= sharedTheme.item, "no room for a row")
+            mouseClick(stripButton(page, "aiHistoryUndoStrip"))
+            compare(log.sent.length, 2)
+            page.actionSucceeded(log.sent[1], 1, 1)
+            compare(page.undoItem, null)
+            compare(page.selecting, true)
+        }
+
+        function test_a_held_key_presses_a_header_button_once() {
+            const page = openPage(3)
+            const hdr = makeHeaderFor(page, false, "366")
+            enterSelectionByMenu(page)
+            const all = findByName(hdr, "aiHeaderSelectAll")
+            all.pressKey({ isAutoRepeat: false })
+            compare(page.selectedCount, 3)
+            all.pressKey({ isAutoRepeat: true })
+            compare(page.selectedCount, 3)
+            all.forceActiveFocus(Qt.TabFocusReason)
+            keyClick(Qt.Key_Return)
+            compare(page.selectedCount, 0)
+            keyClick(Qt.Key_Enter)
+            compare(page.selectedCount, 3)
+        }
+
+        // Rows 1..20 of 30, row 1 then archived with the undo strip up, in the mode.
+        function openArchivedOne() {
+            const page = openPage(0)
+            page.rev += 1
+            answer(page, makeBulkRows(20, 1), 30, 0, "c2")
+            const log = watchBulk(page)
+            page.requestArchive(hexId(1), true, false)
+            page.actionSucceeded(log.sent[0], 1, 1)
+            answer(page, makeBulkRows(20, 2), 30, 1, "c2")
+            enterSelectionByMenu(page)
+            requests = []
+            return { page: page, log: log }
+        }
+
+        // Answers until the page asks no more: page 1 with first, then the rest.
+        function answerPages(page, first, rest) {
+            for (let i = 0; i < 10 && requests.length; ++i) {
+                if (parseHistoryVerb(requests[0]).Cursor === "c2")
+                    answer(page, rest, 30, 0, "")
+                else
+                    answer(page, first, 30, 0, "c2")
+            }
+            compare(requests.length, 0)
+        }
+
+        function test_choose_all_never_takes_a_row_that_undo_brought_back_data() {
+            return [{ tag: "into-the-window", later: false }, { tag: "into-a-later-page", later: true }]
+        }
+
+        function test_choose_all_never_takes_a_row_that_undo_brought_back(d) {
+            const t = openArchivedOne()
+            const page = t.page
+            page.toggleAll()
+            compare(page.selectingAll, true)
+            page.triggerUndo()
+            page.actionSucceeded(t.log.sent[1], 1, 1)
+            if (d.later)
+                answerPages(page, makeBulkRows(20, 2), [makeBulkRows(1, 1)[0]].concat(makeBulkRows(9, 22)))
+            else
+                answerPages(page, makeBulkRows(20, 1), makeBulkRows(10, 21))
+            compare(page.selectingAll, false)
+            compare(Boolean(page.selectedMap[hexId(1)]), false)
+            compare(page.selectedCount, 20)
+        }
+
+        function test_no_choose_all_while_undo_is_on_its_way() {
+            const t = openArchivedOne()
+            const page = t.page
+            page.triggerUndo()
+            compare(page.selectAllEnabled, false)
+            page.toggleAll()
+            compare(page.selectedCount, 0)
+            page.actionSucceeded(t.log.sent[1], 1, 1)
+            compare(page.selectAllEnabled, false, "the list without the row is still shown")
+            answerPages(page, makeBulkRows(20, 1), makeBulkRows(10, 21))
+            compare(page.selectAllEnabled, true)
+        }
+
+        function test_a_reload_ends_choose_all_and_keeps_the_chosen() {
+            const t = openArchivedOne()
+            const page = t.page
+            page.toggleAll()
+            page.rev += 1
+            compare(page.selectAllEnabled, false)
+            const fresh = [makeBulkRows(1, 99)[0]].concat(makeBulkRows(19, 2))
+            answerPages(page, fresh, makeBulkRows(10, 21))
+            compare(page.selectingAll, false)
+            compare(Boolean(page.selectedMap[hexId(99)]), false)
+            compare(page.selectedCount, 20)
+            compare(page.selectAllEnabled, true)
+        }
+
+        function test_a_later_page_of_another_revision_ends_choose_all() {
+            const page = openPage(0)
+            page.rev += 1
+            answer(page, makeBulkRows(20, 1), 30, 0, "c2")
+            enterSelectionByMenu(page)
+            requests = []
+            page.toggleAll()
+            sendReply(page, requests.shift(), pageReply(makeBulkRows(10, 21), "", page.rev + 1, 0, 30), "")
+            compare(page.selectingAll, false)
+            compare(page.selectedCount, 20, "a list of two revisions gives nothing more")
+            compare(requests.length, 1, "and is read again")
+            compare(parseHistoryVerb(requests[0]).Cursor, "")
+        }
+
+        function test_a_list_older_than_known_offers_neither() {
+            const page = openPage(3)
+            page.rev = 3
+            sendReply(page, requests.shift(), pageReply(plainRows(3), "", 2, 1, 4), "")
+            waitForPolish(drawnPanel)
+            compare(entryEnabled(page, "aiHistoryMenuDeleteAll"), false)
+            enterSelectionByMenu(page)
+            compare(page.selectAllEnabled, false)
+        }
+
+        function test_delete_all_needs_a_current_list_data() {
+            return [{ tag: "reload-on-its-way", fails: false }, { tag: "reload-failed", fails: true }]
+        }
+
+        function test_delete_all_needs_a_current_list(d) {
+            const page = openPage(3)
+            compare(entryEnabled(page, "aiHistoryMenuDeleteAll"), true)
+            page.rev += 1
+            if (d.fails)
+                sendReply(page, requests.shift(), null, "org.example.HistoryError")
+            compare(page.totalCount, 4)
+            compare(entryEnabled(page, "aiHistoryMenuDeleteAll"), false)
+            page.beginDeleteAll(true)
+            compare(page.confirmingAll, false)
+            if (d.fails)
+                page.retry()
+            answer(page, plainRows(3), 4, 1, "")
+            compare(entryEnabled(page, "aiHistoryMenuDeleteAll"), true)
+        }
+
+        function test_the_question_about_all_ends_when_the_list_changes_data() {
+            return [{ tag: "new-revision", how: "rev", open: false }, { tag: "another-number", how: "total", open: false },
+                    { tag: "same-list-again", how: "same", open: true }, { tag: "newer-reply", how: "newer", open: false }]
+        }
+
+        function test_the_question_about_all_ends_when_the_list_changes(d) {
+            const page = openPage(3)
+            let sent = 0
+            page.deleteAllRequested.connect(() => { sent += 1 })
+            askDeleteAll(page)
+            if (d.how === "rev") {
+                page.rev += 1
+            } else if (d.how === "newer") {
+                // The list learns of the change before the poll does.
+                page.refresh()
+                sendReply(page, requests.shift(), pageReply(plainRows(3), "", page.rev + 1, 1, 4), "")
+            } else {
+                page.refresh()
+                answer(page, plainRows(3), d.how === "total" ? 5 : 4, 1, "")
+            }
+            compare(page.confirmingAll, d.open)
+            page.confirmDeleteAll(true)
+            compare(sent, d.open ? 1 : 0)
+        }
+
+        function test_a_newer_reply_in_a_reload_ends_the_question_about_all_data() {
+            return [{ tag: "first-page" }, { tag: "later-page" }, { tag: "replaced-reload" }]
+        }
+
+        function test_a_newer_reply_in_a_reload_ends_the_question_about_all(d) {
+            const page = openPage(3)
+            let sent = 0
+            page.deleteAllRequested.connect(() => { sent += 1 })
+            const rows = plainRows(3)
+            const reply = (some, next, rev) => sendReply(page, requests.shift(), pageReply(some, next, rev, 1, 4), "")
+            askDeleteAll(page)
+            page.refresh()
+            if (d.tag === "later-page") {
+                reply([rows[0]], "c2", page.rev)
+                compare(page.confirmingAll, true, "nothing newer yet")
+                reply([rows[1]], "c3", page.rev + 1)
+            } else {
+                if (d.tag === "replaced-reload")
+                    page.refresh()
+                reply([rows[0]], "c2", page.rev + 1)
+            }
+            compare(requests.length, 1, "the reload goes on")
+            compare(page.confirmingAll, false)
+            page.confirmDeleteAll(true)
+            compare(sent, 0)
+            compare(entryEnabled(page, "aiHistoryMenuDeleteAll"), false)
+            reply(rows, "", page.rev + 1)
+            compare(entryEnabled(page, "aiHistoryMenuDeleteAll"), true)
+        }
+
+        function test_a_newer_reply_in_a_reload_withholds_choose_all() {
+            const page = openPage(3)
+            const rows = plainRows(3)
+            const reply = (some, next, rev) => sendReply(page, requests.shift(), pageReply(some, next, rev, 1, 4), "")
+            enterSelectionByMenu(page)
+            compare(page.selectAllEnabled, true)
+            page.refresh()
+            reply([rows[0]], "c2", page.rev + 1)
+            compare(page.selectAllEnabled, false)
+            page.toggleAll()
+            compare(page.selectedCount, 0)
+            reply([rows[1], rows[2]], "", page.rev + 1)
+            compare(page.selectAllEnabled, true)
+        }
+
+        function test_optional_strips_leave_room_for_an_empty_search() {
+            const page = openPage(3, { liveChat: hexId(2) })
+            const log = watchPage(page)
+            page.requestArchive(hexId(1), true, false)
+            page.actionSucceeded(log.sent[0], 1, 1)
+            answer(page, plainRows(3).slice(1), 4, 1, "")
+            enterSelectionByMenu(page)
+            page.toggleSelected(hexId(2))
+            page.exportState = { State: "running", Done: 1, Total: 3, Name: "a.zip", Folder: "/tmp" }
+            const search = findByName(page, "aiHistorySearchInput")
+            search.text = "không có"
+            tryVerify(() => requests.length === 1, 1000)
+            answer(page, [], 4, 1, "")
+            const action = findByName(page, "aiHistoryClearSearchAction")
+            tryVerify(() => action.visible, 1000)
+            waitForPolish(drawnPanel)
+            const top = item => item.mapToItem(page, 0, 0).y
+            const icon = findByName(page, "aiHistoryCenterIcon")
+            const strips = findByName(page, "aiHistoryBottomStrips")
+            const box = findByName(page, "aiHistorySearch")
+            verify(top(icon) >= top(box) + box.height, "the icon is under the search field: " + top(icon))
+            verify(top(action) + action.height <= top(strips),
+                   "the button ends at " + (top(action) + action.height) + ", the strips begin at " + top(strips))
+            // Nothing is lost: the download waits, and comes back with the rows.
+            compare(findByName(page, "aiExportStrip").visible, false)
+            page.clearSearch()
+        }
+
+        function test_every_chat_of_an_open_bulk_action_is_left_alone() {
+            const page = openPage(5)
+            const log = watchBulk(page)
+            enterSelectionByMenu(page)
+            chooseForDelete(page, [1, 2])
+            keyClick(Qt.Key_Return)
+            compare(log.deleteMany.length, 1)
+            page.endSelecting(false)
+            const second = log.deleteMany[0].ids[1]
+            page.beginRename(second)
+            compare(page.editingRowId, "")
+            page.beginDelete(second)
+            compare(page.confirmRowId, "")
+            page.requestPin(second, true, false)
+            compare(log.sent.length, 1)
+        }
+
+        function test_download_all_is_off_without_a_conversation() {
+            const page = openPage(3)
+            let asked = 0
+            page.downloadAllRequested.connect(() => { asked += 1 })
+            compare(entryEnabled(page, "aiHistoryMenuDownloadAll"), true)
+            page.rev += 1
+            answer(page, [], 0, 0, "")
+            compare(entryEnabled(page, "aiHistoryMenuDownloadAll"), false)
+            page.requestDownloadAll()
+            compare(asked, 0)
         }
     }
 }

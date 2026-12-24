@@ -9,6 +9,7 @@ import org.kde.kirigami as Kirigami
 import org.kde.kquickcontrolsaddons as KAddons
 import org.kde.plasma.workspace.dbus as DBus
 import "AiDraft.js" as AiDraft
+import "AiExport.js" as AiExport
 
 Item {
     id: chat
@@ -65,6 +66,9 @@ Item {
     onHistoryAllowedChanged: {
         if (historyAllowed)
             return
+        // A reload of the tab also passes here, with nothing left to clear.
+        if (!disposed)
+            exporter.clear()
         dropCopy()
         if (historyOpen)
             closeHistory(false)
@@ -265,7 +269,7 @@ Item {
     readonly property bool canAttach: dockActive && !chatReadOnly && !recordingActive && (phase === "ready" || phase === "streaming" || phase === "interrupted")
     readonly property bool folderDialogOpen: folderDialogLoader.item !== null && folderDialogLoader.item.visible === true
     readonly property bool fileDialogOpen: (fileDialogLoader.item !== null && fileDialogLoader.item.visible === true)
-        || folderDialogOpen
+        || folderDialogOpen || exporter.dialogOpen
     readonly property bool turnInFlight: isTurnRequest(inFlightRequest) || turnQueued
     readonly property bool sendBlockedByPending: (pending && inFlightRequest.indexOf("poll:") !== 0 && inFlightRequest !== "rec-check") || turnInFlight
     // One unsettled turn at a time, and none while the conversation is about to change.
@@ -557,6 +561,7 @@ Item {
             return false
         }
         const token = ++historyCallToken
+        const exportsAsked = exporter.generation
         let settled = false
         function received(call) {
             try {
@@ -575,6 +580,8 @@ Item {
                     return
                 }
                 const list = chat.parseReply(call.value, false, true)
+                if (list && exportsAsked === exporter.generation)
+                    exporter.apply(list.Export)
                 chat.answerHistory(serial, list, list ? "" : "malformed")
             } finally {
                 if (call)
@@ -1169,6 +1176,7 @@ Item {
     function openFolderDialog(forMention) {
         if (disposed || !dockActive)
             return
+        exporter.closeDialog()
         fileDialogLoader.active = false
         folderDialogLoader.active = false
         mentionAwaitsFolder = forMention
@@ -1178,6 +1186,7 @@ Item {
     function openFileDialog() {
         if (disposed || !dockActive)
             return
+        exporter.closeDialog()
         folderDialogLoader.active = false
         mentionAwaitsFolder = false
         fileDialogLoader.active = false
@@ -1390,7 +1399,16 @@ Item {
     }
 
     function isHistoryAction(req) {
-        return typeof req === "string" && /^(chat-rename:|chat-pin:|chat-archive:|chat-delete:|chat-delete-all$)/.test(req)
+        return typeof req === "string" && /^(chat-rename:|chat-pin:|chat-archive:|chat-delete:|chat-delete-all(:|$))/.test(req)
+    }
+
+    function isExport(req) {
+        return typeof req === "string" && /^export(:|-cancel$|-close$)/.test(req)
+    }
+
+    // What a failed worker leaves possible.
+    function worksWithoutWorker(req) {
+        return isHistoryNav(req) || isHistoryChange(req) || isExport(req) || req === "logout"
     }
 
     function enqueueHistoryAction(verb) {
@@ -1411,14 +1429,18 @@ Item {
         return isHistoryAction(req) || isRate(req)
     }
 
-    function deletedIdFrom(req) {
-        if (typeof req !== "string" || req.indexOf("chat-delete:") !== 0)
-            return ""
+    function dropDeletedDrafts(req) {
+        if (req.indexOf("chat-delete-all") === 0) {
+            for (const key of Object.keys(AiDraft.drafts)) {
+                if (/^[0-9a-f]{32}$/.test(key))
+                    AiDraft.drop(key)
+            }
+            return
+        }
         try {
-            const p = JSON.parse(req.slice("chat-delete:".length))
-            return p && Array.isArray(p.IDs) && p.IDs.length === 1 ? String(p.IDs[0] || "") : ""
+            for (const id of JSON.parse(req.slice("chat-delete:".length)).IDs)
+                AiDraft.drop(String(id))
         } catch (e) {
-            return ""
         }
     }
 
@@ -1495,10 +1517,12 @@ Item {
         switchQueued = list.some(isHistoryNav)
     }
 
-    // Leaving the tab drops what is queued, but not a sign-out.
-    function sendQueuedLogout() {
-        if (requestQueue.indexOf("logout") !== -1)
-            sessionBus.asyncCall(serviceCall("logout"), AiDraft.release, AiDraft.release)
+    // Leaving the tab drops what is queued, but not a sign-out or the stop of an export.
+    function sendOwed() {
+        for (const req of requestQueue) {
+            if (req === "logout" || req === "export-cancel")
+                sessionBus.asyncCall(serviceCall(req), AiDraft.release, AiDraft.release)
+        }
     }
 
     function clearQueue() {
@@ -1521,7 +1545,7 @@ Item {
             return false
         }
         if (phase === "failed") {
-            const kept = requestQueue.filter(r => isHistoryNav(r) || isHistoryChange(r) || r === "logout")
+            const kept = requestQueue.filter(r => worksWithoutWorker(r))
             if (kept.length === 0) {
                 clearQueue()
                 return false
@@ -1536,7 +1560,7 @@ Item {
 
     // These read files, search or change history, for seconds at worst. Stop and sign-out do not wait for them.
     function isSlow(req) {
-        return /^(attach:|mention:|find:|folder-add:|paste$|chat-rename:|chat-pin:|chat-archive:|chat-delete:|chat-delete-all$|rate:)/.test(req)
+        return /^(attach:|mention:|find:|folder-add:|paste$|chat-rename:|chat-pin:|chat-archive:|chat-delete:|chat-delete-all(:|$)|rate:|export:)/.test(req)
     }
 
     function enqueue(request) {
@@ -1553,6 +1577,7 @@ Item {
                 return false
             closeHistory(false)
             clearAllDrafts()
+            exporter.forget()
             if (!pending || isSlow(inFlightRequest)) {
                 pending = false
                 clearQueue()
@@ -1589,8 +1614,11 @@ Item {
                 }
             }
         }
-        // The end of a recording is never dropped.
-        if (requestQueue.length >= maxQueueSize && req !== "rec-stop" && req !== "rec-cancel")
+        const exportEnd = req === "export-cancel" || req === "export-close"
+        if (exportEnd && requestQueue.indexOf(req) !== -1)
+            return true
+        // The end of a recording is never dropped, nor that of an export.
+        if (requestQueue.length >= maxQueueSize && req !== "rec-stop" && req !== "rec-cancel" && !exportEnd)
             return false
         setQueue(requestQueue.concat([req]))
         if (req === stopCommand)
@@ -1609,6 +1637,8 @@ Item {
             pollTimer.interval = 250
         else if (afterAction)
             pollTimer.interval = 40
+        else if (exporter.running)
+            pollTimer.interval = 250
         else if (phase === "login" || phase === "connecting")
             pollTimer.interval = 900
         else
@@ -1626,6 +1656,14 @@ Item {
         dispatch(pollRequest(), !hasHydrated)
     }
 
+    // What a broker that is gone, or about to be asked anew, still answers means nothing.
+    function abandonCall() {
+        callSerial += 1
+        pending = false
+        inFlightRequest = ""
+        inFlightTurn = null
+    }
+
     function disconnected() {
         pollTimer.stop()
         panel.clearAll()
@@ -1641,6 +1679,7 @@ Item {
         morePending = false
         hasHydrated = false
         dragActive = false
+        exporter.forget()
         forgetVoice()
         canRecord = false
         AiDraft.voiceNotice = ""
@@ -1656,7 +1695,7 @@ Item {
         fileDialogLoader.active = false
         folderDialogLoader.active = false
         mentionAwaitsFolder = false
-        inFlightTurn = null
+        abandonCall()
         clearQueue()
         if (note === protocolErrorNote)
             note = ""
@@ -1736,6 +1775,8 @@ Item {
             return null
         }
         if (!s || typeof s !== "object" || Array.isArray(s))
+            return null
+        if (!AiExport.valid(s.Export))
             return null
         if (isHistory)
             return parseHistoryReply(s)
@@ -1900,6 +1941,7 @@ Item {
         brokerConnected = false
         hasHydrated = false
         morePending = false
+        abandonCall()
         clearQueue()
         cursor = "0:0"
         if (phase === "closed")
@@ -2027,10 +2069,31 @@ Item {
                         chat.schedulePoll(true)
                         return
                     }
+                    if (chat.isExport(req)) {
+                        exporter.refused(req, errName)
+                        if (chat.drainQueue())
+                            return
+                        // The next reply says what the broker has.
+                        chat.schedulePoll(true)
+                        return
+                    }
                     if (chat.isHistoryAction(req)) {
                         // Never repeat a mutating request; ChatBusy leaves the row as it was, and lost replies reload.
                         if (chat.historyOpen && historyLoader.item)
                             historyLoader.item.actionFailed(req, errName)
+                        if (chat.drainQueue())
+                            return
+                        chat.schedulePoll()
+                        return
+                    }
+                    // While an export runs a refused poll would be sent for ever: it
+                    // starts over from the beginning, once.
+                    if (errName === "org.example.InvalidAction" && isPoll && exporter.running) {
+                        if (!chat.hasHydrated) {
+                            chat.protocolError()
+                            return
+                        }
+                        chat.hasHydrated = false
                         if (chat.drainQueue())
                             return
                         chat.schedulePoll()
@@ -2073,6 +2136,14 @@ Item {
                     chat.protocolError()
                     return
                 }
+                // The export is not of one view, so a reply for an older one counts too. A page
+                // that is cut may leave it out; every other reply that can have it is whole.
+                if (req !== "logout" && s.State !== "closed") {
+                    if (req.indexOf("export:") === 0)
+                        exporter.accepted(req)
+                    if (isPoll ? s.Export || !s.More : chat.isExport(req))
+                        exporter.applyAnswer(s.Export)
+                }
                 const hasView = s.View !== undefined
                 const isFirstReply = !chat.brokerConnected
                 const draftRes = AiDraft.applyReply(s, req, isFirstReply, chat.composing)
@@ -2086,11 +2157,11 @@ Item {
                 }
                 if (chat.note === chat.protocolErrorNote)
                     chat.note = ""
-                const isDeleteChat = req.indexOf("chat-delete:") === 0
-                const deletedChatId = isDeleteChat ? chat.deletedIdFrom(req) : ""
-                if (isDeleteChat && deletedChatId !== "")
-                    AiDraft.drop(deletedChatId)
+                const isDeleteChat = req.indexOf("chat-delete:") === 0 || req.indexOf("chat-delete-all") === 0
+                if (isDeleteChat)
+                    chat.dropDeletedDrafts(req)
                 const prevRev = chat.chatRev
+                const prevPhase = chat.phase
                 let pageReplay = replay
                 let closedHistory = false
                 const isLogoutOrClosed = req === "logout" || s.State === "closed"
@@ -2140,6 +2211,10 @@ Item {
                     chat.pageOwed = Boolean(s.More)
                 }
                 chat.acceptPage(s, pageReplay)
+                // An export reply leaves no page to read: the end of a live turn is owed one.
+                if (chat.isExport(req) && (prevPhase === "streaming" || prevPhase === "connecting")
+                        && chat.phase !== "streaming" && chat.phase !== "connecting")
+                    chat.pageOwed = true
                 chat.finishRate(req, true)
                 const nextRev = (!isLogoutOrClosed && hasView)
                     ? (s.Rev !== undefined ? Number(s.Rev) : 0) : chat.chatRev
@@ -2239,14 +2314,14 @@ Item {
                 if (chat.phase === "failed") {
                     chat.closeShareNotice(false)
                     chat.dragActive = false
-                    const kept = chat.requestQueue.filter(r => chat.isHistoryNav(r) || chat.isHistoryChange(r) || r === "logout")
+                    const kept = chat.requestQueue.filter(r => chat.worksWithoutWorker(r))
                     chat.setQueue(kept)
                     chat.stopQueued = false
                     if (kept.length > 0) {
                         chat.drainQueue()
                         return
                     }
-                    if (isPoll && chat.morePending && chat.note !== chat.protocolErrorNote)
+                    if ((isPoll && chat.morePending || exporter.running) && chat.note !== chat.protocolErrorNote)
                         chat.schedulePoll()
                     return
                 }
@@ -2256,8 +2331,9 @@ Item {
                     return
 
                 if (!isPoll) {
+                    // An export reply leaves no page to read; the finally below sees to an owed one.
                     if (req !== "verified")
-                        chat.schedulePoll(true)
+                        chat.schedulePoll(!chat.isExport(req))
                     return
                 }
 
@@ -2295,8 +2371,10 @@ Item {
             iface: "org.example.IslandTrial",
             member: "Dispatch",
             signature: "(s)",
-            // No is the history page's own number; the broker does not get it.
-            arguments: [isHistoryAction(req) ? req.replace(/,"No":\d+\}$/, "}") : req]
+            // No is the history page's own number; the broker does not get it, and
+            // takes "chat-delete-all" with nothing after it.
+            arguments: [req.indexOf("chat-delete-all:") === 0 ? "chat-delete-all"
+                : (isHistoryAction(req) ? req.replace(/,"No":\d+\}$/, "}") : req)]
         }
     }
 
@@ -2393,6 +2471,9 @@ Item {
 
     onPhaseChanged: {
         sendWanted = ""
+        // Signed out elsewhere, or the broker ended: the next account asks its own.
+        if (phase === "login" || phase === "closed")
+            exporter.forget()
         if (phase !== "streaming" && !openingTurn)
             stopQueued = false
         if (!canAttach) {
@@ -2427,7 +2508,7 @@ Item {
     onTransportActiveChanged: {
         if (!transportActive) {
             pollTimer.stop()
-            sendQueuedLogout()
+            sendOwed()
             clearQueue()
         }
     }
@@ -2513,6 +2594,30 @@ Item {
         font.family: aiTheme.sansFamily
         font.pixelSize: aiTheme.labelSize
         font.weight: Font.Medium
+    }
+
+    AiExporter {
+        id: exporter
+        send: req => chat.historyAllowed && chat.enqueue(req)
+        page: historyLoader.item
+        starting: chat.inFlightRequest.indexOf("export:") === 0
+            || chat.requestQueue.some(r => r.indexOf("export:") === 0)
+        // One dialog of any kind at a time.
+        onOpening: {
+            fileDialogLoader.active = false
+            folderDialogLoader.active = false
+            chat.mentionAwaitsFolder = false
+        }
+        // A list reply can be the first to speak of a running export.
+        onRunningChanged: {
+            if (chat.disposed || chat.pending)
+                return
+            // Only to start the polling, or to end the one that was for the export: an
+            // earlier poll that is due stays.
+            if (running ? !pollTimer.running || pollTimer.interval > 250
+                        : pollTimer.running && pollTimer.interval === 250)
+                chat.schedulePoll()
+        }
     }
 
     Loader {
@@ -2787,6 +2892,8 @@ Item {
             showsChat: chat.showingChatTitle
             historyOpen: chat.historyOpen
             historyArchived: historyLoader.item !== null && historyLoader.item.archived
+            historySelecting: historyLoader.item !== null && historyLoader.item.selecting
+            historySelectAllEnabled: historyLoader.item !== null && historyLoader.item.selectAllEnabled
             historyMenuOpen: historyLoader.item !== null && historyLoader.item.historyMenuOpen
             settingsVisible: !chat.narrow
             scrolled: !chat.historyOpen && panel.scrolledAbove
@@ -2798,6 +2905,14 @@ Item {
                     historyLoader.item.setArchived(false)
                 else
                     chat.closeHistory(true)
+            }
+            onSelectCloseClicked: {
+                if (historyLoader.item)
+                    historyLoader.item.endSelecting()
+            }
+            onSelectAllClicked: {
+                if (historyLoader.item)
+                    historyLoader.item.toggleAll()
             }
             onHistoryMoreClicked: anchor => {
                 if (historyLoader.item && !historyLoader.item.archived)
@@ -3866,14 +3981,27 @@ Item {
                 panel: chat
                 historyMenuAnchor: headerRow.historyMoreButton
                 waitingStripSpec: chat.waitingStripSpec
-                selectManyEnabled: false
-                downloadEnabled: false
-                deleteAllEnabled: false
+                downloadEnabled: !exporter.starting
+                exportState: exporter.shown
+                exportFormat: exporter.format
                 onRequest: (serial, verb) => chat.requestHistory(serial, verb)
                 onRenameRequested: (id, title, no) => chat.enqueueHistoryAction("chat-rename:" + JSON.stringify({ ID: id, Title: title, No: no }))
                 onPinRequested: (id, on, no) => chat.enqueueHistoryAction("chat-pin:" + JSON.stringify({ ID: id, On: Boolean(on), No: no }))
                 onArchiveRequested: (id, on, no) => chat.enqueueHistoryAction("chat-archive:" + JSON.stringify({ IDs: [id], On: Boolean(on), No: no }))
                 onDeleteRequested: (id, no) => chat.enqueueHistoryAction("chat-delete:" + JSON.stringify({ IDs: [id], No: no }))
+                onArchiveManyRequested: (ids, no) => chat.enqueueHistoryAction("chat-archive:" + JSON.stringify({ IDs: ids, On: true, No: no }))
+                onDeleteManyRequested: (ids, no) => chat.enqueueHistoryAction("chat-delete:" + JSON.stringify({ IDs: ids, No: no }))
+                onDeleteAllRequested: no => chat.enqueueHistoryAction("chat-delete-all:" + JSON.stringify({ No: no }))
+                onDownloadRequested: id => {
+                    const row = shown.rows.find(r => r.id === id)
+                    exporter.choose({ ids: [id], format: "md", title: row ? row.title : "" }, false)
+                }
+                onDownloadManyRequested: ids => exporter.choose({ ids: ids, format: "zip", title: "" }, true)
+                onDownloadAllRequested: exporter.choose({ ids: null, format: "zip", title: "" }, false)
+                onExportCancelRequested: exporter.cancel()
+                onExportCloseRequested: exporter.close()
+                onExportFolderRequested: folder => exporter.openFolder(folder)
+                onExportRetryRequested: exporter.retry()
                 onOpen: id => {
                     if (chat.switchQueued || chat.isHistoryNav(chat.inFlightRequest))
                         return

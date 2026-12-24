@@ -1,5 +1,7 @@
+import QtCore
 import QtQuick
 import QtQuick.Controls as C
+import QtQuick.Dialogs as Dialogs
 import QtQuick.Layouts
 import QtQuick.Templates as T
 import QtTest
@@ -4582,25 +4584,16 @@ Item {
                     d.of === "pinned-menu" ? "unpin" : "pin",
                     "pencil", "archive", "download", "trash"
                 ]
-                // Downloads are disabled until Tasks 11 & 12 (no TODO in UI).
-                compare(mRows[3].enabled, false, state + ": Tải xuống… must be disabled until Task 11")
+                compare(mRows[3].enabled, true, state + ": Tải xuống… is offered")
                 compare(menu.current, 0)
                 compare(drawing.differences(mRows[0], state, "menuRow0"),
                         state + " menuRow0: background expected none, got " + String(chat.theme.hover))
                 menu.current = -1
                 for (let i = 0; i < 5; ++i) {
                     const g = findGlyphInItem(mRows[i])
-                    if (i === 3) {
-                        const rowDiff = drawing.differences(mRows[i], state, "menuRow" + i)
-                        compare(rowDiff, state + " menuRow3: colour expected " + drawn.menuRow3.fg + ", got " + String(chat.theme.disabled))
-                        verify(g !== null && g.name === menuNames[i], state + ": menuIcon3 glyph")
-                        const iconDiff = drawing.differences(g, state, "menuIcon3")
-                        compare(iconDiff, state + " menuIcon3: colour expected " + drawn.menuIcon3.fg + ", got " + String(chat.theme.disabled))
-                    } else {
-                        check(mRows[i], "menuRow" + i)
-                        verify(g !== null && g.name === menuNames[i], state + ": menuIcon" + i + " glyph")
-                        check(g, "menuIcon" + i)
-                    }
+                    check(mRows[i], "menuRow" + i)
+                    verify(g !== null && g.name === menuNames[i], state + ": menuIcon" + i + " glyph")
+                    check(g, "menuIcon" + i)
                 }
                 const rules = findMenuRuleItems(menu)
                 compare(rules.length, 1, state + ": expected 1 rule")
@@ -4708,9 +4701,9 @@ Item {
             if (d.of === "history-menu") {
                 const mRows = findMenuRowItems(page.historyMenuItem)
                 compare(mRows.length, 4)
-                compare(mRows[0].enabled, false, state + ": Chọn nhiều… disabled until Task 11")
-                compare(mRows[2].enabled, false, state + ": Tải tất cả (.zip)… disabled until Task 11")
-                compare(mRows[3].enabled, false, state + ": Xóa toàn bộ lịch sử… disabled until Task 12")
+                compare(mRows[0].enabled, true, state + ": Chọn nhiều… is offered")
+                compare(mRows[2].enabled, true, state + ": Tải tất cả (.zip)… is offered")
+                compare(mRows[3].enabled, true, state + ": Xóa toàn bộ lịch sử… is offered")
                 page.closeMenus()
             }
             if (d.of === "loading") {
@@ -6599,13 +6592,37 @@ Item {
             tryVerify(() => page.nextError, 2000)
             waitForPolish(page)
             const body = findByName(page, "aiHistoryBody", [], false)
-            const nextStrip = findByName(page, "aiHistoryNextError", [], false)
+            const nextStrip = findByName(page, "aiHistoryNextError", [], true)
             const errStrip = findByName(page, "aiHistoryActionError", [], true)
             const undoStrip = findByName(page, "aiHistoryUndoStrip", [], true)
-            verify(nextStrip && nextStrip.visible && errStrip && errStrip.visible && undoStrip && undoStrip.visible)
-            verify(body.mapToItem(chat, 0, body.height).y <= nextStrip.mapToItem(chat, 0, 0).y, "list must end above nextError")
-            verify(nextStrip.mapToItem(chat, 0, nextStrip.height).y <= errStrip.mapToItem(chat, 0, 0).y, "nextError must not overlap actionError")
-            verify(errStrip.mapToItem(chat, 0, errStrip.height).y <= undoStrip.mapToItem(chat, 0, 0).y, "actionError must not overlap undoStrip")
+            const top = item => item.mapToItem(chat, 0, 0).y
+            const stacked = items => {
+                for (let i = 1; i < items.length; ++i)
+                    verify(top(items[i - 1]) + items[i - 1].height <= top(items[i]), items[i - 1].objectName + " overlaps " + items[i].objectName)
+            }
+            const gap = page.theme.gap
+            // In this window the paging error does not fit beside the other two: it waits.
+            verify(errStrip.visible && undoStrip.visible)
+            verify(page.stripRoom - (errStrip.height + gap) - (undoStrip.height + gap) < nextStrip.implicitHeight + gap,
+                   "there is room for the paging error after all")
+            compare(nextStrip.visible, false)
+            stacked([body, errStrip, undoStrip])
+
+            // A taller window holds all three.
+            const low = chat.height
+            loader.Layout.preferredHeight = 600
+            chat.availableHeight = 600
+            tryVerify(() => nextStrip.visible, 1000)
+            waitForPolish(popupLayout)
+            stacked([body, nextStrip, errStrip, undoStrip])
+
+            // Small again, it waits until the undo strip goes.
+            loader.Layout.preferredHeight = low
+            tryVerify(() => !nextStrip.visible, 1000)
+            page.clearUndo()
+            tryVerify(() => nextStrip.visible, 1000)
+            waitForPolish(popupLayout)
+            stacked([body, nextStrip, errStrip])
             chat.sessionBus = baseBus
         }
 
@@ -7030,6 +7047,7 @@ Item {
                     keyClick(Qt.Key_Down)
                     keyClick(Qt.Key_Return)
                 } else if (d.act === "delete") {
+                    keyClick(Qt.Key_Down)
                     keyClick(Qt.Key_Down)
                     keyClick(Qt.Key_Down)
                     keyClick(Qt.Key_Down)
@@ -8556,6 +8574,1305 @@ Item {
             wait(100)
             compare(broker.of("poll:").length, 0)
             compare(chat.note, chat.protocolErrorNote)
+        }
+
+        // ---- Downloads, several at once and all ----
+
+        function exportOf(state, done, total, name, folder) {
+            return { State: state, Done: done, Total: total, Name: name, Folder: folder === undefined ? "/home/u" : folder }
+        }
+
+        function fiveRows() {
+            return [historyRowObj(1, "Cuộc A", "pinned", { pinned: true }), historyRowObj(2, "Cuộc B", "today"),
+                    historyRowObj(3, "Cuộc C", "today"), historyRowObj(4, "Cuộc D", "yesterday"),
+                    historyRowObj(5, "Cuộc E", "week")]
+        }
+
+        // A broker that answers like history.go: the export is in polls, lists and
+        // the replies of the three export requests.
+        function downloadBroker(chat, rows) {
+            const b = answerBroker(chat)
+            b.list = rows || fiveRows()
+            b.exported = null
+            b.more = false
+            b.refuse = ""
+            b.rev = 1
+            b.withExport = json => {
+                const o = JSON.parse(json)
+                if (b.exported)
+                    o.Export = b.exported
+                return JSON.stringify(o)
+            }
+            b.override = req => {
+                if (req.indexOf("poll:") === 0)
+                    return { value: b.withExport(pollViewReply(b.state, b.view, b.chat, "0:0", null,
+                                                               { Rev: b.rev, More: b.more })) }
+                if (req.indexOf("history:") === 0)
+                    return { value: b.withExport(historyListJson(b.list, { rev: b.rev, total: b.list.length, archived: 2 })) }
+                if (req.indexOf("export") === 0) {
+                    if (b.refuse !== "")
+                        return { error: b.refuse }
+                    if (req.indexOf("export:") === 0) {
+                        const q = JSON.parse(req.slice(7))
+                        const at = q.Path.lastIndexOf("/")
+                        b.exported = exportOf("running", 0, q.IDs ? q.IDs.length : 7, q.Path.slice(at + 1), q.Path.slice(0, at))
+                    } else if (req === "export-cancel" || b.exported && b.exported.State !== "running") {
+                        b.exported = null
+                    }
+                    return { value: b.withExport(viewReply(b.state, b.view, b.chat, { Rev: b.rev })) }
+                }
+                if (/^(chat-archive:|chat-delete:|chat-delete-all)/.test(req))
+                    return b.refuse !== "" ? { error: b.refuse } : { value: viewReply(b.state, b.view, b.chat, { Rev: ++b.rev }) }
+                return undefined
+            }
+            chat.transportEnabled = true
+            chat.pollNow()
+            tryVerify(() => !chat.pending && chat.hasHydrated, 2000)
+            return b
+        }
+
+        function exportRequests(b) {
+            return b.sent.filter(r => r.indexOf("export") === 0)
+        }
+
+        function saveLoader(chat) {
+            return findByName(chat, "aiSaveDialogLoader", [], true)
+        }
+
+        function saveDialog(chat) {
+            tryVerify(() => saveLoader(chat) !== null && saveLoader(chat).item !== null && saveLoader(chat).item.visible,
+                      1000, "the save dialog must open")
+            return saveLoader(chat).item
+        }
+
+        function noSaveDialog(chat) {
+            tryVerify(() => saveLoader(chat) === null || saveLoader(chat).item === null, 1000, "the save dialog must be gone")
+        }
+
+        // The fallback dialog of the test overwrites selectedFile on accept(), so
+        // another place than the suggested one is given by the signal alone.
+        function choosePlace(chat, url) {
+            const dialog = saveDialog(chat)
+            if (url === undefined) {
+                dialog.accept()
+            } else {
+                dialog.selectedFile = url
+                dialog.accepted()
+            }
+            noSaveDialog(chat)
+        }
+
+        function exportStripOf(page) {
+            return findByName(page, "aiExportStrip", [], true)
+        }
+
+        function pollTimerOf(chat) {
+            return findByName(chat, "aiPollTimer", [], true)
+        }
+
+        // Which answer the export request of the test got.
+        function requestOf(b, i) {
+            return JSON.parse(exportRequests(b)[i || 0].slice(7))
+        }
+
+        function test_history_bulk_actions_are_on_and_go_through_the_queue() {
+            const chat = loadChat(false)
+            const b = downloadBroker(chat)
+            const page = openedHistory(chat, 5)
+            compare(page.selectManyEnabled, true)
+            compare(page.downloadEnabled, true)
+            compare(page.deleteAllEnabled, true)
+
+            page.startSelecting()
+            page.toggleSelected(hexId(2))
+            page.toggleSelected(hexId(3))
+            b.sent = []
+            page.requestArchiveMany()
+            tryVerify(() => !page.bulkPending && !page.selecting && !chat.pending, 2000)
+            compare(b.of("chat-archive:").length, 1)
+            compare(b.of("chat-archive:")[0], "chat-archive:" + JSON.stringify({ IDs: [hexId(2), hexId(3)], On: true }))
+
+            AiDraft.set(hexId(2), "nháp 2", 0)
+            AiDraft.set(hexId(3), "nháp 3", 0)
+            AiDraft.set(hexId(4), "nháp 4", 0)
+            tryVerify(() => !page.busy, 2000)
+            page.startSelecting()
+            page.toggleSelected(hexId(2))
+            page.toggleSelected(hexId(3))
+            page.beginDeleteMany()
+            page.confirmDeleteMany()
+            tryVerify(() => !page.bulkPending && !page.selecting && !chat.pending, 2000)
+            compare(b.of("chat-delete:")[0], "chat-delete:" + JSON.stringify({ IDs: [hexId(2), hexId(3)] }))
+            compare(AiDraft.get(hexId(2)).text, "")
+            compare(AiDraft.get(hexId(3)).text, "")
+            compare(AiDraft.get(hexId(4)).text, "nháp 4")
+        }
+
+        function test_history_delete_all_goes_bare_and_the_page_stays_data() {
+            return [{ tag: "ready", state: "ready" }, { tag: "failed", state: "failed" }, { tag: "limit", state: "limit" }]
+        }
+
+        function test_history_delete_all_goes_bare_and_the_page_stays(d) {
+            const chat = loadChat(false)
+            const b = downloadBroker(chat)
+            b.state = d.state
+            chat.pollNow()
+            tryCompare(chat, "pending", false, 2000)
+            const page = openedHistory(chat, 5)
+            AiDraft.set(hexId(4), "nháp 4", 0)
+            AiDraft.set("new", "cuộc mới", 0)
+            b.sent = []
+            page.beginDeleteAll(true)
+            compare(page.confirmingAll, true)
+            // The shown conversation goes too, so the broker moves to another view.
+            const plain = b.override
+            b.override = req => {
+                if (req !== "chat-delete-all")
+                    return plain(req)
+                b.view += 1
+                b.chat = ""
+                b.list = []
+                return { value: viewReply(b.state, b.view, "", { Rev: ++b.rev }) }
+            }
+            page.confirmDeleteAll(true)
+            tryVerify(() => !page.deletingAll && !chat.pending, 2000)
+            compare(b.of("chat-delete-all").length, 1)
+            compare(b.of("chat-delete-all")[0], "chat-delete-all")
+            compare(chat.historyOpen, true)
+            compare(page.confirmingAll, false)
+            tryCompare(page, "rowCount", 0, 2000)
+            compare(AiDraft.get(hexId(4)).text, "")
+            compare(AiDraft.get("new").text, "cuộc mới")
+        }
+
+        function test_history_delete_all_refused_shows_why() {
+            const chat = loadChat(false)
+            const b = downloadBroker(chat)
+            const page = openedHistory(chat, 5)
+            AiDraft.set(hexId(4), "nháp 4", 0)
+            b.refuse = "org.example.ChatBusy"
+            page.beginDeleteAll(true)
+            page.confirmDeleteAll(true)
+            tryCompare(page, "actionErrorText", "Dừng câu trả lời trước.", 2000)
+            compare(page.deletingAll, false)
+            compare(AiDraft.get(hexId(4)).text, "nháp 4")
+        }
+
+        function test_save_dialog_keeps_the_island_usable() {
+            const chat = loadChat(false)
+            const b = downloadBroker(chat)
+            const page = openedHistory(chat, 5)
+            compare(saveLoader(chat) === null || saveLoader(chat).item === null, true, "no dialog before it is asked for")
+            page.requestDownload(hexId(2))
+            const dialog = saveDialog(chat)
+            compare(dialog.modality, Qt.NonModal)
+            compare(dialog.fileMode, Dialogs.FileDialog.SaveFile)
+            compare(chat.fileDialogOpen, true)
+            compare(chat.historyOpen, true)
+            compare(exportRequests(b).length, 0)
+
+            // Search, and a pin, still work beside it.
+            Window.window.requestActivate()
+            page.focusSearch()
+            const search = findByName(page, "aiHistorySearchInput", [], false)
+            tryCompare(search, "activeFocus", true, 1000)
+            keyClick(Qt.Key_C)
+            compare(search.text, "c")
+            page.requestPin(hexId(3), true)
+            tryVerify(() => !page.busy && !chat.pending, 2000)
+            compare(b.of("chat-pin:").length, 1)
+            compare(saveDialog(chat).visible, true)
+
+            // One dialog at a time, either way.
+            chat.closeHistory(false)
+            tryCompare(chat, "historyOpen", false, 1000)
+            chat.openFileDialog()
+            noSaveDialog(chat)
+            const files = findByName(chat, "aiFileDialogLoader", [], true)
+            tryVerify(() => files.item !== null, 1000)
+            const again = openedHistory(chat, 5)
+            again.requestDownloadAll()
+            saveDialog(chat)
+            compare(files.item, null)
+            chat.closeHistory(false)
+            tryCompare(chat, "historyOpen", false, 1000)
+            chat.openFolderDialog(false)
+            noSaveDialog(chat)
+            const folders = findByName(chat, "aiFolderDialogLoader", [], true)
+            tryVerify(() => folders.item !== null, 1000)
+        }
+
+        function test_save_dialog_suggests_a_clean_name_data() {
+            const longTitle = "ố".repeat(80)
+            return [
+                { tag: "plain", title: "Đà Lạt tháng 12", name: "Đà Lạt tháng 12.md" },
+                { tag: "forbidden", title: 'a/b\\c:d*e?f"g<h>i|j', name: "a b c d e f g h i j.md" },
+                { tag: "percent", title: "#1 100% %20", name: "#1 100% %20.md" },
+                { tag: "control", title: "a\u0001b\n\tc\u009f\u202ed\u2028e", name: "ab cd e.md" },
+                { tag: "dots", title: " . .ẩn. . ", name: "ẩn.md" },
+                { tag: "empty", title: "", name: "Cuộc trò chuyện.md" },
+                { tag: "only-forbidden", title: "..///", name: "Cuộc trò chuyện.md" },
+                // 3 bytes each: 39 are 117 bytes.
+                { tag: "long", title: longTitle, name: "ố".repeat(39) + ".md" },
+                { tag: "long-emoji", title: "x" + "😀".repeat(40), name: "x" + "😀".repeat(29) + ".md" },
+                { tag: "cut-at-a-space", title: "a".repeat(116) + " b", name: "a".repeat(116) + ".md" }
+            ]
+        }
+
+        function test_save_dialog_suggests_a_clean_name(d) {
+            const chat = loadChat(false)
+            downloadBroker(chat, [historyRowObj(1, d.title, "today")])
+            const page = openedHistory(chat, 1)
+            page.requestDownload(hexId(1))
+            const dialog = saveDialog(chat)
+            const shown = decodeURIComponent(String(dialog.selectedFile))
+            compare(shown.slice(shown.lastIndexOf("/") + 1), d.name)
+            compare(dialog.defaultSuffix, "")
+            dialog.reject()
+        }
+
+        function test_save_dialog_names_the_zip_by_the_day_and_starts_where_the_last_ended() {
+            const chat = loadChat(false)
+            const b = downloadBroker(chat)
+            const page = openedHistory(chat, 5)
+            const day = () => {
+                const now = new Date(), two = n => (n < 10 ? "0" : "") + n
+                return now.getFullYear() + "-" + two(now.getMonth() + 1) + "-" + two(now.getDate())
+            }
+            const before = day()
+            page.requestDownloadAll()
+            let dialog = saveDialog(chat)
+            const shown = decodeURIComponent(String(dialog.selectedFile))
+            verify(shown.endsWith("/Downloads/island-ai-" + before + ".zip") || shown.endsWith("/Downloads/island-ai-" + day() + ".zip"), shown)
+            compare(String(dialog.currentFolder), String(StandardPaths.writableLocation(StandardPaths.DownloadLocation)))
+            compare(dialog.defaultSuffix, "")
+            choosePlace(chat, "file:///srv/Th%C6%B0%20m%E1%BB%A5c%20%231/a.zip")
+            tryVerify(() => exportRequests(b).length === 1 && !chat.pending, 2000)
+            b.exported = null
+            chat.pollNow()
+            tryVerify(() => page.exportState === null, 2000)
+            page.requestDownload(hexId(2))
+            dialog = saveDialog(chat)
+            compare(decodeURIComponent(String(dialog.currentFolder)), "file:///srv/Thư mục #1")
+            compare(decodeURIComponent(String(dialog.selectedFile)), "file:///srv/Thư mục #1/Cuộc B.md")
+            dialog.reject()
+        }
+
+        function test_no_request_when_the_dialog_is_cancelled_data() {
+            return [{ tag: "row" }, { tag: "selection" }, { tag: "all" }]
+        }
+
+        function test_no_request_when_the_dialog_is_cancelled(d) {
+            const chat = loadChat(false)
+            const b = downloadBroker(chat)
+            const page = openedHistory(chat, 5)
+            Window.window.requestActivate()
+            let focused = null
+            if (d.tag === "selection") {
+                page.startSelecting()
+                page.toggleSelected(hexId(2))
+                page.toggleSelected(hexId(3))
+                waitForPolish(popupLayout)
+                const button = findByName(page, "aiHistoryBarDownload", [], false)
+                mouseClick(button)
+                focused = () => button.activeFocus
+            } else if (d.tag === "row") {
+                waitForPolish(popupLayout)
+                const rows = visibleHistoryRows(page, chat)
+                rows[0].forceActiveFocus(Qt.TabFocusReason)
+                keyClick(Qt.Key_Menu)
+                tryCompare(page, "rowMenuOpen", true, 1000)
+                const entry = findMenuRowItems(page.rowMenuItem).find(i => i.text === "Tải xuống…")
+                mouseClick(entry)
+                focused = () => rows[0].moreButton.activeFocus || rows[0].activeFocus
+            } else {
+                mouseClick(findByName(chat, "aiHeaderMore", [], false))
+                tryCompare(page, "historyMenuOpen", true, 1000)
+                const entry = findByName(page.historyMenuItem, "aiHistoryMenuDownloadAll", [], false)
+                        || findByName(page.historyMenuItem.contentItem, "aiHistoryMenuDownloadAll", [], false)
+                mouseClick(entry)
+                focused = () => findByName(chat, "aiHeaderMore", [], false).activeFocus
+            }
+            b.sent = []
+            saveDialog(chat).reject()
+            noSaveDialog(chat)
+            Window.window.requestActivate()
+            tryVerify(focused, 1000, "the focus goes back where the page had it")
+            compare(exportRequests(b).length, 0)
+            compare(page.exportState, null)
+            compare(page.selecting, d.tag === "selection")
+            compare(page.selectedCount, d.tag === "selection" ? 2 : 0)
+        }
+
+        function test_download_all_includes_pinned_and_archived() {
+            const chat = loadChat(false)
+            const b = downloadBroker(chat)
+            const page = openedHistory(chat, 5)
+            compare(page.archivedCount, 2)
+            page.requestDownloadAll()
+            choosePlace(chat, "file:///home/u/all.zip")
+            tryVerify(() => exportRequests(b).length === 1 && !chat.pending, 2000)
+            // Not a list of what is on screen: the broker takes every conversation.
+            compare(exportRequests(b)[0], "export:" + JSON.stringify({ All: true, Format: "zip", Path: "/home/u/all.zip" }))
+        }
+
+        function test_download_sends_the_chosen_place_data() {
+            const odd = "file:///home/u/a%20b/%23%3F%25/%C4%90%C3%A0%20L%E1%BA%A1t"
+            return [
+                { tag: "one-row", of: "row", url: "file:///home/u/x.md", path: "/home/u/x.md", format: "md" },
+                { tag: "odd-letters", of: "row", url: odd + "/t%23%3F%2520.md", path: "/home/u/a b/#?%/Đà Lạt/t#?%20.md", format: "md" },
+                { tag: "ending-in-capitals", of: "row", url: "file:///home/u/X.MD", path: "/home/u/X.MD", format: "md" },
+                { tag: "one-as-zip", of: "one-chosen", url: "file:///home/u/mot.zip", path: "/home/u/mot.zip", format: "zip" },
+                { tag: "selection", of: "chosen", url: "file:///home/u/hai.zip", path: "/home/u/hai.zip", format: "zip" }
+            ]
+        }
+
+        function test_download_sends_the_chosen_place(d) {
+            const chat = loadChat(false)
+            const b = downloadBroker(chat)
+            const page = openedHistory(chat, 5)
+            let want = null
+            if (d.of === "row") {
+                page.requestDownload(hexId(2))
+                want = { IDs: [hexId(2)], Format: d.format, Path: d.path }
+            } else if (d.of === "all") {
+                page.requestDownloadAll()
+                want = { All: true, Format: d.format, Path: d.path }
+            } else {
+                page.startSelecting()
+                page.toggleSelected(hexId(2))
+                if (d.of === "chosen")
+                    page.toggleSelected(hexId(4))
+                page.requestDownloadMany()
+                want = { IDs: d.of === "chosen" ? [hexId(2), hexId(4)] : [hexId(2)], Format: d.format, Path: d.path }
+                compare(page.selecting, true, "the mode stays until the place is chosen")
+            }
+            b.sent = []
+            choosePlace(chat, d.url)
+            compare(page.selecting, false)
+            tryVerify(() => exportRequests(b).length === 1 && !chat.pending, 2000)
+            compare(exportRequests(b)[0], "export:" + JSON.stringify(want))
+            if (d.format === "zip") {
+                tryVerify(() => exportStripOf(page).visible, 1000)
+                compare(exportStripOf(page).running, true)
+            } else {
+                compare(exportStripOf(page).visible, false, "a running .md shows nothing")
+            }
+            compare(page.exportFormat, d.format)
+        }
+
+        // The dialog asked about overwriting the name as typed, not the one with the ending.
+        function runningExport(chat, b) {
+            b.exported = exportOf("running", 1, 4, "a.zip")
+            chat.pollNow()
+            const page = openedHistory(chat, 5)
+            tryVerify(() => exportStripOf(page) !== null && exportStripOf(page).visible && !chat.pending, 2000)
+            return page
+        }
+
+        function test_a_cancel_that_fails_gives_the_button_back_data() {
+            return [{ tag: "refused", error: "org.example.InvalidAction" },
+                    { tag: "lost", error: "org.freedesktop.DBus.Error.NoReply" }, { tag: "never-queued", error: "" }]
+        }
+
+        function test_a_cancel_that_fails_gives_the_button_back(d) {
+            const chat = loadChat(false)
+            const b = downloadBroker(chat)
+            const page = runningExport(chat, b)
+            const action = findByName(exportStripOf(page), "aiExportStripAction", [], false)
+            const exporter = findByName(chat, "aiExporter", [], true)
+            const send = exporter.send
+            if (d.error === "")
+                exporter.send = req => false
+            else
+                b.refuse = d.error
+            b.sent = []
+            mouseClick(action)
+            tryVerify(() => !chat.pending && action.enabled, 2000, "Hủy stays off")
+            compare(exportStripOf(page).running, true)
+            exporter.send = send
+            b.refuse = ""
+            b.sent = []
+            mouseClick(action)
+            tryVerify(() => b.of("export-cancel").length === 1 && page.exportState === null, 2000)
+        }
+
+        function test_a_cancel_still_owed_goes_out_when_the_tab_is_left_data() {
+            return [{ tag: "unloaded", unload: true }, { tag: "transport-off", unload: false }]
+        }
+
+        function test_a_cancel_still_owed_goes_out_when_the_tab_is_left(d) {
+            const chat = loadChat(false)
+            const b = downloadBroker(chat)
+            const page = runningExport(chat, b)
+            b.hold = req => req.indexOf("poll:") === 0
+            chat.pollNow()
+            compare(b.waiting("poll:"), 1)
+            b.sent = []
+            mouseClick(findByName(exportStripOf(page), "aiExportStripAction", [], false))
+            compare(b.of("export-cancel").length, 0, "it waits behind the poll")
+            if (d.unload)
+                loader.setSource("")
+            else
+                chat.transportEnabled = false
+            compare(b.of("export-cancel").length, 1)
+            wait(50)
+            compare(b.of("export-cancel").length, 1)
+        }
+
+        function test_a_refused_export_poll_starts_over_once_then_stops_data() {
+            return [{ tag: "recovers", refusals: 1 }, { tag: "refused-again", refusals: 100 }]
+        }
+
+        function test_a_refused_export_poll_starts_over_once_then_stops(d) {
+            const chat = loadChat(false)
+            const b = downloadBroker(chat)
+            b.exported = exportOf("running", 1, 4, "a.zip")
+            const plain = b.override
+            let left = 0
+            b.override = req => {
+                if (req.indexOf("poll:") !== 0)
+                    return plain(req)
+                if (left-- > 0)
+                    return { error: "org.example.InvalidAction" }
+                // A transcript, so that the cursor moves.
+                const blocks = req.endsWith(":0:0") ? b.blocks() : null
+                return { value: b.withExport(pollViewReply(b.state, b.view, b.chat, "2:0", blocks, { Rev: b.rev })) }
+            }
+            chat.pollNow()
+            const timer = pollTimerOf(chat)
+            tryVerify(() => !chat.pending && timer.running, 2000)
+            timer.stop()
+            b.sent = []
+            left = d.refusals
+            chat.pollNow()
+            tryVerify(() => b.of("poll:").length >= 2 && !chat.pending, 2000)
+            verify(b.of("poll:")[0].endsWith(":2:0"), b.of("poll:")[0])
+            verify(b.of("poll:")[1].endsWith(":0:0"), b.of("poll:")[1])
+            if (d.refusals === 1) {
+                compare(chat.note, "")
+                compare(chat.phase, "ready")
+                tryVerify(() => b.of("poll:").length >= 3, 2000, "the export is followed again")
+                return
+            }
+            compare(chat.note, chat.protocolErrorNote)
+            wait(600)
+            compare(b.of("poll:").length, 2)
+            compare(timer.running, false)
+        }
+
+        function test_a_list_asked_before_a_newer_poll_says_nothing() {
+            const chat = loadChat(false)
+            const b = downloadBroker(chat)
+            const page = runningExport(chat, b)
+            b.hold = req => req.indexOf("history:") === 0
+            page.refresh()
+            tryVerify(() => b.waiting("history:") === 1, 1000)
+            b.exported = exportOf("done", 4, 4, "a.zip")
+            chat.pollNow()
+            tryVerify(() => page.exportState.State === "done" && !chat.pending, 2000)
+            // What the broker had when the list was asked.
+            b.exported = exportOf("running", 1, 4, "a.zip")
+            b.release("history:")
+            compare(page.exportState.State, "done")
+        }
+
+        function test_an_export_reply_asks_for_no_quick_poll() {
+            const chat = loadChat(false)
+            const b = downloadBroker(chat)
+            const page = openedHistory(chat, 5)
+            const timer = pollTimerOf(chat)
+            page.requestDownloadAll()
+            choosePlace(chat, "file:///home/u/a.zip")
+            tryVerify(() => b.of("export:").length === 1 && !chat.pending, 2000)
+            compare(timer.running, true)
+            compare(timer.interval, 250, "the first poll of a running export")
+            b.exported = exportOf("done", 7, 7, "a.zip")
+            tryVerify(() => page.exportState.State === "done" && !chat.pending, 2000)
+            b.sent = []
+            page.exportCloseRequested()
+            tryVerify(() => b.of("export-close").length === 1 && !chat.pending, 2000)
+            compare(timer.running, false, "nothing is owed after export-close")
+            wait(100)
+            compare(b.of("poll:").length, 0)
+        }
+
+        function test_an_answer_that_ends_a_live_turn_is_followed_by_a_poll_data() {
+            return [{ tag: "streaming", state: "streaming" }, { tag: "connecting", state: "connecting" }]
+        }
+
+        function test_an_answer_that_ends_a_live_turn_is_followed_by_a_poll(d) {
+            const chat = loadChat(false)
+            const b = downloadBroker(chat)
+            b.exported = exportOf("done", 1, 1, "a.zip")
+            b.state = d.state
+            chat.pollNow()
+            const timer = pollTimerOf(chat)
+            tryVerify(() => !chat.pending && chat.phase === d.state, 2000)
+            timer.stop()
+            // The turn ends, and the reply that says so leaves no page to read.
+            b.state = "ready"
+            b.sent = []
+            findByName(chat, "aiExporter", [], true).close()
+            tryVerify(() => b.of("export-close").length === 1 && !chat.pending && chat.phase === "ready", 2000)
+            tryVerify(() => b.of("poll:").length === 1 && !chat.pending, 1000, "the end of the answer is never read")
+            wait(100)
+            compare(b.of("poll:").length, 1)
+        }
+
+        function test_the_end_of_a_turn_outlasts_what_comes_first_data() {
+            return [{ tag: "failed", state: "failed", queued: false },
+                    { tag: "ready-behind-another", state: "ready", queued: true },
+                    { tag: "failed-behind-another", state: "failed", queued: true }]
+        }
+
+        function test_the_end_of_a_turn_outlasts_what_comes_first(d) {
+            const chat = loadChat(false)
+            const b = downloadBroker(chat)
+            b.exported = exportOf("done", 1, 1, "a.zip")
+            b.state = "streaming"
+            chat.pollNow()
+            const timer = pollTimerOf(chat)
+            tryVerify(() => !chat.pending && chat.phase === "streaming", 2000)
+            timer.stop()
+            b.state = d.state
+            b.sent = []
+            b.hold = req => d.queued && req === "export-close"
+            findByName(chat, "aiExporter", [], true).close()
+            if (d.queued) {
+                chat.enqueue("export-cancel")
+                b.release("export-close")
+            }
+            tryVerify(() => b.of("poll:").length === 1 && !chat.pending, 1000, "the end of the answer is never read")
+            compare(chat.phase, d.state)
+            compare(exportRequests(b), d.queued ? ["export-close", "export-cancel"] : ["export-close"])
+            compare(b.sent.length, exportRequests(b).length + 1, "the poll goes last")
+            compare(b.sent[b.sent.length - 1].indexOf("poll:"), 0)
+            wait(150)
+            compare(b.of("poll:").length, 1)
+            compare(timer.running, false)
+        }
+
+        function test_the_first_dialog_leaves_a_newer_selection_alone() {
+            const chat = loadChat(false)
+            const b = downloadBroker(chat)
+            const page = openedHistory(chat, 5)
+            page.startSelecting()
+            page.toggleSelected(hexId(2))
+            page.requestDownloadMany()
+            saveDialog(chat)
+            page.endSelecting()
+            page.startSelecting()
+            page.toggleSelected(hexId(4))
+            choosePlace(chat, "file:///home/u/a.zip")
+            tryVerify(() => b.of("export:").length === 1, 2000)
+            compare(requestOf(b).IDs, [hexId(2)])
+            compare(page.selecting, true)
+            compare(page.selectedIds, [hexId(4)])
+        }
+
+        function test_a_reply_of_the_former_broker_means_nothing_data() {
+            return [{ tag: "restarted", gone: false }, { tag: "lost-then-back", gone: true }]
+        }
+
+        function test_a_reply_of_the_former_broker_means_nothing(d) {
+            const chat = loadChat(false)
+            const b = downloadBroker(chat)
+            const exporter = findByName(chat, "aiExporter", [], true)
+            b.hold = req => req.indexOf("poll:") === 0
+            chat.pollNow()
+            b.sent = []
+            if (d.gone) {
+                chat.disconnected()
+                compare(chat.pending, false)
+            }
+            chat.reconnect()
+            compare(b.of("poll:").length, 1, "the new broker is asked at once")
+            b.releaseNewest("poll:")
+            tryVerify(() => !chat.pending && chat.hasHydrated, 2000)
+            const phase = chat.phase
+            // What the former broker still says.
+            b.exported = exportOf("running", 1, 4, "cu.zip")
+            b.state = "streaming"
+            b.release("poll:")
+            compare(chat.phase, phase)
+            compare(exporter.shown, null)
+        }
+
+        // The broker takes the request and writes; its reply is what goes missing.
+        function answerExport(b, state, error) {
+            const plain = b.override
+            b.override = req => {
+                if (req.indexOf("export:") !== 0)
+                    return plain(req)
+                const path = JSON.parse(req.slice(7)).Path, at = path.lastIndexOf("/")
+                b.exported = exportOf(state, 0, 1, path.slice(at + 1), path.slice(0, at))
+                b.override = plain
+                return { error: error }
+            }
+        }
+
+        function test_a_lost_reply_gives_way_to_what_the_broker_reports_data() {
+            return [{ tag: "lost-done", error: "org.freedesktop.DBus.Error.NoReply", shown: "done" },
+                    // Refused: what the broker holds under that name is an older one.
+                    { tag: "refused", error: "org.example.ChatBusy", shown: "failed" }]
+        }
+
+        function test_a_lost_reply_gives_way_to_what_the_broker_reports(d) {
+            const chat = loadChat(false)
+            const b = downloadBroker(chat)
+            const page = openedHistory(chat, 5)
+            answerExport(b, "done", d.error)
+            page.requestDownload(hexId(2))
+            b.sent = []
+            choosePlace(chat, "file:///home/u/b.md")
+            tryVerify(() => !chat.pending && b.of("poll:").length >= 1, 2000)
+            compare(page.exportState.State, d.shown)
+        }
+
+        function test_try_again_takes_what_that_request_was_for_data() {
+            return [{ tag: "another-place", place: "/home/u/all.zip" }, { tag: "the-same-place", place: "/home/u/b.zip" }]
+        }
+
+        function test_try_again_takes_what_that_request_was_for(d) {
+            const chat = loadChat(false)
+            const b = downloadBroker(chat)
+            const page = openedHistory(chat, 5)
+            // The first one runs, but nothing says so yet.
+            answerExport(b, "running", "org.freedesktop.DBus.Error.NoReply")
+            b.hold = req => req.indexOf("poll:") === 0
+            page.startSelecting()
+            page.toggleSelected(hexId(2))
+            page.requestDownloadMany()
+            choosePlace(chat, "file:///home/u/b.zip")
+            tryVerify(() => b.waiting("poll:") === 1, 2000)
+            const running = b.exported
+            // So a second one is taken, and refused.
+            b.hold = req => false
+            page.requestDownloadAll()
+            choosePlace(chat, "file://" + d.place)
+            b.refuse = "org.example.ChatBusy"
+            b.release("poll:")
+            tryVerify(() => exportRequests(b).length === 2 && !chat.pending, 2000)
+            b.refuse = ""
+            b.exported = running
+            chat.pollNow()
+            tryCompare(chat, "pending", false, 2000)
+            compare(page.exportState.Name, "b.zip")
+            // The first one fails: trying again means the first one.
+            b.exported = exportOf("failed", 0, 1, "b.zip")
+            chat.pollNow()
+            tryVerify(() => exportStripOf(page).visible && exportStripOf(page).failed, 2000)
+            mouseClick(findByName(exportStripOf(page), "aiExportStripAction", [], false))
+            saveDialog(chat)
+            b.sent = []
+            choosePlace(chat, "file:///home/u/c.zip")
+            tryVerify(() => b.of("export:").length === 1 && !chat.pending, 2000)
+            compare(requestOf(b).IDs, [hexId(2)])
+        }
+
+        function test_no_second_download_while_one_is_starting_data() {
+            return [{ tag: "waiting-its-turn", held: "poll:" }, { tag: "not-yet-answered", held: "export:" }]
+        }
+
+        function test_no_second_download_while_one_is_starting(d) {
+            const chat = loadChat(false)
+            const b = downloadBroker(chat)
+            b.exported = exportOf("failed", 0, 1, "a.zip")
+            const page = openedHistory(chat, 5)
+            const exporter = findByName(chat, "aiExporter", [], true)
+            page.requestDownloadAll()
+            b.hold = req => req.indexOf(d.held) === 0
+            if (d.held === "poll:") {
+                tryCompare(chat, "pending", false, 2000)
+                chat.pollNow()
+                compare(b.waiting("poll:"), 1)
+            }
+            compare(page.canDownload, true)
+            choosePlace(chat, "file:///home/u/a.zip")
+            compare(page.canDownload, false)
+            page.requestDownload(hexId(2))
+            noSaveDialog(chat)
+            // Nor by the strip of an older one.
+            exporter.retry()
+            wait(20)
+            noSaveDialog(chat)
+            b.hold = req => false
+            b.release(d.held)
+            tryVerify(() => b.of("export:").length === 1 && !chat.pending && chat.queuedCount === 0, 2000)
+            compare(page.canDownload, false, "it runs")
+            b.exported = null
+            chat.pollNow()
+            tryVerify(() => page.canDownload, 2000)
+        }
+
+        function test_what_was_remembered_goes_with_the_tab_and_the_account_data() {
+            return [{ tag: "kept" }, { tag: "tab-reloaded" }, { tag: "broker-gone" }, { tag: "signed-out-elsewhere" }]
+        }
+
+        function test_what_was_remembered_goes_with_the_tab_and_the_account(d) {
+            let chat = loadChat(false)
+            let b = downloadBroker(chat)
+            let page = openedHistory(chat, 5)
+            page.requestDownload(hexId(3))
+            choosePlace(chat, "file:///srv/rieng/c.md")
+            tryVerify(() => exportRequests(b).length === 1 && !chat.pending, 2000)
+
+            if (d.tag === "tab-reloaded") {
+                chat = loadChat(false)
+                b = downloadBroker(chat)
+            } else if (d.tag === "broker-gone") {
+                chat.disconnected()
+                chat.reconnect()
+            } else if (d.tag === "signed-out-elsewhere") {
+                b.state = "login"
+                chat.pollNow()
+                tryCompare(chat, "phase", "login", 2000)
+                b.state = "ready"
+                chat.pollNow()
+            }
+            tryVerify(() => !chat.pending && chat.phase === "ready", 2000)
+            b.exported = exportOf("failed", 0, 1, "c.md", "/srv/rieng")
+            chat.pollNow()
+            tryCompare(chat, "pending", false, 2000)
+            if (!chat.historyOpen)
+                page = openedHistory(chat, 5)
+            tryVerify(() => exportStripOf(page).visible, 1000)
+            const kept = d.tag === "kept"
+            b.sent = []
+            mouseClick(findByName(exportStripOf(page), "aiExportStripAction", [], false))
+            if (kept) {
+                compare(decodeURIComponent(String(saveDialog(chat).selectedFile)), "file:///srv/rieng/Cuộc C.md")
+                saveDialog(chat).reject()
+                noSaveDialog(chat)
+            } else {
+                tryVerify(() => b.of("export-close").length === 1, 2000, "nothing is known to try again")
+                noSaveDialog(chat)
+            }
+            tryCompare(chat, "pending", false, 2000)
+            page.requestDownloadAll()
+            compare(String(saveDialog(chat).currentFolder),
+                    kept ? "file:///srv/rieng" : String(StandardPaths.writableLocation(StandardPaths.DownloadLocation)))
+        }
+
+        function test_the_save_dialog_needs_no_answer_of_the_bus() {
+            const chat = loadChat(false)
+            const b = downloadBroker(chat)
+            const page = openedHistory(chat, 5)
+            b.hold = req => true
+            page.requestDownloadAll()
+            verify(saveLoader(chat).item !== null && saveLoader(chat).item.visible, "no dialog")
+        }
+
+        function test_a_late_try_again_never_replaces_a_newer_choice() {
+            const chat = loadChat(false)
+            const b = downloadBroker(chat)
+            const page = openedHistory(chat, 5)
+            page.requestDownloadAll()
+            choosePlace(chat, "file:///home/u/a.zip")
+            tryVerify(() => exportRequests(b).length === 1 && !chat.pending, 2000)
+            b.exported = exportOf("failed", 0, 7, "a.zip")
+            chat.pollNow()
+            tryVerify(() => exportStripOf(page).visible && exportStripOf(page).failed && !chat.pending, 2000)
+            mouseClick(findByName(exportStripOf(page), "aiExportStripAction", [], false))
+            saveDialog(chat)
+            page.startSelecting()
+            page.toggleSelected(hexId(2))
+            page.requestDownloadMany()
+            tryVerify(() => saveLoader(chat).item !== null && saveLoader(chat).item.visible, 1000)
+            b.sent = []
+            choosePlace(chat, "file:///home/u/b.zip")
+            tryVerify(() => b.of("export:").length === 1 && !chat.pending, 2000)
+            compare(requestOf(b).IDs, [hexId(2)])
+        }
+
+        function test_a_name_without_the_ending_is_asked_again_data() {
+            return [
+                { tag: "md-dotted", of: "row", url: "file:///home/u/%C4%90%C3%A0%20%231/b%E1%BA%A3n%201.2",
+                  folder: "/home/u/Đà #1", path: "/home/u/Đà #1/bản 1.2.md", format: "md", take: true },
+                { tag: "zip-all", of: "all", url: "file:///home/u/tat.ca", folder: "/home/u", path: "/home/u/tat.ca.zip",
+                  format: "zip", take: true },
+                { tag: "zip-selection", of: "chosen", url: "file:///srv/hai.v2", folder: "/srv", path: "/srv/hai.v2.zip",
+                  format: "zip", take: true },
+                { tag: "md-bare", of: "row", url: "file:///home/u/ghi-chep", folder: "/home/u",
+                  path: "/home/u/ghi-chep.md", format: "md", take: true },
+                { tag: "zip-bare", of: "all", url: "file:///home/u/tat-ca", folder: "/home/u", path: "/home/u/tat-ca.zip",
+                  format: "zip", take: true },
+                { tag: "rejected", of: "chosen", url: "file:///srv/hai.v2", folder: "/srv", path: "/srv/hai.v2.zip",
+                  format: "zip", take: false }
+            ]
+        }
+
+        function test_a_name_without_the_ending_is_asked_again(d) {
+            const chat = loadChat(false)
+            const b = downloadBroker(chat)
+            const page = openedHistory(chat, 5)
+            if (d.of === "row") {
+                page.requestDownload(hexId(2))
+            } else if (d.of === "all") {
+                page.requestDownloadAll()
+            } else {
+                page.startSelecting()
+                page.toggleSelected(hexId(2))
+                page.requestDownloadMany()
+            }
+            const first = saveDialog(chat)
+            b.sent = []
+            first.selectedFile = d.url
+            first.accepted()
+            tryVerify(() => saveLoader(chat).item !== null && saveLoader(chat).item !== first
+                      && saveLoader(chat).item.visible, 1000, "the dialog must ask again")
+            const again = saveLoader(chat).item
+            compare(decodeURIComponent(String(again.selectedFile)), "file://" + d.path)
+            compare(decodeURIComponent(String(again.currentFolder)), "file://" + d.folder)
+            compare(exportRequests(b).length, 0, "nothing is written before the user takes the name")
+            compare(page.selecting, d.of === "chosen")
+            if (d.take)
+                again.accepted()
+            else
+                again.reject()
+            noSaveDialog(chat)
+            if (!d.take) {
+                compare(exportRequests(b).length, 0)
+                compare(page.selecting, true)
+                compare(page.selectedCount, 1)
+                return
+            }
+            tryVerify(() => exportRequests(b).length === 1 && !chat.pending, 2000)
+            compare(requestOf(b).Path, d.path)
+            compare(page.selecting, false)
+        }
+
+        function test_download_to_a_place_that_is_not_local_shows_failure() {
+            const chat = loadChat(false)
+            const b = downloadBroker(chat)
+            const page = openedHistory(chat, 5)
+            page.requestDownload(hexId(2))
+            b.sent = []
+            choosePlace(chat, "smb://host/share/x.md")
+            tryVerify(() => exportStripOf(page).visible && exportStripOf(page).failed, 1000)
+            compare(exportRequests(b).length, 0)
+            const action = findByName(exportStripOf(page), "aiExportStripAction", [], false)
+            compare(action.text, "Thử lại")
+            mouseClick(action)
+            let dialog = saveDialog(chat)
+            verify(decodeURIComponent(String(dialog.selectedFile)).endsWith("/Cuộc B.md"), String(dialog.selectedFile))
+            // Not a local file again: the strip stays.
+            choosePlace(chat, "ftp://host/x.md")
+            tryVerify(() => exportStripOf(page).visible && exportStripOf(page).failed, 1000)
+            compare(exportRequests(b).length, 0)
+            mouseClick(action)
+            choosePlace(chat, "file:///home/u/b.md")
+            tryVerify(() => exportRequests(b).length === 1 && !chat.pending, 2000)
+            compare(requestOf(b).IDs[0], hexId(2))
+            tryVerify(() => !exportStripOf(page).failed, 1000)
+        }
+
+        function test_refused_export_shows_the_failure_strip_data() {
+            return [{ tag: "busy", name: "org.example.ChatBusy" }, { tag: "invalid", name: "org.example.InvalidAction" },
+                    { tag: "history", name: "org.example.HistoryError" }, { tag: "lost", name: "org.freedesktop.DBus.Error.NoReply" },
+                    { tag: "broken-state", name: "" }]
+        }
+
+        function test_refused_export_shows_the_failure_strip(d) {
+            const chat = loadChat(false)
+            const b = downloadBroker(chat)
+            const page = openedHistory(chat, 5)
+            b.refuse = d.name
+            page.requestDownloadAll()
+            b.sent = []
+            if (d.tag === "broken-state") {
+                // Refused here: the queue takes nothing while nobody may ask.
+                chat.requestQueue = ["mention:1", "mention:2", "mention:3", "mention:4", "mention:5", "mention:6", "mention:7", "mention:8"]
+                chat.pending = true
+            }
+            choosePlace(chat)
+            tryVerify(() => exportStripOf(page).visible && exportStripOf(page).failed, 1000)
+            if (d.tag === "broken-state") {
+                chat.requestQueue = []
+                chat.pending = false
+                return
+            }
+            tryVerify(() => !chat.pending && b.of("poll:").length >= 1, 2000, "the broker is asked what it has")
+            compare(chat.note, "")
+            compare(chat.brokerConnected, true)
+            compare(exportStripOf(page).failed, true)
+            compare(exportRequests(b).length, 1)
+        }
+
+        function test_export_cancel_retry_close_and_open_folder() {
+            const chat = loadChat(false)
+            const b = downloadBroker(chat)
+            const page = openedHistory(chat, 5)
+            const opened = []
+            const exporter = findByName(chat, "aiExporter", [], true)
+            exporter.openUrl = url => opened.push(url)
+            page.startSelecting()
+            page.toggleSelected(hexId(2))
+            page.toggleSelected(hexId(3))
+            page.requestDownloadMany()
+            choosePlace(chat, "file:///home/u/a.zip")
+            const strip = exportStripOf(page)
+            tryVerify(() => strip.visible && strip.running && !chat.pending, 2000)
+            const action = findByName(strip, "aiExportStripAction", [], false)
+            compare(action.text, "Hủy")
+            b.sent = []
+            mouseClick(action)
+            tryVerify(() => b.of("export-cancel").length === 1 && page.exportState === null, 2000)
+            compare(b.of("export-cancel")[0], "export-cancel")
+            compare(strip.visible, false)
+
+            // A failed one is tried again with the same conversations and kind.
+            page.requestDownload(hexId(4))
+            choosePlace(chat, "file:///home/u/d.md")
+            tryVerify(() => exportRequests(b).length === 2 && !chat.pending, 2000)
+            const first = exportRequests(b)[1]
+            b.exported = exportOf("failed", 0, 1, "d.md")
+            tryVerify(() => strip.visible && strip.failed, 2000)
+            mouseClick(action)
+            const dialog = saveDialog(chat)
+            compare(decodeURIComponent(String(dialog.selectedFile)), "file:///home/u/Cuộc D.md")
+            compare(dialog.defaultSuffix, "")
+            choosePlace(chat, "file:///home/u/d.md")
+            tryVerify(() => exportRequests(b).length === 3 && !chat.pending, 2000)
+            compare(exportRequests(b)[2], first)
+
+            // Done: open the folder, and the broker forgets it.
+            b.exported = exportOf("done", 1, 1, "d.md", "/home/u/Đà Lạt #1 100%?")
+            tryVerify(() => strip.visible && strip.done, 2000)
+            compare(action.text, "Mở thư mục")
+            b.sent = []
+            mouseClick(action)
+            compare(opened.length, 1)
+            compare(String(opened[0]), "file:///home/u/%C4%90%C3%A0%20L%E1%BA%A1t%20%231%20100%25%3F")
+            compare(decodeURIComponent(String(Qt.url(opened[0]))), "file:///home/u/Đà Lạt #1 100%?")
+            tryVerify(() => b.of("export-close").length === 1 && page.exportState === null, 2000)
+            compare(b.of("export-close")[0], "export-close")
+        }
+
+        function test_export_close_is_sent_after_the_page_is_hidden() {
+            const chat = loadChat(false)
+            const b = downloadBroker(chat)
+            b.exported = exportOf("done", 1, 1, "a.zip")
+            const page = openedHistory(chat, 5)
+            tryVerify(() => exportStripOf(page).visible, 1000)
+            b.sent = []
+            host.visible = false
+            tryCompare(chat, "isShown", false, 1000)
+            tryVerify(() => b.of("export-close").length === 1, 2000)
+            host.visible = true
+        }
+
+        function test_export_state_follows_the_replies() {
+            const chat = loadChat(false)
+            const b = downloadBroker(chat)
+            const page = openedHistory(chat, 5)
+            const exporter = findByName(chat, "aiExporter", [], true)
+            const poll = () => {
+                tryCompare(chat, "pending", false, 2000)
+                chat.pollNow()
+                tryCompare(chat, "pending", false, 2000)
+            }
+            const zip = exportOf("running", 1, 4, "a.zip")
+            b.exported = zip
+            poll()
+            compare(page.exportState.Done, 1)
+            // A page that is cut may leave it out.
+            b.exported = null
+            b.more = true
+            const plain = b.override
+            poll()
+            verify(page.exportState !== null, "a page with More says nothing")
+            b.more = false
+            tryVerify(() => page.exportState === null, 2000, "a whole page without it: gone")
+
+            b.exported = zip
+            poll()
+            verify(page.exportState !== null)
+            b.exported = null
+            page.refresh()
+            tryVerify(() => page.exportState === null, 1000, "a list without it: gone")
+
+            // A list asked before an export reply says nothing about it.
+            b.hold = req => req.indexOf("history:") === 0
+            page.refresh()
+            tryVerify(() => b.waiting("history:") === 1, 1000)
+            page.requestDownloadAll()
+            choosePlace(chat, "file:///home/u/b.zip")
+            tryVerify(() => page.exportState !== null && !chat.pending, 2000)
+            const running = b.exported
+            b.exported = null
+            b.release("history:")
+            b.hold = req => false
+            b.exported = running
+            compare(page.exportState.Name, "b.zip")
+
+            // The reply of an export request is always whole.
+            b.sent = []
+            b.override = req => req === "export-cancel" ? { value: viewReply("ready", b.view, b.chat, { Rev: b.rev }) } : plain(req)
+            b.hold = req => req.indexOf("poll:") === 0
+            exporter.cancel()
+            tryVerify(() => page.exportState === null, 2000)
+            b.hold = req => false
+            b.override = plain
+        }
+
+        function test_export_shape_is_checked_data() {
+            return [
+                { tag: "state", value: { State: "paused", Done: 0, Total: 1, Name: "a", Folder: "/" } },
+                { tag: "count", value: { State: "running", Done: -1, Total: 1, Name: "a", Folder: "/" } },
+                { tag: "name", value: { State: "running", Done: 0, Total: 1, Name: 5, Folder: "/" } },
+                { tag: "array", value: [] }
+            ]
+        }
+
+        function test_export_shape_is_checked(d) {
+            const chat = loadChat(false)
+            const b = downloadBroker(chat)
+            b.exported = d.value
+            chat.pollNow()
+            tryCompare(chat, "note", chat.protocolErrorNote, 2000)
+        }
+
+        function test_export_is_polled_while_it_runs_data() {
+            return [{ tag: "ready", state: "ready", page: true }, { tag: "ready-page-closed", state: "ready", page: false },
+                    { tag: "failed", state: "failed", page: true }, { tag: "failed-page-closed", state: "failed", page: false },
+                    { tag: "limit", state: "limit", page: false }, { tag: "interrupted", state: "interrupted", page: false },
+                    { tag: "connecting", state: "connecting", page: true }]
+        }
+
+        function test_export_is_polled_while_it_runs(d) {
+            const chat = loadChat(false)
+            const b = downloadBroker(chat)
+            b.state = d.state
+            chat.pollNow()
+            tryCompare(chat, "pending", false, 2000)
+            const page = openedHistory(chat, 5)
+            page.requestDownloadAll()
+            b.sent = []
+            choosePlace(chat, "file:///home/u/a.zip")
+            tryVerify(() => exportRequests(b).length === 1 && !chat.pending, 2000)
+            if (!d.page) {
+                chat.closeHistory(true)
+                tryCompare(chat, "historyOpen", false, 1000)
+            }
+            const timer = pollTimerOf(chat)
+            // From the reply on: every 250 ms.
+            tryVerify(() => b.of("poll:").length >= 3, 3000, "polls: " + b.of("poll:").length)
+            tryVerify(() => !chat.pending && timer.running, 2000)
+            compare(timer.interval, 250)
+            const rows = b.of("history:").length
+            const seen = b.of("poll:").length
+            b.exported = exportOf("done", 7, 7, "a.zip")
+            tryVerify(() => b.of("poll:").length > seen && !chat.pending, 2000)
+            const after = b.of("poll:").length
+            if (d.state !== "connecting") {
+                tryVerify(() => !timer.running, 1000, "no poll is left behind")
+                compare(b.of("poll:").length, after)
+            } else {
+                tryCompare(timer, "interval", 900, 1000)
+            }
+            compare(b.of("history:").length, rows, "the list is not read for the export")
+        }
+
+        function test_export_adds_no_faster_poll_to_a_running_answer() {
+            const chat = loadChat(false)
+            const b = downloadBroker(chat)
+            b.state = "streaming"
+            b.exported = exportOf("running", 0, 2, "a.zip")
+            chat.pollNow()
+            tryCompare(chat, "phase", "streaming", 2000)
+            const timer = pollTimerOf(chat)
+            tryVerify(() => !chat.pending && timer.running, 2000)
+            compare(timer.interval, 40)
+        }
+
+        function test_export_polling_stops_when_hidden_and_one_poll_on_return() {
+            const chat = loadChat(false)
+            const b = downloadBroker(chat)
+            b.exported = exportOf("running", 1, 4, "a.zip")
+            chat.pollNow()
+            const timer = pollTimerOf(chat)
+            tryVerify(() => !chat.pending && timer.running && timer.interval === 250, 2000)
+            host.visible = false
+            tryCompare(chat, "isShown", false, 1000)
+            compare(timer.running, false)
+            tryCompare(chat, "pending", false, 1000)
+            b.sent = []
+            b.exported = exportOf("done", 4, 4, "a.zip")
+            host.visible = true
+            tryVerify(() => b.of("poll:").length === 1 && !chat.pending, 2000)
+            compare(timer.running, false)
+            compare(b.of("poll:").length, 1)
+            const page = openedHistory(chat, 5)
+            compare(page.exportState.State, "done")
+        }
+
+        function test_export_strip_returns_after_island_is_reopened_data() {
+            return [{ tag: "running", state: "running" }, { tag: "failed", state: "failed" }]
+        }
+
+        function test_export_strip_returns_after_island_is_reopened(d) {
+            let chat = loadChat(false)
+            let b = downloadBroker(chat)
+            let page = openedHistory(chat, 5)
+            page.requestDownload(hexId(3))
+            choosePlace(chat, "file:///home/u/c.md")
+            tryVerify(() => exportRequests(b).length === 1 && !chat.pending, 2000)
+
+            chat = loadChat(false)
+            b = downloadBroker(chat)
+            b.exported = exportOf(d.state, 0, 1, d.state === "running" ? "x.zip" : "c.md")
+            chat.pollNow()
+            const timer = pollTimerOf(chat)
+            if (d.state === "running") {
+                tryVerify(() => !chat.pending && timer.running && timer.interval === 250, 2000)
+            } else {
+                tryCompare(chat, "pending", false, 2000)
+            }
+            page = openedHistory(chat, 5)
+            tryVerify(() => exportStripOf(page).visible, 1000)
+            compare(page.exportState.State, d.state)
+            if (d.state === "failed") {
+                // What it was of went with the former tab.
+                b.sent = []
+                mouseClick(findByName(exportStripOf(page), "aiExportStripAction", [], false))
+                tryVerify(() => b.of("export-close").length === 1 && page.exportState === null, 2000)
+                noSaveDialog(chat)
+            }
+        }
+
+        // A list reply alone must start the polling.
+        function test_export_seen_in_a_list_is_polled() {
+            const chat = loadChat(false)
+            const b = downloadBroker(chat)
+            b.exported = exportOf("running", 1, 4, "a.zip")
+            const page = openedHistory(chat, 5)
+            const timer = pollTimerOf(chat)
+            tryVerify(() => page.exportState !== null && timer.running && timer.interval === 250, 1000)
+        }
+
+        function test_sign_out_and_a_lost_broker_clear_the_export_data() {
+            return [{ tag: "sign-out", how: "logout" }, { tag: "signed-out-elsewhere", how: "login" },
+                    { tag: "broker-gone", how: "gone" }, { tag: "broker-restarted", how: "reconnect" },
+                    { tag: "broken-reply", how: "broken" }]
+        }
+
+        function test_sign_out_and_a_lost_broker_clear_the_export(d) {
+            const chat = loadChat(false)
+            const b = downloadBroker(chat)
+            const page = openedHistory(chat, 5)
+            page.requestDownload(hexId(3))
+            choosePlace(chat, "file:///home/u/c.md")
+            tryVerify(() => exportRequests(b).length === 1 && !chat.pending, 2000)
+            b.exported = null
+            chat.pollNow()
+            tryVerify(() => page.exportState === null && !chat.pending, 2000)
+            page.requestDownload(hexId(2))
+            saveDialog(chat)
+            b.exported = exportOf("running", 0, 1, "a.zip")
+            chat.pollNow()
+            tryVerify(() => !chat.pending && page.exportState !== null, 2000)
+            const exporter = findByName(chat, "aiExporter", [], true)
+            b.sent = []
+            if (d.how === "logout") {
+                chat.enqueue("logout")
+            } else if (d.how === "login") {
+                b.exported = null
+                b.state = "login"
+                chat.pollNow()
+            } else if (d.how === "gone") {
+                chat.disconnected()
+            } else if (d.how === "reconnect") {
+                b.exported = null
+                b.hold = req => req.indexOf("poll:") === 0
+                chat.reconnect()
+            } else {
+                const plain = b.override
+                b.override = req => req.indexOf("poll:") === 0 ? { value: "{" } : plain(req)
+                chat.pollNow()
+            }
+            tryVerify(() => exporter.shown === null, 2000)
+            noSaveDialog(chat)
+            compare(exporter.running, false)
+            if (d.how === "logout" || d.how === "login" || d.how === "gone") {
+                tryCompare(chat, "pending", false, 2000)
+                verify(!pollTimerOf(chat).running || pollTimerOf(chat).interval !== 250)
+                // Nothing is left of what the account asked for.
+                exporter.retry()
+                noSaveDialog(chat)
+            }
+            b.hold = req => false
+        }
+
+        function test_export_requests_keep_their_place_in_the_queue() {
+            const chat = loadChat(false)
+            const b = downloadBroker(chat)
+            const page = openedHistory(chat, 5)
+            const exporter = findByName(chat, "aiExporter", [], true)
+
+            // Behind a poll that finds the worker failed: still sent.
+            b.hold = req => req.indexOf("poll:") === 0
+            chat.pollNow()
+            page.requestDownloadAll()
+            b.sent = []
+            choosePlace(chat, "file:///home/u/a.zip")
+            compare(chat.queuedCount, 1)
+            b.state = "failed"
+            b.release("poll:")
+            tryVerify(() => exportRequests(b).length === 1, 2000, "a failed worker drops the download")
+            b.hold = req => false
+            tryVerify(() => !chat.pending, 2000)
+
+            // Stop does not wait behind it.
+            b.exported = null
+            b.state = "streaming"
+            chat.pollNow()
+            tryVerify(() => chat.phase === "streaming" && page.exportState === null, 2000)
+            page.requestDownloadAll()
+            b.hold = req => req.indexOf("export:") === 0
+            choosePlace(chat, "file:///home/u/b.zip")
+            tryVerify(() => b.waiting("export:") === 1, 2000)
+            b.sent = []
+            chat.requestStop()
+            compare(b.sent.indexOf(chat.stopCommand), 0, "Stop waits behind the export")
+            b.hold = req => false
+            b.release("export:")
+            tryVerify(() => !chat.pending && chat.queuedCount === 0, 2000)
+
+            // The end of an export is never dropped, and asked once.
+            b.exported = exportOf("done", 1, 1, "a.zip")
+            chat.pollNow()
+            tryVerify(() => !chat.pending && exporter.broker !== null && exporter.broker.State === "done", 2000)
+            chat.pending = true
+            chat.requestQueue = [1, 2, 3, 4, 5, 6, 7, 8].map(n => "mention:" + n)
+            exporter.close()
+            exporter.close()
+            compare(chat.requestQueue.filter(r => r === "export-close").length, 1)
+            chat.requestQueue = []
+            chat.pending = false
+        }
+
+        // A reply that ends the export must not take away a poll that is due sooner.
+        function test_export_end_in_a_list_keeps_an_earlier_poll() {
+            const chat = loadChat(false)
+            const b = downloadBroker(chat)
+            b.exported = exportOf("running", 0, 2, "a.zip")
+            const page = openedHistory(chat, 5)
+            const timer = pollTimerOf(chat)
+            tryVerify(() => !chat.pending && timer.running, 2000)
+            timer.stop()
+            chat.schedulePoll(true)
+            compare(timer.interval, 40)
+            const exporter = findByName(chat, "aiExporter", [], true)
+            exporter.apply(null)
+            compare(timer.running, true)
+            exporter.apply(exportOf("running", 0, 2, "a.zip"))
+            timer.stop()
+            chat.schedulePoll()
+            compare(timer.interval, 250)
+            exporter.apply(null)
+            compare(timer.running, false, "no poll is left for an export that is gone")
         }
     }
 }
