@@ -2464,3 +2464,72 @@ released and closed.
 * The VM renders in software.
 
 G0 remains blocked.
+
+## P0.5N.7
+
+**New look and conversation history · 25 December 2026.** The tab follows the
+[approved drawing](../docs/specs/assets/2026-12-23-island-ai-v2.html), and
+conversations are stored on disk, so they survive a restart. The decisions are in
+the [design](../docs/superpowers/specs/2026-12-23-island-ai-ui-v2-history-design.md).
+It exists only in the VM trial.
+
+### Checks
+
+* 18,108 Qt Quick results pass, none fail, over Basic, Fusion and the KDE desktop
+  style at 100%, 150% and 200%.
+* The offline suite passes. Statement coverage of `internal/` is 89.8%.
+* The headless VM run passes 13 of 13 steps: two conversations, rename, archive
+  and undo, a restart of `plasmashell`, opening and continuing the first one, a
+  zip, a deletion. The answers in it are scripted; no account is used.
+
+### Benchmarks
+
+There is no "before" for the first five rows: nothing was stored until now.
+
+| What | Target | Measured | Result |
+| --- | --- | --- | --- |
+| First list page, 1,000 conversations | p95 ≤ 50 ms | 0.50 ms, search 0.69 ms, with opening the store 4.1 ms | met |
+| Open a 1 MiB conversation, first page | p95 ≤ 50 ms | 1.9 and 4.2 ms (two kinds of text) | met |
+| Record a message, with `fsync` | p95 ≤ 20 ms | question 4.5, new conversation 9.2, answer 8.2 ms | met |
+| Rebuild the index, 50 MiB | ≤ 2 s | slowest 0.23 and 0.36 s, file cache warm | met |
+| Zip of 50 MiB | ≤ 5 s, ≤ 8 MiB extra memory | repeated text 0.32 s, random text 2.78 s; 1.2 MiB | met |
+| Growth in the VM, 40 cycles | ≤ 128 KiB per cycle | see [Memory](#p05n7-memory) | met |
+
+The disk was an NVMe drive, with 300 samples for each p95. In the panel tests a
+list of 1,000 simulated rows opened in 20 to 26 ms and kept 11 rows alive.
+
+To repeat, from `island-ai/`, with an empty folder on a real disk:
+
+```bash
+ISLAND_BENCH_DIR=/path/to/empty/folder go test ./internal/history -run '^$' -bench . -benchtime 300x
+```
+
+`BenchmarkRebuild50MiB` and `BenchmarkZip50MiB` are slow: run them alone with
+`-benchtime 5x`. The memory runs are described in the
+[cycles README](tests/agyvm/kde/cycles/README.md).
+
+<a id="p05n7-memory"></a>
+### Memory
+
+Each cycle opens the tab and the history with 200 stored conversations, scrolls
+through all of them, opens a row menu and another conversation of about 40 KiB,
+then closes. The limit is that of [P0.5N.5](#p05n5).
+
+| Run, 40 cycles | Level | Growth, cycles 20–40 | Growth, last ten | Result |
+| --- | ---: | ---: | ---: | --- |
+| IslandMorphWindow 1 | +24.4 MiB | 38 KiB/cycle | 69 KiB/cycle | pass, level warning |
+| IslandMorphWindow 2 | +25.0 MiB | 5 KiB/cycle | 27 KiB/cycle | pass, level warning |
+| IslandMorphWindow 3 | +25.6 MiB | 16 KiB/cycle | −7 KiB/cycle | pass, level warning |
+| IslandPopup 1 | +25.2 MiB | −27 KiB/cycle | −4 KiB/cycle | pass, level warning |
+| IslandPopup 2 | +30.4 MiB | −4 KiB/cycle | −29 KiB/cycle | pass, level warning |
+| IslandPopup 3 | +28.8 MiB | −1 KiB/cycle | −81 KiB/cycle | pass, level warning |
+
+* All 240 cycles showed the 200 rows, the menu and the conversation. No timer ran
+  in a closed tab.
+* **The level is higher than in [P0.5N.6](#p05n6)**, when it was 21 to 26 MiB.
+  23 to 29 MiB of it come with the first cycle, which loads every part once.
+  All runs are above the 20 MiB at which the harness warns.
+* Growth over cycles 20–40 is at most 38 KiB per cycle; in P0.5N.6 it was 29 to
+  46. The two cycles do different things, so this compares levels of growth and
+  not the same work.
+* These cycles send no message and make no zip.
