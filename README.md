@@ -327,7 +327,14 @@ Common `install-suite.sh` options:
 
 ## System Services agent (optional)
 
-`macosglass-agent` is a small user service with two jobs. It tells the Control Center when camera, microphone, screen capture, sleep blockers, location or Night Light change, so the Control Center does not have to keep running its Python probe. And it keeps the [notification history](#notification-history) that the Notification Center shows. Without the agent, or when it is stopped or not answering, the Control Center uses the probe and the Center shows Plasma's own list. Nothing it reads leaves the machine.
+`macosglass-agent` is a small user service with four jobs:
+
+- It tells the Control Center when camera, microphone, screen capture, sleep blockers, location or Night Light change, so the Control Center does not have to keep running its Python probe.
+- It tells the Control Center when the volume, mute or output device changes, and carries out its sound actions.
+- It counts the trash for the Dock when something in it changes, and its program lists and starts the Dock's apps and folders.
+- It keeps the [notification history](#notification-history) that the Notification Center shows.
+
+Without the agent, or when it is stopped or not answering, the widgets use their Python helpers and the Center shows Plasma's own list. Nothing it reads leaves the machine.
 
 Building it needs Rust with `cargo`. `install-suite.sh` installs it when `cargo` is found.
 
@@ -390,7 +397,7 @@ Measured on 2026-12-22 with Plasma 6.7.6 on Fedora 43 (Ryzen AI 9 365, Radeon 88
 | Tahoe wallpaper                                    |        9 MB |          5 |
 | Kvantum, Plasma, Aurorae, KWin and color schemes   |        8 MB |       ~415 |
 | **Full suite with theme**                          | **~152 MB** | **~25,000** |
-| `macosglass-agent`, optional, not in the totals    |      9.6 MB |          1 |
+| `macosglass-agent`, optional, not in the totals    |     10.8 MB |          1 |
 
 - The icon theme is thousands of tiny files, so the full suite takes about **320 MB of real disk space** on Btrfs.
 - A shallow clone (`git clone --depth 1`) downloads about 87 MB and takes 187 MB on disk.
@@ -467,6 +474,33 @@ cargo build --release --locked --manifest-path agent/Cargo.toml
 ./tests/bench/test_history.sh
 ./tests/bench/measure.sh --agent   # the three idle and window rows
 python3 tests/agent/soak.py agent/target/release/macosglass-agent --history   # the two agent rows
+```
+
+### Sound, trash and app list with the agent
+
+Measured on 2026-12-24 on the machine above. "Python" is what the widgets do without the agent. The times are median / slowest of 20 runs of the helper or call alone, without the drawing. The volume was set on a private PipeWire, the app list (125 apps) and the trash were read on the real desktop.
+
+| Step                                                     |     Python |     Agent | Limit |
+| -------------------------------------------------------- | ---------: | --------: | ----: |
+| Set the volume and read the new state                    | 48 / 87 ms | 25 / 27 ms |     — |
+| Read the app list anew                                   | 65 / 75 ms | 14 / 19 ms |     — |
+| Count the trash                                          | 52 / 85 ms |  1 / 2 ms |     — |
+| Helpers started by the idle Dock in 40 s                 |          3 |         0 |     0 |
+| Helpers and sound tools started by the idle, closed Control Center in 40 s | 0 | 0 | 0 |
+| A change in the trash is shown after                     | up to 15 s | under 1 s |   1 s |
+| Longest UI freeze while the agent works, is killed, hangs or restarts 10 times | — | 15 ms | 50 ms |
+| Agent memory growth, 5,000 volume changes and 20,000 changes in the trash | — | 0 MB | 1 MB |
+
+The idle CPU of `plasmashell` stays the same; what gets better is how soon a change shows and how long a click takes.
+
+Repeat it in sandboxes with their own sound server, without touching your desktop (about 5 minutes, needs `cargo`, `bwrap` and PipeWire):
+
+```bash
+cargo build --release --locked --manifest-path agent/Cargo.toml
+./tests/bench/test_r2.sh "$PWD/agent/target/release/macosglass-agent"
+python3 tests/agent/audio_parity.py agent/target/release/macosglass-agent              # same state as Python
+python3 tests/agent/audio_parity.py agent/target/release/macosglass-agent --time       # the volume row
+python3 tests/agent/audio_parity.py agent/target/release/macosglass-agent --soak 5000  # the memory row
 ```
 
 ## Safe Sandbox Testing (Without Touching Your Live Desktop)

@@ -15,9 +15,10 @@ HISTORY_DIR="$HISTORY_HOME/macos-plasma-suite/history"
 usage() {
     cat <<EOF
 Usage: $0 [options]
-Build and manage macosglass-agent, an optional user service with two jobs: it tells the Control
-Center about camera, microphone, screen capture, sleep blockers, location and Night Light changes,
-and it keeps the notification history that the Notification Center shows.
+Build and manage macosglass-agent, an optional user service. It tells the Control Center about
+camera, microphone, screen capture, sleep blockers, location, Night Light and sound changes, counts
+the trash and starts apps and folders for the Dock, and keeps the notification history that the
+Notification Center shows.
 
 Notifications are kept for 7 days (default; a setting of the Notification Center changes it, 0 turns
 the history off), at most 5,000, as they came and unencrypted, in:

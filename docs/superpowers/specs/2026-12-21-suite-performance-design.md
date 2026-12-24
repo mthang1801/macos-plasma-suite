@@ -83,12 +83,12 @@ macosglass-agent (Rust, systemd --user, one process)
    ├─ supervisor: one tokio task per module, restart with backoff, panics contained
    ├─ privacy      one resident `pw-dump --monitor` (§12); inotify on /dev/video* for apps that open the camera without PipeWire, then one /proc scan
    ├─ services     same event source, the Control Center view
-   ├─ audio        PipeWire volume/default-sink events
+   ├─ audio        `Audio1`: `pw-dump` events trigger, `wpctl`/`pactl` give the values; actions answer with the new state
    ├─ media        MPRIS (zbus) incl. xesam:url
    ├─ continuity   KDE Connect (zbus signals), iPhone ANCS (bluer), clipboard, QR, LAN HTTP (axum)
    ├─ activeoutput KWin script → SetActiveOutput (event-driven active screen for D6)
    ├─ appmenu      replaces appmenu_bridge hold-view processes
-   ├─ dock         app list (inotify on .desktop dirs), launch, trash (inotify)
+   ├─ dock         `Dock1`: trash count (inotify). App list, launch, folders: one-shot subcommands of the same program (`apps …`, `dock …`)
    ├─ widgets      weather (cached), KDE Connect devices, time-zone offsets
    ├─ theme        theme switch, glass sync
    └─ vi           OCR/QR for Visual Intelligence (one-shot method)
@@ -199,7 +199,7 @@ Rust first. The order inside the Rust work follows two rules: the largest measur
 
 N1 was a serious defect and independent of the Rust work.
 
-**Status on 2026-12-22:** R1 and N1 are done. Next: R2.
+**Status on 2026-12-24:** R1, N1 and R5a are done. R2 is written and measured (plan: `../plans/2026-12-24-suite-rust-agent-r2.md`). Measured on the way: the closed Control Center started no sound helper by itself before R2 either; the periodic starts were the Dock's trash check. Next: R3.
 
 R5 also has to cover two things found while checking the owner's iPhone:
 

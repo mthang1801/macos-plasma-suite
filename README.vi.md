@@ -320,7 +320,14 @@ Các tuỳ chọn thường dùng của `install-suite.sh`:
 
 ## Dịch vụ System Services (tuỳ chọn)
 
-`macosglass-agent` là một dịch vụ user nhỏ làm hai việc. Nó báo cho Control Center khi camera, micro, ghi màn hình, ứng dụng chặn ngủ, vị trí hoặc Night Light thay đổi, nhờ đó Control Center không phải chạy script Python liên tục. Nó cũng lưu [lịch sử thông báo](#lịch-sử-thông-báo) mà Notification Center hiển thị. Khi không có dịch vụ, hoặc dịch vụ đã dừng hay không trả lời, Control Center dùng script Python và Center hiện danh sách của chính Plasma. Không có dữ liệu nào nó đọc được rời khỏi máy.
+`macosglass-agent` là một dịch vụ user nhỏ làm bốn việc:
+
+- Báo cho Control Center khi camera, micro, ghi màn hình, ứng dụng chặn ngủ, vị trí hoặc Night Light thay đổi, nhờ đó Control Center không phải chạy script Python liên tục.
+- Báo cho Control Center khi âm lượng, trạng thái tắt tiếng hoặc thiết bị phát thay đổi, và thực hiện các thao tác âm thanh.
+- Đếm thùng rác cho Dock mỗi khi có thay đổi; chương trình của nó cũng liệt kê và mở ứng dụng, thư mục cho Dock.
+- Lưu [lịch sử thông báo](#lịch-sử-thông-báo) mà Notification Center hiển thị.
+
+Khi không có dịch vụ, hoặc dịch vụ đã dừng hay không trả lời, các widget dùng script Python và Center hiện danh sách của chính Plasma. Không có dữ liệu nào nó đọc được rời khỏi máy.
 
 Cần Rust và `cargo` để build. `install-suite.sh` tự cài khi tìm thấy `cargo`.
 
@@ -383,7 +390,7 @@ Trong phần cài đặt của widget, vào **General → Notification History �
 | Hình nền Tahoe                                    |        9 MB |            5 |
 | Kvantum, Plasma, Aurorae, KWin và bảng màu        |        8 MB |         ~415 |
 | **Toàn bộ suite kèm theme**                       | **~152 MB** |  **~25.000** |
-| `macosglass-agent`, tuỳ chọn, không tính vào tổng |      9,6 MB |            1 |
+| `macosglass-agent`, tuỳ chọn, không tính vào tổng |     10,8 MB |            1 |
 
 - Bộ icon gồm hàng nghìn file rất nhỏ, nên toàn bộ suite chiếm khoảng **320 MB dung lượng đĩa thực tế** trên Btrfs.
 - Clone rút gọn (`git clone --depth 1`) tải khoảng 87 MB và chiếm 187 MB trên đĩa.
@@ -460,6 +467,33 @@ cargo build --release --locked --manifest-path agent/Cargo.toml
 ./tests/bench/test_history.sh
 ./tests/bench/measure.sh --agent   # ba dòng desktop để yên và mở cửa sổ
 python3 tests/agent/soak.py agent/target/release/macosglass-agent --history   # hai dòng về agent
+```
+
+### Âm thanh, thùng rác và danh sách ứng dụng khi có agent
+
+Đo ngày 24/12/2026 trên máy nói trên. Cột "Python" là cách widget làm khi không có agent. Thời gian là trung vị / chậm nhất của 20 lần chạy, chỉ tính script hoặc lệnh gọi, chưa tính phần vẽ. Âm lượng đo trên một PipeWire riêng; danh sách ứng dụng (125 ứng dụng) và thùng rác đọc trên desktop thật.
+
+| Thao tác                                                 |     Python |     Agent | Giới hạn |
+| -------------------------------------------------------- | ---------: | --------: | -------: |
+| Đặt âm lượng và đọc trạng thái mới                       | 48 / 87 ms | 25 / 27 ms |        — |
+| Đọc lại danh sách ứng dụng                               | 65 / 75 ms | 14 / 19 ms |        — |
+| Đếm thùng rác                                            | 52 / 85 ms |  1 / 2 ms |        — |
+| Số script Dock chạy trong 40 s để yên                    |          3 |         0 |        0 |
+| Số script và lệnh âm thanh Control Center chạy trong 40 s khi đóng, để yên | 0 | 0 | 0 |
+| Thay đổi trong thùng rác hiện ra sau                     | tới 15 s   | dưới 1 s  |      1 s |
+| Lần khựng dài nhất khi agent làm việc, bị tắt, bị treo hoặc khởi động lại 10 lần | — | 15 ms | 50 ms |
+| Bộ nhớ agent tăng sau 5.000 lần đổi âm lượng và 20.000 thay đổi trong thùng rác | — | 0 MB | 1 MB |
+
+CPU của `plasmashell` khi để yên không đổi; phần tốt hơn là thay đổi hiện ra sớm hơn và thao tác xong nhanh hơn.
+
+Tự đo lại trong sandbox có máy chủ âm thanh riêng, không đụng tới desktop đang dùng (khoảng 5 phút, cần `cargo`, `bwrap` và PipeWire):
+
+```bash
+cargo build --release --locked --manifest-path agent/Cargo.toml
+./tests/bench/test_r2.sh "$PWD/agent/target/release/macosglass-agent"
+python3 tests/agent/audio_parity.py agent/target/release/macosglass-agent              # trạng thái giống Python
+python3 tests/agent/audio_parity.py agent/target/release/macosglass-agent --time       # dòng âm lượng
+python3 tests/agent/audio_parity.py agent/target/release/macosglass-agent --soak 5000  # dòng bộ nhớ
 ```
 
 ## Kiểm thử an toàn trong Sandbox (không đụng desktop thật)
