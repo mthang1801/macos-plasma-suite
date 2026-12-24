@@ -327,16 +327,17 @@ Common `install-suite.sh` options:
 
 ## System Services agent (optional)
 
-`macosglass-agent` is a small user service with six jobs:
+`macosglass-agent` is a small user service with seven jobs:
 
 - It tells the Control Center when camera, microphone, screen capture, sleep blockers, location or Night Light change, so the Control Center does not have to keep running its Python probe.
 - It tells the Control Center when the volume, mute or output device changes, and carries out its sound actions.
 - It counts the trash for the Dock when something in it changes, and its program lists and starts the Dock's apps and folders.
 - It asks applications for their menus for the Top Bar, instead of one resident Python process for each screen.
 - Its program gets the weather, KDE Connect devices and world clocks for the Notification Center, and switches the theme and the glass for the Control Center.
+- Its program takes the picture, reads text and QR codes, copies and asks the AI for Visual Intelligence.
 - It keeps the [notification history](#notification-history) that the Notification Center shows.
 
-Without the agent, or when it is stopped or not answering, the widgets use their Python helpers and the Center shows Plasma's own list. Nothing it reads leaves the machine; only the weather widget, with or without the agent, asks wttr.in for the place you set.
+Without the agent, or when it is stopped or not answering, the widgets use their Python helpers and the Center shows Plasma's own list. Nothing it reads leaves the machine, with two exceptions that are the same without the agent: the weather widget asks wttr.in for the place you set, and Ask AI sends your question with the text or picture to the AI you chose, when you ask.
 
 Building it needs Rust with `cargo`. `install-suite.sh` installs it when `cargo` is found.
 
@@ -399,7 +400,7 @@ Measured on 2026-12-22 with Plasma 6.7.6 on Fedora 43 (Ryzen AI 9 365, Radeon 88
 | Tahoe wallpaper                                    |        9 MB |          5 |
 | Kvantum, Plasma, Aurorae, KWin and color schemes   |        8 MB |       ~415 |
 | **Full suite with theme**                          | **~152 MB** | **~25,000** |
-| `macosglass-agent`, optional, not in the totals    |     12.5 MB |          1 |
+| `macosglass-agent`, optional, not in the totals    |     13.5 MB |          1 |
 
 - The icon theme is thousands of tiny files, so the full suite takes about **320 MB of real disk space** on Btrfs.
 - A shallow clone (`git clone --depth 1`) downloads about 87 MB and takes 187 MB on disk.
@@ -536,6 +537,32 @@ python3 tests/agent/menu_bench.py agent/target/release/macosglass-agent         
 python3 tests/agent/menu_bench.py agent/target/release/macosglass-agent --soak 20000   # the memory row
 python3 tests/agent/r3_parity.py agent/target/release/macosglass-agent                 # same answers as Python, read-only
 python3 tests/agent/r3_parity.py agent/target/release/macosglass-agent --time          # the other rows
+```
+
+### Visual Intelligence with the agent
+
+Measured on 2026-12-24 on the machine above, with pictures drawn for the test and the English text data. Time and peak memory are the median of 5 runs of the helper alone. The last row is from isolated sessions with two virtual screens (1920 × 1080): from the click until the text of the upper half is there, for the first / the second screen, one run each, with a stand-in for Spectacle. Other programs kept the machine busy (load average 4 to 8), so compare the two columns with each other; on the quiet machine an earlier build read the dark screen in 0.73 s, Python in 1.30 s.
+
+| Step                                             |          Python |            Agent |
+| ------------------------------------------------ | --------------: | ---------------: |
+| List of the OCR languages, at every start        | 0.13 s / 34 MB  | under 0.01 s / 5 MB |
+| Read a small picture                             | 0.66 s / 61 MB  | 0.30 s / 40 MB   |
+| Read a whole dark screen                         | 2.07 s / 96 MB  | 1.29 s / 75 MB   |
+| Read a whole screen with a QR code               | 1.60 s / 93 MB  | 1.53 s / 79 MB   |
+| Copy a text                                      | 0.12 s / 34 MB  | under 0.01 s / 5 MB |
+| Python helpers started for two starts of the widget and two readings | 8 | 0 |
+| Click until the text is there                    | 1.19 / 1.26 s   | 0.62 / 0.40 s    |
+
+Most of the time left is spent in Tesseract itself, which both use. 300 readings in one process added no memory after the first 50 (limit: 2 MB).
+
+Repeat it without changing your desktop (about 2 minutes, needs `cargo`, `bwrap` and Pillow; `OLD_AGENT` is a `macosglass-agent` built from commit `1bf3959`):
+
+```bash
+cargo build --release --locked --manifest-path agent/Cargo.toml
+python3 tests/agent/r4_parity.py agent/target/release/macosglass-agent                 # same answers as Python
+python3 tests/agent/r4_parity.py agent/target/release/macosglass-agent --time          # time and memory
+./tests/bench/test_r4.sh "$PWD/agent/target/release/macosglass-agent" "$OLD_AGENT"   # helpers started, click until text
+cargo test --release --locked --manifest-path agent/Cargo.toml --test vision_leak      # the 300 readings
 ```
 
 ## Safe Sandbox Testing (Without Touching Your Live Desktop)

@@ -199,7 +199,7 @@ Rust first. The order inside the Rust work follows two rules: the largest measur
 
 N1 was a serious defect and independent of the Rust work.
 
-**Status on 2026-12-24:** R1, N1, R5a and R2 are done. R3 is written and measured (plan: `../plans/2026-12-24-suite-rust-agent-r3.md`): two resident Python processes with 37 MB of private memory are gone, no helper starts in 60 s. Measured on the way: the closed Control Center started no sound helper by itself before R2 either; the periodic starts were the Dock's trash check. Next: R4.
+**Status on 2026-12-24:** R1, N1, R5a, R2 and R3 are done (R3 plan: `../plans/2026-12-24-suite-rust-agent-r3.md`): two resident Python processes with 37 MB of private memory are gone, no helper starts in 60 s. Measured on the way: the closed Control Center started no sound helper by itself before R2 either; the periodic starts were the Dock's trash check. R4 is written and measured (plan: `../plans/2026-12-24-suite-rust-agent-r4.md`): 73 comparisons with Python without a difference, no Python started, a whole dark screen in about 40 % less time. Next: R5b.
 
 R5 also has to cover two things found while checking the owner's iPhone:
 

@@ -320,16 +320,17 @@ Các tuỳ chọn thường dùng của `install-suite.sh`:
 
 ## Dịch vụ System Services (tuỳ chọn)
 
-`macosglass-agent` là một dịch vụ user nhỏ làm sáu việc:
+`macosglass-agent` là một dịch vụ user nhỏ làm bảy việc:
 
 - Báo cho Control Center khi camera, micro, ghi màn hình, ứng dụng chặn ngủ, vị trí hoặc Night Light thay đổi, nhờ đó Control Center không phải chạy script Python liên tục.
 - Báo cho Control Center khi âm lượng, trạng thái tắt tiếng hoặc thiết bị phát thay đổi, và thực hiện các thao tác âm thanh.
 - Đếm thùng rác cho Dock mỗi khi có thay đổi; chương trình của nó cũng liệt kê và mở ứng dụng, thư mục cho Dock.
 - Hỏi menu của ứng dụng cho Top Bar, thay cho một tiến trình Python chạy thường trực trên mỗi màn hình.
 - Chương trình của nó lấy thời tiết, thiết bị KDE Connect và giờ thế giới cho Notification Center, đổi giao diện sáng/tối và đồng bộ kính cho Control Center.
+- Chương trình của nó chụp ảnh, đọc chữ và mã QR, sao chép và hỏi AI cho Visual Intelligence.
 - Lưu [lịch sử thông báo](#lịch-sử-thông-báo) mà Notification Center hiển thị.
 
-Khi không có dịch vụ, hoặc dịch vụ đã dừng hay không trả lời, các widget dùng script Python và Center hiện danh sách của chính Plasma. Không có dữ liệu nào nó đọc được rời khỏi máy; riêng widget thời tiết, dù có dịch vụ hay không, hỏi wttr.in về địa điểm bạn đặt.
+Khi không có dịch vụ, hoặc dịch vụ đã dừng hay không trả lời, các widget dùng script Python và Center hiện danh sách của chính Plasma. Không có dữ liệu nào nó đọc được rời khỏi máy, trừ hai trường hợp giống hệt khi không có dịch vụ: widget thời tiết hỏi wttr.in về địa điểm bạn đặt, và Ask AI gửi câu hỏi kèm chữ hoặc ảnh đến AI bạn đã chọn, khi bạn hỏi.
 
 Cần Rust và `cargo` để build. `install-suite.sh` tự cài khi tìm thấy `cargo`.
 
@@ -392,7 +393,7 @@ Trong phần cài đặt của widget, vào **General → Notification History �
 | Hình nền Tahoe                                    |        9 MB |            5 |
 | Kvantum, Plasma, Aurorae, KWin và bảng màu        |        8 MB |         ~415 |
 | **Toàn bộ suite kèm theme**                       | **~152 MB** |  **~25.000** |
-| `macosglass-agent`, tuỳ chọn, không tính vào tổng |     12,5 MB |            1 |
+| `macosglass-agent`, tuỳ chọn, không tính vào tổng |     13,5 MB |            1 |
 
 - Bộ icon gồm hàng nghìn file rất nhỏ, nên toàn bộ suite chiếm khoảng **320 MB dung lượng đĩa thực tế** trên Btrfs.
 - Clone rút gọn (`git clone --depth 1`) tải khoảng 87 MB và chiếm 187 MB trên đĩa.
@@ -529,6 +530,32 @@ python3 tests/agent/menu_bench.py agent/target/release/macosglass-agent         
 python3 tests/agent/menu_bench.py agent/target/release/macosglass-agent --soak 20000   # dòng bộ nhớ
 python3 tests/agent/r3_parity.py agent/target/release/macosglass-agent                 # câu trả lời giống Python, chỉ đọc
 python3 tests/agent/r3_parity.py agent/target/release/macosglass-agent --time          # các dòng còn lại
+```
+
+### Visual Intelligence khi có agent
+
+Đo ngày 24/12/2026 trên máy nói trên, với ảnh vẽ riêng cho bài đo và dữ liệu chữ tiếng Anh. Thời gian và bộ nhớ cao nhất là trung vị của 5 lần chạy riêng script. Dòng cuối đo trong phiên cô lập với hai màn hình ảo (1920 × 1080): từ lúc bấm đến khi có chữ của nửa trên màn hình, lần lượt cho màn hình thứ nhất / thứ hai, mỗi màn hình một lần, dùng chương trình giả thay cho Spectacle. Lúc đo, máy đang bận các chương trình khác (load average từ 4 đến 8), nên chỉ nên so hai cột với nhau; khi máy rảnh, một bản build trước đó đọc màn hình nền tối trong 0,73 s, Python trong 1,30 s.
+
+| Thao tác                                         |          Python |            Agent |
+| ------------------------------------------------ | --------------: | ---------------: |
+| Danh sách ngôn ngữ OCR, mỗi lần khởi động        | 0,13 s / 34 MB  | dưới 0,01 s / 5 MB |
+| Đọc một ảnh nhỏ                                  | 0,66 s / 61 MB  | 0,30 s / 40 MB   |
+| Đọc cả màn hình nền tối                          | 2,07 s / 96 MB  | 1,29 s / 75 MB   |
+| Đọc cả màn hình có mã QR                         | 1,60 s / 93 MB  | 1,53 s / 79 MB   |
+| Sao chép một đoạn chữ                            | 0,12 s / 34 MB  | dưới 0,01 s / 5 MB |
+| Script Python khởi chạy cho hai lần mở widget và hai lần đọc | 8 | 0        |
+| Từ lúc bấm đến khi có chữ                        | 1,19 / 1,26 s   | 0,62 / 0,40 s    |
+
+Phần lớn thời gian còn lại là của chính Tesseract, cả hai cách đều dùng nó. 300 lần đọc trong một tiến trình không làm tăng bộ nhớ sau 50 lần đầu (giới hạn: 2 MB).
+
+Chạy lại mà không thay đổi desktop (khoảng 2 phút, cần `cargo`, `bwrap` và Pillow; `OLD_AGENT` là `macosglass-agent` build từ commit `1bf3959`):
+
+```bash
+cargo build --release --locked --manifest-path agent/Cargo.toml
+python3 tests/agent/r4_parity.py agent/target/release/macosglass-agent                 # câu trả lời giống Python
+python3 tests/agent/r4_parity.py agent/target/release/macosglass-agent --time          # thời gian và bộ nhớ
+./tests/bench/test_r4.sh "$PWD/agent/target/release/macosglass-agent" "$OLD_AGENT"   # số script khởi chạy, từ lúc bấm đến khi có chữ
+cargo test --release --locked --manifest-path agent/Cargo.toml --test vision_leak      # 300 lần đọc
 ```
 
 ## Kiểm thử an toàn trong Sandbox (không đụng desktop thật)
