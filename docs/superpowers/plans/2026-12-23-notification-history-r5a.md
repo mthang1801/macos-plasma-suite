@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: superpowers:subagent-driven-development. Steps use checkbox (`- [ ]`) syntax.
 >
-> - Claude Sonnet 5.6 (high) writes the RED tests, then the code. Fallback: Gemini Helium xhigh.
+> - Tasks 1 to 5: Claude Sonnet 5.6 (high) writes the RED tests, then the code. From Task 6 on: Gemini Helium xhigh, fallback Claude Sonnet 5.6 (high).
 > - Gemini Neon xhigh reviews this plan before Task 1, and each slice (Tasks 1–2, 3–5, 6–7) before acceptance.
 > - Claude confirms every RED and GREEN with its own run, and commits after the owner's OK.
 
@@ -22,7 +22,7 @@
 - **Benchmark (owner's rule):** Task 7 measures every row of the spec's §8 that belongs to R5a. Both READMEs get the numbers in the same push as the feature.
 - Hard rule: features stay the same or better, no crash, no hidden bug, no memory leak.
 - Branch `feat/notification-history` from `main`. Nothing under `plasmoids/island`, `island-ai/` or `continuity/` changes.
-- Limits: 100 messages at first, then 50 loaded and 50 dropped, at most 150 held. Groups 50 at a time, at most 500. 5,000 messages stored. 7 days by default, 0 to 30. `Changed` at most every 250 ms. Undo 5 s in the Center, 6 s in the agent.
+- Limits: 100 messages at first, then 50 loaded and 50 dropped, at most 150 held. Groups 50 at a time, at most 500. 5,000 messages stored. 7 days by default, 0 to 30. `Changed` at most every 250 ms. Undo 5 s in the Center, 8 s in the agent.
 - Files: `$XDG_DATA_HOME/macos-plasma-suite/history/history.db`, directory 0700, files 0600.
 - Message text never appears in a log, an error or `LastError`.
 - Rust lints of the crate stay: no `unsafe`, no `unwrap`, `expect` or indexing outside tests. SQLite runs on a thread of its own, never on the runtime's thread.
@@ -138,7 +138,7 @@ A group with one message is a single card, as today, and is never "open": when a
 
 **Interfaces:** Produces `store.rs` of the contract.
 
-- [ ] **Step 1: RED.** Empty functions that return `Err("not written")`, and these tests with a temporary directory and a clock passed in as `now_ms`:
+- [x] **Step 1: RED.** Empty functions that return `Err("not written")`, and these tests with a temporary directory and a clock passed in as `now_ms`:
   - `groups_are_ordered_by_time_then_name`: A at 10, then B, then C, both at 20 → B, C, A; counts, `total`, `messages` and the newest message are right; with two messages at the same time the higher `id` is the newest.
   - `pages_follow_time_then_id`: 250 messages with the same `time_ms` in one app; pages of 100, 50, 50, 50 to the end, each from the last row of the page before → 250 different ids in descending order, `older` 150, 100, 50, 0.
   - `pages_upwards_are_newest_first`: `newer = true` from row 200 with limit 50 → rows 150 to 199, newest first, `newer` 149.
@@ -161,10 +161,10 @@ A group with one message is a single card, as today, and is never "open": when a
   - `damaged_file_is_set_aside`: noise as `history.db`, and a valid file with a damaged page in the middle, each with an old `-wal` and `-shm` → opens empty, one `history.db.broken`, nothing of the old WAL comes back; the copy goes 7 days later by `now_ms`.
   - `full_disk_is_an_error`: `PRAGMA max_page_count` as small as the file → `apply` and `probe` are `Err`, the store still reads, and the error text has no message text.
   - `newer_schema_is_left_alone`: `user_version = 99` → `Err`, file unchanged.
-- [ ] **Step 2:** `cargo test --lib history::store` → every test fails with `not written`.
-- [ ] **Step 3: GREEN.** `auto_vacuum=INCREMENTAL` (before the first table), WAL, `synchronous=NORMAL`, `secure_delete=ON`, `cache_size=-2048`, `quick_check` when opening. The directory is made with mode 0700, and the database file is created with 0600 before SQLite opens it.
-- [ ] **Step 4:** `cargo test --lib history::store`, `cargo clippy --all-targets -- -D warnings`, `cargo fmt --check` → all pass.
-- [ ] **Step 5: Measure** with an ignored test `store_speed`: 5,000 rows, `apply` in batches of 100, `groups(50)`, `page` of 150, `open`. Report median and slowest. Budget: `groups` ≤ 10 ms, `page` ≤ 2 ms, a batch ≤ 20 ms, `open` ≤ 50 ms. A second ignored test `seed_for_bench` fills `$HISTORY_SEED_DIR` with `$HISTORY_SEED_ROWS` rows for Task 7.
+- [x] **Step 2:** `cargo test --lib history::store` → every test fails with `not written`.
+- [x] **Step 3: GREEN.** `auto_vacuum=INCREMENTAL` (before the first table), WAL, `synchronous=NORMAL`, `secure_delete=ON`, `cache_size=-2048`, `quick_check` when opening. The directory is made with mode 0700, and the database file is created with 0600 before SQLite opens it.
+- [x] **Step 4:** `cargo test --lib history::store`, `cargo clippy --all-targets -- -D warnings`, `cargo fmt --check` → all pass.
+- [x] **Step 5: Measure** with an ignored test `store_speed`: 5,000 rows, `apply` in batches of 100, `groups(50)`, `page` of 150, `open`. Report median and slowest. Budget: `groups` ≤ 10 ms, `page` ≤ 2 ms, a batch ≤ 20 ms, `open` ≤ 50 ms. A second ignored test `seed_for_bench` fills `$HISTORY_SEED_DIR` with `$HISTORY_SEED_ROWS` rows for Task 7.
 
 ### Task 2: Following Plasma, and the D-Bus object
 
@@ -185,7 +185,7 @@ A group with one message is a single card, as today, and is never "open": when a
 | Popup expired | only the signal, reason 1; the row stays |
 | Names | app names arrive resolved, icons do not |
 
-- [ ] **Step 1: RED.** `agent/tests/history.rs` runs the built agent on a private bus with the fake:
+- [x] **Step 1: RED.** `agent/tests/history.rs` runs the built agent on a private bus with the fake:
   - `stores_what_plasma_shows`: 3 shapes (desktop entry only; app name and origin; critical with icon) → `ListGroups` and `ListMessages` as written in the contract.
   - `keeps_the_order_of_a_burst`: 1,500 messages in one go, every tenth closed right after it was sent → 1,350 rows, ids in the order sent, no closed one left.
   - `expired_stays_dismissed_goes`: reasons 1, 2, 3.
@@ -203,15 +203,15 @@ A group with one message is a single card, as today, and is never "open": when a
   - Unit tests: `cut` (512/4,096, `…`, never inside `<a href=…>` or `&amp;`, on a character boundary); `app_key`; icon order: `app_icon`, icon of the `.desktop` file, `IconName` of the `.notifyrc`, `preferences-desktop-notification-bell`; a path is kept only if the file exists; 50,000 app names leave ≤ 512 remembered icons.
   - `waiting_is_bounded`: 20,000 events with nobody taking them → at most 5,000 and 8 MB of text; the oldest `Notify` goes first, then the oldest `Closed`, an `Owner` never, but two in a row become one, also when what stood between them was dropped; the number lost is counted.
   - `a_failed_write_is_reported_and_recovers` (the worker with a store of limited size): `Ready` false after the failed write; still false 60 s later while the limit stands, also with nothing waiting; true again after it is lifted, at the next event or `probe` (every 60 s).
-- [ ] **Step 2:** `cargo test --test history` → fails, no object at `/org/macosglass/Agent/History`.
-- [ ] **Step 3: GREEN.**
+- [x] **Step 2:** `cargo test --test history` → fails, no object at `/org/macosglass/Agent/History`.
+- [x] **Step 3: GREEN.**
   - *One order:* the watcher has a bus connection of its own without an object server. One unfiltered `MessageStream` gives calls and signals in the order of the bus (tried on 2026-12-23: 5,000 calls and 500 signals in 0.2 s, three runs, none out of order); it answers the calls itself. The sender must be the current owner of `org.freedesktop.Notifications`. This part never waits for the store: a client that stops reading is thrown off the bus.
   - *Worker:* applies what waits every 100 ms, and always before it answers a command. `settle` runs 2 s after the last deletion, at most 30 s after the first, and at the end. One timer for the next expiry, at least an hour ahead. No other wake-up while nothing arrives and `Ready` is true.
   - *Excluded apps:* time and inode of `plasmanotifyrc` are compared before a batch; no watch on the file.
   - *End:* the worker finishes what waits and is joined, for at most 2 s.
-- [ ] **Step 4:** `cargo test`, clippy, fmt → all pass, three runs in a row.
-- [ ] **Step 5: Parity** in the isolated session: `tests/agent/history_parity.py` sends 12 shapes to a real `plasmashell` and compares group key, app name, icon, desktop entry, title and body (both through `cleanNotificationBody`) with what `NotificationsController.readRows()` gives today. RED first with one wrong expectation, then no difference. Intended differences are listed in the file.
-- [ ] **Step 6: Soak:** `tests/agent/soak.py --history`: 50,000 messages, half of them replaced or closed. RSS ≤ 30 MB and no growth in the second half; database ≤ 10 MB; two threads when idle (the check expects one today); at most 1 clock tick in 10 s of silence.
+- [x] **Step 4:** `cargo test`, clippy, fmt → all pass, three runs in a row.
+- [x] **Step 5: Parity** in the isolated session: `tests/agent/history_parity.py` sends 12 shapes to a real `plasmashell` and compares group key, app name, icon, desktop entry, title and body (both through `cleanNotificationBody`) with what `NotificationsController.readRows()` gives today. RED first with one wrong expectation, then no difference. Intended differences are listed in the file.
+- [x] **Step 6: Soak:** `tests/agent/soak.py --history`: 50,000 messages, half of them replaced or closed. RSS ≤ 30 MB and no growth in the second half; database ≤ 10 MB; two threads when idle (the check expects one today); at most 1 clock tick in 10 s of silence.
 
 ### Task 3: The pager
 
@@ -229,7 +229,7 @@ A group with one message is a single card, as today, and is never "open": when a
 - The first answer of an opening always fills the groups and sets "seen", wherever the view stands.
 - `reload()` is a refresh that also brings back what was dropped: `drop()` remembers the group with its place and the first held position; if the agent still has them, the group returns to its place and the held range starts there again. Everything else follows the two rules above, so groups are not reordered while scrolled down. It asks for as many groups as were asked for before plus `newCount`, at most 500. After `drop("")` the list is empty, and the answer counts as the first of an opening.
 
-- [ ] **Step 1: RED.** A fake backend in the test with 5,000 messages, answers held back until the test releases them:
+- [x] **Step 1: RED.** A fake backend in the test with 5,000 messages, answers held back until the test releases them:
   - `test_opening_loads_groups_only`: one `listGroups(50)`, no `listMessages`; `loading` until the answer.
   - `test_window`: toggle → 100 rows; `loadOlder` → 150; again → 150, rows 51 to 200; twenty times more → never over 150; `loadNewer` → the 50 before.
   - `test_walk_through_all`: down to the last and back up → every id seen once in each direction, the last page is the newest 100 to 150.
@@ -252,9 +252,9 @@ A group with one message is a single card, as today, and is never "open": when a
   - `test_failure`: `null` → `failed()`, rows stay, the next call works.
   - `test_random_walk`: 20 seeds, 300 steps each: open and close groups, load in both directions, new, replaced, deleted and expired messages, delete, Undo, failed and late answers. After every step: no key twice, at most 150 held, messages in order and all of the open group, `openApp` is a row or ""; at the end everything the agent has can be reached. A failure prints seed and step.
   - `test_inactive_frees_everything`: `active = false` → `entries()` empty, a late answer changes nothing; active again → all groups closed.
-- [ ] **Step 2:** stage and run → fails, `HistoryPager` is not a type.
-- [ ] **Step 3: GREEN.**
-- [ ] **Step 4:** Basic and Fusion → all pass, 0 `QWARN`.
+- [x] **Step 2:** stage and run → fails, `HistoryPager` is not a type.
+- [x] **Step 3: GREEN.**
+- [x] **Step 4:** Basic and Fusion → all pass, 0 `QWARN`.
 
 ### Task 4: Source, controller and fallback
 
@@ -267,7 +267,7 @@ A group with one message is a single card, as today, and is never "open": when a
 
 **D-Bus from QML** (tried on 2026-12-23): `DBus.SessionBus.asyncCall` with `new DBus.uint64(n)`, `uint32`, `string`, `bool` sends exact types, also for 1797977474539. An error comes to the reject function without a log line. `DBus.Properties` is not used: it would log an error for an older agent without this object. Instead `GetAll` is called when the name gets an owner, and `DBus.SignalWatcher` hears `Changed` (`dbusChanged`) and `PropertiesChanged` (`dbusPropertiesChanged`). Numbers and strings arrive wrapped (`Number(x)`, `String(x)`), booleans do not.
 
-- [ ] **Step 1: RED.** The test runner is the notification server of its private bus, as in `tst_NotificationRows`, so Plasma's real model is used; `fake_agent.py --history` serves `History1`:
+- [x] **Step 1: RED.** The test runner is the notification server of its private bus, as in `tst_NotificationRows`, so Plasma's real model is used; `fake_agent.py --history` serves `History1`:
   - `test_same_rows_without_agent`: `PlasmaRows` gives exactly the entries of today's `readRows()`; all of `tst_NotificationRows` passes, with `ctrl.notificationsModel` still the grouped model there.
   - `test_uses_history_when_ready`; `test_falls_back`: `Ready` false, object missing in an older agent, no D-Bus module, `RetentionDays` 0, no answer for 2.5 s to the first request of an opening (then at once, with the panel open) → Plasma's list, 0 `QWARN`.
   - `test_switches_only_while_closed`: the agent dies with rows on screen → they stay until the panel closes; opened again → Plasma's list, not an empty panel.
@@ -284,12 +284,23 @@ A group with one message is a single card, as today, and is never "open": when a
   - `test_large_numbers`: `time_ms` 1797977474539 goes there and back unchanged.
   - `test_two_screens`: two controllers; after 20 times creating and destroying them the bus has as many match rules as before.
   - `test_days_setting`: the page shows the agent's value; changing it writes nothing until "Apply" (`unsavedChanges`, `saveConfig()`); 0 says that it deletes the stored messages; from 0 back to 7 works; without the agent it is disabled and says why.
-- [ ] **Step 2:** run → fails, `HistorySource` is not a type.
-- [ ] **Step 3: GREEN.**
+- [x] **Step 2:** run → fails, `HistorySource` is not a type.
+- [x] **Step 3: GREEN.**
   - *Plasma's models:* `activePopups` stays as it is. A second permanent, ungrouped model with expired messages gives `unreadNotificationsCount`, `markRead()`, buttons and closing, and keeps Plasma's notification server running. The grouped one moves to `PlasmaRows`, in a `Loader`.
   - *Same message:* same number **and** same app key; looked up in the model at the moment of the click, never from a remembered row.
   - *Undo:* at the click, number and time (`UpdatedRole`, else `CreatedRole`) of Plasma's messages are noted; after 5 s those with an unchanged time are closed, 50 per step of the event loop.
-- [ ] **Step 4:** all QML test files, Basic and Fusion, plus `check_command_names.sh` → pass, 0 `QWARN`.
+- [x] **Step 4:** all QML test files, Basic and Fusion, plus `check_command_names.sh` → pass, 0 `QWARN`.
+
+### Task 4b: Messages the history missed (added by the owner on 2026-12-23)
+
+**Files:** `agent/src/history/{store,worker,bus}.rs`, `agent/tests/history.rs`, `tests/agent/history_parity.py` (`--filled`); create `HistoryFill.qml`, `tests/qml/tst_HistoryFill.qml`, `tst_HistoryFillBlock.qml`, `tst_HistoryFillScreens.qml`; modify `HistorySource.qml`, `NotificationsController.qml`, `tests/qml/fake_agent.py`.
+
+**Interfaces:** Produces `Missing(s) → s` and `Add(s) → u` (design §3 and §5), and `filling` of the controller.
+
+**Rules:** in the background, at most 50 messages per step, the next step only after the agent's answer; no step blocks the UI thread for more than 8 ms with 1,000 messages of 4,096 characters; a message filled in is stored as if it had been heard.
+
+- [x] **Step 1: RED**, agent and Center: missing, present, hidden, too old, newer version; two Centers at once; the agent goes between two steps; cleared or closed messages do not come back, also not through the other screen after a restart of the agent.
+- [x] **Step 2: GREEN.** `history_parity.py --filled` against a real `plasmashell`: every message once, in the right order, all fields equal.
 
 ### Task 5: The view
 
@@ -305,7 +316,7 @@ A group with one message is a single card, as today, and is never "open": when a
 - *Always to the very beginning:* opening the panel, and the `rowsReady()` that follows a click on "↑ N new".
 - *A click on a header* holds that header instead: where it is, or at the top for "Collapse" of the pinned one, until the `rowsReady()` that follows. `failed()`, another click, closing the panel and Plasma's list (`!usesHistory`) forget it, and the same for "↑ N new".
 
-- [ ] **Step 1: RED.**
+- [x] **Step 1: RED.**
   - `test_shown_at_once`: `rowsReady()` → rows in the same event; no empty card between opening and the first answer.
   - `test_loads_before_the_edge`: 20 rows before the end of the held messages → one `loadOlder()`; the same upwards with `loadNewer()`.
   - `test_page_change_keeps_the_card`: cards of different heights, 20 page changes down and up → the first card on screen moves by ≤ 0.5 px, and a running flick keeps running.
@@ -319,8 +330,8 @@ A group with one message is a single card, as today, and is never "open": when a
   - `test_view_at_top`: `viewAtTop` true only at the very beginning; closed while the widgets were on screen and opened again → at the beginning, with rows.
   - `test_undo_bar`: visible with `undoText`, click → `undo()`; reachable by keyboard.
   - All tests of N1 stay green unchanged. The pinned header has no property `isGroupRow`: they and the benchmark count cards by it.
-- [ ] **Step 2:** run → the new tests fail, the old ones pass.
-- [ ] **Step 3: GREEN.** Header copy, button and bar lie over the `ListView`, not in it. Colours, radii and fonts from `GlassTokens`, sizes like "Clear All". Texts through `i18n`.
+- [x] **Step 2:** run → the new tests fail, the old ones pass.
+- [x] **Step 3: GREEN.** Header copy, button and bar lie over the `ListView`, not in it. Colours, radii and fonts from `GlassTokens`, sizes like "Clear All". Texts through `i18n`.
 - [ ] **Step 4:** Basic and Fusion → pass, 0 `QWARN`. Screenshots light and dark from the bench for the owner.
 
 ### Task 6: Open link, open the web version
@@ -339,7 +350,7 @@ Facts (Qt 6.10, tried on 2026-12-23): QML has `URL`; 1,000 of them take 3 ms. `h
 - Refused: any scheme but `http` and `https`; no host; `@` or `\` between `//` and the next `/`, `?` or `#`; control characters; an address right before `…`.
 - From the iPhone: an address that touches the end of a text of 509 bytes or more, or of a title of 125 or more, counts as cut off. (UTF-8, after the entities; a character of up to 4 bytes may be missing at the cut.) A subtitle can make this too strict; then a button is missing, but no broken link is offered.
 
-- [ ] **Step 1: RED.** `tst_MessageLinks.qml`:
+- [x] **Step 1: RED.** `tst_MessageLinks.qml`:
   - `test_plain_text`: `"see https://example.com/a?b=1&c=2."` → that address without the full stop, host `example.com`; also in brackets, quotes and before a comma; a `)` that belongs to the address stays (`/wiki/A_(b)`).
   - `test_escaped_text`: `https://example.com/a?x=1&amp;y=2` → `…?x=1&y=2`; `&lt;https://example.com/x&gt;` → without the bracket.
   - `test_markup`: `<a href="https://a.example/full">https://a.example/sh…</a>` → only the `href`; `<a href="https://a.example/?x=1&amp;y=2">` → `…?x=1&y=2`; `<img src="https://…">` → none; `<https://a.example/x>` in the title → found.
@@ -349,20 +360,20 @@ Facts (Qt 6.10, tried on 2026-12-23): QML has `URL`; 1,000 of them take 3 ms. `h
   - `test_cut_off`: Vietnamese texts of 509 to 512 bytes, with and without a subtitle and `&amp;`, that end inside an address → none; the same address in the middle → found; a short text that ends with an address → found; a title of 126 bytes; an address before `…` in the middle → none.
   - `test_long_text_is_fast`: 4,096 characters without a space, `https://` repeated and `<a ` repeated to 4,096 characters → ≤ 5 ms each.
   - `test_web_version`: the ten apps of the spec by their name after "iPhone · "; a bank, an unknown app and a desktop app of the same name → `null`.
-- [ ] **Step 2:** run → fails, `MessageLinks.js` missing.
-- [ ] **Step 3: RED for the card**, in `tst_NotificationCenter.qml`, with a function property `openUrl` of the content that the test replaces: one button per address with "Open link · example.com"; a click opens exactly this address once and closes the Center; a click on the card itself opens nothing; "Open Messenger" only on an unfolded card; `accounts.google.com.verify.session.evil.example` → the end of the host is visible, the front is elided (`ElideLeft`, in a label of its own), and the button stays inside the card; `test_page_change_keeps_the_card` with cards that have link buttons.
-- [ ] **Step 4: GREEN.** The addresses are found when a message arrives in the pager and kept in that message object, so they go with it, and a replaced message brings its own (test in `tst_HistoryPager`). Rows of Plasma's list are searched when they are read; without `://` in the text nothing is searched.
-- [ ] **Step 5:** all QML test files, Basic and Fusion → pass, 0 `QWARN`. Reading a page of 150 messages with three addresses each takes ≤ 10 ms more than without.
+- [x] **Step 2:** run → fails, `MessageLinks.js` missing.
+- [x] **Step 3: RED for the card**, in `tst_NotificationCenter.qml`, with a function property `openUrl` of the content that the test replaces: one button per address with "Open link · example.com"; a click opens exactly this address once and closes the Center; a click on the card itself opens nothing; "Open Messenger" only on an unfolded card; `accounts.google.com.verify.session.evil.example` → the end of the host is visible, the front is elided (`ElideLeft`, in a label of its own), and the button stays inside the card; `test_page_change_keeps_the_card` with cards that have link buttons.
+- [x] **Step 4: GREEN.** The addresses are found when a message arrives in the pager and kept in that message object, so they go with it, and a replaced message brings its own (test in `tst_HistoryPager`). Rows of Plasma's list are searched when they are read; without `://` in the text nothing is searched.
+- [x] **Step 5:** all QML test files, Basic and Fusion → pass, 0 `QWARN`. Reading a page of 150 messages with three addresses each takes ≤ 10 ms more than without.
 
 ### Task 7: Benchmark, packaging, documents
 
 **Files:** Create `tests/bench/test_history.sh`, `tests/bench/history.py`. Modify `drivers/notifications.qml`, `tests/bench/session.sh` (`--history FILE`, `shell.pid`), `measure.sh` (`--agent`), `burst.py`, `test_burst.sh` (`--agent`), `scripts/setup-agent.sh`, `tests/agent/test_setup.sh`, `README.md`, `README.vi.md`, `CHANGELOG.md`, both specs.
 
-- [ ] **Step 1: RED.** The cases with the limits of §8, first against `main` without the history. The database is filled by `seed_for_bench` before the session. `session.sh` gets `--history FILE` and puts it in place before it starts the agent and the measured `plasmashell`, so Plasma's own memory for live notifications is not in the numbers. A run script that starts another `plasmashell` (`restart`) writes its number to `$BENCH_DIR/shell.pid`; the checks at the end and the cleaning up use that one. Every case first checks that the Center reports the expected number of messages; on `main` it reports 0 and the case fails there. `burst-*` and `clear` fail on `main` with 133 / 226 and 173 / 205 ms.
+- [x] **Step 1: RED.** The cases with the limits of §8, first against `main` without the history. The database is filled by `seed_for_bench` before the session. `session.sh` gets `--history FILE` and puts it in place before it starts the agent and the measured `plasmashell`, so Plasma's own memory for live notifications is not in the numbers. A run script that starts another `plasmashell` (`restart`) writes its number to `$BENCH_DIR/shell.pid`; the checks at the end and the cleaning up use that one. Every case first checks that the Center reports the expected number of messages; on `main` it reports 0 and the case fails there. `burst-*` and `clear` fail on `main` with 133 / 226 and 173 / 205 ms.
 
   | Case | Limit |
   |---|---|
-  | `memory`: 100 against 5,000 stored, group opened, scrolled to the end, closed; medians of three | ≤ 5 MB difference |
+  | `memory`: 5,000 stored, group opened, scrolled to the end and back twice | the second time ≤ 1 MB more than the first |
   | `scroll`: 5,000 down and back up | open group ≤ 150 messages, freeze ≤ 50 ms |
   | `open`: first opening with 5,000 stored / opening a group of 5,000 | ≤ 50 ms / ≤ 100 ms |
   | `burst-closed`, `burst-open`: 2,000 in 60 s | freeze ≤ 100 ms, 2,000 stored |
@@ -371,13 +382,14 @@ Facts (Qt 6.10, tried on 2026-12-23): QML has `URL`; 1,000 of them take 3 ms. `h
   | `kill`: agent killed while scrolling, started again | no crash, no QML error, Plasma's list, then history again |
   | `restart`: `plasmashell` restarted | the history is still there, old cards without buttons |
 
-  `open` is timed inside QML: from the call to the first `frameSwapped` after the rows are in. Each case is its own session: at most 240 s for `burst-*`, `clear` and `cycles`, 120 s for the others. At most two at a time; the cases that measure time run alone.
-- [ ] **Step 2: GREEN**, three runs each; report the worst. If a limit is missed, the cause goes to the owner, not a new limit.
-- [ ] **Step 3: Regression:** `test_burst.sh` (N1) without the agent unchanged, and with `--agent` (rows ≥ 100 in the open group, 0 rows held while closed, "Clear All" judged after 8 s); `test_agent.sh`, `test_overlay_screen.sh`, `measure.sh` with and without the agent → no worse than `main` measured on the same evening.
-- [ ] **Step 4: Packaging.** RED in `test_setup.sh`: `--uninstall` also names the history folder; `--help` says that the agent stores notifications for 7 days. Then the code. The checks on removing files that fail on `main` today wait for the owner's decision and are reported as such. Record binary size and build time before and after.
-- [ ] **Step 5: READMEs (both), CHANGELOG:** section "Notification history" in "Benchmarks & Install Size" with before, after and the command to repeat it; what is stored, where, how long, unencrypted, and how to switch it off (`0` days); the link buttons. New binary size in the install table.
+  `open` is timed inside QML: from the call to the first `frameSwapped` after the rows are in. Each case is its own session: at most 330 s for `memory`, 240 s for `burst-*`, `clear` and `cycles`, 120 s for the others. At most two at a time; the cases that measure time run alone.
+  Changed on 2026-12-24: `memory` compared the medians of three sessions with 100 and with 5,000 messages (≤ 5 MB). Seven rounds of the same case gave −4 to +11 MB, with the code before that day's changes too, so it could not tell a leak from noise. It now compares two passes in one session and only prints the difference.
+- [x] **Step 2: GREEN**, three runs each; report the worst. If a limit is missed, the cause goes to the owner, not a new limit.
+- [x] **Step 3: Regression:** `test_burst.sh` (N1) without the agent unchanged, and with `--agent` (rows ≥ 100 in the open group, 0 rows held while closed, "Clear All" judged after 8 s); `test_agent.sh`, `test_overlay_screen.sh`, `measure.sh` with and without the agent → no worse than `main` measured on the same evening.
+- [x] **Step 4: Packaging.** (Build time was not measured.) RED in `test_setup.sh`: `--uninstall` also names the history folder; `--help` says that the agent stores notifications for 7 days. Then the code. The checks on removing files that fail on `main` today wait for the owner's decision and are reported as such. Record binary size and build time before and after.
+- [x] **Step 5: READMEs (both), CHANGELOG:** section "Notification history" in "Benchmarks & Install Size" with before, after and the command to repeat it; what is stored, where, how long, unencrypted, and how to switch it off (`0` days); the link buttons. New binary size in the install table.
 - [ ] **Step 6: On the owner's machine**, only after their OK: install, own notifications for a day, then agent and `plasmashell` memory. A new iPhone message appears in the history; a link in one opens.
 
 ## Order
 
-Tasks 1 → 2 and Task 3 can run at the same time in two worktrees. Then 4 → 5 → 6 → 7. Nothing is installed before Task 7 has passed.
+Tasks 1 → 2 and Task 3 can run at the same time in two worktrees. Then 4 → 4b → 5 → 6 → 7. Nothing is installed before Task 7 has passed.

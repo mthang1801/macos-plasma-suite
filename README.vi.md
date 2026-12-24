@@ -168,6 +168,8 @@ Xem thêm [thiết kế và kế hoạch](docs/specs/2026-12-16-island-ai.html) 
 
 Pill ngày/giờ góc phải Top Bar kèm trạng thái Focus và badge thông báo chưa đọc; click vào (hoặc dùng phím tắt) để trượt mở **Notification & Widgets Center** Liquid Glass từ cạnh phải với thông báo gom nhóm, nút **Focus (DND)**, **Lịch tháng tương tác**, **Thời tiết**, **Pin & Thiết bị Bluetooth/KDE Connect**, và **World Clock**.
 
+Tin nhắn có địa chỉ web sẽ có nút để mở địa chỉ đó. Khi có dịch vụ tuỳ chọn, Center còn lưu [lịch sử thông báo](#lịch-sử-thông-báo) trên đĩa.
+
 Bấm tiêu đề nhóm để xem thêm thông báo. Bấm từng thông báo để mở đúng tin nhắn, email hoặc mục liên quan nếu ứng dụng gửi có hỗ trợ. Khi ứng dụng không cung cấp hành động mở, bảng chỉ có thể chuyển sang cửa sổ đang chạy mà KDE xác định được. Khi thu gọn, mỗi nhóm chỉ hiện tin mới nhất. Bấm thẻ iPhone trong bảng này hoặc trong **Dynamic Island → Live** để xem toàn bộ nội dung đã đồng bộ, rồi bấm lại để thu gọn. Bấm banner iPhone trên Island để mở trực tiếp tin đó trong Live.
 
 ![Notification & Widgets Center Drawer](docs/media/demo-notifications.webp)
@@ -306,7 +308,7 @@ Các tuỳ chọn thường dùng của `install-suite.sh`:
 - `--all-screens`: áp dụng Top Panel + Floating Dock trên mọi màn hình đang kết nối.
 - `--dock-backdrop blur|popout`: chọn nền Dock KWin Blur hoặc popout.
 - `--skip-continuity` / `--with-continuity`: bỏ qua hoặc bật cài dịch vụ Phone Continuity `macos-continuity.service` (mặc định tự bật khi có sẵn `dbus_next` & `aiohttp`).
-- `--skip-agent`: không build và không cài dịch vụ System Services (xem mục bên dưới).
+- `--skip-agent`: không build, không cài và không cập nhật `macosglass-agent` (xem bên dưới). Khi không có dịch vụ này thì không có sự kiện System Services và không có lịch sử thông báo; bản đã cài từ trước vẫn chạy và lưu tiếp.
 - `--with-packages` / `--with-boot-themes`: tuỳ chọn opt-in (cần `sudo`) cài thêm RPM Fedora còn thiếu hoặc theme SDDM/Plymouth.
 - `--restore --restart` / `--uninstall`: khôi phục bản backup (theme + panel) trước đó hoặc gỡ toàn bộ bộ widget.
 
@@ -318,7 +320,7 @@ Các tuỳ chọn thường dùng của `install-suite.sh`:
 
 ## Dịch vụ System Services (tuỳ chọn)
 
-`macosglass-agent` là một dịch vụ user nhỏ, báo cho Control Center khi camera, micro, ghi màn hình, ứng dụng chặn ngủ, vị trí hoặc Night Light thay đổi, nhờ đó Control Center không phải chạy script Python liên tục. Khi không có dịch vụ, hoặc dịch vụ đã dừng hay không trả lời, Control Center dùng script Python. Không có dữ liệu nào nó đọc được rời khỏi máy.
+`macosglass-agent` là một dịch vụ user nhỏ làm hai việc. Nó báo cho Control Center khi camera, micro, ghi màn hình, ứng dụng chặn ngủ, vị trí hoặc Night Light thay đổi, nhờ đó Control Center không phải chạy script Python liên tục. Nó cũng lưu [lịch sử thông báo](#lịch-sử-thông-báo) mà Notification Center hiển thị. Khi không có dịch vụ, hoặc dịch vụ đã dừng hay không trả lời, Control Center dùng script Python và Center hiện danh sách của chính Plasma. Không có dữ liệu nào nó đọc được rời khỏi máy.
 
 Cần Rust và `cargo` để build. `install-suite.sh` tự cài khi tìm thấy `cargo`.
 
@@ -328,6 +330,41 @@ Cần Rust và `cargo` để build. `install-suite.sh` tự cài khi tìm thấy
 systemctl --user stop macosglass-agent # dừng đến lần đăng nhập hoặc khởi động lại sau
 ./scripts/setup-agent.sh --uninstall   # dừng, tắt tự khởi động và liệt kê các file cần xoá
 ```
+
+## Lịch sử thông báo
+
+Khi `macosglass-agent` đang chạy, Notification Center giữ lại thông báo của bạn qua các lần đăng xuất và khởi động lại, trong 7 ngày nếu bạn không đổi, và nạp danh sách dài theo từng trang khi bạn cuộn.
+
+**Trong Center**
+
+- Tin nhắn được gom nhóm theo ứng dụng, mỗi lúc chỉ mở một nhóm. Center hiện tối đa 500 nhóm: các nhóm mới nhất và nhóm đang mở.
+- Khi bạn đang cuộn xuống dưới, tin mới không làm danh sách xê dịch. Nút **↑ N new** đếm số tin mới và đưa bạn về đầu danh sách.
+- **Clear All**, hoặc **×** trên một nhóm, xoá các tin đó và cho **Undo** trong tối đa 5 giây. **×** trên một tin riêng xoá ngay. Không có gì bị xoá trên iPhone.
+- Thông báo mà bạn đóng hoặc bấm vào hành động của nó, hoặc ứng dụng tự rút lại, sẽ rời khỏi lịch sử, nếu lúc đó dịch vụ đang chạy. Thông báo chỉ hết thời gian hiện popup thì vẫn còn, và thông báo mà bạn đã mở liên kết cũng vậy.
+
+**Lưu những gì, ở đâu**
+
+- Tên ứng dụng và tên icon, tiêu đề (tối đa 512 ký tự), nội dung (tối đa 4.096) kèm địa chỉ của các liên kết trong đó, thời gian và mức khẩn cấp. Không lưu hình ảnh.
+- **Dữ liệu không được mã hoá.** Nội dung, kể cả mã OTP, nằm trong `~/.local/share/macos-plasma-suite/history/` (hoặc dưới `$XDG_DATA_HOME` nếu bạn có đặt), tài khoản của bạn đọc được. Ai đọc được file của bạn, bản sao lưu hoặc snapshot của đĩa thì đọc được nội dung đó.
+- Không lưu: ứng dụng đã tắt "Show in history" trong phần cài đặt thông báo của Plasma, và thông báo mà ứng dụng đánh dấu là tạm thời. Tắt một ứng dụng không xoá những gì đã lưu, và nếu không đọc được cài đặt của Plasma lúc dịch vụ khởi động thì không ứng dụng nào bị loại ra. Tin đã chờ sẵn trên iPhone lúc nó kết nối không bao giờ vào lịch sử.
+- Tin cũ hơn số ngày lưu sẽ bị xoá, và chỉ giữ tối đa 5.000 tin. Tin bạn dọn được ẩn ngay và bị xoá vài giây sau khi nút **Undo** biến mất. Mục đã xoá bị ghi đè trong cơ sở dữ liệu, thường trong vòng nửa phút; các bản sao do hệ thống file tạo ra (snapshot, sao lưu, bản thân ổ SSD) nằm ngoài tầm kiểm soát.
+- Cơ sở dữ liệu bị hỏng được để riêng thành `history.db.broken` và bị xoá sau 7 ngày.
+
+**Đổi số ngày, hoặc tắt**
+
+Trong phần cài đặt của widget, vào **General → Notification History → Days to keep** (0 đến 30), rồi bấm **Apply**.
+
+- **0** tắt lịch sử và xoá các tin đã lưu. Center lại hiện danh sách của Plasma.
+- Bật lại thì lịch sử bắt đầu từ trống. Sau đó Center thêm vào những gì Plasma còn giữ và chưa quá hạn, nên các thông báo đó xuất hiện lại. Tin đến trong lúc dịch vụ không chạy cũng được bù theo cách này.
+- Khi dịch vụ đã dừng hoặc đã gỡ, tin đã lưu vẫn nằm trên đĩa và không tự hết hạn. `./scripts/setup-agent.sh --uninstall` cho biết thư mục để bạn xoá.
+
+**Khi không có dịch vụ**, Center hoạt động như trước, dùng danh sách của Plasma: tối đa 1.000 thông báo, mất khi đăng xuất. Center cũng quay về danh sách đó khi không ghi được lịch sử, ví dụ khi đĩa đầy.
+
+**Nút mở liên kết**
+
+- Tin có địa chỉ `http://` hoặc `https://` sẽ có nút **Open link · example.com** cho mỗi địa chỉ khác nhau, tối đa ba nút. Nút ghi đúng tên máy chủ thật, và không gì được mở cho đến khi bạn bấm; khi đó trình duyệt nhận toàn bộ địa chỉ. Địa chỉ có kèm tên người dùng (`https://bank.com@evil.example`) không có nút.
+- Tin iPhone từ Messenger, Facebook, Zalo, WhatsApp, Telegram, Gmail, Instagram, X, Discord và Slack còn có thêm nút **Open …** trong phần **Details**. Nút này mở bản web của ứng dụng, không mở đúng cuộc trò chuyện.
+- iPhone chỉ gửi phần đầu của tin dài, nên địa chỉ ở gần cuối có thể bị thiếu hoặc không đầy đủ. Nội dung như vậy kết thúc bằng "…", và địa chỉ bị cắt cụt ở đó không có nút.
 
 ## Benchmark & dung lượng cài đặt
 
@@ -346,6 +383,7 @@ systemctl --user stop macosglass-agent # dừng đến lần đăng nhập hoặ
 | Hình nền Tahoe                                    |        9 MB |            5 |
 | Kvantum, Plasma, Aurorae, KWin và bảng màu        |        8 MB |         ~415 |
 | **Toàn bộ suite kèm theme**                       | **~152 MB** |  **~25.000** |
+| `macosglass-agent`, tuỳ chọn, không tính vào tổng |      9,6 MB |            1 |
 
 - Bộ icon gồm hàng nghìn file rất nhỏ, nên toàn bộ suite chiếm khoảng **320 MB dung lượng đĩa thực tế** trên Btrfs.
 - Clone rút gọn (`git clone --depth 1`) tải khoảng 87 MB và chiếm 187 MB trên đĩa.
@@ -390,6 +428,38 @@ Tự đo lại phần để yên và tốc độ mở trong phiên cô lập, kh
 
 ```bash
 SAMPLE=30 ./tests/bench/measure.sh
+```
+
+### Lịch sử thông báo
+
+Đo ngày 24/12/2026 trong phiên cô lập với hai màn hình ảo, trên máy nói trên. Mỗi số về độ khựng và thời gian mở là kết quả **xấu nhất** trong ba vòng. Các vòng của `main` chạy ban đêm khi tải trung bình từ 2 đến 8, các vòng có lịch sử chạy buổi sáng khi tải từ 1 đến 4, nên chênh lệch nhỏ có thể chỉ là nhiễu. Ba dòng về desktop để yên và cửa sổ lấy từ `measure.sh`, đọc như các bảng ở trên. Hai dòng về agent là một lần chạy trên bus riêng, bộ nhớ thường trú. Dòng 100 / 5.000 tin so trung vị của 15 phiên mỗi bên; từng phiên dao động từ 302 đến 317 MB. Dấu gạch: `main` không có gì để đo ở mục đó. Trên máy đang bận việc khác, giao diện khựng lâu hơn.
+
+| `plasmashell`                                                  | Trước (`main`) | Có lịch sử | Giới hạn |
+| -------------------------------------------------------------- | -------------: | ---------: | -------: |
+| Số tin giữ lại trong 2.000 tin đến trong 60 giây               |          1.000 |      2.000 |   tất cả |
+| Lần khựng dài nhất trong phút đó, Center đóng                  |         139 ms |      16 ms |   100 ms |
+| Lần khựng dài nhất trong phút đó, Center mở                    |         217 ms |      32 ms |   100 ms |
+| Lần khựng dài nhất, "Clear All" với 1.000 tin                  |         159 ms |      72 ms |   100 ms |
+| Mở lần đầu khi đã lưu 5.000 tin, đến lúc danh sách được vẽ     |              — |      36 ms |    50 ms |
+| Mở một nhóm 5.000 tin                                          |              — |      28 ms |   100 ms |
+| Lần khựng dài nhất khi cuộn hết 5.000 tin đó rồi cuộn về       |              — |      21 ms |    50 ms |
+| Số tin giữ trong bộ nhớ khi cuộn                               |              — |        150 |      150 |
+| Bộ nhớ tăng khi cuộn hết 5.000 tin lần thứ hai                 |              — |     0,5 MB |     1 MB |
+| Bộ nhớ `plasmashell` sau khi cuộn hết 100 / 5.000 tin          |              — | 310 / 309 MB |    +5 MB |
+| Bộ nhớ tăng trong 50 lần cuối của 100 lần mở                   |              — |     0,2 MB |     1 MB |
+| Bộ nhớ của desktop để yên khi có suite                         |         356 MB |     360 MB |        — |
+| Cửa sổ Center hiện ra, chưa có tin: lần mở đầu                 |          42 ms |      32 ms |        — |
+| Như trên, các lần mở sau: trung vị / chậm nhất                 |      7 / 13 ms |   7 / 8 ms |        — |
+| `macosglass-agent` sau 50.000 thông báo: lúc nghỉ / đỉnh       |              — | 12 / 18 MB |    30 MB |
+| Dung lượng lịch sử đã lưu sau 50.000 thông báo                 |              — |     7,6 MB |    10 MB |
+
+Tự đo lại, không đụng tới desktop đang dùng (khoảng 15 phút, cần `cargo` và `bwrap`):
+
+```bash
+cargo build --release --locked --manifest-path agent/Cargo.toml
+./tests/bench/test_history.sh
+./tests/bench/measure.sh --agent   # ba dòng desktop để yên và mở cửa sổ
+python3 tests/agent/soak.py agent/target/release/macosglass-agent --history   # hai dòng về agent
 ```
 
 ## Kiểm thử an toàn trong Sandbox (không đụng desktop thật)

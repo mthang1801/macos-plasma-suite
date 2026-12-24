@@ -1,6 +1,6 @@
 # Notification history: paged Notification Center with bounded memory
 
-**Status:** approved by the owner on 2026-12-23. No code yet.
+**Status:** approved by the owner on 2026-12-23. R5a is implemented and benchmarked (2026-12-24); it is not installed on the owner's machine yet.
 **Part of:** `2026-12-21-suite-performance-design.md`, phase R5, split into R5a (this document) and R5b (§9).
 
 ## 1. Goal
@@ -41,7 +41,9 @@ Plasma offers `org.kde.NotificationManager.RegisterWatcher` on `org.freedesktop.
 | Sent before registering | not delivered later |
 | `InvokeAction` after the popup expired | works |
 
-So the agent registers as soon as the name has an owner, and again whenever the owner changes. It does this on a bus connection of its own, where calls and signals arrive in one order, and believes only the owner of the name. It needs no QML and no bus monitoring. What arrives while the agent is stopped is missing from the history.
+So the agent registers as soon as the name has an owner, and again whenever the owner changes. It does this on a bus connection of its own, where calls and signals arrive in one order, and believes only the owner of the name. It needs no QML and no bus monitoring.
+
+**What arrives while the agent does not listen is filled in** (owner's decision, 2026-12-23): after a restart of the agent, after switching the history off and on, after a full disk. Each time the history becomes usable, the Center compares what Plasma still holds with the history and hands over what is missing. This runs in the background, at most 50 messages per step, newest first; the next step starts only when the agent has stored the last one. No step may block the UI thread for more than 8 ms. Not filled in: transient messages, those older than the days kept, those with a time more than a minute ahead of the clock, and those that were closed or cleared. For the last ones the agent remembers for a minute, in memory, the numbers of what was closed or what it has deleted itself, because each Center fills in on its own and knows only its own deletions. What Plasma itself no longer has stays missing.
 
 **Rules for storing:**
 
@@ -56,7 +58,9 @@ So the agent registers as soon as the name has an owner, and again whenever the 
 
 - `~/.local/share/macos-plasma-suite/history/history.db`, directory 0700, files 0600. `rusqlite` with bundled SQLite, one thread of its own, WAL, 2 MB cache.
 - Writes are collected for at most 100 ms and saved in one transaction.
-- Old rows go when a row is added and by one timer set to the next expiry, at least an hour apart. `secure_delete` overwrites them. A few seconds after a deletion the WAL is truncated and the file shrinks. Copies made by the file system (Btrfs, snapshots, SSD) are outside our control; the README says so.
+- The number of days is also kept in the file `retention` beside the database, so that it survives a damaged database. If the two differ, the database counts.
+- Ids of heard messages count up from 2^52, those of messages filled in later count down from there: within one millisecond the list is then still in the right order. JavaScript holds such numbers exactly.
+- Old rows go when a row is added and by a timer that looks once an hour, so that clock changes and sleep do not matter. `secure_delete` overwrites them. A few seconds after a deletion the WAL is truncated and the file shrinks. Copies made by the file system (Btrfs, snapshots, SSD) are outside our control; the README says so.
 - A damaged file is moved to `history.db.broken` (one copy, deleted after 7 days) and a new one is started. If writing fails, for example on a full disk, the module reports `Ready = false` and the Center falls back (§6).
 - Measured with text rows: 5,000 take 1 MB, 100,000 take 20 MB; a page of 100 takes less than 0.2 ms in both.
 
@@ -73,6 +77,8 @@ Object `/org/macosglass/Agent/History`, interface `org.macosglass.Agent.History1
 | `ListMessages(s app, t time_ms, t id, b newer, b inclusive, u limit) → s` | messages after or before a position, newest first; `limit` at most 150 |
 | `CountNewer(t time_ms, t id) → u` | messages of all apps, for the button "↑ N new" |
 | `Delete(t id)`, `DeleteGroup(s app) → t`, `DeleteAll() → t`, `Undo(t token) → b` | see §7 |
+| `Missing(s held) → s` | which of at most 50 `[number, time_ms]` pairs of Plasma's messages the history lacks |
+| `Add(s messages) → u` | stores at most 50 of them and tells how many; only the owner of `org.freedesktop.Notifications` may call it (§3) |
 | `Changed(u messages)` | something was added, changed or removed; at most 4 a second |
 
 Replies are JSON text, like `State` of the Services module.
@@ -108,7 +114,8 @@ TDD throughout. Every row is measured before and after, and **both READMEs get t
 
 | Measurement, two screens, isolated session | Today | Target |
 |---|---|---|
-| `plasmashell` memory: 5,000 stored messages against 100, group opened and scrolled to its end | not possible, 1,000 at most | ≤ 5 MB difference |
+| `plasmashell` memory: 5,000 stored messages against 100, group opened and scrolled to its end | not possible, 1,000 at most | ≤ 5 MB difference, median of many sessions |
+| `plasmashell` memory: scrolling through all 5,000 a second time | not possible | ≤ 1 MB more |
 | Message rows held while scrolling through 5,000 and back | all | ≤ 150 |
 | Longest UI freeze while scrolling through 5,000 | not possible | ≤ 50 ms |
 | First opening with 5,000 stored | 24 ms, no messages | ≤ 50 ms |
