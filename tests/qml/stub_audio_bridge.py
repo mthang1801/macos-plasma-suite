@@ -48,10 +48,25 @@ def main():
         print("ok")
         return 0
 
+    if command == "answer":
+        # What the next runs of args[1] print; without args[2] the usual again.
+        path = state_path("answer-" + args[1])
+        if len(args) > 2:
+            with open(path, "w") as f:
+                f.write(args[2])
+        elif os.path.exists(path):
+            os.remove(path)
+        print("ok")
+        return 0
+
     run = counter(command, 1)
     deadline = time.monotonic() + HOLD_LIMIT_S
     while os.path.exists(state_path("hold-" + command)) and time.monotonic() < deadline:
         time.sleep(0.02)
+    if os.path.exists(state_path("answer-" + command)):
+        with open(state_path("answer-" + command)) as f:
+            print(f.read())
+        return 0
     print(json.dumps({
         "ok": True,
         "run": run,

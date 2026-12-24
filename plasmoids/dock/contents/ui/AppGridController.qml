@@ -1,5 +1,6 @@
 import QtQuick
 import org.kde.plasma.plasma5support as Plasma5Support
+import "DockCommand.js" as DockCommand
 
 Item {
     id: appGridCtrl
@@ -14,16 +15,14 @@ Item {
     property bool loading: false
     property bool loaded: false
     property double lastLoadedMs: 0
+    // The path of the agent's program, "" without an agent that says it.
+    property string program: ""
 
     signal appLaunched(var appEntry)
 
     readonly property string scannerPath: decodeURIComponent(
         Qt.resolvedUrl("../code/apps_scanner.py").toString().replace(/^file:\/\//, "")
     )
-
-    function shellQuote(arg) {
-        return "'" + String(arg || "").replace(/'/g, "'\\''") + "'";
-    }
 
     onSearchQueryChanged: recomputeFilter()
     onSelectedCategoryChanged: recomputeFilter()
@@ -75,7 +74,7 @@ Item {
         }
         loading = true;
         const flag = forceRefresh === true ? " --refresh" : "";
-        execSource.connectSource("python3 -B " + shellQuote(scannerPath) + " list" + flag);
+        execSource.connectSource(DockCommand.build(program, "apps list" + flag, scannerPath, "list" + flag));
     }
 
     function ensureFresh() {
@@ -143,7 +142,8 @@ Item {
         if (target.length === 0 || scannerPath.length === 0) {
             return;
         }
-        execSource.connectSource("python3 -B " + shellQuote(scannerPath) + " launch " + shellQuote(target));
+        const file = DockCommand.quote(target);
+        execSource.connectSource(DockCommand.build(program, "apps launch " + file, scannerPath, "launch " + file));
         appLaunched(appEntry);
     }
 

@@ -377,8 +377,9 @@ TestCase {
         ctrl.refreshNow();
         tryCompare(observer, "probeStarts", before + 1, 500);
 
-        const importers = sh("grep -rl org.kde.plasma.workspace.dbus " + quoted(uiDir) + "; true").trim();
-        compare(importers, uiDir + "/AgentServicesSource.qml", "the only file that imports the D-Bus module");
+        const importers = sh("grep -rl org.kde.plasma.workspace.dbus " + quoted(uiDir) + " | sort; true").trim();
+        compare(importers, uiDir + "/AgentServicesSource.qml\n" + uiDir + "/shared/AgentObject.qml",
+            "the only files that import the D-Bus module, both loaded so that they may fail");
     }
 
     function test_broken_state_falls_back_data() {

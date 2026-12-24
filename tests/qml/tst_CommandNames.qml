@@ -312,6 +312,8 @@ Item {
             verify(comp.status === Component.Ready, relPath + " failed to load: " + comp.errorString());
             const obj = comp.createObject(root, props || {});
             verify(obj !== null, relPath + " failed to instantiate");
+            // Without an agent on the bus this takes a few milliseconds.
+            tryVerify(function() { return obj.waitingForAgent !== true; }, 1000);
             return obj;
         }
 

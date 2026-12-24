@@ -3,6 +3,7 @@
 
 Usage: fake_agent.py CONTROL_DIR
        fake_agent.py --history CONTROL_DIR
+       fake_agent.py --objects CONTROL_DIR
 
 CONTROL_DIR/agent.json  {"seq": 1, "ready": true, "state": "...", "get_delay_ms": 0,
                          "refresh": "reply"|"hang"|"error", "refresh_delay_ms": 0,
@@ -30,6 +31,11 @@ by the agent, and logged as "Closed [number, reason]".
 As the agent it remembers for a minute what it has lost, whatever Plasma still holds: the closed,
 the deleted, the purged after a Clear ("Purged") and what was hidden when it last ended
 (CONTROL_DIR/hidden.json). Missing and Add leave those out until a Notify with that number comes.
+
+With --objects it serves org.macosglass.Agent.Audio1 and .Dock1. CONTROL_DIR/agent.json then holds:
+    "seq", "registration", "audio", "dock": the properties of each (absent: an older agent without it),
+    "replies": {method: {"value": text, "error": D-Bus name, "hang": true, "delay_ms": 0}}, "get_delay_ms"
+agent.log has one line per call: [method, arguments] as JSON; "getall" as above.
 
 fake_agent.py --match-rules   prints the number of match rules on the bus, without its own
 """
@@ -179,6 +185,73 @@ class FakeAgent:
             GLib.timeout_add(delay, lambda: invocation.return_value(reply))
         else:
             invocation.return_value(reply)
+
+
+OBJECTS = {
+    "audio": ("/org/macosglass/Agent/Audio", "org.macosglass.Agent.Audio1",
+              {"Ready": "b", "State": "s", "LastError": "s"},
+              {"Status": "", "SetVolume": "u", "ToggleMute": "", "ToggleMicMute": "", "SetSink": "s",
+               "ToggleNightLight": ""}),
+    "dock": ("/org/macosglass/Agent/Dock", "org.macosglass.Agent.Dock1",
+             {"Ready": "b", "TrashCount": "u", "Program": "s", "LastError": "s"}, {}),
+}
+DEFAULTS = {"b": False, "s": "", "u": 0}
+
+
+class FakeObjects(FakeAgent):
+    """Audio1 and Dock1, each with the properties and answers of the control file."""
+
+    def register(self):
+        for name, (path, iface, properties, methods) in OBJECTS.items():
+            if name not in self.control:
+                continue
+            xml = "".join(f'<property name="{p}" type="{t}" access="read"/>' for p, t in properties.items())
+            for method, argument in methods.items():
+                taken = f'<arg type="{argument}" direction="in"/>' if argument else ""
+                xml += f'<method name="{method}">{taken}<arg type="s" direction="out"/></method>'
+            node = Gio.DBusNodeInfo.new_for_xml(f'<node><interface name="{iface}">{xml}</interface></node>')
+            self.bus.register_object(path, node.interfaces[0], self.on_call, None, None)
+
+    def values(self):
+        return {(name, p): GLib.Variant(t, self.control[name].get(p, DEFAULTS[t]))
+                for name, (_, _, properties, _) in OBJECTS.items() if name in self.control
+                for p, t in properties.items()}
+
+    def reload(self):
+        before = self.values()
+        registration = self.control.get("registration", 0)
+        self.load()
+        for name, (path, iface, _, _) in OBJECTS.items():
+            changed = {p: v for (n, p), v in self.values().items() if n == name and v != before[n, p]}
+            if changed:
+                self.bus.emit_signal(None, path, "org.freedesktop.DBus.Properties", "PropertiesChanged",
+                                     GLib.Variant("(sa{sv}as)", (iface, changed, [])))
+        if self.control.get("registration", 0) != registration:
+            self.reregister()
+        else:
+            self.ack()
+        return GLib.SOURCE_CONTINUE
+
+    def on_call(self, _bus, _sender, path, _iface, method, args, invocation):
+        if method == "GetAll":
+            self.log("getall")
+            name = next(n for n, o in OBJECTS.items() if o[0] == path)
+            found = {p: v for (n, p), v in self.values().items() if n == name}
+            reply = GLib.Variant("(a{sv})", (found,))
+            GLib.timeout_add(int(self.control.get("get_delay_ms", 0)), lambda: invocation.return_value(reply))
+            return
+        self.log(json.dumps([method, list(args.unpack())]))
+        how = self.control.get("replies", {}).get(method, {})
+        if how.get("hang"):
+            return
+
+        def answer():
+            if "error" in how:
+                invocation.return_dbus_error(how["error"], "as told")
+            else:
+                invocation.return_value(GLib.Variant("(s)", (how.get("value", "{}"),)))
+            return GLib.SOURCE_REMOVE
+        GLib.timeout_add(int(how.get("delay_ms", 0)), answer)
 
 
 class Refused(Exception):
@@ -597,12 +670,15 @@ def main():
         return 0
 
     history = sys.argv[1] == "--history"
-    control_dir = sys.argv[2 if history else 1]
-    agent = (FakeHistory if history else FakeAgent)(bus, control_dir)
+    objects = sys.argv[1] == "--objects"
+    control_dir = sys.argv[2 if history or objects else 1]
+    agent = (FakeHistory if history else FakeObjects if objects else FakeAgent)(bus, control_dir)
     if history:
         agent.warming = "ready" not in agent.control
     path, xml = (HISTORY_PATH, HISTORY_XML) if history else (PATH, XML)
-    if not history or agent.control.get("object", True):
+    if objects:
+        agent.register()
+    elif not history or agent.control.get("object", True):
         node = Gio.DBusNodeInfo.new_for_xml(xml)
         bus.register_object(path, node.interfaces[0], agent.on_call, None, None)
 

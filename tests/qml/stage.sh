@@ -27,7 +27,7 @@ else
     mkdir -p "$DEST"
 fi
 
-for widget in island controlcenter topbar visualintelligence notifications; do
+for widget in island controlcenter topbar visualintelligence notifications dock; do
     mkdir -p "$DEST/plasmoids/$widget"
     cp -a "$REPO_ROOT/plasmoids/$widget/contents" "$DEST/plasmoids/$widget/contents"
     mkdir -p "$DEST/plasmoids/$widget/contents/ui/shared"
@@ -39,6 +39,12 @@ cp -a "$SCRIPT_DIR"/*.qml "$DEST/"
 # The tests toggle mute: the staged bridge must never reach the real audio server.
 cp --remove-destination "$SCRIPT_DIR/stub_audio_bridge.py" \
     "$DEST/plasmoids/controlcenter/contents/code/audio_bridge.py"
+
+# The Dock's helpers must never reach the real trash, folders or applications.
+for helper in trash_helper apps_scanner; do
+    cp --remove-destination "$SCRIPT_DIR/stub_dock_helper.py" \
+        "$DEST/plasmoids/dock/contents/code/$helper.py"
+done
 
 # tst_SystemServicesController counts, holds and answers the probe through a stub in a second copy
 # of the widget (the other tests keep the real probe), and runs a fake agent on its private bus.
