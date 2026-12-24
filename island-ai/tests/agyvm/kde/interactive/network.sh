@@ -20,6 +20,8 @@ RULES
 chmod 600 /dev/ttyS0
 chown 1000 /dev/ttyS0
 echo 'ISLAND_TRIAL network' >/dev/ttyS0
+# The scripted agent has no network card and no browser.
+if grep -qw 'island.demo=1' /proc/cmdline; then exit 0; fi
 # The Live ISO's Firefox 143 crashes on KWin 6.7.6 Wayland color management.
 # Upgrade only the disposable snapshot, using signed local packages before login.
 grep -qw 'root=LABEL=ISLAND43' /proc/cmdline

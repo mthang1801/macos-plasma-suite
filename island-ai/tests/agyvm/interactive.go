@@ -454,11 +454,10 @@ func interactive() int {
 	if !inGuest() || os.Getuid() != 1000 || !strings.Contains(" "+strings.TrimSpace(string(args))+" ", " island.interactive=1 ") {
 		return 70
 	}
-	media := hasMediaArg(string(args))
-	if media {
-		if _, err := os.Stat("/run/island/smoke"); err == nil {
-			return 70
-		}
+	_, err := os.Stat("/run/island/smoke")
+	mode, ok := trialMode(string(args), err == nil)
+	if !ok {
+		return 70
 	}
 	alive, quit := brokerContext()
 	defer quit()
@@ -472,26 +471,29 @@ func interactive() int {
 		return 71
 	}
 	defer os.RemoveAll(bridgeDir)
-	l, err := net.Listen("unix", bridgeDir+"/proxy")
-	if err != nil {
-		return 72
-	}
-	defer l.Close()
-	go serveLimited(ctx, l, 4, func(parent context.Context, c net.Conn) {
-		if reason := tunnel.Channel(parent, c, "interactive"); reason != "" {
-			fmt.Println("ISLAND_TRIAL tunnel=" + reason)
+	// The scripted agent reaches nothing, so it gets no way out either.
+	if mode != "demo" {
+		l, err := net.Listen("unix", bridgeDir+"/proxy")
+		if err != nil {
+			return 72
 		}
-	})
+		defer l.Close()
+		go serveLimited(ctx, l, 4, func(parent context.Context, c net.Conn) {
+			if reason := tunnel.Channel(parent, c, "interactive"); reason != "" {
+				fmt.Println("ISLAND_TRIAL tunnel=" + reason)
+			}
+		})
+	}
 	check, stop := context.WithTimeout(ctx, 35*time.Second)
 	defer stop()
-	for _, mode := range []string{"fresh", "tls"} {
-		if err := sandbox(check, false, mode).Run(); err != nil {
-			fmt.Println("ISLAND_TRIAL failed=" + mode)
+	for _, step := range preflight(mode) {
+		if err := sandbox(check, false, step).Run(); err != nil {
+			fmt.Println("ISLAND_TRIAL failed=" + step)
 			return 73
 		}
-		fmt.Println("ISLAND_TRIAL " + mode)
+		fmt.Println("ISLAND_TRIAL " + step)
 	}
-	if media {
+	if mode == "media" {
 		pair, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
 		if err != nil {
 			return 75
@@ -512,10 +514,6 @@ func interactive() int {
 			return 79
 		}
 		return 0
-	}
-	mode := "manual"
-	if _, err := os.Stat("/run/island/smoke"); err == nil {
-		mode = "echo"
 	}
 	bus, err := dbus.ConnectSessionBus()
 	if err != nil {
