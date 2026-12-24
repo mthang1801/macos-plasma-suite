@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # 200 notifications in 10 s against the Notification Center in a real plasmashell on two screens.
-# Usage: test_burst.sh [CASE...]   cases: closed open expanded open-after twice
+# Usage: test_burst.sh [--agent [BINARY]] [CASE...]   cases: closed open expanded open-after twice
 # BENCH_OUT: output folder. BENCH_WIDGET: notifications (default) or suite. BENCH_JOBS: sessions
-# at once (default 2). Nothing here touches the running desktop.
+# at once (default 2). BENCH_AGENT: default agent binary for --agent. Nothing here touches the running desktop.
 set -u
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 # shellcheck source=lib.sh
 source "$SCRIPT_DIR/lib.sh"
 SESSION_SH="$SCRIPT_DIR/session.sh"
@@ -15,7 +16,25 @@ WIDGET="${BENCH_WIDGET:-notifications}"
 MAX_JOBS="${BENCH_JOBS:-2}"
 
 ALL_CASES=(closed open expanded open-after twice)
-CASES=("$@")
+AGENT=""
+CASES=()
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --agent)
+            if [ "$#" -ge 2 ] && [ "${2#-}" = "$2" ]; then
+                case " ${ALL_CASES[*]} " in
+                    *" $2 "*) AGENT="${BENCH_AGENT:-$REPO_ROOT/agent/target/release/macosglass-agent}"; shift ;;
+                    *) AGENT="$2"; shift 2 ;;
+                esac
+            else
+                AGENT="${BENCH_AGENT:-$REPO_ROOT/agent/target/release/macosglass-agent}"
+                shift
+            fi
+            [ -x "$AGENT" ] || { echo "Error: agent not executable: $AGENT" >&2; exit 2; }
+            ;;
+        *) CASES+=("$1"); shift ;;
+    esac
+done
 [ "${#CASES[@]}" -gt 0 ] || CASES=("${ALL_CASES[@]}")
 
 for c in "${CASES[@]}"; do
@@ -35,17 +54,23 @@ run_case() {
     local rscript="$OUT_BASE/.run-${name}.sh"
     local slog="$OUT_BASE/.sess-${name}.log"
     local rc=0
+    local -a extra=()
+    local burst_flag=""
+    if [ -n "$AGENT" ]; then
+        extra+=(--agent "$AGENT")
+        burst_flag=" --agent"
+    fi
 
     # The session hides $HOME and /tmp, so burst.py travels inside the run script.
     {
         echo "cat > \"\$BENCH_DIR/burst.py\" <<'BURSTPY'"
         cat "$BURST_PY"
         echo 'BURSTPY'
-        echo "python3 \"\$BENCH_DIR/burst.py\" run $name \"\$BENCH_SHELL_PID\" \"\$BENCH_DIR\""
+        echo "python3 \"\$BENCH_DIR/burst.py\" run $name \"\$BENCH_SHELL_PID\" \"\$BENCH_DIR\"$burst_flag"
     } > "$rscript"
 
     "$SESSION_SH" --widget "$WIDGET" --out "$cdir" --layout stacked --driver "$DRIVER_QML" \
-        --run "$rscript" --timeout 240 > "$slog" 2>&1
+        --run "$rscript" --timeout 240 "${extra[@]}" > "$slog" 2>&1
     rc=$?
 
     if [ ! -f "$cdir/burst.json" ]; then

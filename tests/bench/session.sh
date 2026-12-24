@@ -11,11 +11,12 @@ PANEL_MODE="full"
 DRIVER_FILE=""
 RUN_SCRIPT=""
 AGENT_FILE=""
+HISTORY_FILE=""
 TIMEOUT_SEC=120
 KEEP=0
 
 usage() {
-    echo "Usage: $0 --out DIR [--widget island|notifications|visualintelligence|controlcenter|dock|suite|stock] [--layout stacked|swapped|side|single] [--panel full|short] [--driver FILE.qml] [--run SCRIPT] [--agent BINARY] [--timeout SEC] [--keep]" >&2
+    echo "Usage: $0 --out DIR [--widget island|notifications|visualintelligence|controlcenter|dock|suite|stock] [--layout stacked|swapped|side|single] [--panel full|short] [--driver FILE.qml] [--run SCRIPT] [--agent BINARY] [--history FILE] [--timeout SEC] [--keep]" >&2
     exit 2
 }
 
@@ -28,6 +29,7 @@ while [ "$#" -gt 0 ]; do
         --driver) [ "$#" -ge 2 ] || usage; DRIVER_FILE="$2"; shift 2 ;;
         --run) [ "$#" -ge 2 ] || usage; RUN_SCRIPT="$2"; shift 2 ;;
         --agent) [ "$#" -ge 2 ] || usage; AGENT_FILE="$2"; shift 2 ;;
+        --history) [ "$#" -ge 2 ] || usage; HISTORY_FILE="$2"; shift 2 ;;
         --timeout) [ "$#" -ge 2 ] || usage; TIMEOUT_SEC="$2"; shift 2 ;;
         --keep) KEEP=1; shift ;;
         -h|--help) usage ;;
@@ -43,6 +45,7 @@ case "$PANEL_MODE" in full|short) ;; *) echo "Error: invalid --panel '$PANEL_MOD
 [ -z "$RUN_SCRIPT" ] || [ -f "$RUN_SCRIPT" ] || { echo "Error: run script not found: $RUN_SCRIPT" >&2; exit 2; }
 
 [ -z "$AGENT_FILE" ] || [ -x "$AGENT_FILE" ] || { echo "Error: agent not found: $AGENT_FILE" >&2; exit 2; }
+[ -z "$HISTORY_FILE" ] || [ -f "$HISTORY_FILE" ] || { echo "Error: history file not found: $HISTORY_FILE" >&2; exit 2; }
 
 PLUGIN_ID="com.macosglass.${WIDGET}"
 PANEL_LOC="top"
@@ -91,6 +94,13 @@ trap cleanup_scratch EXIT
 
 mkdir -p "$DIR/home" "$DIR/run" "$DIR/src" || exit 2
 chmod 700 "$DIR/run" || exit 2
+if [ -n "$HISTORY_FILE" ]; then
+    HIST_DIR="$DIR/home/.local/share/macos-plasma-suite/history"
+    mkdir -p "$HIST_DIR" || exit 2
+    chmod 700 "$HIST_DIR" || exit 2
+    cp "$HISTORY_FILE" "$HIST_DIR/history.db" || exit 2
+    chmod 600 "$HIST_DIR/history.db" || exit 2
+fi
 
 cp -a "$REPO_ROOT/plasmoids" "$REPO_ROOT/shared" "$REPO_ROOT/scripts" "$DIR/src/" || exit 2
 cp "$SCRIPT_DIR/bus.conf" "$DIR/bus.conf" || exit 2
@@ -309,8 +319,21 @@ ev() {
     gdbus call --session -d org.kde.plasmashell -o /PlasmaShell -m org.kde.PlasmaShell.evaluateScript "\$1" 2>&1
 }
 
+current_shell_pid() {
+    if [ -s "\$BENCH_DIR/shell.pid" ]; then
+        local p
+        p="\$(tr -d '[:space:]' < "\$BENCH_DIR/shell.pid" 2>/dev/null)"
+        case "\$p" in
+            ''|*[!0-9]*) ;;
+            *) printf '%s\n' "\$p"; return ;;
+        esac
+    fi
+    printf '%s\n' "\${SH:-}"
+}
+
 cleanup() {
-    for pid in "\${SH:-}" "\${KA:-}" "\${BENCH_AGENT_PID:-}"; do
+    local sh_pid="\$(current_shell_pid)"
+    for pid in "\$sh_pid" "\${KA:-}" "\${BENCH_AGENT_PID:-}"; do
         if [ -n "\$pid" ] && kill -0 "\$pid" 2>/dev/null; then
             kill "\$pid" 2>/dev/null || true
             wait "\$pid" 2>/dev/null || true
@@ -391,6 +414,7 @@ if [ "\$HAS_RUN" -eq 1 ]; then
     RUN_RC="\$?"
 fi
 
+SH="\$(current_shell_pid)"
 kill -0 "\$SH" 2>/dev/null || { echo "INNER plasmashell died during session" >&2; record_exit 1; }
 record_exit "\$RUN_RC"
 IEOF

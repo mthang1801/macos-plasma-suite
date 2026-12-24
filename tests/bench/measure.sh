@@ -1,12 +1,31 @@
 #!/usr/bin/env bash
 # Numbers for the README "Benchmarks" section. Nothing here touches the running desktop.
+# Usage: measure.sh [--agent [BINARY]]
 #   idle: plasmashell with stock panels and with the whole suite, two outputs, 3 cold starts each
 #   open: time from the open call until KWin maps the window, 21 opens each (the first is cold)
 set -u
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 # shellcheck source=lib.sh
 source "$SCRIPT_DIR/lib.sh"
+
+AGENT=""
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --agent)
+            if [ "$#" -ge 2 ] && [ "${2#-}" = "$2" ]; then
+                AGENT="$2"; shift 2
+            else
+                AGENT="${BENCH_AGENT:-$REPO_ROOT/agent/target/release/macosglass-agent}"
+                shift
+            fi
+            [ -x "$AGENT" ] || { echo "Error: agent not executable: $AGENT" >&2; exit 2; }
+            ;;
+        *) echo "Unknown argument: $1" >&2; exit 2 ;;
+    esac
+done
+
 resolve_bench_out measure-bench
 RUNS="${RUNS:-3}"
 OPENS="${OPENS:-21}"
@@ -44,16 +63,20 @@ EOF
 
 idle_run() {
     local d="$OUT_BASE/idle-$1-$2"
+    local -a extra=()
+    [ "$1" = "suite" ] && [ -n "$AGENT" ] && extra+=(--agent "$AGENT")
     mkdir "$d.run"
     # The session only sees its own folder, so the sampler travels inside the run script.
     { echo "cat > \"\$BENCH_DIR/idle.py\" <<'PY'"; cat "$OUT_BASE/idle.py"; echo PY; cat "$OUT_BASE/idle.sh"; } > "$d.run/run.sh"
-    "$SCRIPT_DIR/session.sh" --out "$d" --widget "$1" --layout stacked --run "$d.run/run.sh" > "$d.run/log" 2>&1 ||
+    "$SCRIPT_DIR/session.sh" --out "$d" --widget "$1" --layout stacked --run "$d.run/run.sh" "${extra[@]}" > "$d.run/log" 2>&1 ||
         echo "FAIL idle $1 run $2: $(tail -n 1 "$d.run/log")"
 }
 
 open_run() {
     local d="$OUT_BASE/open-$1" driver="$SCRIPT_DIR/drivers/open_overlay.qml"
+    local -a extra=()
     [ "$1" != "island" ] || driver="$SCRIPT_DIR/drivers/open_popup.qml"
+    [ "$1" = "notifications" ] && [ -n "$AGENT" ] && extra+=(--agent "$AGENT")
     mkdir "$d.run"
     {
         printf '%s\n' "$RUN_HELPERS"
@@ -66,11 +89,12 @@ for n in \$(seq 1 $OPENS); do
 done
 EOF
     } > "$d.run/run.sh"
-    "$SCRIPT_DIR/session.sh" --out "$d" --widget "$1" --layout stacked --driver "$driver" --run "$d.run/run.sh" > "$d.run/log" 2>&1 ||
+    "$SCRIPT_DIR/session.sh" --out "$d" --widget "$1" --layout stacked --driver "$driver" --run "$d.run/run.sh" "${extra[@]}" > "$d.run/log" 2>&1 ||
         echo "FAIL open $1: $(tail -n 1 "$d.run/log")"
 }
 
 # One idle session at a time: parallel ones would disturb each other's CPU figures.
+echo "Agent: ${AGENT:-none}"
 for n in $(seq 1 "$RUNS"); do idle_run stock "$n"; idle_run suite "$n"; done
 for w in island notifications visualintelligence dock; do open_run "$w"; done
 
