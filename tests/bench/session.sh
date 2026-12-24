@@ -12,11 +12,12 @@ DRIVER_FILE=""
 RUN_SCRIPT=""
 AGENT_FILE=""
 HISTORY_FILE=""
+SOURCE="${BENCH_SOURCE:-$REPO_ROOT}"
 TIMEOUT_SEC=120
 KEEP=0
 
 usage() {
-    echo "Usage: $0 --out DIR [--widget island|notifications|visualintelligence|controlcenter|dock|suite|stock] [--layout stacked|swapped|side|single] [--panel full|short] [--driver FILE.qml] [--run SCRIPT] [--agent BINARY] [--history FILE] [--timeout SEC] [--keep]" >&2
+    echo "Usage: $0 --out DIR [--widget island|notifications|visualintelligence|controlcenter|dock|suite|bar|stock] [--layout stacked|swapped|side|single] [--panel full|short] [--driver FILE.qml] [--run SCRIPT] [--agent BINARY] [--history FILE] [--source DIR] [--timeout SEC] [--keep]" >&2
     exit 2
 }
 
@@ -30,6 +31,7 @@ while [ "$#" -gt 0 ]; do
         --run) [ "$#" -ge 2 ] || usage; RUN_SCRIPT="$2"; shift 2 ;;
         --agent) [ "$#" -ge 2 ] || usage; AGENT_FILE="$2"; shift 2 ;;
         --history) [ "$#" -ge 2 ] || usage; HISTORY_FILE="$2"; shift 2 ;;
+        --source) [ "$#" -ge 2 ] || usage; SOURCE="$2"; shift 2 ;;
         --timeout) [ "$#" -ge 2 ] || usage; TIMEOUT_SEC="$2"; shift 2 ;;
         --keep) KEEP=1; shift ;;
         -h|--help) usage ;;
@@ -38,12 +40,13 @@ while [ "$#" -gt 0 ]; do
 done
 
 [ -n "$OUT_DIR" ] || { echo "Error: --out DIR is required" >&2; exit 2; }
-case "$WIDGET" in island|notifications|visualintelligence|controlcenter|dock|suite|stock) ;; *) echo "Error: invalid --widget '$WIDGET'" >&2; exit 2 ;; esac
+case "$WIDGET" in island|notifications|visualintelligence|controlcenter|dock|suite|bar|stock) ;; *) echo "Error: invalid --widget '$WIDGET'" >&2; exit 2 ;; esac
 case "$LAYOUT" in stacked|swapped|side|single) ;; *) echo "Error: invalid --layout '$LAYOUT'" >&2; exit 2 ;; esac
 case "$PANEL_MODE" in full|short) ;; *) echo "Error: invalid --panel '$PANEL_MODE'" >&2; exit 2 ;; esac
 [ -z "$DRIVER_FILE" ] || [ -f "$DRIVER_FILE" ] || { echo "Error: driver file not found: $DRIVER_FILE" >&2; exit 2; }
 [ -z "$RUN_SCRIPT" ] || [ -f "$RUN_SCRIPT" ] || { echo "Error: run script not found: $RUN_SCRIPT" >&2; exit 2; }
 
+[ -d "$SOURCE/plasmoids" ] || { echo "Error: no widgets in $SOURCE" >&2; exit 2; }
 [ -z "$AGENT_FILE" ] || [ -x "$AGENT_FILE" ] || { echo "Error: agent not found: $AGENT_FILE" >&2; exit 2; }
 [ -z "$HISTORY_FILE" ] || [ -f "$HISTORY_FILE" ] || { echo "Error: history file not found: $HISTORY_FILE" >&2; exit 2; }
 
@@ -54,9 +57,11 @@ if [ "$WIDGET" = "dock" ]; then
     PANEL_LOC="bottom"
     PANEL_HEIGHT=68
 fi
-# suite: every widget as install-suite.sh lays them out. stock: plain Plasma panels, for comparison.
+# suite: every widget as install-suite.sh lays them out. bar: Top Bar, Control Center and Notification
+# Center on each screen. stock: plain Plasma panels, for comparison.
 INSTALL_TARGET="$WIDGET"
 [ "$WIDGET" != "suite" ] || { INSTALL_TARGET="all"; PLUGIN_ID="com.macosglass.notifications"; }
+[ "$WIDGET" != "bar" ] || { INSTALL_TARGET="all"; PLUGIN_ID="com.macosglass.topbar"; }
 [ "$WIDGET" != "stock" ] || { INSTALL_TARGET=""; PLUGIN_ID="org.kde.plasma.digitalclock"; }
 
 if [ -e "$OUT_DIR" ]; then
@@ -102,7 +107,7 @@ if [ -n "$HISTORY_FILE" ]; then
     chmod 600 "$HIST_DIR/history.db" || exit 2
 fi
 
-cp -a "$REPO_ROOT/plasmoids" "$REPO_ROOT/shared" "$REPO_ROOT/scripts" "$DIR/src/" || exit 2
+cp -a "$SOURCE/plasmoids" "$SOURCE/shared" "$SOURCE/scripts" "$DIR/src/" || exit 2
 cp "$SCRIPT_DIR/bus.conf" "$DIR/bus.conf" || exit 2
 cp "$SCRIPT_DIR/kwin.js" "$DIR/kwin.js" || exit 2
 : > "$DIR/cmd"
@@ -112,9 +117,10 @@ cp "$SCRIPT_DIR/kwin.js" "$DIR/kwin.js" || exit 2
 : > "$DIR/kwin.log"
 
 if [ -n "$DRIVER_FILE" ]; then
-    # suite: the driver goes into the notifications widget.
+    # suite: the driver goes into the notifications widget; bar: into the Top Bar.
     DRIVER_WIDGET="$WIDGET"
     [ "$WIDGET" != "suite" ] || DRIVER_WIDGET="notifications"
+    [ "$WIDGET" != "bar" ] || DRIVER_WIDGET="topbar"
     python3 - "$DIR/src/plasmoids/$DRIVER_WIDGET/contents/ui/main.qml" "$DRIVER_FILE" "$DIR" "$DRIVER_WIDGET" <<'PYEOF' || exit 2
 import sys
 main_path, driver_path, bench_dir, widget = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
@@ -350,6 +356,8 @@ if [ "\$WIDGET" = "suite" ]; then
     PANEL_JS="\$(multi_panel_js '["com.macosglass.topbar","org.kde.plasma.panelspacer","com.macosglass.island","org.kde.plasma.panelspacer","com.macosglass.visualintelligence","org.kde.plasma.systemtray","com.macosglass.controlcenter","com.macosglass.notifications"]' com.macosglass.dock)"
 elif [ "\$WIDGET" = "stock" ]; then
     PANEL_JS="\$(multi_panel_js '["org.kde.plasma.kickoff","org.kde.plasma.panelspacer","org.kde.plasma.systemtray","org.kde.plasma.digitalclock"]' org.kde.plasma.icontasks)"
+elif [ "\$WIDGET" = "bar" ]; then
+    PANEL_JS='var a=panels(); for (var i=0;i<a.length;i++) a[i].remove(); for (var s=0;s<screenCount;s++){ var p=new Panel("org.kde.panel"); p.screen=s; p.location="top"; p.height=34; p.floating=false; ["com.macosglass.topbar","org.kde.plasma.panelspacer","com.macosglass.controlcenter","com.macosglass.notifications"].forEach(function(w){p.addWidget(w)}); } print("made on "+screenCount);'
 elif [ "\$PANEL_MODE" = "short" ]; then
     PANEL_JS='var a=panels(); for (var i=0;i<a.length;i++) a[i].remove(); for (var s=0;s<screenCount;s++){ var p=new Panel("org.kde.panel"); p.screen=s; p.location="'"\$PANEL_LOC"'"; p.height='"\$PANEL_HEIGHT"'; p.floating=false; p.lengthMode="custom"; p.alignment="right"; p.minimumLength=600; p.maximumLength=600; p.addWidget("'"\$PLUGIN_ID"'"); } print("made on "+screenCount);'
 else
