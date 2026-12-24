@@ -12,6 +12,8 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use macosglass_agent::bus::{BUS_NAME, EXIT_NAME_TAKEN, Publisher};
+use macosglass_agent::history::worker::Call;
+use macosglass_agent::history::{self, HistoryConfig, HistoryPublisher};
 use macosglass_agent::services::camera::CameraConfig;
 use macosglass_agent::services::notify::Notifier;
 use macosglass_agent::services::pipewire::PipeWireConfig;
@@ -28,6 +30,8 @@ struct Options {
     proc_root: PathBuf,
     dev_root: PathBuf,
     pw_dump: PathBuf,
+    history_dir: Option<PathBuf>,
+    plasma_config: Option<PathBuf>,
 }
 
 const HELP: &str = "\
@@ -41,6 +45,11 @@ For tests:
   --proc-root DIR    where the processes are (/proc)
   --dev-root DIR     where the cameras are (/dev)
   --pw-dump PROGRAM  what follows PipeWire (pw-dump)
+  --history-dir DIR  where the notification history is stored
+                     ($XDG_DATA_HOME/macos-plasma-suite/history)
+  --plasma-config DIR
+                     where Plasma's notification settings are
+                     ($XDG_CONFIG_HOME)
 ";
 
 enum Command {
@@ -56,6 +65,8 @@ fn parse(mut arguments: impl Iterator<Item = OsString>) -> Result<Command, Strin
         proc_root: "/proc".into(),
         dev_root: "/dev".into(),
         pw_dump: "pw-dump".into(),
+        history_dir: None,
+        plasma_config: None,
     };
     while let Some(argument) = arguments.next() {
         let name = argument.to_string_lossy().into_owned();
@@ -75,6 +86,8 @@ fn parse(mut arguments: impl Iterator<Item = OsString>) -> Result<Command, Strin
             "--proc-root" => options.proc_root = value()?.into(),
             "--dev-root" => options.dev_root = value()?.into(),
             "--pw-dump" => options.pw_dump = value()?.into(),
+            "--history-dir" => options.history_dir = Some(value()?.into()),
+            "--plasma-config" => options.plasma_config = Some(value()?.into()),
             _ => return Err(format!("unknown argument {name}")),
         }
     }
@@ -89,6 +102,38 @@ fn pipewire_socket() -> Option<PathBuf> {
     Some(PathBuf::from(env::var_os("XDG_RUNTIME_DIR")?).join("pipewire-0"))
 }
 
+/// The directory of the XDG variable `name`, else `fallback` in the home.
+fn xdg_dir(name: &str, fallback: &str) -> Option<PathBuf> {
+    let absolute = |variable: &str| {
+        env::var_os(variable)
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+    };
+    absolute(name).or_else(|| Some(absolute("HOME")?.join(fallback)))
+}
+
+fn history_config(dir: Option<PathBuf>, plasma_config: Option<PathBuf>) -> HistoryConfig {
+    // With neither the variable nor a home, nothing is stored: a relative path
+    // would put messages wherever the agent happens to run.
+    let nowhere = || PathBuf::from("/nonexistent");
+    let data_home = xdg_dir("XDG_DATA_HOME", ".local/share");
+    let system = env::var_os("XDG_DATA_DIRS")
+        .filter(|dirs| !dirs.is_empty())
+        .unwrap_or_else(|| "/usr/local/share:/usr/share".into());
+    let own = || data_home.clone().unwrap_or_else(nowhere);
+    HistoryConfig {
+        dir: dir.unwrap_or_else(|| own().join("macos-plasma-suite/history")),
+        config_dir: plasma_config
+            .or_else(|| xdg_dir("XDG_CONFIG_HOME", ".config"))
+            .unwrap_or_else(nowhere),
+        data_dirs: data_home
+            .clone()
+            .into_iter()
+            .chain(env::split_paths(&system).filter(|path| path.is_absolute()))
+            .collect(),
+    }
+}
+
 /// For each call on the session bus. It also ends the `RemoveMatch` zbus sends
 /// from a task of its own: waiting for a lost reply, that one would block every
 /// later match rule. Generous, because at login the bus may be slow.
@@ -96,8 +141,17 @@ const SESSION_CALL_LIMIT: Duration = Duration::from_secs(5);
 
 type Refreshes = mpsc::Receiver<oneshot::Sender<()>>;
 
-/// Puts the object on the session bus and takes the name; `None`: it is taken.
-async fn own_name(name: &str) -> Result<Option<(Connection, Publisher, Refreshes)>, String> {
+/// What is on the session bus under the name.
+struct Owned {
+    session: Connection,
+    publisher: Publisher,
+    refresh_calls: Refreshes,
+    history: HistoryPublisher,
+    history_calls: mpsc::Receiver<Call>,
+}
+
+/// Puts the objects on the session bus and takes the name; `None`: it is taken.
+async fn own_name(name: &str) -> Result<Option<Owned>, String> {
     let text = |e: zbus::Error| e.to_string();
     let session = Builder::session()
         .map_err(text)?
@@ -107,11 +161,18 @@ async fn own_name(name: &str) -> Result<Option<(Connection, Publisher, Refreshes
         .map_err(text)?;
     let (refresh, refresh_calls) = mpsc::channel(16);
     let publisher = Publisher::serve(&session, refresh).await.map_err(text)?;
+    let (history, history_calls) = history::bus::serve(&session).await.map_err(text)?;
     match session
         .request_name_with_flags(name, RequestNameFlags::DoNotQueue.into())
         .await
     {
-        Ok(_) => Ok(Some((session, publisher, refresh_calls))),
+        Ok(_) => Ok(Some(Owned {
+            session,
+            publisher,
+            refresh_calls,
+            history,
+            history_calls,
+        })),
         Err(zbus::Error::NameTaken) => Ok(None),
         Err(e) => Err(e.to_string()),
     }
@@ -134,10 +195,17 @@ async fn serve(options: Options) -> Result<ExitCode, String> {
         _ = interrupt.recv() => return Ok(ExitCode::SUCCESS),
     };
     let name = options.bus_name.as_str();
-    let Some((session, publisher, refresh_calls)) = started else {
+    let Some(owned) = started else {
         eprintln!("macosglass-agent: {name} is already running");
         return Ok(ExitCode::from(EXIT_NAME_TAKEN));
     };
+    let Owned {
+        session,
+        publisher,
+        refresh_calls,
+        history,
+        history_calls,
+    } = owned;
     let notifier = Notifier::from_env();
     notifier.send("READY=1");
 
@@ -153,6 +221,11 @@ async fn serve(options: Options) -> Result<ExitCode, String> {
         },
     };
     let mut tasks = services::start(config, session.clone(), publisher, refresh_calls, notifier);
+    let history = history::start(
+        history_config(options.history_dir, options.plasma_config),
+        history,
+        history_calls,
+    );
     tokio::select! {
         _ = terminate.recv() => {}
         _ = interrupt.recv() => {}
@@ -160,6 +233,7 @@ async fn serve(options: Options) -> Result<ExitCode, String> {
     }
     // Fails when the bus is gone, and then the name is gone too.
     let _ = timeout(Duration::from_millis(500), session.release_name(name)).await;
+    history.stop().await;
     tasks.shutdown().await;
     Ok(ExitCode::SUCCESS)
 }

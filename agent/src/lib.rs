@@ -3,5 +3,6 @@
 #![forbid(unsafe_code)]
 
 pub mod bus;
+pub mod history;
 pub mod services;
 pub mod supervisor;

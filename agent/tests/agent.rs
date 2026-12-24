@@ -1820,6 +1820,8 @@ fn help_names_every_option() {
         "--proc-root",
         "--dev-root",
         "--pw-dump",
+        "--history-dir",
+        "--plasma-config",
     ] {
         assert!(out.contains(option), "{option} is missing:\n{out}");
     }

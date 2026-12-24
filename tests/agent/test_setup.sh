@@ -31,6 +31,9 @@ TESTS=(
     restart_clears_start_limit
     dollar_in_home
     quotes_and_backslashes_in_home
+    help_names_history
+    uninstall_names_history
+    texts_name_both_jobs
 )
 
 TOOLS=(awk basename bash cat chmod cmp cp cut date dirname env expr false find grep head id install
@@ -554,6 +557,68 @@ test_quotes_and_backslashes_in_home() {
         expect_payload v1
         expect_exec_line "ExecStart=:/bin/sh -c 'exec \"\$0\"' \"$T/home/${written[i]}/.local/share/macos-plasma-suite/bin/macosglass-agent\""
     done
+}
+
+# ---- the notification history ----
+
+# The folder is named on a line of its own, so that it can be copied as it is.
+expect_names_folder() {
+    grep -qxF "  $1" <<< "$OUT" || fail "does not name the history folder $1"
+}
+
+test_help_names_history() {
+    local before
+    before="$(snapshot)"
+    run setup-agent.sh --help
+    expect_rc 0
+    grep -qi 'notification' <<< "$OUT" || fail "does not say that notifications are kept"
+    grep -qF '7 days' <<< "$OUT" || fail "does not say for how long"
+    grep -qi 'unencrypted' <<< "$OUT" || fail "does not say that they are stored unencrypted"
+    expect_names_folder "$DATA/macos-plasma-suite/history"
+    expect_unchanged "$before"
+
+    use_xdg
+    run setup-agent.sh --help
+    expect_names_folder "$DATA/macos-plasma-suite/history"
+
+    # The agent ignores a relative XDG_DATA_HOME.
+    EXTRA_ENV=("XDG_DATA_HOME=relative")
+    run setup-agent.sh --help
+    expect_names_folder "$HOME_DIR/.local/share/macos-plasma-suite/history"
+}
+
+test_uninstall_names_history() {
+    use_xdg
+    install_ok
+    local history="$DATA/macos-plasma-suite/history"
+    mkdir -p "$history"
+    echo stored > "$history/history.db"
+    local before
+    before="$(snapshot)"
+    run setup-agent.sh --uninstall --dry-run
+    expect_rc 0
+    expect_names_folder "$history"
+    expect_unchanged "$before"
+    run setup-agent.sh --uninstall
+    expect_rc 0
+    expect_names_folder "$history"
+    [[ "$(cat "$history/history.db" 2>/dev/null)" == stored ]] || fail "the history was removed or changed"
+}
+
+# The service does two things: no text may speak of one only.
+test_texts_name_both_jobs() {
+    install_ok
+    local description
+    description="$(unit_value Description)"
+    [[ "$description" == *"System Services"* ]] || fail "Description without System Services: $description"
+    [[ "${description,,}" == *"notification history"* ]] || fail "Description without the history: $description"
+
+    rm "$T/stubs/cargo"
+    run setup-agent.sh --install
+    expect_rc 0
+    [[ "$(printf '%s\n' "$OUT" | grep -c .)" -eq 1 ]] || fail "expected one clear line"
+    grep -qF 'System Services' <<< "$OUT" || fail "does not say what the Control Center does without the agent"
+    grep -qi 'notification' <<< "$OUT" || fail "does not say what the Notification Center does without the agent"
 }
 
 # ---- install-suite.sh ----
