@@ -2,11 +2,14 @@ package main
 
 import (
 	"archive/zip"
+	"bytes"
 	"context"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -134,9 +137,11 @@ func TestHistoryRunLimitsEveryStepAndTheWhole(t *testing.T) {
 		sum += plan[i].limit
 		plan[i].limit = 20 * time.Millisecond
 	}
-	// run.sh gives the whole VM 170 s, so the run ends by itself before.
-	if historyTotal > 140*time.Second || historyTotal < 90*time.Second || sum == 0 {
-		t.Errorf("total %v", historyTotal)
+	// run.sh counts its limit from its own start, so the preparation and the
+	// boot come out of it: the run has to end by itself inside what is left.
+	host := hostLimit(t)
+	if historyTotal+45*time.Second > host || historyTotal < 90*time.Second || sum == 0 {
+		t.Errorf("total %v, run.sh stops at %v", historyTotal, host)
 	}
 	lines := append(said("open"), "qml: ISLAND_HISTORY wait first answering", "qml: ISLAND_HISTORY wait second other")
 	if out, ok := follow(t, lines, true, plan, time.Minute); ok || !strings.HasSuffix(out, "failed=history step=first why=answering\n") {
@@ -145,6 +150,26 @@ func TestHistoryRunLimitsEveryStepAndTheWhole(t *testing.T) {
 	if out, ok := follow(t, nil, true, historyPlan(up, fine), 20*time.Millisecond); ok || !strings.HasSuffix(out, "failed=history step=open why=total\n") {
 		t.Errorf("%v:\n%s", ok, out)
 	}
+}
+
+// hostLimit is when run.sh gives up on a history-check, counted from its start.
+// The caller allows 170 s, and the script still has to report and clean up.
+func hostLimit(t *testing.T) time.Duration {
+	t.Helper()
+	script, err := os.ReadFile("kde/interactive/run.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := regexp.MustCompile(`(?m)^    limit=(\d+)$\n    extra_cmdline=" island\.demo=1"$`).
+		FindSubmatch(script)
+	if found == nil || !bytes.Contains(script, []byte("((SECONDS < limit))")) {
+		t.Fatal("run.sh has no limit counted from its start")
+	}
+	seconds, _ := strconv.Atoi(string(found[1]))
+	if seconds > 160 {
+		t.Errorf("run.sh stops at %d s", seconds)
+	}
+	return time.Duration(seconds) * time.Second
 }
 
 // historyZip is what the guest would download, made by the real store.

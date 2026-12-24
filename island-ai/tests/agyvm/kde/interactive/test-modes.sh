@@ -30,8 +30,13 @@ stub "$top/bin/blkid" 'echo ISLAND43'
 stub "$top/bin/sha256sum" '[[ $* == *--check* ]] && exit 0; read -r h || :; echo "$h  -"'
 stub "$top/bin/rpmkeys" ':'
 stub "$top/bin/isoinfo" 'echo data'
-stub "$top/bin/go" 'while (($#)); do [[ $1 == -o ]] && touch "$2"; shift; done'
-stub "$top/bin/qemu-system-x86_64" 'printf "%s\n" "$@" >"$RECORD/qemu"; cp -r overlay "$RECORD/overlay"; printf "%b" "$STATUS" >status; exec /usr/bin/sleep "$STAY"'
+# PREP: seconds that the preparation takes.
+stub "$top/bin/go" '/usr/bin/sleep "${PREP:-0}"; while (($#)); do [[ $1 == -o ]] && touch "$2"; shift; done'
+# DEAF: it does not end when asked to. CODE: it ends by itself with that error.
+stub "$top/bin/qemu-system-x86_64" 'printf "%s\n" "$@" >"$RECORD/qemu"; pwd >"$RECORD/work"; cp -r overlay "$RECORD/overlay"; printf "%b" "$STATUS" >status
+[[ -z ${DEAF:-} ]] || trap "" TERM
+[[ -z ${CODE:-} ]] || { /usr/bin/sleep "$STAY"; exit "$CODE"; }
+exec /usr/bin/sleep "$STAY"'
 echo 181fe3e265fb5850c929f5afb7bdca91bb433b570ef39ece4a7076187435fdab >"$top/iso"
 echo 93a2c733b736b700109b4efe9455e553fd97727d69f3dd3974cda0229b899a57 >"$top/agy"
 touch "$top/disk/disk.img"
@@ -39,6 +44,7 @@ base='root=LABEL=ISLAND43 rw island.acp=isolated island.interactive=1 island.use
 tail='systemd.mask=serial-getty@ttyS0.service console=tty0 quiet'
 
 # run NAME MODE [VAR=value...]: sets $rc, $out, $r (what qemu was given)
+# script=NAME runs that copy of run.sh. within=N is the time limit of the caller.
 run() {
     t=$1
     local mode=$2
@@ -48,7 +54,8 @@ run() {
     rc=0
     env -i PATH="$top/bin:/usr/bin:/bin" HOME="$top" RECORD="$r" \
         SUMS="$tree/island-ai/tests/agyvm/kde/interactive/browser.sha256" STATUS= STAY=4 "$@" \
-        bash "$tree/island-ai/tests/agyvm/kde/interactive/run.sh" "$top/iso" "$top/disk/disk.img" "$mode" >"$r/out" 2>&1 || rc=$?
+        ${within:+timeout -k 3 "$within"} \
+        bash "$tree/island-ai/tests/agyvm/kde/interactive/${script:-run.sh}" "$top/iso" "$top/disk/disk.img" "$mode" >"$r/out" 2>&1 || rc=$?
     out=$r/out
     fixture=$r/overlay/fixture
     ui=$fixture/plasmoids/island/contents/ui
@@ -99,6 +106,32 @@ has "$out" 'KDE trial failed'
 run blocked history-check STATUS='ISLAND_TRIAL blocked=41\n'
 [[ $rc != 0 ]] || bad 'a blocked guest passed'
 has "$out" 'blocked=41'
+
+# A hung run ends within the time of the caller, however long the preparation
+# took. Cut down for the test: the limit of run.sh from 160 s to 12, the
+# caller's from 170 s to 17.
+interactive=$tree/island-ai/tests/agyvm/kde/interactive
+sed 's/^    limit=160$/    limit=12/' "$interactive/run.sh" >"$interactive/run-short.sh"
+t=short
+has "$interactive/run-short.sh" '    limit=12'
+hung() { # NAME [VAR=value...]
+    local name=$1 work
+    shift
+    within=17 script=run-short.sh run "$name" history-check STATUS='ISLAND_TRIAL history step=open ok\n' STAY=60 "$@"
+    [[ $rc == 1 ]] || bad "exit $rc: $(tail -3 "$out")"
+    has "$out" 'history step=open ok'
+    has "$out" 'KDE trial failed'
+    work=$(<"$r/work")
+    [[ $work == /var/tmp/island-trial.* && ! -e $work ]] || { bad "the folder $work stays"; rm -r -- "$work"; }
+}
+hung slow PREP=8
+hung deaf DEAF=1
+
+run crash history-check STATUS='ISLAND_TRIAL history step=open ok\n' STAY=2 CODE=3
+[[ $rc == 1 ]] || bad "exit $rc: $(tail -3 "$out")"
+has "$out" 'history step=open ok'
+has "$out" 'qemu ended with status 3'
+has "$out" 'KDE trial failed'
 
 run window demo STATUS='ISLAND_TRIAL history-pass\n' STAY=2
 [[ $rc == 0 ]] || bad "exit $rc: $(tail -3 "$out")"

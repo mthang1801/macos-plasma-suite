@@ -22,8 +22,9 @@ browser=$(dirname "$disk")/browser
 repo=$(realpath "$here/../../../../..")
 work=$(mktemp -d /var/tmp/island-trial.XXXXXXXX)
 vm=
+stop=TERM
 cleanup() {
-    if [[ -n $vm ]]; then kill -TERM "$vm" 2>/dev/null || :; wait "$vm" 2>/dev/null || :; fi
+    if [[ -n $vm ]]; then kill -"$stop" "$vm" 2>/dev/null || :; wait "$vm" 2>/dev/null || :; fi
     rm -r -- "$work"
 }
 trap cleanup EXIT
@@ -90,8 +91,12 @@ elif [[ $3 == demo ]]; then
     limit=7200
 elif [[ $3 == history-check ]]; then
     display=none
+    # Seconds since the script began, preparation included. The caller allows
+    # 170, and the status still has to be printed.
     limit=160
     extra_cmdline=" island.demo=1"
+    # A hung qemu need not heed TERM, and nothing of its VM is kept.
+    stop=KILL
     # The step "continue" must then fail: the agent has lost the conversation.
     [[ ${ISLAND_DEMO_FORGET:-} != 1 ]] || extra_cmdline+=" island.forget=1"
     touch overlay/fixture/history
@@ -160,11 +165,17 @@ for ((i=0; i<limit; i++)); do
         fi
     fi
     if ! kill -0 "$vm" 2>/dev/null; then
-        wait "$vm"
+        if [[ $3 == history-check ]]; then
+            # The status is still to be printed.
+            wait "$vm" || echo "qemu ended with status $?" >&2
+        else
+            wait "$vm"
+        fi
         vm=
         [[ $3 == manual || $3 == media || $3 == demo ]] && exit 0
         break
     fi
+    [[ $3 != history-check ]] || ((SECONDS < limit)) || break
 done
 if [[ $3 == history-check ]]; then
     # The guest's disk and this folder are thrown away: say what it said.
