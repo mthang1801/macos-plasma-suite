@@ -11,7 +11,11 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
 
+use macosglass_agent::audio;
+use macosglass_agent::audio::bus::{AudioPublisher, Call as AudioCall};
+use macosglass_agent::audio::tools::Tools;
 use macosglass_agent::bus::{BUS_NAME, EXIT_NAME_TAKEN, Publisher};
+use macosglass_agent::dock::{self, bus::DockPublisher};
 use macosglass_agent::history::worker::Call;
 use macosglass_agent::history::{self, HistoryConfig, HistoryPublisher};
 use macosglass_agent::services::camera::CameraConfig;
@@ -19,7 +23,7 @@ use macosglass_agent::services::notify::Notifier;
 use macosglass_agent::services::pipewire::PipeWireConfig;
 use macosglass_agent::services::{self, Config};
 use tokio::signal::unix::{SignalKind, signal};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::timeout;
 use zbus::Connection;
 use zbus::connection::Builder;
@@ -30,6 +34,7 @@ struct Options {
     proc_root: PathBuf,
     dev_root: PathBuf,
     pw_dump: PathBuf,
+    tool_dir: Option<PathBuf>,
     history_dir: Option<PathBuf>,
     plasma_config: Option<PathBuf>,
 }
@@ -40,11 +45,21 @@ macosglass-agent: the resident session service of the macOS Plasma suite
   --version          print the version
   --help             print this text
 
+What the Dock runs, each with one line of JSON as its answer:
+  apps list                 the applications of this user
+  apps launch TARGET        start one: a path, an id or applications:ID
+  dock status               the number of files in the trash
+  dock open                 open the trash
+  dock empty                empty the trash
+  dock open-folder NAME     downloads, home or documents
+  dock default-launchers    what a new Dock shows
+
 For tests:
   --bus-name NAME    the D-Bus name to own (org.macosglass.Agent)
   --proc-root DIR    where the processes are (/proc)
   --dev-root DIR     where the cameras are (/dev)
   --pw-dump PROGRAM  what follows PipeWire (pw-dump)
+  --tool-dir DIR     where wpctl, pactl and kwriteconfig6 are (PATH)
   --history-dir DIR  where the notification history is stored
                      ($XDG_DATA_HOME/macos-plasma-suite/history)
   --plasma-config DIR
@@ -65,6 +80,7 @@ fn parse(mut arguments: impl Iterator<Item = OsString>) -> Result<Command, Strin
         proc_root: "/proc".into(),
         dev_root: "/dev".into(),
         pw_dump: "pw-dump".into(),
+        tool_dir: None,
         history_dir: None,
         plasma_config: None,
     };
@@ -86,6 +102,7 @@ fn parse(mut arguments: impl Iterator<Item = OsString>) -> Result<Command, Strin
             "--proc-root" => options.proc_root = value()?.into(),
             "--dev-root" => options.dev_root = value()?.into(),
             "--pw-dump" => options.pw_dump = value()?.into(),
+            "--tool-dir" => options.tool_dir = Some(value()?.into()),
             "--history-dir" => options.history_dir = Some(value()?.into()),
             "--plasma-config" => options.plasma_config = Some(value()?.into()),
             _ => return Err(format!("unknown argument {name}")),
@@ -148,6 +165,17 @@ struct Owned {
     refresh_calls: Refreshes,
     history: HistoryPublisher,
     history_calls: mpsc::Receiver<Call>,
+    audio: AudioPublisher,
+    audio_calls: mpsc::Receiver<AudioCall>,
+    dock: DockPublisher,
+}
+
+/// Where this program is, for the subcommands of the Dock; empty if that cannot
+/// be said in a string.
+fn own_path() -> String {
+    let path = env::current_exe().ok();
+    path.and_then(|path| path.into_os_string().into_string().ok())
+        .unwrap_or_default()
 }
 
 /// Puts the objects on the session bus and takes the name; `None`: it is taken.
@@ -162,6 +190,8 @@ async fn own_name(name: &str) -> Result<Option<Owned>, String> {
     let (refresh, refresh_calls) = mpsc::channel(16);
     let publisher = Publisher::serve(&session, refresh).await.map_err(text)?;
     let (history, history_calls) = history::bus::serve(&session).await.map_err(text)?;
+    let (audio, audio_calls) = audio::bus::serve(&session).await.map_err(text)?;
+    let dock = dock::bus::serve(&session, own_path()).await.map_err(text)?;
     match session
         .request_name_with_flags(name, RequestNameFlags::DoNotQueue.into())
         .await
@@ -172,6 +202,9 @@ async fn own_name(name: &str) -> Result<Option<Owned>, String> {
             refresh_calls,
             history,
             history_calls,
+            audio,
+            audio_calls,
+            dock,
         })),
         Err(zbus::Error::NameTaken) => Ok(None),
         Err(e) => Err(e.to_string()),
@@ -205,6 +238,9 @@ async fn serve(options: Options) -> Result<ExitCode, String> {
         refresh_calls,
         history,
         history_calls,
+        audio,
+        audio_calls,
+        dock,
     } = owned;
     let notifier = Notifier::from_env();
     notifier.send("READY=1");
@@ -220,7 +256,27 @@ async fn serve(options: Options) -> Result<ExitCode, String> {
             uid,
         },
     };
-    let mut tasks = services::start(config, session.clone(), publisher, refresh_calls, notifier);
+    let (changes, changed) = watch::channel(0);
+    let mut audio = audio::start(
+        Tools {
+            dir: options.tool_dir,
+        },
+        session.clone(),
+        audio,
+        audio_calls,
+        changed,
+    );
+    let nowhere = || PathBuf::from("/nonexistent");
+    let data_home = xdg_dir("XDG_DATA_HOME", ".local/share").unwrap_or_else(nowhere);
+    let mut dock = dock::start(data_home, dock);
+    let mut tasks = services::start(
+        config,
+        session.clone(),
+        publisher,
+        changes,
+        refresh_calls,
+        notifier,
+    );
     let history = history::start(
         history_config(options.history_dir, options.plasma_config),
         history,
@@ -234,6 +290,8 @@ async fn serve(options: Options) -> Result<ExitCode, String> {
     // Fails when the bus is gone, and then the name is gone too.
     let _ = timeout(Duration::from_millis(500), session.release_name(name)).await;
     history.stop().await;
+    audio.shutdown().await;
+    dock.shutdown().await;
     tasks.shutdown().await;
     Ok(ExitCode::SUCCESS)
 }
@@ -246,7 +304,31 @@ fn print(text: &str) -> ExitCode {
     }
 }
 
+/// `apps …` and `dock …`: one answer on the standard output, and no service.
+/// `None`: the arguments are those of the service.
+fn subcommand() -> Option<ExitCode> {
+    let arguments: Vec<String> = env::args_os()
+        .skip(1)
+        .map(|argument| argument.to_string_lossy().into_owned())
+        .collect();
+    let (name, rest) = arguments.split_first()?;
+    let answer = match name.as_str() {
+        "apps" => dock::apps::run(rest),
+        "dock" => dock::folders::run(rest),
+        _ => return None,
+    };
+    let Some((answer, well)) = answer else {
+        eprintln!("macosglass-agent: wrong arguments for {name}, see --help");
+        return Some(ExitCode::from(2));
+    };
+    let printed = print(&format!("{answer}\n"));
+    Some(if well { printed } else { ExitCode::from(1) })
+}
+
 fn main() -> ExitCode {
+    if let Some(code) = subcommand() {
+        return code;
+    }
     let options = match parse(env::args_os().skip(1)) {
         Ok(Command::Run(options)) => options,
         Ok(Command::Version) => {

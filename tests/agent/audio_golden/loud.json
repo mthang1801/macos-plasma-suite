@@ -1,0 +1,41 @@
+{
+ "answer": {
+  "defaultSink": "speaker",
+  "defaultSinkLabel": "The speaker",
+  "micAvailable": true,
+  "micMuted": false,
+  "muted": false,
+  "ok": true,
+  "sinks": [
+   {
+    "active": true,
+    "label": "The speaker",
+    "name": "speaker"
+   },
+   {
+    "active": false,
+    "label": "TV",
+    "name": "tv"
+   }
+  ],
+  "volume": 150
+ },
+ "tools": {
+  "info": {
+   "code": 0,
+   "output": "{\"server_name\": \"x\", \"default_sink_name\": \"speaker\"}"
+  },
+  "sink": {
+   "code": 0,
+   "output": "Volume: 1.53\n"
+  },
+  "sinks": {
+   "code": 0,
+   "output": "[{\"index\": 57, \"name\": \"speaker\", \"description\": \"The speaker\", \"mute\": false}, {\"index\": 60, \"name\": \"tv\", \"description\": \"TV\", \"mute\": true}]"
+  },
+  "source": {
+   "code": 0,
+   "output": "Volume: 1.00\n"
+  }
+ }
+}

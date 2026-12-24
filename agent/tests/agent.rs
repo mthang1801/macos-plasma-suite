@@ -268,6 +268,9 @@ impl Bench {
             .arg(&self.dev)
             .arg("--pw-dump")
             .arg(self.pw.program())
+            // The real audio tools would connect to these buses, too.
+            .arg("--tool-dir")
+            .arg(self.dir.join("no-tools"))
             .env_clear()
             .env("PATH", "/usr/bin:/bin")
             .env("HOME", self.dir.path())

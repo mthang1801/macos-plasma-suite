@@ -93,7 +93,11 @@ fn supervised(program: PathBuf, socket: Option<PathBuf>) -> Supervised {
     let counter = Arc::clone(&runs);
     let make = move || -> SourceFuture {
         counter.fetch_add(1, Ordering::SeqCst);
-        Box::pin(pipewire::run(config.clone(), tx.clone()))
+        Box::pin(pipewire::run(
+            config.clone(),
+            tx.clone(),
+            watch::channel(0).0,
+        ))
     };
     let sink = errors.clone();
     let task = Task(tokio::spawn(async move {
@@ -384,7 +388,7 @@ async fn child_killed_with_source() {
         program: fake.program(),
         socket: None,
     };
-    let task = tokio::spawn(pipewire::run(config, tx));
+    let task = tokio::spawn(pipewire::run(config, tx, watch::channel(0).0));
     wait_ids(&mut objects, &[50]).await;
     let pid = fake.starts()[0].0;
     assert!(alive(pid));

@@ -1,0 +1,235 @@
+{
+ "directories": [
+  "home/Downloads",
+  "home/.local/share/Trash/files",
+  "home/.local/share/Trash/files/a folder"
+ ],
+ "files": {
+  "elsewhere/found.desktop": {
+   "latin1": false,
+   "text": "[Desktop Entry]\nType=Application\nName=Found by a link\nExec=run\n"
+  },
+  "home/.local/share/applications/broken-override.desktop": {
+   "latin1": false,
+   "text": "[Desktop Entry]\nType=Application\nName=Broken\n"
+  },
+  "home/.local/share/applications/empty-override.desktop": {
+   "latin1": false,
+   "text": ""
+  },
+  "home/.local/share/applications/hidden-by-user.desktop": {
+   "latin1": false,
+   "text": "[Desktop Entry]\nType=Application\nName=Hidden\nHidden=true\nExec=run\n"
+  },
+  "home/.local/share/applications/org.kde.kcalc.desktop": {
+   "latin1": false,
+   "text": "[Desktop Entry]\nType=Application\nName=KCalc\nCategories=Utility;\nExec=run\n"
+  },
+  "home/.local/share/applications/override.desktop": {
+   "latin1": false,
+   "text": "[Desktop Entry]\nType=Application\nName=My override\nIcon=mine\nExec=run\n"
+  },
+  "home/.local/share/flatpak/exports/share/applications/org.flat.App.desktop": {
+   "latin1": false,
+   "text": "[Desktop Entry]\nType=Application\nName=Flat\nExec=run\n"
+  },
+  "opt/share/applications/other.desktop": {
+   "latin1": false,
+   "text": "[Desktop Entry]\nType=Application\nName=Other\nExec=\"a b\" %U --x=%%\n"
+  },
+  "usr/share/applications/Alpha.desktop": {
+   "latin1": false,
+   "text": "[Desktop Entry]\nType=Application\nName=alpha\nExec=run\n"
+  },
+  "usr/share/applications/broken-override.desktop": {
+   "latin1": false,
+   "text": "[Desktop Entry]\nType=Application\nName=Whole\nExec=run\n"
+  },
+  "usr/share/applications/cat-chat.desktop": {
+   "latin1": false,
+   "text": "[Desktop Entry]\nType=Application\nName=Cat chat\nCategories=Chat;\nExec=run\n"
+  },
+  "usr/share/applications/cat-development.desktop": {
+   "latin1": false,
+   "text": "[Desktop Entry]\nType=Application\nName=Cat development\nCategories=Development;\nExec=run\n"
+  },
+  "usr/share/applications/cat-filemanager.desktop": {
+   "latin1": false,
+   "text": "[Desktop Entry]\nType=Application\nName=Cat filemanager\nCategories=FileManager;\nExec=run\n"
+  },
+  "usr/share/applications/cat-game.desktop": {
+   "latin1": false,
+   "text": "[Desktop Entry]\nType=Application\nName=Cat game\nCategories=Game;\nExec=run\n"
+  },
+  "usr/share/applications/cat-graphics.desktop": {
+   "latin1": false,
+   "text": "[Desktop Entry]\nType=Application\nName=Cat graphics\nCategories=Graphics;\nExec=run\n"
+  },
+  "usr/share/applications/cat-network.desktop": {
+   "latin1": false,
+   "text": "[Desktop Entry]\nType=Application\nName=Cat network\nCategories=Network;\nExec=run\n"
+  },
+  "usr/share/applications/cat-networkqt.desktop": {
+   "latin1": false,
+   "text": "[Desktop Entry]\nType=Application\nName=Cat networkqt\nCategories= Network ; Qt;\nExec=run\n"
+  },
+  "usr/share/applications/cat-office.desktop": {
+   "latin1": false,
+   "text": "[Desktop Entry]\nType=Application\nName=Cat office\nCategories=Office;\nExec=run\n"
+  },
+  "usr/share/applications/cat-officegameutility.desktop": {
+   "latin1": false,
+   "text": "[Desktop Entry]\nType=Application\nName=Cat officegameutility\nCategories=Office;Game;Utility;\nExec=run\n"
+  },
+  "usr/share/applications/cat-science.desktop": {
+   "latin1": false,
+   "text": "[Desktop Entry]\nType=Application\nName=Cat science\nCategories=Science;\nExec=run\n"
+  },
+  "usr/share/applications/cat-settings.desktop": {
+   "latin1": false,
+   "text": "[Desktop Entry]\nType=Application\nName=Cat settings\nCategories=Settings;\nExec=run\n"
+  },
+  "usr/share/applications/cat-terminalemulator.desktop": {
+   "latin1": false,
+   "text": "[Desktop Entry]\nType=Application\nName=Cat terminalemulator\nCategories=TerminalEmulator;\nExec=run\n"
+  },
+  "usr/share/applications/cat-translation.desktop": {
+   "latin1": false,
+   "text": "[Desktop Entry]\nType=Application\nName=Cat translation\nCategories=Translation;\nExec=run\n"
+  },
+  "usr/share/applications/cat-unknown.desktop": {
+   "latin1": false,
+   "text": "[Desktop Entry]\nType=Application\nName=Cat unknown\nCategories=Unknown;\nExec=run\n"
+  },
+  "usr/share/applications/cat-utility.desktop": {
+   "latin1": false,
+   "text": "[Desktop Entry]\nType=Application\nName=Cat utility\nCategories=Utility;\nExec=run\n"
+  },
+  "usr/share/applications/crlf.desktop": {
+   "latin1": false,
+   "text": "[Desktop Entry]\r\nType=Application\r\nName=Windows lines\r\nExec=run\r\n"
+  },
+  "usr/share/applications/dien.desktop": {
+   "latin1": false,
+   "text": "[Desktop Entry]\nType=Application\nName=Điện\nExec=run\n"
+  },
+  "usr/share/applications/display.desktop": {
+   "latin1": false,
+   "text": "[Desktop Entry]\nType=Application\nName=Display\nNoDisplay=false\nExec=run\n"
+  },
+  "usr/share/applications/empty-override.desktop": {
+   "latin1": false,
+   "text": "[Desktop Entry]\nType=Application\nName=Not empty\nExec=run\n"
+  },
+  "usr/share/applications/groups.desktop": {
+   "latin1": false,
+   "text": "# first\n\n[Other]\nName=Wrong\n[Desktop Entry]\nType=Application\nName=Groups\nIcon = spaced \nno equals sign\n=no key\nExec=run\n[Desktop Action new]\nName=Action\nExec=action\n[Desktop Entry]\nName=Late\n"
+  },
+  "usr/share/applications/hidden-by-user.desktop": {
+   "latin1": false,
+   "text": "[Desktop Entry]\nType=Application\nName=Visible\nExec=run\n"
+  },
+  "usr/share/applications/kde/deep/nested.desktop": {
+   "latin1": false,
+   "text": "[Desktop Entry]\nType=Application\nName=Nested\nExec=run\n"
+  },
+  "usr/share/applications/link.desktop": {
+   "latin1": false,
+   "text": "[Desktop Entry]\nType=Link\nName=A link\nExec=run\n"
+  },
+  "usr/share/applications/localized.desktop": {
+   "latin1": false,
+   "text": "[Desktop Entry]\nType=Application\nName=Files\nName[vi]=Tệp\nName[vi_VN]=Tệp tin\nGenericName=Manager\nGenericName[vi]=Quản lý\nComment=Browse\nComment[vi]=\nKeywords=a;b c;\nKeywords[vi_VN]=thư mục;Ổ đĩa;\nExec=run\n"
+  },
+  "usr/share/applications/no-name.desktop": {
+   "latin1": false,
+   "text": "[Desktop Entry]\nType=Application\nExec=run\n"
+  },
+  "usr/share/applications/nodisplay.desktop": {
+   "latin1": false,
+   "text": "[Desktop Entry]\nType=Application\nName=No display\nNoDisplay= TRUE \nExec=run\n"
+  },
+  "usr/share/applications/not-gnome.desktop": {
+   "latin1": false,
+   "text": "[Desktop Entry]\nType=Application\nName=Not GNOME\nNotShowIn=GNOME;\nExec=run\n"
+  },
+  "usr/share/applications/not-kde.desktop": {
+   "latin1": false,
+   "text": "[Desktop Entry]\nType=Application\nName=Not KDE\nNotShowIn=KDE;\nExec=run\n"
+  },
+  "usr/share/applications/not-utf8.desktop": {
+   "latin1": true,
+   "text": "[Desktop Entry]\nType=Application\nName=Café X\nExec=run\n"
+  },
+  "usr/share/applications/notes.txt": {
+   "latin1": false,
+   "text": "[Desktop Entry]\nType=Application\nName=No desktop file\nExec=run\n"
+  },
+  "usr/share/applications/only-gnome.desktop": {
+   "latin1": false,
+   "text": "[Desktop Entry]\nType=Application\nName=Only GNOME\nOnlyShowIn=GNOME;Unity;\nExec=run\n"
+  },
+  "usr/share/applications/only-kde.desktop": {
+   "latin1": false,
+   "text": "[Desktop Entry]\nType=Application\nName=Only KDE\nOnlyShowIn=GNOME; kde ;\nExec=run\n"
+  },
+  "usr/share/applications/org.kde.dolphin.desktop": {
+   "latin1": false,
+   "text": "[Desktop Entry]\nType=Application\nName=Dolphin\nCategories=System;FileManager;\nExec=run\n"
+  },
+  "usr/share/applications/override.desktop": {
+   "latin1": false,
+   "text": "[Desktop Entry]\nType=Application\nName=System version\nExec=run\n"
+  },
+  "usr/share/applications/same-A.desktop": {
+   "latin1": false,
+   "text": "[Desktop Entry]\nType=Application\nName=same\nExec=run\n"
+  },
+  "usr/share/applications/same-b.desktop": {
+   "latin1": false,
+   "text": "[Desktop Entry]\nType=Application\nName=Same\nExec=run\n"
+  },
+  "usr/share/applications/try-absolute-missing.desktop": {
+   "latin1": false,
+   "text": "[Desktop Entry]\nType=Application\nName=Try absolute missing\nTryExec=@/bin/absent\nExec=run\n"
+  },
+  "usr/share/applications/try-absolute.desktop": {
+   "latin1": false,
+   "text": "[Desktop Entry]\nType=Application\nName=Try absolute\nTryExec=@/bin/present\nExec=run\n"
+  },
+  "usr/share/applications/try-path-missing.desktop": {
+   "latin1": false,
+   "text": "[Desktop Entry]\nType=Application\nName=Try path missing\nTryExec=absent\nExec=run\n"
+  },
+  "usr/share/applications/try-path-plain.desktop": {
+   "latin1": false,
+   "text": "[Desktop Entry]\nType=Application\nName=Try no program\nTryExec=plain\nExec=run\n"
+  },
+  "usr/share/applications/try-path.desktop": {
+   "latin1": false,
+   "text": "[Desktop Entry]\nType=Application\nName=Try path\nTryExec=present\nExec=run\n"
+  },
+  "usr/share/applications/twice.desktop": {
+   "latin1": false,
+   "text": "[Desktop Entry]\nType=Application\nName=First\nName=Second\nExec=run\n"
+  },
+  "usr/share/applications/zebra.desktop": {
+   "latin1": false,
+   "text": "[Desktop Entry]\nType=Application\nName=zebra\nExec=run\n"
+  }
+ },
+ "links": {
+  "usr/share/applications/dangling.desktop": "nowhere",
+  "usr/share/applications/linked": "../../../elsewhere"
+ },
+ "plain": [
+  "bin/plain"
+ ],
+ "programs": [
+  "bin/present"
+ ],
+ "trash": [
+  "home/.local/share/Trash/files/one",
+  "home/.local/share/Trash/files/.two"
+ ]
+}

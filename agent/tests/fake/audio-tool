@@ -1,0 +1,39 @@
+#!/bin/sh
+# Stands in for wpctl, pactl and kwriteconfig6. It is linked into a directory of
+# the test under those names and works on the files there:
+#   volume, mic      what `wpctl get-volume` prints; missing: no such device
+#   default, sinks   the name of the default sink; the JSON of `pactl list sinks`
+#   log              one line per start: the program and its arguments
+#   slow-WORD        seconds each start whose first argument is WORD takes
+#   fail-WORD        such a start fails and changes nothing
+here=${0%/*}
+printf '%s\n' "${0##*/} $*" >> "$here/log"
+[ -e "$here/slow-$1" ] && read -r seconds < "$here/slow-$1" && sleep "$seconds"
+[ -e "$here/fail-$1" ] && exit 1
+case "${0##*/} $*" in
+"wpctl get-volume @DEFAULT_AUDIO_SINK@") file=volume ;;
+"wpctl get-volume @DEFAULT_AUDIO_SOURCE@") file=mic ;;
+"wpctl set-volume @DEFAULT_AUDIO_SINK@ "*)
+    percent=${3%\%}
+    printf 'Volume: %d.%02d\n' $((percent / 100)) $((percent % 100)) > "$here/volume"
+    exit ;;
+"wpctl set-mute @DEFAULT_AUDIO_"*"@ toggle")
+    case "$2" in *SINK@) file=volume ;; *) file=mic ;; esac
+    read -r line < "$here/$file" || exit 1
+    case "$line" in
+    *" [MUTED]") line=${line% \[MUTED\]} ;;
+    *) line="$line [MUTED]" ;;
+    esac
+    printf '%s\n' "$line" > "$here/$file"
+    exit ;;
+"pactl --format=json info")
+    read -r name < "$here/default"
+    printf '{"default_sink_name":"%s"}\n' "$name"
+    exit ;;
+"pactl --format=json list sinks") file=sinks ;;
+"pactl set-default-sink "*) printf '%s\n' "$2" > "$here/default"; exit ;;
+kwriteconfig6*) exit ;;
+*) exit 99 ;;
+esac
+[ -e "$here/$file" ] || exit 1
+while IFS= read -r line; do printf '%s\n' "$line"; done < "$here/$file"

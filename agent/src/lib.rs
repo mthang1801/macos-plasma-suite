@@ -2,7 +2,10 @@
 
 #![forbid(unsafe_code)]
 
+pub mod audio;
 pub mod bus;
+pub mod dock;
 pub mod history;
 pub mod services;
 pub mod supervisor;
+pub mod tool;
