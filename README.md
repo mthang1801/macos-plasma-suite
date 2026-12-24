@@ -241,6 +241,10 @@ If you installed the suite with `./scripts/install-suite.sh --restart`, `macos-c
    - *(If your PC was previously paired via Classic Bluetooth only and does not show up under Other Devices, tap **`ⓘ` → Forget This Device** on iPhone and remove the old device in KDE Bluetooth / `bluetoothctl remove <MAC>`, then pair fresh from iPhone.)*
 3. Dynamic Island can now show shared messages, OTPs, voice and FaceTime video call alerts, and the iPhone battery level. The bridge reconnects over BLE when your iPhone is nearby.
 
+> **Why the setup asks for `sudo` once:** after a restart of the computer, BlueZ also lets a paired iPhone in over classic Bluetooth. The iPhone then prefers that, and there it announces notifications but never sends their text. The setup therefore installs a small system service, `macos-iphone-le.service`, which keeps paired iPhones on Bluetooth LE each time Bluetooth starts. Headsets and other devices are left alone.
+> **The price:** an iPhone can not use this computer as a speaker or for calls. To give that back, run `./scripts/setup-iphone-le.sh --uninstall`, or install with `./scripts/setup-continuity.sh --install --no-iphone-le`.
+> If messages stop, look at `./scripts/setup-iphone-le.sh --status`. If it is missing, run `./scripts/setup-iphone-le.sh --install` in a terminal.
+
 #### Step 3 — Enable 2-Way Clipboard on iPhone (Zero 3rd-Party Apps)
 
 > Because iOS does not expose a public Bluetooth Clipboard profile to non-Apple hosts, 2-way clipboard uses your local LAN / Tailscale HTTP bridge (`http://<hostname>.local:8765`).
@@ -314,7 +318,7 @@ Common `install-suite.sh` options:
 - `--glass-level 35 --tint auto`: synchronize frost level (`0–100`) and tint (`auto`, `clear`, `dark`, `light`, `keep`) across all 6 widgets.
 - `--all-screens`: configure Top Panels and Floating Docks across every connected monitor.
 - `--dock-backdrop blur|popout`: choose between KWin Blur capsule and popout backdrop on the Dock.
-- `--skip-continuity` / `--with-continuity`: skip or explicitly enable the `macos-continuity.service` Phone Continuity daemon (enabled by default when `dbus_next` & `aiohttp` are available).
+- `--skip-continuity` / `--with-continuity`: skip or explicitly enable the `macos-continuity.service` Phone Continuity daemon (enabled by default when `dbus_next` & `aiohttp` are available). It includes `macos-iphone-le.service`, for which it asks for `sudo`.
 - `--skip-agent`: do not build, install or update `macosglass-agent` (see below). Without it there are no System Services events and no notification history; one that is installed already keeps running and storing.
 - `--with-packages` / `--with-boot-themes`: opt-in (`sudo`) helpers for missing Fedora RPMs or SDDM/Plymouth boot themes.
 - `--restore --restart` / `--uninstall`: cleanly restore your previous config backup (theme + panels) or uninstall all suite Plasmoids.
@@ -565,6 +569,24 @@ python3 tests/agent/r4_parity.py agent/target/release/macosglass-agent --time   
 cargo test --release --locked --manifest-path agent/Cargo.toml --test vision_leak      # the 300 readings
 ```
 
+### iPhone link
+
+Measured on 2026-12-25 on the machine above, with one iPhone and BlueZ 5.88.
+
+| Step | Before | Now |
+| --- | ---: | ---: |
+| Requests for a message text that the iPhone answers after a restart | none, in 6 connections | all |
+| Bluetooth service restarted, until notifications work again | never | 2 s |
+| Old messages that come up as new when the iPhone connects again | 34 of 101 | 0 (the bridge remembers what it has shown) |
+| Cost of the service at each start of Bluetooth | — | 0.05 s of CPU, 9 MB for under 1 s, then no process |
+
+The tests need no Bluetooth and no root (under 30 s):
+
+```bash
+python3 -B -m unittest continuity.tests.test_iphone_le continuity.tests.test_shown_messages continuity.tests.test_continuity continuity.tests.test_ancs_recovery
+./tests/continuity/test_iphone_le.sh
+```
+
 ## Safe Sandbox Testing (Without Touching Your Live Desktop)
 
 ### Tier 1 — Single Widget Preview (`plasmawindowed`)
@@ -623,6 +645,7 @@ macos-plasma-suite/
 │   └── dock-pin-bridge/            # Hidden Task Manager pin bridge for AppGrid/Kickoff (v1.2.0)
 ├── scripts/
 │   ├── install-suite.sh            # Unified installer: macOS Theme + 6 widgets + layouts + Glass + Phone Continuity + shortcuts
+│   ├── setup-iphone-le.sh          # System service (sudo) that keeps paired iPhones on Bluetooth LE for their notifications
 │   ├── setup-continuity.sh         # Install/manage macos-continuity.service (iPhone ANCS + Android KDE Connect) & print QR
 │   ├── setup-macos-theme.sh        # User-space macOS Colors, Style, Icons, Cursors, Fonts & Wallpaper
 │   ├── switch-theme.sh             # Dock-safe live Dark <-> Light theme switcher CLI

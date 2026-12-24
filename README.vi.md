@@ -234,6 +234,10 @@ Nếu bạn đã cài đặt trọn bộ bằng `./scripts/install-suite.sh --re
    - *(Nếu trước đó bạn từng ghép máy tính theo kiểu Bluetooth Classic nên không thấy hiện ở Thiết bị khác, hãy bấm **`ⓘ` → Quên thiết bị này** trên iPhone và xoá thiết bị cũ trên KDE / `bluetoothctl remove <MAC>`, rồi ghép mới từ iPhone.)*
 3. Dynamic Island có thể hiển thị tin nhắn được chia sẻ, mã OTP, thông báo cuộc gọi thoại và video FaceTime cùng mức pin iPhone. Dịch vụ tự kết nối lại qua BLE khi iPhone ở gần máy.
 
+> **Vì sao bước cài hỏi `sudo` một lần:** sau khi khởi động lại máy, BlueZ cho iPhone đã ghép đôi nối cả bằng Bluetooth cổ điển. iPhone sẽ ưu tiên đường đó, và ở đó nó báo có tin nhưng không bao giờ gửi nội dung. Vì vậy bước cài thêm một dịch vụ hệ thống nhỏ, `macos-iphone-le.service`, giữ iPhone đã ghép đôi ở Bluetooth LE mỗi khi Bluetooth khởi động. Tai nghe và thiết bị khác không bị ảnh hưởng.
+> **Đổi lại:** iPhone không dùng máy tính làm loa hay nghe gọi được. Muốn dùng lại, chạy `./scripts/setup-iphone-le.sh --uninstall`, hoặc cài bằng `./scripts/setup-continuity.sh --install --no-iphone-le`.
+> Nếu không thấy tin nữa, xem `./scripts/setup-iphone-le.sh --status`. Nếu dịch vụ chưa có, chạy `./scripts/setup-iphone-le.sh --install` trong terminal.
+
 #### Bước 3 — Bật Copy / Paste (Clipboard 2 chiều) cho iPhone (không cần app thứ 3)
 
 > Do iOS giới hạn không mở giao thức Bluetooth chia sẻ Clipboard cho thiết bị ngoài Apple, Clipboard 2 chiều hoạt động qua cầu nối mạng LAN / Tailscale cục bộ (`http://<hostname>.local:8765`).
@@ -307,7 +311,7 @@ Các tuỳ chọn thường dùng của `install-suite.sh`:
 - `--glass-level 35 --tint auto`: chọn mức độ mờ kính (`0–100`) và sắc thái (`auto`, `clear`, `dark`, `light`, `keep`) đồng bộ cho cả 6 widget.
 - `--all-screens`: áp dụng Top Panel + Floating Dock trên mọi màn hình đang kết nối.
 - `--dock-backdrop blur|popout`: chọn nền Dock KWin Blur hoặc popout.
-- `--skip-continuity` / `--with-continuity`: bỏ qua hoặc bật cài dịch vụ Phone Continuity `macos-continuity.service` (mặc định tự bật khi có sẵn `dbus_next` & `aiohttp`).
+- `--skip-continuity` / `--with-continuity`: bỏ qua hoặc bật cài dịch vụ Phone Continuity `macos-continuity.service` (mặc định tự bật khi có sẵn `dbus_next` & `aiohttp`). Kèm theo `macos-iphone-le.service`, phần này cần `sudo`.
 - `--skip-agent`: không build, không cài và không cập nhật `macosglass-agent` (xem bên dưới). Khi không có dịch vụ này thì không có sự kiện System Services và không có lịch sử thông báo; bản đã cài từ trước vẫn chạy và lưu tiếp.
 - `--with-packages` / `--with-boot-themes`: tuỳ chọn opt-in (cần `sudo`) cài thêm RPM Fedora còn thiếu hoặc theme SDDM/Plymouth.
 - `--restore --restart` / `--uninstall`: khôi phục bản backup (theme + panel) trước đó hoặc gỡ toàn bộ bộ widget.
@@ -558,6 +562,24 @@ python3 tests/agent/r4_parity.py agent/target/release/macosglass-agent --time   
 cargo test --release --locked --manifest-path agent/Cargo.toml --test vision_leak      # 300 lần đọc
 ```
 
+### Kết nối iPhone
+
+Đo ngày 2026-12-25 trên máy ở trên, với một iPhone và BlueZ 5.88.
+
+| Bước | Trước | Bây giờ |
+| --- | ---: | ---: |
+| Yêu cầu lấy nội dung tin được iPhone trả lời sau khi khởi động lại | không lần nào, trong 6 lần nối | tất cả |
+| Khởi động lại dịch vụ Bluetooth, đến khi thông báo chạy lại | không bao giờ | 2 giây |
+| Tin cũ hiện lại như tin mới khi iPhone nối lại | 34 trên 101 | 0 (dịch vụ nhớ tin nào đã hiện) |
+| Chi phí của dịch vụ mỗi lần Bluetooth khởi động | — | 0,05 giây CPU, 9 MB trong chưa tới 1 giây, sau đó không còn tiến trình nào |
+
+Các bài thử không cần Bluetooth hay quyền root (dưới 30 giây):
+
+```bash
+python3 -B -m unittest continuity.tests.test_iphone_le continuity.tests.test_shown_messages continuity.tests.test_continuity continuity.tests.test_ancs_recovery
+./tests/continuity/test_iphone_le.sh
+```
+
 ## Kiểm thử an toàn trong Sandbox (không đụng desktop thật)
 
 ### Cấp 1 — Xem nhanh từng widget (`plasmawindowed` cô lập)
@@ -616,6 +638,7 @@ macos-plasma-suite/
 │   └── dock-pin-bridge/            # Bridge ẩn đồng bộ Pin to Task Manager cho Dock (v1.2.0)
 ├── scripts/
 │   ├── install-suite.sh            # Cài đặt trọn bộ: Theme macOS trước + 6 widget + bố cục + phím tắt + Glass + Phone Continuity
+│   ├── setup-iphone-le.sh          # Dịch vụ hệ thống (sudo) giữ iPhone đã ghép đôi ở Bluetooth LE để nhận được thông báo
 │   ├── setup-continuity.sh         # Cài/quản lý dịch vụ macos-continuity.service (iPhone ANCS + Android KDE Connect) & in QR
 │   ├── setup-macos-theme.sh        # Cài Colors, Style, Icons, Cursors, Fonts & Wallpaper macOS (user-space)
 │   ├── switch-theme.sh             # CLI chuyển Dark <-> Light trực tiếp không làm lệch Dock
