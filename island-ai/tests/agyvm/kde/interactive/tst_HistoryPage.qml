@@ -3990,6 +3990,8 @@ Item {
             tryVerify(() => page.historyMenuOpen, 1000, "history menu did not open")
             const entry = findByName(page.historyMenuItem.contentItem, "aiHistoryMenuSelect")
             verify(entry !== null, "missing aiHistoryMenuSelect")
+            // The menu lays its rows out a frame after it has them.
+            menuPlaces(page.historyMenuItem)
             mouseClick(entry)
             tryVerify(() => page.selecting === true, 1000, "Chọn nhiều… did not enter selection mode")
             waitForPolish(drawnPanel)
@@ -5165,6 +5167,95 @@ Item {
             compare(checkStack(page), ["aiExportStrip", "aiHistorySelectLiveStrip", "aiHistoryBar"])
         }
 
+        // A zip that leaves out what is deleted while it is written must not be the only copy.
+        function bulkDelete(page) {
+            return findByName(page, "aiHistoryBarDelete")
+        }
+
+        function test_no_bulk_deletion_while_an_export_is_written_data() {
+            return [{ tag: "running", how: "running" }, { tag: "asked", how: "asked" }]
+        }
+
+        function test_no_bulk_deletion_while_an_export_is_written(d) {
+            const page = openPage(5)
+            const log = watchExport(page)
+            const bulk = watchBulk(page)
+            setExport(page, d.how, true)
+            compare(entryEnabled(page, "aiHistoryMenuDeleteAll"), false)
+
+            // One conversation is still one, by its own menu or chosen by itself.
+            const row = rowOf(page, 1)
+            page.openRowMenu(row.moreButton, hexId(1), "Cuộc 1", false, false)
+            tryVerify(() => page.rowMenuOpen, 1000)
+            compare(offered(page, "Xóa…"), true)
+            page.closeMenus()
+
+            enterSelectionByMenu(page)
+            mouseClick(rowOf(page, 1))
+            compare(bulkDelete(page).enabled, true)
+            mouseClick(rowOf(page, 2))
+            compare(bulkDelete(page).enabled, false)
+            compare(findByName(page, "aiHistoryBarArchive").enabled, true)
+            page.beginDeleteMany()
+            compare(page.confirmingMany, false)
+
+            setExport(page, d.how, false)
+            compare(bulkDelete(page).enabled, true)
+            page.endSelecting()
+            compare(entryEnabled(page, "aiHistoryMenuDeleteAll"), true)
+            compare(log.deleteAll.length, 0)
+        }
+
+        function test_an_export_that_starts_takes_back_the_question_about_all_data() {
+            return [{ tag: "running", how: "running" }, { tag: "asked", how: "asked" }]
+        }
+
+        function test_an_export_that_starts_takes_back_the_question_about_all(d) {
+            const page = openPage(5)
+            const log = watchExport(page)
+            askDeleteAll(page)
+            const confirm = findByName(page, "aiDeleteAllConfirm")
+            tryVerify(() => !confirm.guarded, 3000)
+            // Pressed before, let go after.
+            mousePress(confirm)
+            setExport(page, d.how, true)
+            compare(page.confirmingAll, false)
+            mouseRelease(confirm)
+            page.confirmDeleteAll()
+            compare(log.deleteAll.length, 0)
+            tryVerify(() => isUsable(page, focused()), 1000, "focus is on " + describe(focused()))
+        }
+
+        function test_an_export_that_starts_takes_back_the_question_about_several_data() {
+            return [{ tag: "running", how: "running", chosen: 2 }, { tag: "asked", how: "asked", chosen: 2 },
+                    { tag: "one", how: "running", chosen: 1 }]
+        }
+
+        function test_an_export_that_starts_takes_back_the_question_about_several(d) {
+            const page = openPage(5)
+            const bulk = watchBulk(page)
+            enterSelectionByMenu(page)
+            for (let n = 1; n <= d.chosen; ++n)
+                mouseClick(rowOf(page, n))
+            bulkDelete(page).forceActiveFocus(Qt.TabFocusReason)
+            keyClick(Qt.Key_Return)
+            compare(page.confirmingMany, true)
+            const confirm = findByName(page, "aiHistoryBarConfirmDelete")
+            tryVerify(() => !confirm.guarded, 3000)
+            mousePress(confirm)
+            setExport(page, d.how, true)
+            mouseRelease(confirm)
+            if (d.chosen === 1) {
+                compare(bulk.deleteMany.length, 1, "one conversation can still be deleted")
+                return
+            }
+            compare(page.confirmingMany, false)
+            page.confirmDeleteMany()
+            compare(bulk.deleteMany.length, 0)
+            compare(page.selectedCount, d.chosen, "the choice stays")
+            tryVerify(() => isUsable(page, focused()), 1000, "focus is on " + describe(focused()))
+        }
+
         function test_delete_all_is_off_without_need_or_while_answering() {
             const page = openPage(3)
             verify(entryEnabled(page, "aiHistoryMenuDeleteAll"))
@@ -6303,6 +6394,35 @@ Item {
             compare(rowTip(), null)
         }
 
+        // Inside the card's margins, which are the page's edges.
+        function test_a_title_tooltip_may_use_the_width_of_the_card_data() {
+            return [{ tag: "one-line", fits: true }, { tag: "longer-than-the-card", fits: false }]
+        }
+        function test_a_title_tooltip_may_use_the_width_of_the_card(d) {
+            const page = loadPage(false, "366", { viewedChat: "" })
+            const words = createTemporaryQmlObject("import QtQuick; FontMetrics {}", drawnPanel)
+            words.font.family = sharedTheme.sansFamily
+            words.font.pixelSize = sharedTheme.metaSize
+            // Wider with its padding than the row has room for between its own edges.
+            let title = "Họp nhóm"
+            while (words.advanceWidth(title) + 16 <= loader.width - 16)
+                title += " n"
+            if (d.fits)
+                verify(words.advanceWidth(title) + 16 <= loader.width, "the card is too narrow for this title")
+            else
+                title += " " + longTitle
+            page.refresh()
+            answer(page, [makeRow(hexId(1), title, "Hydrogen", "10:00", "today", false, "")], 1, 0, "")
+            page.focusSearch()
+            keyClick(Qt.Key_Tab)
+            tryVerify(() => rowTip() !== null, 1500, "no tooltip")
+            const tip = rowTip()
+            const at = tip.mapToItem(drawnPanel, 0, 0)
+            verify(at.x - 8 >= loader.x - 0.5, "past the left margin: " + at.x)
+            verify(at.x + tip.width + 8 <= loader.x + loader.width + 0.5, "past the right margin")
+            compare(tip.lineCount === 1, d.fits, "lines: " + tip.lineCount)
+        }
+
         function test_the_title_tooltip_takes_no_key() {
             const page = openWithALongTitle()
             let closed = 0
@@ -6435,6 +6555,55 @@ Item {
             compare(menuPlaces(page.historyMenuItem), places)
             page.exportState = null
             compare(menuPlaces(page.historyMenuItem), places)
+        }
+
+        // The one that is seen: an entry also holds its words where they are hidden.
+        function shownNote(item) {
+            if (item.text === exportNote && item.visible && item.color !== undefined)
+                return item
+            for (const child of item.children || []) {
+                const found = shownNote(child)
+                if (found)
+                    return found
+            }
+            return null
+        }
+
+        function historyMenuNote(page) {
+            page.openHistoryMenu(moreAnchor)
+            tryCompare(page, "historyMenuOpen", true)
+            menuPlaces(page.historyMenuItem)
+            return shownNote(page.historyMenuItem.contentItem)
+        }
+
+        function test_the_history_menu_says_why_it_is_off_during_an_export_data() {
+            return [{ tag: "running", how: "running" }, { tag: "asked", how: "asked" }]
+        }
+
+        function test_the_history_menu_says_why_it_is_off_during_an_export(d) {
+            const page = openPage(3)
+            compare(historyMenuNote(page), null)
+            const bare = page.historyMenuItem.height
+            page.closeMenus()
+            tryCompare(page, "historyMenuOpen", false)
+
+            setExport(page, d.how, true)
+            const note = historyMenuNote(page)
+            verify(note !== null, "no reason given")
+            const told = page.historyMenuItem.height
+            verify(told > bare, "no room for the reason")
+            verify(note.mapToItem(drawnPanel, 0, note.height).y <= drawnPanel.height, "the reason is out of view")
+            // Emptied, not taken away, when the export ends under the open menu.
+            const places = menuPlaces(page.historyMenuItem)
+            setExport(page, d.how, false)
+            compare(shownNote(page.historyMenuItem.contentItem), null)
+            compare(page.historyMenuItem.height, told)
+            compare(menuPlaces(page.historyMenuItem).length, places.length)
+            page.closeMenus()
+            tryCompare(page, "historyMenuOpen", false)
+
+            compare(historyMenuNote(page), null)
+            compare(page.historyMenuItem.height, bare)
         }
 
         function test_the_menu_of_the_answering_conversation_gives_both_reasons_if_they_fit_data() {

@@ -192,9 +192,11 @@ T.AbstractButton {
         sourceComponent: C.ToolTip {
             id: titleTip
             parent: row
-            x: 8
+            // The card's margins are the edges: the row and the list's gutter.
+            readonly property real room: row.width + row.theme.gutter
+            x: Math.min(8, room - width)
             y: -height - 4
-            width: Math.min(implicitWidth, row.width - 16)
+            width: Math.min(implicitWidth, room)
             margins: 6
             delay: 400
             // Visible once complete, or the delay is passed over. A popup keeps the pointer

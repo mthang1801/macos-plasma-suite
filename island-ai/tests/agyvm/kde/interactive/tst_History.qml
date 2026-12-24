@@ -1446,7 +1446,7 @@ Item {
                   text: "Không tiếp tục được phiên này. Tin nhắn chưa được gửi và vẫn còn ở dưới.", action: "Bắt đầu cuộc mới" },
                 { tag: "worker", replyKind: "refused-worker-failed", reason: "worker", state: "failed", access: "ended", kind: "error", readOnly: true,
                   text: "Phiên Gemini đã dừng. Đóng và mở lại bản dùng thử để hỏi tiếp.", action: "" },
-                { tag: "worker-interrupted", replyKind: "refused-worker-interrupted", reason: "worker", state: "interrupted", access: "open", kind: "warning", readOnly: false,
+                { tag: "worker-interrupted", replyKind: "refused-worker-interrupted", reason: "worker", state: "interrupted", access: "open", kind: "warning", readOnly: true,
                   text: "Phiên cũ đã kết thúc. Bạn vẫn đọc được cuộc trò chuyện này.", action: "Bắt đầu cuộc mới" },
                 { tag: "cancelled", replyKind: "refused-cancelled", reason: "cancelled", state: "ready", access: "open", kind: "", readOnly: false,
                   text: "", action: "" }
@@ -1599,11 +1599,91 @@ Item {
         function test_an_interrupted_session_locks_the_model_and_the_review_mode() {
             const chat = loadChat(false)
             chat.transportEnabled = true
+            const composer = findComposer(chat, [])
             showPage(chat, "interrupted", 1, "chat-a", question())
             verify(findByName(chat, "aiModelLock", [], false) !== null)
             verify(findByName(chat, "aiReviewLock", [], false) !== null)
             compare(findByName(chat, "aiReviewMode", [], false).enabled, false)
-            compare(findComposer(chat, []).readOnly, false, "the draft goes to the new conversation")
+            compare(composer.readOnly, true)
+        }
+
+        // Nothing more can be sent here. What was made waits for the new conversation.
+        function test_an_interrupted_session_takes_nothing_more_and_carries_what_was_made() {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            const composer = findComposer(chat, [])
+            const items = [{ ID: "a", Kind: "text", Name: "a.txt", Bytes: 4096, Warn: "", Thumb: "" }]
+            showPage(chat, "ready", 1, "chat-a", question(), { Items: items })
+            composer.text = "Nháp mang theo"
+            composer.cursorPosition = 4
+            const attach = findByName(chat, "aiAttach", [], false)
+
+            showPage(chat, "interrupted", 1, "chat-a", question(), { Items: items })
+            compare(composer.readOnly, true)
+            compare(composer.placeholderText, "Chỉ đọc")
+            compare(attach.enabled, false)
+            compare(chat.micUsable, false, "no recording")
+            scene.sentRequests = []
+            chat.attachUrls(["file:///home/u/b.txt"])
+            compare(scene.sentRequests, [])
+            compare(chat.requestQueue.length, 0)
+            compare(composer.text, "Nháp mang theo")
+            compare(composer.cursorPosition, 4)
+
+            scene.queuedReplies = [
+                { isError: false, value: viewReply("ready", 2, "", { Carried: true }) },
+                { isError: false, value: pollViewReply("ready", 2, "", "0:0", null, { Items: items }) }
+            ]
+            mouseClick(visibleActions(chat)[0])
+            tryVerify(() => !chat.pending && chat.phase === "ready", 2000)
+            compare(scene.sentRequests.filter(r => r.indexOf("poll:") !== 0), ["chat-carry"])
+            compare(composer.readOnly, false)
+            compare(composer.text, "Nháp mang theo")
+            compare(composer.cursorPosition, 4)
+            tryCompare(chat, "stagedCount", 1, 2000)
+            compare(attach.enabled, true)
+        }
+
+        function test_the_end_of_a_session_closes_the_attach_menu_data() {
+            return [{ tag: "interrupted" }, { tag: "failed" }, { tag: "limit" }]
+        }
+        function test_the_end_of_a_session_closes_the_attach_menu(d) {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            showPage(chat, "ready", 1, "chat-a", question())
+            mouseClick(findByName(chat, "aiAttach", [], false))
+            const menu = findByName(chat, "aiAttachMenu", [], true)
+            tryCompare(menu, "opened", true, 1000)
+            showPage(chat, d.tag, 1, "chat-a", question())
+            tryCompare(menu, "opened", false, 1000)
+        }
+
+        function test_an_interruption_takes_back_the_question_about_a_file_data() {
+            return [{ tag: "secret" }, { tag: "consent" }]
+        }
+        function test_an_interruption_takes_back_the_question_about_a_file(d) {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            showPage(chat, "ready", 1, "chat-a", question())
+            chat.openShareNotice(d.tag, { Text: "x", Items: [], Confirm: false })
+            compare(chat.shareNoticeOpen, true)
+            showPage(chat, "interrupted", 1, "chat-a", question())
+            compare(chat.shareNoticeOpen, false, "there is no sending from here")
+        }
+
+        function test_the_way_out_of_an_interrupted_session_is_a_filled_button_data() {
+            return [{ tag: "in-the-notice", notice: true }, { tag: "in-the-strip", notice: false }]
+        }
+        function test_the_way_out_of_an_interrupted_session_is_a_filled_button(d) {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            showPage(chat, "interrupted", 1, "chat-a",
+                     question(d.notice ? [errorRow(2, interruptedSentence)] : []))
+            const actions = visibleActions(chat)
+            compare(actions.length, 1)
+            compare(actions[0].text, "Bắt đầu cuộc mới")
+            compare(actions[0].primary, true)
+            compare(String(actions[0].background.color), String(chat.theme.accent))
         }
 
         function test_the_end_of_a_session_keeps_the_cursor_in_the_draft_data() {
@@ -3277,6 +3357,34 @@ Item {
             tryVerify(() => !chat.pending && chat.phase === "closed", 2000)
             compare(scene.sentRequests[0], "logout")
             compare(panel.countText("Chưa khóa được lịch sử"), 0)
+        }
+
+        // The broker takes neither a new conversation nor the history from here on.
+        function test_after_a_failed_sign_out_only_signing_out_is_left_data() {
+            return [{ tag: "sign-out-unfinished", unfinished: true }, { tag: "stopped", unfinished: false }]
+        }
+        function test_after_a_failed_sign_out_only_signing_out_is_left(d) {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            showPage(chat, "failed", 2, "", [errorRow(1, d.unfinished ? chat.signOutUnfinishedText : failedSentence)])
+            compare(findByName(chat, "aiHeaderNew", [], false).enabled, !d.unfinished)
+            compare(findByName(chat, "aiHeaderHistory", [], false).enabled, !d.unfinished)
+            compare(chat.historyAllowed, !d.unfinished)
+            if (!d.unfinished)
+                return
+            scene.sentRequests = []
+            compare(chat.newChat(false), false)
+            compare(chat.openChat("chat-a"), false)
+            compare(scene.sentRequests, [])
+
+            mouseClick(findByName(chat, "aiHeaderSettings", [], false))
+            const logoutItem = findByName(chat, "aiLogoutMenuItem", [], true)
+            compare(logoutItem.enabled, true)
+            scene.queuedReplies = [{ isError: false, value: viewReply("closed", 3, "") }]
+            mouseClick(logoutItem)
+            confirmSignOut(chat)
+            tryVerify(() => !chat.pending && chat.phase === "closed", 2000)
+            compare(scene.sentRequests[0], "logout")
         }
 
         function test_new_chat_while_opening_and_queued_carry() {
@@ -9691,8 +9799,9 @@ Item {
             const w = storeWrites().find(x => x.tag === d.write)
             const pages = d.when ? 3 : 1
             const inFlight = d.when === "page-in-flight"
-            // An overtaken page is asked for again, and that is the one refused.
-            let refusePage = d.refusedPage === true && !inFlight
+            // Only a write that something else holds back lets the page in flight be refused.
+            const waits = d.refusedPage === true
+            let refusePage = waits
             if (d.when)
                 t.broker.rows = [2, 4, 6]
             t.broker.state = d.state
@@ -9724,16 +9833,17 @@ Item {
                 if (inFlight)
                     tryVerify(() => t.broker.waiting("poll:") === 1, 2000)
                 t.broker.hold = req => !inFlight && req.indexOf(w.verb) === 0
+                if (waits)
+                    t.chat.enqueue("folders")
                 // The thumbs of this page may not be built yet, and the poll timer is running.
                 if (w.tag === "rate")
                     t.chat.rateAnswer(2, "up")
                 else
                     w.send(t)
-                compare(t.chat.queuedCount, 0)
+                compare(t.chat.queuedCount, waits ? 2 : 0)
                 if (inFlight) {
-                    compare(t.broker.of(w.verb).length, 1)
+                    compare(t.broker.of(w.verb).length, waits ? 0 : 1)
                     t.broker.release("poll:")
-                    refusePage = d.refusedPage === true
                 } else {
                     // A write takes longer than the poll timer, which finds it pending.
                     wait(60)
@@ -9748,8 +9858,7 @@ Item {
             compare(t.broker.of(w.verb).length, 1)
             // Longer than the poll timer, which must not run again.
             wait(60)
-            compare(t.broker.of("poll:").length, pages + (d.refusedPage ? 1 : 0) + (inFlight ? 1 : 0),
-                    "each page taken in once")
+            compare(t.broker.of("poll:").length, pages + (inFlight ? 1 : 0), "each page taken in once")
             compare(t.chat.note, "")
         }
 

@@ -84,6 +84,37 @@ Item {
         return ""
     }
 
+    // While the question about a secret is open, the first such file is in view:
+    // the question tells to remove it. After it the view is where it was.
+    property bool showWarned: false
+    property int leftAt: 0
+    onShowWarnedChanged: {
+        if (showWarned) {
+            leftAt = Math.max(0, stripList.indexAt(1, stripList.contentY + 1))
+            Qt.callLater(strip.revealWarned)
+        } else {
+            Qt.callLater(strip.restoreView)
+        }
+    }
+
+    function revealWarned() {
+        if (!showWarned)
+            return
+        for (let i = 0; i < itemsModel.count; ++i) {
+            if (itemsModel.get(i).warn === "secret") {
+                showItem(itemsModel.get(i).itemId)
+                return
+            }
+        }
+    }
+
+    function restoreView() {
+        if (showWarned || itemsModel.count === 0)
+            return
+        stripList.forceLayout()
+        stripList.positionViewAtIndex(Math.min(leftAt, itemsModel.count - 1), GridView.Beginning)
+    }
+
     property string wantedId: ""
 
     // Scrolls only; the focus stays where it is.
@@ -133,6 +164,8 @@ Item {
             if (strip.wantedId)
                 Qt.callLater(strip.reveal)
         }
+        // The question takes a row from the cards after it has opened.
+        onHeightChanged: if (strip.showWarned) Qt.callLater(strip.revealWarned)
         objectName: "aiStripList"
         // A cell holds a card and the gap after it.
         width: strip.room + strip.gap

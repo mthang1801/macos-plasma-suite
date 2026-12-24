@@ -407,6 +407,48 @@ Item {
                 label + " leaves the panel: " + top + " + " + node.height + " > " + chat.height)
         }
 
+        // The question tells to remove a file: that file and its button are in view.
+        function test_the_question_about_a_secret_shows_the_file_data() {
+            return [{ tag: "second", count: 2, at: 1, from: 0 }, { tag: "fifth", count: 6, at: 4, from: 0 },
+                    { tag: "scrolled-past", count: 6, at: 1, from: 5 }, { tag: "consent", count: 6, at: 4, from: 0, mode: "consent" }]
+        }
+        function test_the_question_about_a_secret_shows_the_file(d) {
+            host.width = 368
+            const chat = loadChat(350, false)
+            chat.transportEnabled = true
+            chat.phase = "ready"
+            const items = []
+            for (let i = 0; i < d.count; ++i)
+                items.push(item("f" + i, "text", i + ".env", i === d.at ? "secret" : ""))
+            stageItems(chat, items)
+            const strip = findByName(chat, "aiStrip", [], false)
+            const list = findByName(chat, "aiStripList", [], false)
+            const card = i => findAll(chat, n => n.objectName === "aiAttachmentCard" && n.index === i, [], [], false)[0]
+            const inView = i => {
+                const c = card(i)
+                if (!c)
+                    return false
+                const y = c.mapToItem(strip, 0, 0).y
+                return y >= -0.5 && y + c.height <= strip.height + 0.5
+            }
+            waitForPolish(popupLayout)
+            tryCompare(strip, "height", 120)
+            list.positionViewAtIndex(d.from, GridView.Contain)
+            const before = list.contentY
+
+            chat.openShareNotice(d.mode || "secret", { Text: "a", Items: items.map(it => it.ID) })
+            tryCompare(strip, "height", 56)
+            waitForPolish(popupLayout)
+            wait(40)
+            compare(inView(d.at), d.mode !== "consent")
+
+            chat.closeShareNotice(true)
+            tryCompare(strip, "height", 120)
+            waitForPolish(popupLayout)
+            wait(40)
+            compare(list.contentY, before, "the view is back where it was")
+        }
+
         function test_long_notices_keep_composer_and_buttons_data() { return test_look_follows_drawing_data() }
 
         function test_long_notices_keep_composer_and_buttons(data) {
@@ -458,14 +500,14 @@ Item {
             verify("fileDialogOpen" in chat, "TrialChat must expose fileDialogOpen")
             compare(chat.fileDialogOpen, false)
 
-            // Disabled in non-compose states; enabled in ready, streaming, interrupted.
-            const disabledStates = ["offline", "login", "connecting", "choose", "failed", "limit", "closed"]
+            // Disabled in non-compose states; enabled in ready and streaming.
+            const disabledStates = ["offline", "login", "connecting", "choose", "interrupted", "failed", "limit", "closed"]
             for (let i = 0; i < disabledStates.length; ++i) {
                 chat.phase = disabledStates[i]
                 compare(attach.enabled, false, "aiAttach must be disabled in " + disabledStates[i])
                 compare(attach.Accessible.name, "Thêm tệp")
             }
-            const enabledStates = ["ready", "streaming", "interrupted"]
+            const enabledStates = ["ready", "streaming"]
             for (let i = 0; i < enabledStates.length; ++i) {
                 chat.phase = enabledStates[i]
                 compare(attach.enabled, true, "aiAttach must be enabled in " + enabledStates[i])

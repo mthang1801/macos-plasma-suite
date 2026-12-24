@@ -41,7 +41,10 @@ Item {
     // A reply may know of a change before the tab does.
     readonly property int shownRev: shown.loaded ? shown.rev : -1
     readonly property bool current: shown.loaded && shownRev >= rev && Object.keys(openActions).length === 0
-    readonly property bool canDeleteAll: deleteAllEnabled && !answerRuns && totalCount > 0 && current
+    // An export leaves out what is deleted while it is written: nothing goes in
+    // bulk until it has ended, so that the file is not the only copy of less.
+    readonly property bool canDeleteAll: deleteAllEnabled && canDownload && !answerRuns && totalCount > 0 && current
+    readonly property bool canDeleteChosen: canDownload || selectedCount < 2
     readonly property bool confirmingAll: askAllActive
     readonly property bool deletingAll: Object.values(openActions).some(info => info.kind === "delete-all")
     // Above the list: the question about all, the search field, "elsewhere".
@@ -136,6 +139,7 @@ Item {
     // Shared row menu target; cleared only when the row closes, vanishes or moves.
     property string menuRowId: ""
     property bool exportNoteShown: false
+    property bool historyNoteShown: false
     property bool answerNoteShown: false
     readonly property var menuRow: shown.rows[findRowIndex(menuRowId)] || null
     readonly property string menuRowTitle: menuRow ? menuRow.title : ""
@@ -700,7 +704,7 @@ Item {
     }
 
     function beginDeleteMany(byKey) {
-        if (!canActOnSelection() || bulkPending || hasLiveSelected) return
+        if (!canActOnSelection() || !canDeleteChosen || bulkPending || hasLiveSelected) return
         noteAction()
         syncing = true
         const k = byKey === undefined ? activeFocusByKey() : Boolean(byKey)
@@ -729,7 +733,7 @@ Item {
     }
 
     function confirmDeleteMany(byKey) {
-        if (!confirmManyActive || !canActOnSelection() || bulkPending || hasLiveSelected) return
+        if (!confirmManyActive || !canActOnSelection() || !canDeleteChosen || bulkPending || hasLiveSelected) return
         const ids = selectedIds, no = beginBulk("delete-many", byKey)
         deleteManyRequested(ids, no)
     }
@@ -1096,6 +1100,8 @@ Item {
             return
         }
         closeRowMenu()
+        // Decided as it opens: an open menu does not move.
+        historyNoteShown = !canDownload
         historyMenu.openAt(target)
     }
 
@@ -1165,6 +1171,7 @@ Item {
     // An answer began or the list changed under the question; while it deletes, the
     // reply ends it.
     onCanDeleteAllChanged: if (!canDeleteAll && !deletingAll) endDeleteAll()
+    onCanDeleteChosenChanged: if (!canDeleteChosen) cancelDeleteMany()
     onShownRevChanged: if (!deletingAll) endDeleteAll()
     onTotalCountChanged: if (!deletingAll) endDeleteAll()
 
@@ -1784,6 +1791,7 @@ Item {
             loadingAll: history.selectingAll
             pending: history.bulkPending
             downloadEnabled: history.canDownload
+            deleteAllowed: history.canDeleteChosen
             confirming: history.confirmManyActive
             onDownloadRequested: history.requestDownloadMany()
             onArchiveRequested: byKey => history.requestArchiveMany(byKey)
@@ -1791,6 +1799,44 @@ Item {
             onConfirmCancelRequested: byKey => history.cancelDeleteMany(byKey)
             onConfirmDeleteRequested: byKey => history.confirmDeleteMany(byKey)
         }
+    }
+
+    // The history menu's own rows. The note under them is the row menu's.
+    AiMenuEntry {
+        id: selectEntry
+        objectName: "aiHistoryMenuSelect"
+        text: "Chọn nhiều…"
+        icon: "checkboxOn"
+        enabled: history.selectManyEnabled && !history.shown.archived
+        onTriggered: {
+            history.startSelecting()
+            history.selectManyRequested()
+        }
+    }
+    AiMenuEntry {
+        id: showArchivedEntry
+        objectName: "aiHistoryMenuArchive"
+        text: "Đã lưu trữ (" + history.archivedCount + ")"
+        icon: "archive"
+        onTriggered: history.setArchived(true)
+    }
+    AiMenuEntry {
+        id: downloadAllEntry
+        objectName: "aiHistoryMenuDownloadAll"
+        text: "Tải tất cả (.zip)…"
+        icon: "download"
+        enabled: history.canDownload && history.totalCount > 0
+        onTriggered: history.requestDownloadAll()
+    }
+    AiMenuEntry { id: historyRule; separator: true }
+    AiMenuEntry {
+        id: deleteAllEntry
+        objectName: "aiHistoryMenuDeleteAll"
+        text: "Xóa toàn bộ lịch sử…"
+        icon: "trash"
+        danger: true
+        enabled: history.canDeleteAll && !history.deletingAll
+        onTriggered: history.beginDeleteAll(historyMenu.keyboard)
     }
 
     // Header history menu (anchored to header's more button by the caller).
@@ -1803,42 +1849,8 @@ Item {
         above: false
         menuWidth: Math.max(0, widest + leftPadding + rightPadding)
         onAboutToShow: history.menuRequested(historyMenu)
-        entries: [
-            AiMenuEntry {
-                objectName: "aiHistoryMenuSelect"
-                text: "Chọn nhiều…"
-                icon: "checkboxOn"
-                enabled: history.selectManyEnabled && !history.shown.archived
-                onTriggered: {
-                    history.startSelecting()
-                    history.selectManyRequested()
-                }
-            },
-            AiMenuEntry {
-                objectName: "aiHistoryMenuArchive"
-                text: "Đã lưu trữ (" + history.archivedCount + ")"
-                icon: "archive"
-                onTriggered: history.setArchived(true)
-            },
-            AiMenuEntry {
-                objectName: "aiHistoryMenuDownloadAll"
-                text: "Tải tất cả (.zip)…"
-                icon: "download"
-                enabled: history.canDownload && history.totalCount > 0
-                onTriggered: history.requestDownloadAll()
-            },
-            AiMenuEntry {
-                separator: true
-            },
-            AiMenuEntry {
-                objectName: "aiHistoryMenuDeleteAll"
-                text: "Xóa toàn bộ lịch sử…"
-                icon: "trash"
-                danger: true
-                enabled: history.canDeleteAll && !history.deletingAll
-                onTriggered: history.beginDeleteAll(historyMenu.keyboard)
-            }
-        ]
+        entries: [selectEntry, showArchivedEntry, downloadAllEntry, historyRule, deleteAllEntry]
+            .concat(history.historyNoteShown ? [exportingEntry] : [])
     }
 
     // Shared row menu lent to whichever row's more button opened it.

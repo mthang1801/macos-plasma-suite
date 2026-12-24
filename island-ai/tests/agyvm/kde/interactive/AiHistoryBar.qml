@@ -13,11 +13,13 @@ Rectangle {
     property bool loadingAll: false
     property bool pending: false
     property bool downloadEnabled: true
+    property bool deleteAllowed: true
     property bool confirming: false
 
     readonly property bool countOk: selectedCount > 0 && selectedCount <= maxCount
     readonly property bool canDownload: downloadEnabled && !loadingAll && !pending && countOk
     readonly property bool canMutate: !loadingAll && !pending && countOk && !hasLive
+    readonly property bool canDelete: canMutate && deleteAllowed
     readonly property real innerRoom: Math.max(0, width - 4 * theme.unit - 6 * theme.gap)
     readonly property alias deleteButton: deleteBtn
 
@@ -149,7 +151,7 @@ Rectangle {
             objectName: "aiHistoryBarDelete"
             x: archiveBtn.x + archiveBtn.width + bar.theme.unit
             width: Math.max(0, bar.width - bar.theme.unit - x)
-            enabled: bar.canMutate
+            enabled: bar.canDelete
             glyph: "trash"
             label: "Xóa"
             activeInk: bar.theme.error
@@ -200,7 +202,7 @@ Rectangle {
                 theme: bar.theme
                 text: "Xóa"
                 sidePadding: bar.theme.gap
-                enabled: bar.confirming && bar.countOk && !bar.hasLive && !bar.loadingAll
+                enabled: bar.confirming && bar.countOk && !bar.hasLive && !bar.loadingAll && bar.deleteAllowed
                 onConfirmed: byKey => bar.confirmDeleteRequested(byKey)
             }
         }

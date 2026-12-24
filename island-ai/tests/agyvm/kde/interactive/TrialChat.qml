@@ -61,7 +61,9 @@ Item {
     readonly property int maxCopyBytes: 96 << 10
     readonly property bool dockActive: isShown && !historyOpen && !shareNoticeOpen
     readonly property alias historyPage: historyLoader.item
+    // After a sign-out that did not finish the broker refuses both, in a state "failed".
     readonly property bool chatsAllowed: phase !== "offline" && phase !== "login" && phase !== "closed"
+        && panel.lastErrorNotice !== signOutUnfinishedText
     readonly property bool historyAllowed: transportActive && brokerConnected && chatsAllowed && note !== protocolErrorNote
         && inFlightRequest !== "logout" && requestQueue.indexOf("logout") === -1
     onHistoryAllowedChanged: {
@@ -79,7 +81,7 @@ Item {
     // "failed" after an unreadable reply is the page's own: the next good one undoes it.
     property bool invalidReply: false
     readonly property bool sessionFailed: phase === "failed" && !invalidReply
-    readonly property bool composerLocked: chatReadOnly || phase === "limit" || sessionFailed
+    readonly property bool composerLocked: chatReadOnly || phase === "limit" || phase === "interrupted" || sessionFailed
     // Nothing can change the model or the review mode here.
     readonly property bool sessionStopped: phase === "limit" || phase === "failed" || phase === "interrupted"
     onComposerLockedChanged: {
@@ -124,7 +126,7 @@ Item {
     readonly property string interruptedText: "Phiên bị ngắt. Bắt đầu cuộc mới để hỏi tiếp."
     // The broker's last notice carries the button while the session is interrupted.
     readonly property var noticeActions: phase !== "interrupted" ? []
-        : [{ text: "Bắt đầu cuộc mới", run: () => { chat.newChat(true); chat.focusComposer() } }]
+        : [{ text: "Bắt đầu cuộc mới", primary: true, run: () => { chat.newChat(true); chat.focusComposer() } }]
     readonly property var stripSpec: {
         const startNew = [{ text: "Bắt đầu cuộc mới", primary: true, run: () => chat.newChat(true) }]
         const inNotice = noticeActions.length > 0 && panel.errorNoticeRow >= 0
@@ -302,7 +304,7 @@ Item {
     property string pendingFolderFocus: ""
     property int pendingFolderRemoveIndex: -1
     readonly property int stagedCount: itemsModel.count
-    readonly property bool canAttach: dockActive && !chatReadOnly && !recordingActive && (phase === "ready" || phase === "streaming" || phase === "interrupted")
+    readonly property bool canAttach: dockActive && !chatReadOnly && !recordingActive && (phase === "ready" || phase === "streaming")
     readonly property bool folderDialogOpen: folderDialogLoader.item !== null && folderDialogLoader.item.visible === true
     readonly property bool fileDialogOpen: (fileDialogLoader.item !== null && fileDialogLoader.item.visible === true)
         || folderDialogOpen || exporter.dialogOpen
@@ -2632,7 +2634,8 @@ Item {
             exporter.forget()
         if (phase !== "streaming" && !openingTurn)
             stopQueued = false
-        if (!canAttach) {
+        // canAttach may not have followed the phase yet, so the phase is asked too.
+        if (!canAttach || (phase !== "ready" && phase !== "streaming")) {
             dragActive = false
             closeMention(false)
             closeFolderPopup(false)
@@ -2645,7 +2648,7 @@ Item {
         // Signing out can still be asked for while the session has stopped.
         if (phase === "offline" || phase === "login" || phase === "closed")
             closeShareNotice(false)
-        else if (phase === "failed" || phase === "limit" || phase === "choose")
+        else if (phase === "failed" || phase === "limit" || phase === "choose" || phase === "interrupted")
             dropFileQuestion()
     }
 
@@ -3165,6 +3168,7 @@ Item {
                         : dockLayout.composerMin
                             + (dockNotice.visible ? dockNotice.minimumHeight + dockLayout.spacing : 0))
                     > dockLayout.room
+                showWarned: chat.shareNoticeMode === "secret"
                 playingId: chat.playingId
                 // The broker refuses playback while it records. canAttach is false then.
                 playEnabled: chat.canAttach || chat.phase === "choose"
