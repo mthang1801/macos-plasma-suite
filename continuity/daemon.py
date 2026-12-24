@@ -24,6 +24,7 @@ from continuity.clipboard_sync import ClipboardSync  # noqa: E402
 from continuity.http_bridge import ContinuityState, HttpBridge  # noqa: E402
 from continuity.kdeconnect_bridge import KdeConnectBridge  # noqa: E402
 from continuity.qr_svg import render_terminal_utf8  # noqa: E402
+from continuity.shown_messages import ShownMessages  # noqa: E402
 
 LOG = logging.getLogger("continuity.daemon")
 
@@ -122,6 +123,8 @@ async def run_daemon(args: argparse.Namespace) -> None:
         }
     )
 
+    state_home = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
+    shown_path = state_home / "macos-plasma-suite" / "continuity-shown.json"
     ancs = AncsClient(
         device_name=host_alias,
         enable_ble=(not args.mock and not args.no_ble),
@@ -129,6 +132,7 @@ async def run_daemon(args: argparse.Namespace) -> None:
         on_status=state.update_iphone_status,
         on_notification=state.handle_ancs_event,
         on_removed=state.remove_uid,
+        shown=ShownMessages(None if args.mock else shown_path),
     )
 
     kdeconnect = KdeConnectBridge(

@@ -39,6 +39,7 @@ ADV_IFACE = "org.bluez.LEAdvertisingManager1"
 DEVICE_IFACE = "org.bluez.Device1"
 SERVICE_IFACE = "org.bluez.GattService1"
 CHAR_IFACE = "org.bluez.GattCharacteristic1"
+BATTERY_IFACE = "org.bluez.Battery1"
 
 _XML = {
     "org.freedesktop.DBus.ObjectManager": (
@@ -266,7 +267,12 @@ class FakeBlueZ:
                 self.answer(msg, "v", [self.objects[path][iface][name]])
         else:
             self.calls.append((member, path))
-            if member == "StartNotify":
+            if member == "StartNotify" and path.endswith("/battery"):
+                # BlueZ has subscribed already. An iPhone leaves the second subscription unanswered, and
+                # as one request at a time is allowed, nothing after it is answered either.
+                self.unanswered.append(msg)
+                self.hang.update(("ReadValue", "WriteValue"))
+            elif member == "StartNotify":
                 self.answer(msg)
             elif member == "ReadValue":
                 self.answer(msg, "ay", [bytes([80])])
@@ -827,6 +833,7 @@ class AncsRecoveryTests(unittest.IsolatedAsyncioTestCase):
     # Review 4
     async def test_signals_during_stop_start_no_tasks(self) -> None:
         self.fake.add_phone(connected=True, battery=True)
+        self.fake.objects[PHONE][BATTERY_IFACE] = {"Percentage": Variant("y", 64)}
         await self.start_client()
         await self.until(self.ready, "ready phone")
         self.fake.hang.add("UnregisterAdvertisement")
@@ -844,7 +851,7 @@ class AncsRecoveryTests(unittest.IsolatedAsyncioTestCase):
 
         loop.set_task_factory(factory)
         try:
-            self.fake.change(PHONE + "/service0010/battery", CHAR_IFACE, Value=Variant("ay", bytes([50])))
+            self.fake.change(PHONE, BATTERY_IFACE, Percentage=Variant("y", 50))
             self.fake.power(False)
             await stopping
         finally:
@@ -947,6 +954,44 @@ class AncsRecoveryTests(unittest.IsolatedAsyncioTestCase):
             await self.until(lambda: "StartNotify failed" in self.status.get("lastError", ""), "failed status")
         self.assertEqual(self.fake.count("ReadValue"), 0)
         self.assertEqual(self.fake.count("StartNotify", PHONE + "/service0010/battery"), 0)
+
+    async def test_a_phone_with_a_battery_still_answers_for_its_notifications(self) -> None:
+        self.shorten(CALL_TIMEOUT=0.4)
+        self.fake.add_phone(connected=True, battery=True)
+        await self.start_client()
+        await self.until(self.ready, "ready phone")
+        await self.until(lambda: self.status["battery"] == 80, "battery level")
+        self.fake.notify(1)
+        self.fake.notify(2)
+        await self.until(lambda: self.notifications == [1, 2], "both notifications")
+        self.assertEqual(self.fake.count("StartNotify", PHONE + "/service0010/battery"), 0)
+
+    async def test_the_battery_level_follows_the_one_bluez_keeps(self) -> None:
+        self.fake.add_phone(connected=True, battery=True)
+        self.fake.objects[PHONE][BATTERY_IFACE] = {"Percentage": Variant("y", 64)}
+        await self.start_client()
+        await self.until(self.ready, "ready phone")
+        await self.until(lambda: self.status["battery"] == 64, "known level")
+        self.assertEqual(self.fake.count("ReadValue"), 0)
+
+        self.fake.change(PHONE, BATTERY_IFACE, Percentage=Variant("y", 63))
+        await self.until(lambda: self.status["battery"] == 63, "changed level")
+
+    async def test_a_battery_level_that_bluez_learns_later_is_shown(self) -> None:
+        await self.connected_phone()
+        self.assertEqual(self.status["battery"], -1)
+        ifaces = {BATTERY_IFACE: {"Percentage": Variant("y", 41)}}
+        self.fake._emit("/", "org.freedesktop.DBus.ObjectManager", "InterfacesAdded", "oa{sa{sv}}", [PHONE, ifaces])
+        await self.until(lambda: self.status["battery"] == 41, "later level")
+
+    async def test_the_battery_level_of_another_device_is_not_the_phones(self) -> None:
+        await self.connected_phone()
+        self.fake.add(OTHER_PHONE, {BATTERY_IFACE: {"Percentage": Variant("y", 12)}})
+        self.fake.change(OTHER_PHONE, BATTERY_IFACE, Percentage=Variant("y", 11))
+        # Signals keep their order: once the new name shows, the other level has been handled.
+        self.fake.change(PHONE, DEVICE_IFACE, Alias=Variant("s", "Renamed"))
+        await self.until(lambda: self.status["name"] == "Renamed", "new name")
+        self.assertEqual(self.status["battery"], -1)
 
     async def test_a_removed_battery_characteristic_ends_the_subscription(self) -> None:
         self.fake.hang.add("ReadValue:battery")
