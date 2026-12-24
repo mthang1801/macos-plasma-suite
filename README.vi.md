@@ -328,7 +328,7 @@ Cần Rust và `cargo` để build. `install-suite.sh` tự cài khi tìm thấy
 ./scripts/setup-agent.sh --install     # build và cài
 ./scripts/setup-agent.sh --status      # xem đã cài gì và trạng thái dịch vụ
 systemctl --user stop macosglass-agent # dừng đến lần đăng nhập hoặc khởi động lại sau
-./scripts/setup-agent.sh --uninstall   # dừng, tắt tự khởi động và liệt kê các file cần xoá
+./scripts/setup-agent.sh --uninstall   # dừng và gỡ dịch vụ; tin đã lưu vẫn còn
 ```
 
 ## Lịch sử thông báo

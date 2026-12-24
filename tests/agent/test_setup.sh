@@ -369,10 +369,13 @@ test_uninstall_removes_only_its_files() {
         mkdir -p "$(dirname "$file")"
         echo keep > "$file"
     done
+    # Left by an installation that was stopped half way.
+    : > "$BIN.new"
     : > "$T/log/systemctl"
     run setup-agent.sh --uninstall
     expect_rc 0
     [[ ! -e "$BIN" ]] || fail "the binary is still there"
+    [[ ! -e "$BIN.new" ]] || fail "a half installed binary is still there"
     [[ ! -e "$UNIT" ]] || fail "the unit is still there"
     for file in "${others[@]}"; do
         [[ "$(cat "$file" 2>/dev/null)" == keep ]] || fail "removed or changed: $file"

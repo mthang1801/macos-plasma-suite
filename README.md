@@ -335,7 +335,7 @@ Building it needs Rust with `cargo`. `install-suite.sh` installs it when `cargo`
 ./scripts/setup-agent.sh --install     # build and install
 ./scripts/setup-agent.sh --status      # what is installed, and the service state
 systemctl --user stop macosglass-agent # stop it until the next login or restart
-./scripts/setup-agent.sh --uninstall   # stop and disable it, and list the files to delete
+./scripts/setup-agent.sh --uninstall   # stop and remove it; stored notifications stay
 ```
 
 ## Notification history

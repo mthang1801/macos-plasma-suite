@@ -26,7 +26,7 @@ the history off), at most 5,000, as they came and unencrypted, in:
 Actions:
   --install             Build (needs cargo), install and start the service (default)
   --status              Show what is installed and the service state
-  --uninstall           Stop and disable the service and name the files to delete
+  --uninstall           Stop and remove the service and its program; stored notifications stay
 
 Options:
   --dry-run             Preview all steps without building or changing anything
@@ -98,7 +98,9 @@ case "$ACTION" in
         ;;
     uninstall)
         if [[ "$DRY_RUN" -eq 1 ]]; then
-            echo "[DRY-RUN] Would stop & disable $UNIT_NAME and name the files to delete"
+            echo "[DRY-RUN] Would stop & disable $UNIT_NAME and delete:"
+            echo "  $UNIT_FILE"
+            echo "  $BIN_FILE"
             echo "[DRY-RUN] The notifications it stored would stay in:"
             echo "  $HISTORY_DIR"
             exit 0
@@ -108,11 +110,14 @@ case "$ACTION" in
         else
             SYSTEMD_OFFLINE=1 systemctl --user disable "$UNIT_NAME" >/dev/null 2>&1 || true
         fi
-        echo "Stopped and disabled $UNIT_NAME. Delete these files to remove it:"
-        echo "  $UNIT_FILE"
-        echo "  $BIN_FILE"
-        echo "Stored notifications are not removed, and no longer expire. Delete this folder too if you"
-        echo "do not want to keep them:"
+        # Only what --install writes.
+        rm -f -- "$UNIT_FILE" "$BIN_FILE" "$BIN_FILE.new"
+        if have_session; then
+            systemctl --user daemon-reload || true
+        fi
+        echo "Stopped and removed $UNIT_NAME and its program."
+        echo "Stored notifications are not removed, and no longer expire. Delete this folder if you do"
+        echo "not want to keep them:"
         echo "  $HISTORY_DIR"
         exit 0
         ;;
