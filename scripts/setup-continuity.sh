@@ -7,6 +7,7 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 ACTION="install"
 DRY_RUN=0
 NO_QR=0
+IPHONE_LE=1
 LOCAL_PORT=18765
 LAN_PORT=8765
 
@@ -26,6 +27,9 @@ Actions:
 Options:
   --local-port <N>      Loopback QML bridge port (default: 18765)
   --lan-port <N>        LAN / Tailscale Shortcuts API port (default: 8765)
+  --no-iphone-le        Leave out macos-iphone-le.service (sudo), which keeps paired iPhones on Bluetooth LE.
+                        iPhones can then use this computer for sound, but their notifications may stop
+                        after a restart
   --no-qr               Skip printing the ASCII QR block after installation
   --dry-run             Preview all steps without modifying systemd or files
   -h, --help            Show this help message
@@ -68,6 +72,10 @@ while [[ $# -gt 0 ]]; do
             ;;
         --no-qr)
             NO_QR=1
+            shift
+            ;;
+        --no-iphone-le)
+            IPHONE_LE=0
             shift
             ;;
         --dry-run)
@@ -169,12 +177,15 @@ PY
     uninstall)
         if [[ "$DRY_RUN" -eq 1 ]]; then
             echo "[DRY-RUN] Would stop & disable macos-continuity.service and remove $UNIT_FILE and $INSTALL_DIR"
+            "$SCRIPT_DIR/setup-iphone-le.sh" --uninstall --dry-run
             exit 0
         fi
         systemctl --user disable --now macos-continuity.service >/dev/null 2>&1 || true
         rm -f "$UNIT_FILE"
         systemctl --user daemon-reload >/dev/null 2>&1 || true
         rm -rf "$INSTALL_DIR"
+        rm -f "${XDG_STATE_HOME:-$HOME/.local/state}/macos-plasma-suite/continuity-shown.json"
+        "$SCRIPT_DIR/setup-iphone-le.sh" --uninstall || true
         echo "Uninstalled macos-continuity.service (kept config at $CFG_FILE; remove manually if desired)."
         exit 0
         ;;
@@ -193,6 +204,9 @@ if [[ "$DRY_RUN" -eq 1 ]]; then
     echo "[DRY-RUN] Would write systemd --user unit: $UNIT_FILE"
     echo "[DRY-RUN] Would run: systemctl --user daemon-reload && systemctl --user enable --now macos-continuity.service"
     echo "[DRY-RUN] Local port: $LOCAL_PORT, LAN port: $LAN_PORT"
+    if [[ "$IPHONE_LE" -eq 1 ]]; then
+        "$SCRIPT_DIR/setup-iphone-le.sh" --install --dry-run
+    fi
     exit 0
 fi
 
@@ -224,6 +238,11 @@ echo "==> [3/4] Enabling and starting macos-continuity.service"
 systemctl --user daemon-reload
 systemctl --user enable --now macos-continuity.service
 systemctl --user restart macos-continuity.service
+
+if [[ "$IPHONE_LE" -eq 1 ]]; then
+    "$SCRIPT_DIR/setup-iphone-le.sh" --install ||
+        echo "Warning: without macos-iphone-le.service, iPhone notifications may stop after a restart." >&2
+fi
 
 ready=0
 for _ in $(seq 1 20); do

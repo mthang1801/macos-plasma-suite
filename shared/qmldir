@@ -6,3 +6,4 @@ GlassDivider 1.0 GlassDivider.qml
 GlassTile 1.0 GlassTile.qml
 GlassSlider 1.0 GlassSlider.qml
 PanelGlassBackdrop 1.0 PanelGlassBackdrop.qml
+AgentLink 1.0 AgentLink.qml

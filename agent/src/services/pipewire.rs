@@ -10,6 +10,7 @@ use tokio::process::Command;
 use tokio::sync::watch;
 
 use super::model::{MAX_STRING, MEDIA_CLASSES, bounded};
+use crate::audio::trigger::Trigger;
 use crate::supervisor::SourceResult;
 
 /// Largest accepted `pw-dump` document.
@@ -220,14 +221,20 @@ pub struct PipeWireConfig {
 }
 
 /// One run of the source: one `pw-dump`, until it ends. Sends an empty list
-/// before it returns. Dropping the future kills the child.
-pub async fn run(config: PipeWireConfig, objects: watch::Sender<Vec<PwObject>>) -> SourceResult {
+/// before it returns. Dropping the future kills the child. `audio` counts what
+/// may have changed the audio state, the end of `pw-dump` included.
+pub async fn run(
+    config: PipeWireConfig,
+    objects: watch::Sender<Vec<PwObject>>,
+    audio: watch::Sender<u64>,
+) -> SourceResult {
     if let Some(socket) = &config.socket
         && !tokio::fs::try_exists(socket).await.unwrap_or(false)
     {
         return Err(format!("no PipeWire socket at {}", socket.display()));
     }
-    let result = follow(&config.program, &objects).await;
+    let result = follow(&config.program, &objects, &audio).await;
+    audio.send_modify(|count| *count += 1);
     objects.send_if_modified(|list| {
         let had_any = !list.is_empty();
         list.clear();
@@ -236,7 +243,11 @@ pub async fn run(config: PipeWireConfig, objects: watch::Sender<Vec<PwObject>>) 
     result
 }
 
-async fn follow(program: &Path, objects: &watch::Sender<Vec<PwObject>>) -> SourceResult {
+async fn follow(
+    program: &Path,
+    objects: &watch::Sender<Vec<PwObject>>,
+    audio: &watch::Sender<u64>,
+) -> SourceResult {
     let mut child = Command::new(program)
         .args(["--monitor", "--no-colors"])
         .stdin(Stdio::null())
@@ -247,7 +258,7 @@ async fn follow(program: &Path, objects: &watch::Sender<Vec<PwObject>>) -> Sourc
         .spawn()
         .map_err(|e| format!("{}: {e}", program.display()))?;
     let result = match child.stdout.take() {
-        Some(output) => read(output, objects).await,
+        Some(output) => read(output, objects, audio).await,
         None => Err("pw-dump has no output".to_string()),
     };
     // Kills it if it still runs, and reaps it.
@@ -260,10 +271,12 @@ async fn follow(program: &Path, objects: &watch::Sender<Vec<PwObject>>) -> Sourc
 async fn read(
     output: impl AsyncRead + Unpin,
     objects: &watch::Sender<Vec<PwObject>>,
+    audio: &watch::Sender<u64>,
 ) -> SourceResult {
     let mut reader = BufReader::with_capacity(64 * 1024, output);
     let mut splitter = Splitter::default();
     let mut store = ObjectStore::default();
+    let mut trigger = Trigger::default();
     let mut first = true;
     loop {
         let chunk = reader
@@ -281,6 +294,9 @@ async fn read(
         for document in documents {
             let document: Value = serde_json::from_slice(&document)
                 .map_err(|e| format!("broken pw-dump document: {e}"))?;
+            if trigger.apply(&document) {
+                audio.send_modify(|count| *count += 1);
+            }
             if store.apply(&document) || first {
                 first = false;
                 objects.send_replace(store.objects());

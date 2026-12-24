@@ -9,6 +9,10 @@
     clippy::indexing_slicing
 )]
 
+pub mod helpers;
+pub mod menu;
+pub mod session;
+
 use std::fs;
 use std::os::unix::fs::{MetadataExt, symlink};
 use std::path::{Path, PathBuf};

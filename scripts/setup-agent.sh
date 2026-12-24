@@ -7,16 +7,29 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 ACTION="install"
 DRY_RUN=0
 
+# Where the agent stores notifications; it ignores a relative XDG_DATA_HOME.
+HISTORY_HOME="${XDG_DATA_HOME:-}"
+[[ "$HISTORY_HOME" == /* ]] || HISTORY_HOME="$HOME/.local/share"
+HISTORY_DIR="$HISTORY_HOME/macos-plasma-suite/history"
+
 usage() {
     cat <<EOF
 Usage: $0 [options]
-Build and manage macosglass-agent, the optional user service that tells the Control Center about
-camera, microphone, screen capture, sleep blockers, location and Night Light changes.
+Build and manage macosglass-agent, an optional user service. It tells the Control Center about
+camera, microphone, screen capture, sleep blockers, location, Night Light and sound changes, counts
+the trash and starts apps and folders for the Dock, reads the menus of applications for the Top Bar,
+switches the theme, reads text and QR codes for Visual Intelligence, and keeps the notification
+history that the Notification Center shows. As the widgets do without it, it gets the weather from
+wttr.in and sends what you ask an AI, with the text or picture, to the AI you chose.
+
+Notifications are kept for 7 days (default; a setting of the Notification Center changes it, 0 turns
+the history off), at most 5,000, as they came and unencrypted, in:
+  $HISTORY_DIR
 
 Actions:
   --install             Build (needs cargo), install and start the service (default)
   --status              Show what is installed and the service state
-  --uninstall           Stop and disable the service and name the files to delete
+  --uninstall           Stop and remove the service and its program; stored notifications stay
 
 Options:
   --dry-run             Preview all steps without building or changing anything
@@ -88,7 +101,11 @@ case "$ACTION" in
         ;;
     uninstall)
         if [[ "$DRY_RUN" -eq 1 ]]; then
-            echo "[DRY-RUN] Would stop & disable $UNIT_NAME and name the files to delete"
+            echo "[DRY-RUN] Would stop & disable $UNIT_NAME and delete:"
+            echo "  $UNIT_FILE"
+            echo "  $BIN_FILE"
+            echo "[DRY-RUN] The notifications it stored would stay in:"
+            echo "  $HISTORY_DIR"
             exit 0
         fi
         if have_session; then
@@ -96,16 +113,22 @@ case "$ACTION" in
         else
             SYSTEMD_OFFLINE=1 systemctl --user disable "$UNIT_NAME" >/dev/null 2>&1 || true
         fi
-        echo "Stopped and disabled $UNIT_NAME. Delete these files to remove it:"
-        echo "  $UNIT_FILE"
-        echo "  $BIN_FILE"
+        # Only what --install writes.
+        rm -f -- "$UNIT_FILE" "$BIN_FILE" "$BIN_FILE.new"
+        if have_session; then
+            systemctl --user daemon-reload || true
+        fi
+        echo "Stopped and removed $UNIT_NAME and its program."
+        echo "Stored notifications are not removed, and no longer expire. Delete this folder if you do"
+        echo "not want to keep them:"
+        echo "  $HISTORY_DIR"
         exit 0
         ;;
 esac
 
 # Default action: --install
 if ! command -v cargo >/dev/null 2>&1; then
-    echo "Skipped macosglass-agent: cargo (Rust) not found; System Services keeps using the Python probe."
+    echo "Skipped macosglass-agent: cargo (Rust) not found; System Services keeps using the Python probe, notifications get no history."
     exit 0
 fi
 
@@ -139,7 +162,7 @@ fi
 
 cat > "$UNIT_FILE" <<EOF
 [Unit]
-Description=macOS Liquid Glass Plasma Suite — System Services agent
+Description=macOS Liquid Glass Plasma Suite — System Services and notification history agent
 PartOf=graphical-session.target
 After=graphical-session.target
 StartLimitBurst=5

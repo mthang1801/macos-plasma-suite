@@ -16,7 +16,7 @@ Switch the macOS Sequoia / Tahoe theme between Light and Dark mode live without
 restarting plasmashell or altering TopBar/Dock panel layouts and pinned icons.
 
 Options:
-  --keep-wallpaper             Do not switch Plasma-Tahoe Light/Dark wallpaper
+  --keep-wallpaper             Leave the Plasma-Tahoe wallpaper as it is too (your own picture always stays)
   --no-glass-sync              Do not set macosglass widgets to Auto tint mode
   --style <keep|darkly|kvantum|breeze>
                                Also override Qt Application Style (default: keep)

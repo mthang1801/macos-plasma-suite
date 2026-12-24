@@ -168,6 +168,8 @@ Xem thêm [thiết kế và kế hoạch](docs/specs/2026-12-16-island-ai.html) 
 
 Pill ngày/giờ góc phải Top Bar kèm trạng thái Focus và badge thông báo chưa đọc; click vào (hoặc dùng phím tắt) để trượt mở **Notification & Widgets Center** Liquid Glass từ cạnh phải với thông báo gom nhóm, nút **Focus (DND)**, **Lịch tháng tương tác**, **Thời tiết**, **Pin & Thiết bị Bluetooth/KDE Connect**, và **World Clock**.
 
+Tin nhắn có địa chỉ web sẽ có nút để mở địa chỉ đó. Khi có dịch vụ tuỳ chọn, Center còn lưu [lịch sử thông báo](#lịch-sử-thông-báo) trên đĩa.
+
 Bấm tiêu đề nhóm để xem thêm thông báo. Bấm từng thông báo để mở đúng tin nhắn, email hoặc mục liên quan nếu ứng dụng gửi có hỗ trợ. Khi ứng dụng không cung cấp hành động mở, bảng chỉ có thể chuyển sang cửa sổ đang chạy mà KDE xác định được. Khi thu gọn, mỗi nhóm chỉ hiện tin mới nhất. Bấm thẻ iPhone trong bảng này hoặc trong **Dynamic Island → Live** để xem toàn bộ nội dung đã đồng bộ, rồi bấm lại để thu gọn. Bấm banner iPhone trên Island để mở trực tiếp tin đó trong Live.
 
 ![Notification & Widgets Center Drawer](docs/media/demo-notifications.webp)
@@ -232,6 +234,10 @@ Nếu bạn đã cài đặt trọn bộ bằng `./scripts/install-suite.sh --re
    - *(Nếu trước đó bạn từng ghép máy tính theo kiểu Bluetooth Classic nên không thấy hiện ở Thiết bị khác, hãy bấm **`ⓘ` → Quên thiết bị này** trên iPhone và xoá thiết bị cũ trên KDE / `bluetoothctl remove <MAC>`, rồi ghép mới từ iPhone.)*
 3. Dynamic Island có thể hiển thị tin nhắn được chia sẻ, mã OTP, thông báo cuộc gọi thoại và video FaceTime cùng mức pin iPhone. Dịch vụ tự kết nối lại qua BLE khi iPhone ở gần máy.
 
+> **Vì sao bước cài hỏi `sudo` một lần:** sau khi khởi động lại máy, BlueZ cho iPhone đã ghép đôi nối cả bằng Bluetooth cổ điển. iPhone sẽ ưu tiên đường đó, và ở đó nó báo có tin nhưng không bao giờ gửi nội dung. Vì vậy bước cài thêm một dịch vụ hệ thống nhỏ, `macos-iphone-le.service`, giữ iPhone đã ghép đôi ở Bluetooth LE mỗi khi Bluetooth khởi động. Tai nghe và thiết bị khác không bị ảnh hưởng.
+> **Đổi lại:** iPhone không dùng máy tính làm loa hay nghe gọi được. Muốn dùng lại, chạy `./scripts/setup-iphone-le.sh --uninstall`, hoặc cài bằng `./scripts/setup-continuity.sh --install --no-iphone-le`.
+> Nếu không thấy tin nữa, xem `./scripts/setup-iphone-le.sh --status`. Nếu dịch vụ chưa có, chạy `./scripts/setup-iphone-le.sh --install` trong terminal.
+
 #### Bước 3 — Bật Copy / Paste (Clipboard 2 chiều) cho iPhone (không cần app thứ 3)
 
 > Do iOS giới hạn không mở giao thức Bluetooth chia sẻ Clipboard cho thiết bị ngoài Apple, Clipboard 2 chiều hoạt động qua cầu nối mạng LAN / Tailscale cục bộ (`http://<hostname>.local:8765`).
@@ -291,7 +297,7 @@ Script [`scripts/install-suite.sh`](scripts/install-suite.sh) tự động backu
 ./scripts/setup-macos-theme.sh --mode dark --style auto
 ```
 
-Chuyển nhanh Dark ↔ Light bằng dòng lệnh (giữ nguyên Dock và bố cục panel):
+Chuyển nhanh Dark ↔ Light bằng dòng lệnh (giữ nguyên Dock, bố cục panel và hình nền riêng của bạn):
 
 ```bash
 ./scripts/switch-theme.sh toggle   # hoặc: dark | light | status
@@ -305,8 +311,8 @@ Các tuỳ chọn thường dùng của `install-suite.sh`:
 - `--glass-level 35 --tint auto`: chọn mức độ mờ kính (`0–100`) và sắc thái (`auto`, `clear`, `dark`, `light`, `keep`) đồng bộ cho cả 6 widget.
 - `--all-screens`: áp dụng Top Panel + Floating Dock trên mọi màn hình đang kết nối.
 - `--dock-backdrop blur|popout`: chọn nền Dock KWin Blur hoặc popout.
-- `--skip-continuity` / `--with-continuity`: bỏ qua hoặc bật cài dịch vụ Phone Continuity `macos-continuity.service` (mặc định tự bật khi có sẵn `dbus_next` & `aiohttp`).
-- `--skip-agent`: không build và không cài dịch vụ System Services (xem mục bên dưới).
+- `--skip-continuity` / `--with-continuity`: bỏ qua hoặc bật cài dịch vụ Phone Continuity `macos-continuity.service` (mặc định tự bật khi có sẵn `dbus_next` & `aiohttp`). Kèm theo `macos-iphone-le.service`, phần này cần `sudo`.
+- `--skip-agent`: không build, không cài và không cập nhật `macosglass-agent` (xem bên dưới). Khi không có dịch vụ này thì không có sự kiện System Services và không có lịch sử thông báo; bản đã cài từ trước vẫn chạy và lưu tiếp.
 - `--with-packages` / `--with-boot-themes`: tuỳ chọn opt-in (cần `sudo`) cài thêm RPM Fedora còn thiếu hoặc theme SDDM/Plymouth.
 - `--restore --restart` / `--uninstall`: khôi phục bản backup (theme + panel) trước đó hoặc gỡ toàn bộ bộ widget.
 
@@ -318,7 +324,17 @@ Các tuỳ chọn thường dùng của `install-suite.sh`:
 
 ## Dịch vụ System Services (tuỳ chọn)
 
-`macosglass-agent` là một dịch vụ user nhỏ, báo cho Control Center khi camera, micro, ghi màn hình, ứng dụng chặn ngủ, vị trí hoặc Night Light thay đổi, nhờ đó Control Center không phải chạy script Python liên tục. Khi không có dịch vụ, hoặc dịch vụ đã dừng hay không trả lời, Control Center dùng script Python. Không có dữ liệu nào nó đọc được rời khỏi máy.
+`macosglass-agent` là một dịch vụ user nhỏ làm bảy việc:
+
+- Báo cho Control Center khi camera, micro, ghi màn hình, ứng dụng chặn ngủ, vị trí hoặc Night Light thay đổi, nhờ đó Control Center không phải chạy script Python liên tục.
+- Báo cho Control Center khi âm lượng, trạng thái tắt tiếng hoặc thiết bị phát thay đổi, và thực hiện các thao tác âm thanh.
+- Đếm thùng rác cho Dock mỗi khi có thay đổi; chương trình của nó cũng liệt kê và mở ứng dụng, thư mục cho Dock.
+- Hỏi menu của ứng dụng cho Top Bar, thay cho một tiến trình Python chạy thường trực trên mỗi màn hình.
+- Chương trình của nó lấy thời tiết, thiết bị KDE Connect và giờ thế giới cho Notification Center, đổi giao diện sáng/tối và đồng bộ kính cho Control Center.
+- Chương trình của nó chụp ảnh, đọc chữ và mã QR, sao chép và hỏi AI cho Visual Intelligence.
+- Lưu [lịch sử thông báo](#lịch-sử-thông-báo) mà Notification Center hiển thị.
+
+Khi không có dịch vụ, hoặc dịch vụ đã dừng hay không trả lời, các widget dùng script Python và Center hiện danh sách của chính Plasma. Không có dữ liệu nào nó đọc được rời khỏi máy, trừ hai trường hợp giống hệt khi không có dịch vụ: widget thời tiết hỏi wttr.in về địa điểm bạn đặt, và Ask AI gửi câu hỏi kèm chữ hoặc ảnh đến AI bạn đã chọn, khi bạn hỏi.
 
 Cần Rust và `cargo` để build. `install-suite.sh` tự cài khi tìm thấy `cargo`.
 
@@ -326,8 +342,43 @@ Cần Rust và `cargo` để build. `install-suite.sh` tự cài khi tìm thấy
 ./scripts/setup-agent.sh --install     # build và cài
 ./scripts/setup-agent.sh --status      # xem đã cài gì và trạng thái dịch vụ
 systemctl --user stop macosglass-agent # dừng đến lần đăng nhập hoặc khởi động lại sau
-./scripts/setup-agent.sh --uninstall   # dừng, tắt tự khởi động và liệt kê các file cần xoá
+./scripts/setup-agent.sh --uninstall   # dừng và gỡ dịch vụ; tin đã lưu vẫn còn
 ```
+
+## Lịch sử thông báo
+
+Khi `macosglass-agent` đang chạy, Notification Center giữ lại thông báo của bạn qua các lần đăng xuất và khởi động lại, trong 7 ngày nếu bạn không đổi, và nạp danh sách dài theo từng trang khi bạn cuộn.
+
+**Trong Center**
+
+- Tin nhắn được gom nhóm theo ứng dụng, mỗi lúc chỉ mở một nhóm. Center hiện tối đa 500 nhóm: các nhóm mới nhất và nhóm đang mở.
+- Khi bạn đang cuộn xuống dưới, tin mới không làm danh sách xê dịch. Nút **↑ N new** đếm số tin mới và đưa bạn về đầu danh sách.
+- **Clear All**, hoặc **×** trên một nhóm, xoá các tin đó và cho **Undo** trong tối đa 5 giây. **×** trên một tin riêng xoá ngay. Không có gì bị xoá trên iPhone.
+- Thông báo mà bạn đóng hoặc bấm vào hành động của nó, hoặc ứng dụng tự rút lại, sẽ rời khỏi lịch sử, nếu lúc đó dịch vụ đang chạy. Thông báo chỉ hết thời gian hiện popup thì vẫn còn, và thông báo mà bạn đã mở liên kết cũng vậy.
+
+**Lưu những gì, ở đâu**
+
+- Tên ứng dụng và tên icon, tiêu đề (tối đa 512 ký tự), nội dung (tối đa 4.096) kèm địa chỉ của các liên kết trong đó, thời gian và mức khẩn cấp. Không lưu hình ảnh.
+- **Dữ liệu không được mã hoá.** Nội dung, kể cả mã OTP, nằm trong `~/.local/share/macos-plasma-suite/history/` (hoặc dưới `$XDG_DATA_HOME` nếu bạn có đặt), tài khoản của bạn đọc được. Ai đọc được file của bạn, bản sao lưu hoặc snapshot của đĩa thì đọc được nội dung đó.
+- Không lưu: ứng dụng đã tắt "Show in history" trong phần cài đặt thông báo của Plasma, và thông báo mà ứng dụng đánh dấu là tạm thời. Tắt một ứng dụng không xoá những gì đã lưu, và nếu không đọc được cài đặt của Plasma lúc dịch vụ khởi động thì không ứng dụng nào bị loại ra. Tin đã chờ sẵn trên iPhone lúc nó kết nối không bao giờ vào lịch sử.
+- Tin cũ hơn số ngày lưu sẽ bị xoá, và chỉ giữ tối đa 5.000 tin. Tin bạn dọn được ẩn ngay và bị xoá vài giây sau khi nút **Undo** biến mất. Mục đã xoá bị ghi đè trong cơ sở dữ liệu, thường trong vòng nửa phút; các bản sao do hệ thống file tạo ra (snapshot, sao lưu, bản thân ổ SSD) nằm ngoài tầm kiểm soát.
+- Cơ sở dữ liệu bị hỏng được để riêng thành `history.db.broken` và bị xoá sau 7 ngày.
+
+**Đổi số ngày, hoặc tắt**
+
+Trong phần cài đặt của widget, vào **General → Notification History → Days to keep** (0 đến 30), rồi bấm **Apply**.
+
+- **0** tắt lịch sử và xoá các tin đã lưu. Center lại hiện danh sách của Plasma.
+- Bật lại thì lịch sử bắt đầu từ trống. Sau đó Center thêm vào những gì Plasma còn giữ và chưa quá hạn, nên các thông báo đó xuất hiện lại. Tin đến trong lúc dịch vụ không chạy cũng được bù theo cách này.
+- Khi dịch vụ đã dừng hoặc đã gỡ, tin đã lưu vẫn nằm trên đĩa và không tự hết hạn. `./scripts/setup-agent.sh --uninstall` cho biết thư mục để bạn xoá.
+
+**Khi không có dịch vụ**, Center hoạt động như trước, dùng danh sách của Plasma: tối đa 1.000 thông báo, mất khi đăng xuất. Center cũng quay về danh sách đó khi không ghi được lịch sử, ví dụ khi đĩa đầy.
+
+**Nút mở liên kết**
+
+- Tin có địa chỉ `http://` hoặc `https://` sẽ có nút **Open link · example.com** cho mỗi địa chỉ khác nhau, tối đa ba nút. Nút ghi đúng tên máy chủ thật, và không gì được mở cho đến khi bạn bấm; khi đó trình duyệt nhận toàn bộ địa chỉ. Địa chỉ có kèm tên người dùng (`https://bank.com@evil.example`) không có nút.
+- Tin iPhone từ Messenger, Facebook, Zalo, WhatsApp, Telegram, Gmail, Instagram, X, Discord và Slack còn có thêm nút **Open …** trong phần **Details**. Nút này mở bản web của ứng dụng, không mở đúng cuộc trò chuyện.
+- iPhone chỉ gửi phần đầu của tin dài, nên địa chỉ ở gần cuối có thể bị thiếu hoặc không đầy đủ. Nội dung như vậy kết thúc bằng "…", và địa chỉ bị cắt cụt ở đó không có nút.
 
 ## Benchmark & dung lượng cài đặt
 
@@ -346,6 +397,7 @@ systemctl --user stop macosglass-agent # dừng đến lần đăng nhập hoặ
 | Hình nền Tahoe                                    |        9 MB |            5 |
 | Kvantum, Plasma, Aurorae, KWin và bảng màu        |        8 MB |         ~415 |
 | **Toàn bộ suite kèm theme**                       | **~152 MB** |  **~25.000** |
+| `macosglass-agent`, tuỳ chọn, không tính vào tổng |     13,5 MB |            1 |
 
 - Bộ icon gồm hàng nghìn file rất nhỏ, nên toàn bộ suite chiếm khoảng **320 MB dung lượng đĩa thực tế** trên Btrfs.
 - Clone rút gọn (`git clone --depth 1`) tải khoảng 87 MB và chiếm 187 MB trên đĩa.
@@ -390,6 +442,142 @@ Tự đo lại phần để yên và tốc độ mở trong phiên cô lập, kh
 
 ```bash
 SAMPLE=30 ./tests/bench/measure.sh
+```
+
+### Lịch sử thông báo
+
+Đo ngày 24/12/2026 trong phiên cô lập với hai màn hình ảo, trên máy nói trên. Mỗi số về độ khựng và thời gian mở là kết quả **xấu nhất** trong ba vòng. Các vòng của `main` chạy ban đêm khi tải trung bình từ 2 đến 8, các vòng có lịch sử chạy buổi sáng khi tải từ 1 đến 4, nên chênh lệch nhỏ có thể chỉ là nhiễu. Ba dòng về desktop để yên và cửa sổ lấy từ `measure.sh`, đọc như các bảng ở trên. Hai dòng về agent là một lần chạy trên bus riêng, bộ nhớ thường trú. Dòng 100 / 5.000 tin so trung vị của 15 phiên mỗi bên; từng phiên dao động từ 302 đến 317 MB. Dấu gạch: `main` không có gì để đo ở mục đó. Trên máy đang bận việc khác, giao diện khựng lâu hơn.
+
+| `plasmashell`                                                  | Trước (`main`) | Có lịch sử | Giới hạn |
+| -------------------------------------------------------------- | -------------: | ---------: | -------: |
+| Số tin giữ lại trong 2.000 tin đến trong 60 giây               |          1.000 |      2.000 |   tất cả |
+| Lần khựng dài nhất trong phút đó, Center đóng                  |         139 ms |      16 ms |   100 ms |
+| Lần khựng dài nhất trong phút đó, Center mở                    |         217 ms |      32 ms |   100 ms |
+| Lần khựng dài nhất, "Clear All" với 1.000 tin                  |         159 ms |      72 ms |   100 ms |
+| Mở lần đầu khi đã lưu 5.000 tin, đến lúc danh sách được vẽ     |              — |      36 ms |    50 ms |
+| Mở một nhóm 5.000 tin                                          |              — |      28 ms |   100 ms |
+| Lần khựng dài nhất khi cuộn hết 5.000 tin đó rồi cuộn về       |              — |      21 ms |    50 ms |
+| Số tin giữ trong bộ nhớ khi cuộn                               |              — |        150 |      150 |
+| Bộ nhớ tăng khi cuộn hết 5.000 tin lần thứ hai                 |              — |     0,5 MB |     1 MB |
+| Bộ nhớ `plasmashell` sau khi cuộn hết 100 / 5.000 tin          |              — | 310 / 309 MB |    +5 MB |
+| Bộ nhớ tăng trong 50 lần cuối của 100 lần mở                   |              — |     0,2 MB |     1 MB |
+| Bộ nhớ của desktop để yên khi có suite                         |         356 MB |     360 MB |        — |
+| Cửa sổ Center hiện ra, chưa có tin: lần mở đầu                 |          42 ms |      32 ms |        — |
+| Như trên, các lần mở sau: trung vị / chậm nhất                 |      7 / 13 ms |   7 / 8 ms |        — |
+| `macosglass-agent` sau 50.000 thông báo: lúc nghỉ / đỉnh       |              — | 12 / 18 MB |    30 MB |
+| Dung lượng lịch sử đã lưu sau 50.000 thông báo                 |              — |     7,6 MB |    10 MB |
+
+Tự đo lại, không đụng tới desktop đang dùng (khoảng 15 phút, cần `cargo` và `bwrap`):
+
+```bash
+cargo build --release --locked --manifest-path agent/Cargo.toml
+./tests/bench/test_history.sh
+./tests/bench/measure.sh --agent   # ba dòng desktop để yên và mở cửa sổ
+python3 tests/agent/soak.py agent/target/release/macosglass-agent --history   # hai dòng về agent
+```
+
+### Âm thanh, thùng rác và danh sách ứng dụng khi có agent
+
+Đo ngày 24/12/2026 trên máy nói trên. Cột "Python" là cách widget làm khi không có agent. Thời gian là trung vị / chậm nhất của 20 lần chạy, chỉ tính script hoặc lệnh gọi, chưa tính phần vẽ. Âm lượng đo trên một PipeWire riêng; danh sách ứng dụng (125 ứng dụng) và thùng rác đọc trên desktop thật.
+
+| Thao tác                                                 |     Python |     Agent | Giới hạn |
+| -------------------------------------------------------- | ---------: | --------: | -------: |
+| Đặt âm lượng và đọc trạng thái mới                       | 48 / 87 ms | 25 / 27 ms |        — |
+| Đọc lại danh sách ứng dụng                               | 65 / 75 ms | 14 / 19 ms |        — |
+| Đếm thùng rác                                            | 52 / 85 ms |  1 / 2 ms |        — |
+| Số script Dock chạy trong 40 s để yên                    |          3 |         0 |        0 |
+| Số script và lệnh âm thanh Control Center chạy trong 40 s khi đóng, để yên | 0 | 0 | 0 |
+| Thay đổi trong thùng rác hiện ra sau                     | tới 15 s   | dưới 1 s  |      1 s |
+| Lần khựng dài nhất khi agent làm việc, bị tắt, bị treo hoặc khởi động lại 10 lần | — | 15 ms | 50 ms |
+| Bộ nhớ agent tăng sau 5.000 lần đổi âm lượng và 20.000 thay đổi trong thùng rác | — | 0 MB | 1 MB |
+
+CPU của `plasmashell` khi để yên không đổi; phần tốt hơn là thay đổi hiện ra sớm hơn và thao tác xong nhanh hơn.
+
+Tự đo lại trong sandbox có máy chủ âm thanh riêng, không đụng tới desktop đang dùng (khoảng 5 phút, cần `cargo`, `bwrap` và PipeWire):
+
+```bash
+cargo build --release --locked --manifest-path agent/Cargo.toml
+./tests/bench/test_r2.sh "$PWD/agent/target/release/macosglass-agent"
+python3 tests/agent/audio_parity.py agent/target/release/macosglass-agent              # trạng thái giống Python
+python3 tests/agent/audio_parity.py agent/target/release/macosglass-agent --time       # dòng âm lượng
+python3 tests/agent/audio_parity.py agent/target/release/macosglass-agent --soak 5000  # dòng bộ nhớ
+```
+
+### Menu, widget và giao diện khi có agent
+
+Đo ngày 24/12/2026 trên máy nói trên. Cột "Python" là cách widget làm khi không có agent. Thời gian là trung vị / chậm nhất của 20 lần, chỉ tính câu hỏi hoặc script, chưa tính phần vẽ. Menu là của một ứng dụng thử có 500 mục trên bus riêng; các dòng còn lại đọc desktop thật và không thay đổi gì. Dòng về Top Bar và cú click đo trong phiên cô lập với hai màn hình ảo và KWrite.
+
+| Thao tác                                                 |       Python |       Agent | Giới hạn |
+| -------------------------------------------------------- | -----------: | ----------: | -------: |
+| Tiến trình Python thường trực cho hai Top Bar            |            2 |           0 |        0 |
+| Bộ nhớ riêng của chúng; agent tăng thêm                  |        37 MB | dưới 0,1 MB |        — |
+| Thanh menu của một ứng dụng                              | 1,7 / 2,8 ms | 0,4 / 1,0 ms |        — |
+| Menu có 100 mục                                          | 7,9 / 9,2 ms | 1,0 / 1,7 ms |        — |
+| Tìm trong 500 mục                                        | 14 / 17 ms   | 1,1 / 1,7 ms |        — |
+| Tệp mở gần đây                                           | 113 / 196 ms | 1,7 / 2,4 ms |        — |
+| Giờ thế giới                                             | 47 / 59 ms   | 0,8 / 1,4 ms |        — |
+| Thiết bị KDE Connect                                     | 54 / 109 ms  | 1,8 / 2,4 ms |        — |
+| Giao diện: đọc trạng thái                                | 55 / 106 ms  | 1,1 / 2,3 ms |        — |
+| Kính: tính giao diện cho mọi widget, không áp dụng       | 45 / 60 ms   | 4,5 / 5,3 ms |        — |
+| Script Python do ba widget khởi chạy trong 60 giây để yên | —           |           0 |        0 |
+| Một cú click vào mục menu đến ứng dụng                   |      một lần |     một lần |  một lần |
+| Bộ nhớ agent tăng sau 20.000 câu hỏi menu và 1.000 lần thanh menu xuất hiện rồi biến mất | — | 0 MB | 1 MB |
+
+Các dòng về menu so với tiến trình Python thường trực. Khi tiến trình đó chưa sẵn sàng, mỗi câu hỏi phải khởi chạy một Python riêng, mất từ 110 đến 160 ms.
+
+Chạy lại mà không thay đổi desktop (khoảng 5 phút, cần `cargo` và `bwrap`; `OLD_AGENT` là `macosglass-agent` build từ commit `d7742c8`):
+
+```bash
+cargo build --release --locked --manifest-path agent/Cargo.toml
+./tests/bench/test_r3.sh "$PWD/agent/target/release/macosglass-agent" "$OLD_AGENT"   # các dòng Top Bar và cú click
+python3 tests/agent/menu_bench.py agent/target/release/macosglass-agent                # các dòng về menu
+python3 tests/agent/menu_bench.py agent/target/release/macosglass-agent --soak 20000   # dòng bộ nhớ
+python3 tests/agent/r3_parity.py agent/target/release/macosglass-agent                 # câu trả lời giống Python, chỉ đọc
+python3 tests/agent/r3_parity.py agent/target/release/macosglass-agent --time          # các dòng còn lại
+```
+
+### Visual Intelligence khi có agent
+
+Đo ngày 24/12/2026 trên máy nói trên, với ảnh vẽ riêng cho bài đo và dữ liệu chữ tiếng Anh. Thời gian và bộ nhớ cao nhất là trung vị của 5 lần chạy riêng script. Dòng cuối đo trong phiên cô lập với hai màn hình ảo (1920 × 1080): từ lúc bấm đến khi có chữ của nửa trên màn hình, lần lượt cho màn hình thứ nhất / thứ hai, mỗi màn hình một lần, dùng chương trình giả thay cho Spectacle. Lúc đo, máy đang bận các chương trình khác (load average từ 4 đến 8), nên chỉ nên so hai cột với nhau; khi máy rảnh, một bản build trước đó đọc màn hình nền tối trong 0,73 s, Python trong 1,30 s.
+
+| Thao tác                                         |          Python |            Agent |
+| ------------------------------------------------ | --------------: | ---------------: |
+| Danh sách ngôn ngữ OCR, mỗi lần khởi động        | 0,13 s / 34 MB  | dưới 0,01 s / 5 MB |
+| Đọc một ảnh nhỏ                                  | 0,66 s / 61 MB  | 0,30 s / 40 MB   |
+| Đọc cả màn hình nền tối                          | 2,07 s / 96 MB  | 1,29 s / 75 MB   |
+| Đọc cả màn hình có mã QR                         | 1,60 s / 93 MB  | 1,53 s / 79 MB   |
+| Sao chép một đoạn chữ                            | 0,12 s / 34 MB  | dưới 0,01 s / 5 MB |
+| Script Python khởi chạy cho hai lần mở widget và hai lần đọc | 8 | 0        |
+| Từ lúc bấm đến khi có chữ                        | 1,19 / 1,26 s   | 0,62 / 0,40 s    |
+
+Phần lớn thời gian còn lại là của chính Tesseract, cả hai cách đều dùng nó. 300 lần đọc trong một tiến trình không làm tăng bộ nhớ sau 50 lần đầu (giới hạn: 2 MB).
+
+Chạy lại mà không thay đổi desktop (khoảng 2 phút, cần `cargo`, `bwrap` và Pillow; `OLD_AGENT` là `macosglass-agent` build từ commit `1bf3959`):
+
+```bash
+cargo build --release --locked --manifest-path agent/Cargo.toml
+python3 tests/agent/r4_parity.py agent/target/release/macosglass-agent                 # câu trả lời giống Python
+python3 tests/agent/r4_parity.py agent/target/release/macosglass-agent --time          # thời gian và bộ nhớ
+./tests/bench/test_r4.sh "$PWD/agent/target/release/macosglass-agent" "$OLD_AGENT"   # số script khởi chạy, từ lúc bấm đến khi có chữ
+cargo test --release --locked --manifest-path agent/Cargo.toml --test vision_leak      # 300 lần đọc
+```
+
+### Kết nối iPhone
+
+Đo ngày 2026-12-25 trên máy ở trên, với một iPhone và BlueZ 5.88.
+
+| Bước | Trước | Bây giờ |
+| --- | ---: | ---: |
+| Yêu cầu lấy nội dung tin được iPhone trả lời sau khi khởi động lại | không lần nào, trong 6 lần nối | tất cả |
+| Khởi động lại dịch vụ Bluetooth, đến khi thông báo chạy lại | không bao giờ | 2 giây |
+| Tin cũ hiện lại như tin mới khi iPhone nối lại | 34 trên 101 | 0 (dịch vụ nhớ tin nào đã hiện) |
+| Chi phí của dịch vụ mỗi lần Bluetooth khởi động | — | 0,05 giây CPU, 9 MB trong chưa tới 1 giây, sau đó không còn tiến trình nào |
+
+Các bài thử không cần Bluetooth hay quyền root (dưới 30 giây):
+
+```bash
+python3 -B -m unittest continuity.tests.test_iphone_le continuity.tests.test_shown_messages continuity.tests.test_continuity continuity.tests.test_ancs_recovery
+./tests/continuity/test_iphone_le.sh
 ```
 
 ## Kiểm thử an toàn trong Sandbox (không đụng desktop thật)
@@ -450,6 +638,7 @@ macos-plasma-suite/
 │   └── dock-pin-bridge/            # Bridge ẩn đồng bộ Pin to Task Manager cho Dock (v1.2.0)
 ├── scripts/
 │   ├── install-suite.sh            # Cài đặt trọn bộ: Theme macOS trước + 6 widget + bố cục + phím tắt + Glass + Phone Continuity
+│   ├── setup-iphone-le.sh          # Dịch vụ hệ thống (sudo) giữ iPhone đã ghép đôi ở Bluetooth LE để nhận được thông báo
 │   ├── setup-continuity.sh         # Cài/quản lý dịch vụ macos-continuity.service (iPhone ANCS + Android KDE Connect) & in QR
 │   ├── setup-macos-theme.sh        # Cài Colors, Style, Icons, Cursors, Fonts & Wallpaper macOS (user-space)
 │   ├── switch-theme.sh             # CLI chuyển Dark <-> Light trực tiếp không làm lệch Dock

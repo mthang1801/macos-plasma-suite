@@ -272,8 +272,14 @@ TestCase {
         return found.length > 0 ? found[0] : null;
     }
 
-    function cards() {
+    // Every card there is, those that wait in the pool to be used again too.
+    function allCards() {
         return all(content, function(c) { return c.isGroupRow !== undefined; });
+    }
+
+    // The cards of the list; one in the pool is hidden.
+    function cards() {
+        return allCards().filter(function(c) { return c.visible; });
     }
 
     function card(summary) {
@@ -344,25 +350,25 @@ TestCase {
     function test_closed_has_no_cards() {
         createContent(messages(1, 200), { panelOpen: false });
         wait(250);
-        compare(cards().length, 0, "cards while the panel is closed");
+        compare(allCards().length, 0, "cards while the panel is closed");
         compare(fake.reads, 0, "rows were read while the panel is closed");
         change(messages(0, 200));
-        compare(cards().length, 0, "cards while the panel is closed, after a message");
+        compare(allCards().length, 0, "cards while the panel is closed, after a message");
         compare(fake.reads, 0, "rows were read while the panel is closed, after a message");
         setOpen(true);
         tryVerify(function() { return card("Summary 0") !== null; }, 1000, "no card after opening");
         setOpen(false);
-        tryVerify(function() { return cards().length === 0; }, 1000, "cards left after closing");
+        tryVerify(function() { return allCards().length === 0; }, 1000, "cards left after closing");
     }
 
     function test_only_visible_cards() {
         createContent(messages(1, 200));
-        tryVerify(function() { return cards().length >= 3; }, 1000, "fewer than 3 cards");
-        verify(cards().length <= 25, cards().length + " cards for 200 rows");
+        tryVerify(function() { return allCards().length >= 3; }, 1000, "fewer than 3 cards");
+        verify(allCards().length <= 25, allCards().length + " cards for 200 rows");
         const seen = new Set();
         let most = 0;
         for (let i = 0; i < 300; ++i) {
-            most = Math.max(most, cards().length);
+            most = Math.max(most, allCards().length);
             for (const c of cards()) {
                 if (yOf(c) + c.height > 0 && yOf(c) < scroller().height) {
                     for (const label of all(c, function(t) { return /^Summary \d+$/.test(t.text); })) {
@@ -652,6 +658,18 @@ TestCase {
         fake.dndActive = true;
         verify(textIn(content, "Focus is silencing desktop alerts") !== null);
         verify(textIn(content, "Widgets") !== null);
+    }
+
+    // Never "0m ago": it is "now" until a whole minute has gone.
+    function test_no_count_of_minutes_before_the_first_data() {
+        return [{ tag: "44 s", seconds: 44, text: "now" }, { tag: "45 s", seconds: 45, text: "now" },
+            { tag: "59 s", seconds: 59, text: "now" }, { tag: "60 s", seconds: 60, text: "1m ago" },
+            { tag: "119 s", seconds: 119, text: "1m ago" }];
+    }
+
+    function test_no_count_of_minutes_before_the_first(data) {
+        createContent([message(1, { createdMs: startTime.getTime() - data.seconds * 1000 })]);
+        verify(textIn(card("Summary 1"), data.text) !== null, "the card does not say " + data.text);
     }
 
     function test_card_texts() {

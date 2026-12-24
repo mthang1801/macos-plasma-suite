@@ -9,7 +9,8 @@ Item {
 
     property bool active: false
     property int interval: 100
-    // Returns the entries, newest state, in display order, each with its own key.
+    // Returns the entries, newest state, in display order, each with its own key. An entry that is the
+    // same object as at the last read is taken as unchanged.
     property var read: function() { return []; }
     readonly property alias rows: model
 
@@ -19,12 +20,15 @@ Item {
     // What the model holds, as plain objects: comparing with these is cheaper than model.get().
     property var shown: []
     property bool completed: false
+    // Entry of the last read -> the row completed from it.
+    property var rowOfEntry: new Map()
 
     // A ListModel fixes its roles and their types at the first insert.
     readonly property var emptyEntry: ({
         notificationId: 0, isGroup: false, isInGroup: false, groupExpanded: false, groupCount: 0,
         appName: "", summary: "", body: "", iconName: "", timeMs: 0, createdMs: 0, critical: false,
-        closable: false, hasDefaultAction: false, actionsJson: "", desktopEntry: ""
+        closable: false, hasDefaultAction: false, actionsJson: "", desktopEntry: "", linksJson: "",
+        mark: 0
     })
 
     ListModel {
@@ -59,10 +63,18 @@ Item {
     }
 
     function sync() {
+        // What is read now is the newest state: a wait that runs has nothing left to bring.
+        pause.stop();
         if (!active) {
             return;
         }
-        const next = read().map(completeEntry);
+        const made = new Map();
+        const next = read().map(function(entry) {
+            const row = root.rowOfEntry.get(entry) || root.completeEntry(entry);
+            made.set(entry, row);
+            return row;
+        });
+        rowOfEntry = made;
         const keys = new Set(next.map(function(row) { return row.key; }));
         let changed = false;
         const change = function() {
@@ -94,6 +106,9 @@ Item {
                 model.move(from, i, 1);
             }
             const old = shown[i];
+            if (old === row) {
+                continue;
+            }
             shown[i] = row;
             for (const name in row) {
                 if (row[name] !== old[name]) {
@@ -117,6 +132,7 @@ Item {
 
     function clear() {
         pause.stop();
+        rowOfEntry = new Map();
         if (shown.length > 0) {
             beforeSync();
             shown = [];

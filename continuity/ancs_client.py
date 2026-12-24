@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from html import escape
 import logging
 import shutil
@@ -22,12 +23,14 @@ from .ancs_protocol import (
     AncsDataAssembler,
     AncsEvent,
     BATTERY_LEVEL_UUID,
+    FLAG_PRE_EXISTING,
     ParsedAncsAttributes,
     build_get_attributes_command,
     build_perform_action_command,
     expected_attribute_ids,
     parse_notification_source,
 )
+from .shown_messages import ShownMessages
 
 LOG = logging.getLogger("continuity.ancs")
 
@@ -160,8 +163,10 @@ class AncsClient:
         on_status: Callable[[dict], Awaitable[None]] | None = None,
         on_notification: Callable[[AncsEvent, ParsedAncsAttributes], Awaitable[None]] | None = None,
         on_removed: Callable[[int], Awaitable[None]] | None = None,
+        shown: ShownMessages | None = None,
     ) -> None:
         self.device_name = device_name
+        self._shown = shown or ShownMessages()
         self.enable_ble = enable_ble
         self.forward_desktop = forward_desktop
         self._on_status = on_status
@@ -195,6 +200,7 @@ class AncsClient:
         self._devices: dict[str, dict] = {}
         self._services: dict[str, dict] = {}
         self._chars: dict[str, dict] = {}
+        self._batteries: dict[str, int] = {}  # by device, as BlueZ keeps them
 
         self._queue: asyncio.Queue[AncsEvent] = asyncio.Queue()
         self._assembler = AncsDataAssembler()
@@ -349,6 +355,7 @@ class AncsClient:
         self._devices.clear()
         self._services.clear()
         self._chars.clear()
+        self._batteries.clear()
         self._adapter_path = None
         self._powered = None
         self._advertising = False
@@ -566,6 +573,7 @@ class AncsClient:
             self._devices.clear()
             self._services.clear()
             self._chars.clear()
+            self._batteries.clear()
 
             for path, ifaces in managed.items():
                 self._ingest_interfaces(path, ifaces)
@@ -595,6 +603,16 @@ class AncsClient:
             self._services[path] = self._unwrap_props(ifaces["org.bluez.GattService1"])
         if "org.bluez.GattCharacteristic1" in ifaces:
             self._chars[path] = self._unwrap_props(ifaces["org.bluez.GattCharacteristic1"])
+        if "org.bluez.Battery1" in ifaces:
+            self._set_battery(path, self._unwrap_props(ifaces["org.bluez.Battery1"]))
+
+    def _set_battery(self, path: str, props: dict) -> None:
+        if "Percentage" not in props:
+            return
+        self._batteries[path] = max(0, min(100, int(props["Percentage"])))
+        if path == self._device_path and self._battery_pct != self._batteries[path]:
+            self._battery_pct = self._batteries[path]
+            self._spawn(self._emit_status())
 
     @staticmethod
     def _unwrap_props(props: dict) -> dict:
@@ -635,6 +653,8 @@ class AncsClient:
                             self._services.pop(obj_path, None)
                         elif rem == "org.bluez.GattCharacteristic1":
                             self._chars.pop(obj_path, None)
+                        elif rem == "org.bluez.Battery1":
+                            self._batteries.pop(obj_path, None)
                         elif rem == "org.bluez.Adapter1" and obj_path == self._adapter_path:
                             # The path stays until the next look, which may find another adapter.
                             self._set_powered(False)
@@ -652,6 +672,8 @@ class AncsClient:
                 elif changed_iface == "org.bluez.Adapter1" and "Powered" in changed:
                     if path == self._adapter_path:
                         self._set_powered(bool(changed["Powered"]))
+                elif changed_iface == "org.bluez.Battery1":
+                    self._set_battery(path, changed)
                 elif changed_iface == "org.bluez.GattCharacteristic1":
                     if path in self._chars:
                         self._chars[path].update(changed)
@@ -666,9 +688,6 @@ class AncsClient:
                             self._handle_notification_source(raw)
                         elif path == self._data_char_path:
                             self._handle_data_source(raw)
-                        elif path == self._bat_char_path and raw:
-                            self._battery_pct = max(0, min(100, raw[0]))
-                            self._spawn(self._emit_status())
         except Exception as exc:
             LOG.debug("DBus signal handler error: %s", exc)
 
@@ -778,9 +797,12 @@ class AncsClient:
             self._ancs_ready = await self._start_notify(notif)
         if self._ancs_ready:
             self._last_error = ""
-            if bat:
+            # Never subscribe to the battery: BlueZ has done so. An iPhone leaves a second subscription
+            # unanswered, which blocks every request after it until BlueZ gives the phone up after 30 s.
+            if self._device_path in self._batteries:
+                self._battery_pct = self._batteries[self._device_path]
+            elif bat:
                 await self._read_battery(bat)
-                await self._start_notify(bat)
 
     @staticmethod
     def _is_in_progress_error(exc: Exception) -> bool:
@@ -881,6 +903,11 @@ class AncsClient:
                     finally:
                         self._attr_future = None
 
+                if not ev.is_pre_existing and not ev.is_incoming_call and not self._shown.add(attrs):
+                    ev = replace(ev, event_flags=ev.event_flags | FLAG_PRE_EXISTING)
+                if self._queue.empty():  # once for a whole burst
+                    self._shown.save()
+
                 if self._on_notification:
                     await self._on_notification(ev, attrs)
                 if self.forward_desktop and not ev.is_pre_existing:
@@ -906,6 +933,9 @@ class AncsClient:
                 f"iPhone · {app_name}",
                 "-i",
                 icon,
+                # Plasma passes a listener, like the notification history, this hint but not the icon.
+                "-h",
+                f"string:image-path:{icon}",
                 "--",
                 summary,
                 escape(body, quote=False),

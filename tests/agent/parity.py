@@ -2,7 +2,9 @@
 """Compares a running agent with the Python probe on this machine.
 
 Read-only. Starts AGENT under a temporary bus name, runs the probe again and
-again, and lists every difference that the R1 plan does not allow. Usage:
+again, and lists every difference that the R1 plan does not allow. The agent
+also follows the notifications of this session; it stores them in a temporary
+directory that is removed at the end. Usage:
 
     parity.py AGENT [--seconds N] [--every N]
 """
@@ -12,6 +14,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -45,7 +48,10 @@ def main():
 
     name = f"org.macosglass.AgentParity{os.getpid()}"
     bus = Gio.bus_get_sync(Gio.BusType.SESSION)
-    agent = subprocess.Popen([options.agent, "--bus-name", name])
+    # Nothing is added to the history of the user.
+    history = tempfile.TemporaryDirectory(prefix="mga-parity-")
+    agent = subprocess.Popen([options.agent, "--bus-name", name,
+                              "--history-dir", history.name])
     rounds = different = 0
     seen = set()
     try:

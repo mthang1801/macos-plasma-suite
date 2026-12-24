@@ -1,0 +1,30 @@
+{
+ "answer": {
+  "defaultSink": "",
+  "defaultSinkLabel": "Audio Output",
+  "micAvailable": true,
+  "micMuted": false,
+  "muted": false,
+  "ok": false,
+  "sinks": [],
+  "volume": 0
+ },
+ "tools": {
+  "info": {
+   "code": 0,
+   "output": "{\"server_name\": \"x\", \"default_sink_name\": \"\"}"
+  },
+  "sink": {
+   "code": 1,
+   "output": ""
+  },
+  "sinks": {
+   "code": 0,
+   "output": "[]"
+  },
+  "source": {
+   "code": 0,
+   "output": "Volume: 1.00\n"
+  }
+ }
+}

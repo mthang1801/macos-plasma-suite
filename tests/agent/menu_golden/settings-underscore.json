@@ -1,0 +1,1 @@
+{"cases": [{"answer": {"item": null, "ok": true}, "arguments": ["find-settings"], "calls": [["GetLayout", 0, 2, []]]}], "menu": {"tree": [0, {"children-display": "submenu"}, [[1, {"children-display": "submenu", "label": "Edit"}, [[10, {"label": "my__settings"}, []], [11, {"label": "settings2"}, []]]]]]}}

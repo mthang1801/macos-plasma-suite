@@ -175,6 +175,8 @@ A manual session allows five messages. Turn off paid credits in the test account
 
 Top-right clock/date pill showing Focus status and unread count badges; click (or trigger shortcut) to slide open the right-edge **Notification & Widgets Center** featuring grouped notifications, Focus (DND) toggle, interactive monthly calendar, weather summary, battery/KDE Connect/Bluetooth levels, and world clocks.
 
+A message with a web address gets a button that opens it. With the optional agent, the Center also keeps a [notification history](#notification-history) on disk.
+
 Click a group header to see more notifications. Click an individual notification to open the corresponding message, email, or item when the sender supports it. If no open action is available, the drawer can switch to a matching running window identified by KDE. Collapsed groups show the newest item. Click an iPhone card here or in **Dynamic Island → Live** to read the full synced text. Click again to collapse it. Clicking an iPhone notification banner on the Island opens that item in Live.
 
 ![Notification and Widgets Center Drawer Demo](docs/media/demo-notifications.webp)
@@ -239,6 +241,10 @@ If you installed the suite with `./scripts/install-suite.sh --restart`, `macos-c
    - *(If your PC was previously paired via Classic Bluetooth only and does not show up under Other Devices, tap **`ⓘ` → Forget This Device** on iPhone and remove the old device in KDE Bluetooth / `bluetoothctl remove <MAC>`, then pair fresh from iPhone.)*
 3. Dynamic Island can now show shared messages, OTPs, voice and FaceTime video call alerts, and the iPhone battery level. The bridge reconnects over BLE when your iPhone is nearby.
 
+> **Why the setup asks for `sudo` once:** after a restart of the computer, BlueZ also lets a paired iPhone in over classic Bluetooth. The iPhone then prefers that, and there it announces notifications but never sends their text. The setup therefore installs a small system service, `macos-iphone-le.service`, which keeps paired iPhones on Bluetooth LE each time Bluetooth starts. Headsets and other devices are left alone.
+> **The price:** an iPhone can not use this computer as a speaker or for calls. To give that back, run `./scripts/setup-iphone-le.sh --uninstall`, or install with `./scripts/setup-continuity.sh --install --no-iphone-le`.
+> If messages stop, look at `./scripts/setup-iphone-le.sh --status`. If it is missing, run `./scripts/setup-iphone-le.sh --install` in a terminal.
+
 #### Step 3 — Enable 2-Way Clipboard on iPhone (Zero 3rd-Party Apps)
 
 > Because iOS does not expose a public Bluetooth Clipboard profile to non-Apple hosts, 2-way clipboard uses your local LAN / Tailscale HTTP bridge (`http://<hostname>.local:8765`).
@@ -298,7 +304,7 @@ If you installed the suite with `./scripts/install-suite.sh --restart`, `macos-c
 ./scripts/setup-macos-theme.sh --mode dark --style auto
 ```
 
-Live Dark ↔ Light theme switching from CLI (preserves Dock pins and panels):
+Live Dark ↔ Light theme switching from CLI (preserves Dock pins, panels and a wallpaper of your own):
 
 ```bash
 ./scripts/switch-theme.sh toggle   # or: dark | light | status
@@ -312,8 +318,8 @@ Common `install-suite.sh` options:
 - `--glass-level 35 --tint auto`: synchronize frost level (`0–100`) and tint (`auto`, `clear`, `dark`, `light`, `keep`) across all 6 widgets.
 - `--all-screens`: configure Top Panels and Floating Docks across every connected monitor.
 - `--dock-backdrop blur|popout`: choose between KWin Blur capsule and popout backdrop on the Dock.
-- `--skip-continuity` / `--with-continuity`: skip or explicitly enable the `macos-continuity.service` Phone Continuity daemon (enabled by default when `dbus_next` & `aiohttp` are available).
-- `--skip-agent`: do not build or install the System Services agent (see below).
+- `--skip-continuity` / `--with-continuity`: skip or explicitly enable the `macos-continuity.service` Phone Continuity daemon (enabled by default when `dbus_next` & `aiohttp` are available). It includes `macos-iphone-le.service`, for which it asks for `sudo`.
+- `--skip-agent`: do not build, install or update `macosglass-agent` (see below). Without it there are no System Services events and no notification history; one that is installed already keeps running and storing.
 - `--with-packages` / `--with-boot-themes`: opt-in (`sudo`) helpers for missing Fedora RPMs or SDDM/Plymouth boot themes.
 - `--restore --restart` / `--uninstall`: cleanly restore your previous config backup (theme + panels) or uninstall all suite Plasmoids.
 
@@ -325,7 +331,17 @@ Common `install-suite.sh` options:
 
 ## System Services agent (optional)
 
-`macosglass-agent` is a small user service that tells the Control Center when camera, microphone, screen capture, sleep blockers, location or Night Light change, so the Control Center does not have to keep running its Python probe. Without the agent, or when it is stopped or not answering, the Control Center uses the probe. Nothing it reads leaves the machine.
+`macosglass-agent` is a small user service with seven jobs:
+
+- It tells the Control Center when camera, microphone, screen capture, sleep blockers, location or Night Light change, so the Control Center does not have to keep running its Python probe.
+- It tells the Control Center when the volume, mute or output device changes, and carries out its sound actions.
+- It counts the trash for the Dock when something in it changes, and its program lists and starts the Dock's apps and folders.
+- It asks applications for their menus for the Top Bar, instead of one resident Python process for each screen.
+- Its program gets the weather, KDE Connect devices and world clocks for the Notification Center, and switches the theme and the glass for the Control Center.
+- Its program takes the picture, reads text and QR codes, copies and asks the AI for Visual Intelligence.
+- It keeps the [notification history](#notification-history) that the Notification Center shows.
+
+Without the agent, or when it is stopped or not answering, the widgets use their Python helpers and the Center shows Plasma's own list. Nothing it reads leaves the machine, with two exceptions that are the same without the agent: the weather widget asks wttr.in for the place you set, and Ask AI sends your question with the text or picture to the AI you chose, when you ask.
 
 Building it needs Rust with `cargo`. `install-suite.sh` installs it when `cargo` is found.
 
@@ -333,8 +349,43 @@ Building it needs Rust with `cargo`. `install-suite.sh` installs it when `cargo`
 ./scripts/setup-agent.sh --install     # build and install
 ./scripts/setup-agent.sh --status      # what is installed, and the service state
 systemctl --user stop macosglass-agent # stop it until the next login or restart
-./scripts/setup-agent.sh --uninstall   # stop and disable it, and list the files to delete
+./scripts/setup-agent.sh --uninstall   # stop and remove it; stored notifications stay
 ```
+
+## Notification history
+
+With `macosglass-agent` running, the Notification Center keeps your notifications through logouts and restarts, for 7 days unless you change that, and loads long lists a page at a time while you scroll.
+
+**In the Center**
+
+- Messages are grouped by app, and one group is open at a time. At most 500 groups are shown, the newest ones and the open one.
+- While you are scrolled down, new messages do not move the list. A **↑ N new** button counts them and leads back to the top.
+- **Clear All**, or **×** on a group, removes those messages and offers **Undo** for up to 5 seconds. **×** on a single message removes it at once. Nothing is deleted on the iPhone.
+- A notification that you dismiss or act on, or that its app withdraws, leaves the history, if the agent is running at that moment. One whose popup simply times out stays, and so does one whose link you opened.
+
+**What is stored, and where**
+
+- App name and icon name, title (up to 512 characters), text (up to 4,096) with the addresses of its links, time and urgency. Pictures are not stored.
+- **It is not encrypted.** The texts, one-time codes included, are in `~/.local/share/macos-plasma-suite/history/` (under `$XDG_DATA_HOME` if you set it), readable by your account. Whoever can read your files, a backup or a disk snapshot can read them.
+- Not stored: apps with "Show in history" switched off in Plasma's notification settings, and notifications their app marks as temporary. Switching an app off does not delete what is stored already, and if Plasma's settings cannot be read when the agent starts, no app is left out. Messages that were already waiting on the iPhone when it connected never reach the history.
+- Messages older than the days kept are deleted, and at most 5,000 are kept. What you clear is hidden at once and deleted a few seconds after **Undo** has gone. Deleted entries are overwritten in the database, normally within half a minute; copies made by the file system (snapshots, backups, the SSD itself) are outside our control.
+- A damaged database is set aside as `history.db.broken` and deleted after 7 days.
+
+**Change the days, or switch it off**
+
+In the widget's settings, under **General → Notification History → Days to keep** (0 to 30), then **Apply**.
+
+- **0** switches the history off and deletes the stored messages. The Center shows Plasma's own list again.
+- Switching it on again starts from an empty history. The Center then adds what Plasma still holds and is young enough, so those notifications come back. It does the same for what arrived while the agent was not running.
+- While the agent is stopped or uninstalled, the stored messages stay on disk and nothing expires. `./scripts/setup-agent.sh --uninstall` names the folder for you to delete.
+
+**Without the agent** the Center works as before, from Plasma's own list: at most 1,000 notifications, gone at logout. It also falls back to that list when the history cannot be written, for example on a full disk.
+
+**Link buttons**
+
+- A message with an `http://` or `https://` address gets an **Open link · example.com** button for each different address, at most three. The button names the real host, and nothing opens until you click it; your browser then gets the full address. An address with a user name in it (`https://bank.com@evil.example`) gets no button.
+- iPhone messages from Messenger, Facebook, Zalo, WhatsApp, Telegram, Gmail, Instagram, X, Discord and Slack also get an **Open …** button under **Details**. It opens that app's web version, not the conversation.
+- The iPhone sends only the beginning of a long message, so an address near its end may be missing or incomplete. Such a text ends in "…", and an address cut off there gets no button.
 
 ## Benchmarks & Install Size
 
@@ -353,6 +404,7 @@ Measured on 2026-12-22 with Plasma 6.7.6 on Fedora 43 (Ryzen AI 9 365, Radeon 88
 | Tahoe wallpaper                                    |        9 MB |          5 |
 | Kvantum, Plasma, Aurorae, KWin and color schemes   |        8 MB |       ~415 |
 | **Full suite with theme**                          | **~152 MB** | **~25,000** |
+| `macosglass-agent`, optional, not in the totals    |     13.5 MB |          1 |
 
 - The icon theme is thousands of tiny files, so the full suite takes about **320 MB of real disk space** on Btrfs.
 - A shallow clone (`git clone --depth 1`) downloads about 87 MB and takes 187 MB on disk.
@@ -397,6 +449,142 @@ Reproduce the idle and opening numbers in an isolated session that never touches
 
 ```bash
 SAMPLE=30 ./tests/bench/measure.sh
+```
+
+### Notification history
+
+Measured on 2026-12-24 in an isolated session with two virtual screens, on the machine above. Each freeze and opening time is the **worst** of three rounds. The rounds of `main` ran in the night at a load average of 2 to 8, those with the history in the morning at 1 to 4, so read small differences as noise. The three rows on the idle desktop and the window come from `measure.sh` and read as in the tables above. The two agent rows are one run on a private bus, resident memory. The 100 / 5,000 row compares medians of 15 sessions each; single sessions lay between 302 and 317 MB. A dash: `main` has nothing to measure there. On a computer busy with other work, the freezes are longer.
+
+| `plasmashell`                                                  | Before (`main`) | With the history | Limit  |
+| -------------------------------------------------------------- | --------------: | ---------------: | -----: |
+| Messages kept of 2,000 received in 60 s                        |           1,000 |            2,000 |    all |
+| Longest UI freeze in that minute, Center closed                |          139 ms |            16 ms | 100 ms |
+| Longest UI freeze in that minute, Center open                  |          217 ms |            32 ms | 100 ms |
+| Longest UI freeze, "Clear All" with 1,000 messages             |          159 ms |            72 ms | 100 ms |
+| First opening with 5,000 stored, until the list is drawn       |               — |            36 ms |  50 ms |
+| Opening a group of 5,000 messages                              |               — |            28 ms | 100 ms |
+| Longest UI freeze, scrolling those 5,000 down and back         |               — |            21 ms |  50 ms |
+| Messages held in memory while scrolling                        |               — |              150 |    150 |
+| Memory growth, scrolling through all 5,000 a second time       |               — |           0.5 MB |   1 MB |
+| Memory of `plasmashell`, 100 / 5,000 messages scrolled through |               — |     310 / 309 MB |  +5 MB |
+| Memory growth over the last 50 of 100 openings                 |               — |           0.2 MB |   1 MB |
+| Memory of the idle desktop with the suite                      |          356 MB |           360 MB |      — |
+| Center window shown, no messages: first opening                |           42 ms |            32 ms |      — |
+| The same, later openings: median / slowest                     |       7 / 13 ms |         7 / 8 ms |      — |
+| `macosglass-agent` after 50,000 notifications: at rest / peak  |               — |       12 / 18 MB |  30 MB |
+| Stored history after 50,000 notifications                      |               — |           7.6 MB |  10 MB |
+
+Repeat it, without touching your desktop (about 15 minutes, needs `cargo` and `bwrap`):
+
+```bash
+cargo build --release --locked --manifest-path agent/Cargo.toml
+./tests/bench/test_history.sh
+./tests/bench/measure.sh --agent   # the three idle and window rows
+python3 tests/agent/soak.py agent/target/release/macosglass-agent --history   # the two agent rows
+```
+
+### Sound, trash and app list with the agent
+
+Measured on 2026-12-24 on the machine above. "Python" is what the widgets do without the agent. The times are median / slowest of 20 runs of the helper or call alone, without the drawing. The volume was set on a private PipeWire, the app list (125 apps) and the trash were read on the real desktop.
+
+| Step                                                     |     Python |     Agent | Limit |
+| -------------------------------------------------------- | ---------: | --------: | ----: |
+| Set the volume and read the new state                    | 48 / 87 ms | 25 / 27 ms |     — |
+| Read the app list anew                                   | 65 / 75 ms | 14 / 19 ms |     — |
+| Count the trash                                          | 52 / 85 ms |  1 / 2 ms |     — |
+| Helpers started by the idle Dock in 40 s                 |          3 |         0 |     0 |
+| Helpers and sound tools started by the idle, closed Control Center in 40 s | 0 | 0 | 0 |
+| A change in the trash is shown after                     | up to 15 s | under 1 s |   1 s |
+| Longest UI freeze while the agent works, is killed, hangs or restarts 10 times | — | 15 ms | 50 ms |
+| Agent memory growth, 5,000 volume changes and 20,000 changes in the trash | — | 0 MB | 1 MB |
+
+The idle CPU of `plasmashell` stays the same; what gets better is how soon a change shows and how long a click takes.
+
+Repeat it in sandboxes with their own sound server, without touching your desktop (about 5 minutes, needs `cargo`, `bwrap` and PipeWire):
+
+```bash
+cargo build --release --locked --manifest-path agent/Cargo.toml
+./tests/bench/test_r2.sh "$PWD/agent/target/release/macosglass-agent"
+python3 tests/agent/audio_parity.py agent/target/release/macosglass-agent              # same state as Python
+python3 tests/agent/audio_parity.py agent/target/release/macosglass-agent --time       # the volume row
+python3 tests/agent/audio_parity.py agent/target/release/macosglass-agent --soak 5000  # the memory row
+```
+
+### Menus, widgets and theme with the agent
+
+Measured on 2026-12-24 on the machine above. "Python" is what the widgets do without the agent. The times are median / slowest of 20 runs of the question or helper alone, without the drawing. The menus are those of a test application with 500 entries on a private bus; the other rows read the real desktop and changed nothing. The Top Bar row and the click come from an isolated session with two virtual screens and KWrite.
+
+| Step                                                     |       Python |       Agent | Limit |
+| -------------------------------------------------------- | -----------: | ----------: | ----: |
+| Resident Python processes for two Top Bars               |            2 |           0 |     0 |
+| Their private memory; growth of the agent instead        |        37 MB | under 0.1 MB |     — |
+| Menu bar of an application                               | 1.7 / 2.8 ms | 0.4 / 1.0 ms |     — |
+| Menu with 100 entries                                    | 7.9 / 9.2 ms | 1.0 / 1.7 ms |     — |
+| Search in 500 entries                                    | 14 / 17 ms   | 1.1 / 1.7 ms |     — |
+| Recent files                                             | 113 / 196 ms | 1.7 / 2.4 ms |     — |
+| World clocks                                             | 47 / 59 ms   | 0.8 / 1.4 ms |     — |
+| KDE Connect devices                                      | 54 / 109 ms  | 1.8 / 2.4 ms |     — |
+| Theme: read the state                                    | 55 / 106 ms  | 1.1 / 2.3 ms |     — |
+| Glass: work out the look of all widgets, without setting it | 45 / 60 ms | 4.5 / 5.3 ms |     — |
+| Python helpers started by the three widgets in 60 s, idle | —           |           0 |     0 |
+| One click on a menu entry arrives                        |         once |        once |  once |
+| Agent memory growth, 20,000 menu questions and 1,000 menu bars that come and go | — | 0 MB | 1 MB |
+
+The menu rows compare with the resident Python process. While that was not ready, each question started a Python of its own and took 110 to 160 ms.
+
+Repeat it without changing your desktop (about 5 minutes, needs `cargo` and `bwrap`; `OLD_AGENT` is a `macosglass-agent` built from commit `d7742c8`):
+
+```bash
+cargo build --release --locked --manifest-path agent/Cargo.toml
+./tests/bench/test_r3.sh "$PWD/agent/target/release/macosglass-agent" "$OLD_AGENT"   # Top Bar rows and the click
+python3 tests/agent/menu_bench.py agent/target/release/macosglass-agent                # the menu rows
+python3 tests/agent/menu_bench.py agent/target/release/macosglass-agent --soak 20000   # the memory row
+python3 tests/agent/r3_parity.py agent/target/release/macosglass-agent                 # same answers as Python, read-only
+python3 tests/agent/r3_parity.py agent/target/release/macosglass-agent --time          # the other rows
+```
+
+### Visual Intelligence with the agent
+
+Measured on 2026-12-24 on the machine above, with pictures drawn for the test and the English text data. Time and peak memory are the median of 5 runs of the helper alone. The last row is from isolated sessions with two virtual screens (1920 × 1080): from the click until the text of the upper half is there, for the first / the second screen, one run each, with a stand-in for Spectacle. Other programs kept the machine busy (load average 4 to 8), so compare the two columns with each other; on the quiet machine an earlier build read the dark screen in 0.73 s, Python in 1.30 s.
+
+| Step                                             |          Python |            Agent |
+| ------------------------------------------------ | --------------: | ---------------: |
+| List of the OCR languages, at every start        | 0.13 s / 34 MB  | under 0.01 s / 5 MB |
+| Read a small picture                             | 0.66 s / 61 MB  | 0.30 s / 40 MB   |
+| Read a whole dark screen                         | 2.07 s / 96 MB  | 1.29 s / 75 MB   |
+| Read a whole screen with a QR code               | 1.60 s / 93 MB  | 1.53 s / 79 MB   |
+| Copy a text                                      | 0.12 s / 34 MB  | under 0.01 s / 5 MB |
+| Python helpers started for two starts of the widget and two readings | 8 | 0 |
+| Click until the text is there                    | 1.19 / 1.26 s   | 0.62 / 0.40 s    |
+
+Most of the time left is spent in Tesseract itself, which both use. 300 readings in one process added no memory after the first 50 (limit: 2 MB).
+
+Repeat it without changing your desktop (about 2 minutes, needs `cargo`, `bwrap` and Pillow; `OLD_AGENT` is a `macosglass-agent` built from commit `1bf3959`):
+
+```bash
+cargo build --release --locked --manifest-path agent/Cargo.toml
+python3 tests/agent/r4_parity.py agent/target/release/macosglass-agent                 # same answers as Python
+python3 tests/agent/r4_parity.py agent/target/release/macosglass-agent --time          # time and memory
+./tests/bench/test_r4.sh "$PWD/agent/target/release/macosglass-agent" "$OLD_AGENT"   # helpers started, click until text
+cargo test --release --locked --manifest-path agent/Cargo.toml --test vision_leak      # the 300 readings
+```
+
+### iPhone link
+
+Measured on 2026-12-25 on the machine above, with one iPhone and BlueZ 5.88.
+
+| Step | Before | Now |
+| --- | ---: | ---: |
+| Requests for a message text that the iPhone answers after a restart | none, in 6 connections | all |
+| Bluetooth service restarted, until notifications work again | never | 2 s |
+| Old messages that come up as new when the iPhone connects again | 34 of 101 | 0 (the bridge remembers what it has shown) |
+| Cost of the service at each start of Bluetooth | — | 0.05 s of CPU, 9 MB for under 1 s, then no process |
+
+The tests need no Bluetooth and no root (under 30 s):
+
+```bash
+python3 -B -m unittest continuity.tests.test_iphone_le continuity.tests.test_shown_messages continuity.tests.test_continuity continuity.tests.test_ancs_recovery
+./tests/continuity/test_iphone_le.sh
 ```
 
 ## Safe Sandbox Testing (Without Touching Your Live Desktop)
@@ -457,6 +645,7 @@ macos-plasma-suite/
 │   └── dock-pin-bridge/            # Hidden Task Manager pin bridge for AppGrid/Kickoff (v1.2.0)
 ├── scripts/
 │   ├── install-suite.sh            # Unified installer: macOS Theme + 6 widgets + layouts + Glass + Phone Continuity + shortcuts
+│   ├── setup-iphone-le.sh          # System service (sudo) that keeps paired iPhones on Bluetooth LE for their notifications
 │   ├── setup-continuity.sh         # Install/manage macos-continuity.service (iPhone ANCS + Android KDE Connect) & print QR
 │   ├── setup-macos-theme.sh        # User-space macOS Colors, Style, Icons, Cursors, Fonts & Wallpaper
 │   ├── switch-theme.sh             # Dock-safe live Dark <-> Light theme switcher CLI

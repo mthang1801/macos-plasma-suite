@@ -142,6 +142,7 @@ Glass.GlassSurface {
                     Label {
                         Layout.fillWidth: true
                         text: devRow.modelData.name
+                        textFormat: Text.PlainText
                         font.pixelSize: 12
                         font.weight: Font.Medium
                         color: Glass.GlassTokens.textPrimary

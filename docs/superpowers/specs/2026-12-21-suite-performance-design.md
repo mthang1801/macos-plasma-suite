@@ -83,14 +83,14 @@ macosglass-agent (Rust, systemd --user, one process)
    ├─ supervisor: one tokio task per module, restart with backoff, panics contained
    ├─ privacy      one resident `pw-dump --monitor` (§12); inotify on /dev/video* for apps that open the camera without PipeWire, then one /proc scan
    ├─ services     same event source, the Control Center view
-   ├─ audio        PipeWire volume/default-sink events
+   ├─ audio        `Audio1`: `pw-dump` events trigger, `wpctl`/`pactl` give the values; actions answer with the new state
    ├─ media        MPRIS (zbus) incl. xesam:url
    ├─ continuity   KDE Connect (zbus signals), iPhone ANCS (bluer), clipboard, QR, LAN HTTP (axum)
    ├─ activeoutput KWin script → SetActiveOutput (event-driven active screen for D6)
-   ├─ appmenu      replaces appmenu_bridge hold-view processes
-   ├─ dock         app list (inotify on .desktop dirs), launch, trash (inotify)
-   ├─ widgets      weather (cached), KDE Connect devices, time-zone offsets
-   ├─ theme        theme switch, glass sync
+   ├─ appmenu      `Menu1`: asks applications for their menus, holds `org.kde.kappmenuview` while a Top Bar wants it. Recent files, desktop actions: `menu …`
+   ├─ dock         `Dock1`: trash count (inotify). App list, launch, folders: one-shot subcommands of the same program (`apps …`, `dock …`)
+   ├─ widgets      not resident, one-shot subcommands: `weather` (cached), `devices`, `zones`
+   ├─ theme        not resident, one-shot subcommands: `theme …`, `glass …`. `Tools1` says where the program is
    └─ vi           OCR/QR for Visual Intelligence (one-shot method)
 ```
 
@@ -104,6 +104,7 @@ macosglass-agent (Rust, systemd --user, one process)
   - `Call` carries `id`, a number that is never reused, and `actions`, the list of what this phone really supports for this call (Android offers only `mute` today). `CallAction` with an ended or replaced `call_id`, or an action that is not in the list, returns an error and does nothing.
   - Signals: `NotificationAdded(a{sv})`, `NotificationRemoved(t uid)`, `Banner(a{sv})`.
   - QML loads the first page and then applies deltas. It never receives a full snapshot after start-up. Older items load on scroll.
+- The history of the Notification Center is a module of its own, `History1` (`2026-12-23-notification-history-design.md`, §5). `ListNotifications` serves only the Island.
 - Bounded everything: notification store cap (≥ the current 12, final value set in R5), bounded channels, and burst coalescing (≤ 1 `Banner` per 250 ms, the rest only update the counter).
 - QML calls use the three-argument `SessionBus.asyncCall(message, resolve, reject)`. The one-argument form returns a `DBusPendingReply` object that the caller must destroy.
 - The daemon is optional at runtime. Each applet watches the bus name (`DBusServiceWatcher`) and degrades to "not available" UI. It must never block or spam when the service is missing.
@@ -176,6 +177,7 @@ Budgets may be revised once P0 numbers exist. Any revision needs the owner's agr
    - TDD: Helium writes the RED test, Claude confirms RED, then GREEN, then independent verification.
    - Neon and Astra review every phase.
    - Claude runs superpowers verification-before-completion on the bench and on the real machine before acceptance.
+7. **Benchmark (owner's rule, 2026-12-23).** Every finished feature has tests and a concrete benchmark with before and after. Both READMEs get the numbers in the same push.
 
 ## 9. Phases (D8), order of 2026-12-22
 
@@ -188,7 +190,8 @@ Rust first. The order inside the Rust work follows two rules: the largest measur
 | **R2** | The other pollers outside the Island: Dock trash check, Control Center audio; Dock app list and launch | no | 0 periodic spawns by Dock and Control Center; parity |
 | **R3** | Top bar `appmenu` (replaces two resident Python processes), Notification widgets (weather, devices, time zones), theme switch and glass sync | no | no resident Python outside continuity and the Island; parity |
 | **R4** | Visual Intelligence: `vi_engine.py`, `qr_decoder.py` | no | parity on the sample images; the secret-transport tests pass unchanged |
-| **R5** | Continuity in Rust: deltas and lazy load, the two phone switches, calls, ANCS, LAN HTTP. The daemon side can be written and replay-tested before Island AI is finished; switching the Island over cannot | the switch-over | burst budget; parity with the real iPhone and Android |
+| **R5a** | Notification history: SQLite in the agent, paged Notification Center, links in messages. Design: `2026-12-23-notification-history-design.md` | no | the benchmark of its §8 |
+| **R5b** | Continuity in Rust: deltas and lazy load, the two phone switches, calls, ANCS, LAN HTTP. The daemon side can be written and replay-tested before Island AI is finished; switching the Island over cannot | the switch-over | burst budget; parity with the real iPhone and Android |
 | **R6** | Island helpers: privacy probe, MPRIS URL lookup, Drop Shelf `--stat`/`--copy`. The Rust `privacy` data comes with R1 | yes | 0 periodic spawns by the whole suite |
 | **P1b** | Banners, calls and continuous animations on one screen only (Tasks 9–11 of the P0 + P1 plan) | yes | the gates of those tasks |
 | **P2** | What is left of the QML and Liquid Glass review: Dock app-grid growth (~0.1 MB per open), glass matrix (needs the owner at the machine), UI/UX audit and the fixes the owner picks | partly | measured improvement; owner's rating |
@@ -196,7 +199,7 @@ Rust first. The order inside the Rust work follows two rules: the largest measur
 
 N1 was a serious defect and independent of the Rust work.
 
-**Status on 2026-12-22:** R1 and N1 are done. Next: R2.
+**Status on 2026-12-24:** R1, N1, R5a, R2 and R3 are done (R3 plan: `../plans/2026-12-24-suite-rust-agent-r3.md`): two resident Python processes with 37 MB of private memory are gone, no helper starts in 60 s. Measured on the way: the closed Control Center started no sound helper by itself before R2 either; the periodic starts were the Dock's trash check. R4 is written and measured (plan: `../plans/2026-12-24-suite-rust-agent-r4.md`): 73 comparisons with Python without a difference, no Python started, a whole dark screen in about 40 % less time. Next: R5b.
 
 R5 also has to cover two things found while checking the owner's iPhone:
 
@@ -283,3 +286,6 @@ Rules carried over:
 - Cause: `NotificationManager.Notifications` with grouping emits `layoutChanged` for every message. A QML view treats that as a reset and rebuilds every card, also in the closed window of each screen.
 - 200 notifications in 10 s, Notification Center alone, two screens: longest block 5-48 ms (before 4.0-7.0 s), about +10 MB (before about +1,700 MB). Cases: panel closed, open, a group expanded, opened afterwards, twice in a row.
 - Whole suite, panel open: 36 ms (before 4.7 s), 407 → 487 → 470 MB; the UI thread was still at 6.8 % right after the burst. Measured before the last changes of the slice.
+
+**2026-12-23 (notification history)**
+- The owner asked for a paged Notification Center with bounded memory. R5 is split: R5a is the history, R5b the phone service. Gate 7 (benchmark in the READMEs) is new.

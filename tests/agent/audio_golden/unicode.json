@@ -1,0 +1,36 @@
+{
+ "answer": {
+  "defaultSink": "loa",
+  "defaultSinkLabel": "Loa Điện 🔊",
+  "micAvailable": true,
+  "micMuted": false,
+  "muted": false,
+  "ok": true,
+  "sinks": [
+   {
+    "active": true,
+    "label": "Loa Điện 🔊",
+    "name": "loa"
+   }
+  ],
+  "volume": 30
+ },
+ "tools": {
+  "info": {
+   "code": 0,
+   "output": "{\"server_name\": \"x\", \"default_sink_name\": \"loa\"}"
+  },
+  "sink": {
+   "code": 0,
+   "output": "Volume: 0.30\n"
+  },
+  "sinks": {
+   "code": 0,
+   "output": "[{\"name\": \"loa\", \"description\": \"Loa Điện 🔊\"}]"
+  },
+  "source": {
+   "code": 0,
+   "output": "Volume: 1.00\n"
+  }
+ }
+}

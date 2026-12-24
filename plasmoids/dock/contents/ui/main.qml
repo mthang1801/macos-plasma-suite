@@ -209,6 +209,7 @@ PlasmoidItem {
 
     AppGridController {
         id: appGridCtrl
+        program: trashCtrl.program
     }
 
     AppGridOverlay {

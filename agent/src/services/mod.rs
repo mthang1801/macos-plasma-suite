@@ -120,10 +120,11 @@ fn start_dbus<T: Default + PartialEq + Send + Sync + 'static>(
 async fn follow_pipewire(
     config: PipeWireConfig,
     facts: watch::Sender<Vec<PwObject>>,
+    audio: watch::Sender<u64>,
     errors: ErrorSink,
 ) -> SourceResult {
     let mut published = facts.subscribe();
-    let run = pipewire::run(config, facts);
+    let run = pipewire::run(config, facts, audio);
     tokio::pin!(run);
     tokio::select! {
         // First, so that a run that fails at once keeps its error.
@@ -137,11 +138,12 @@ async fn follow_pipewire(
 }
 
 /// Starts all sources and the publisher. Dropping the set stops them and kills
-/// `pw-dump`.
+/// `pw-dump`. `audio` counts what may have changed the audio state.
 pub fn start(
     config: Config,
     session: Connection,
     publisher: Publisher,
+    audio: watch::Sender<u64>,
     refresh_calls: mpsc::Receiver<oneshot::Sender<()>>,
     notifier: Notifier,
 ) -> JoinSet<()> {
@@ -155,7 +157,7 @@ pub fn start(
     let settings = config.pipewire;
     let sink = errors.clone();
     let make = move || -> SourceFuture {
-        let run = follow_pipewire(settings.clone(), facts.clone(), sink.clone());
+        let run = follow_pipewire(settings.clone(), facts.clone(), audio.clone(), sink.clone());
         Box::pin(once(facts.clone(), run))
     };
     let sink = errors.clone();

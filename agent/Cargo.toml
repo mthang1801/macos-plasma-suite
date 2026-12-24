@@ -12,12 +12,20 @@ name = "macosglass_agent"
 [dependencies]
 futures-util = { version = "0.3", default-features = false }
 inotify = "0.11"
+macosglass-tesseract = { path = "tesseract" }
+jiff = { version = "1.1.1", default-features = false, features = ["alloc"] }
+png = "0.18"
+quick-xml = "0.43.0"
+rqrr = { version = "0.10", default-features = false }
+rustix = { version = "1", features = ["fs", "process"] }
+rusqlite = { version = "0.44.0", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
 zbus = { version = "5", default-features = false, features = ["tokio"] }
 
 [dev-dependencies]
+qrcode = { version = "0.14", default-features = false }
 # Paused time, to test the backoff without waiting for it.
 tokio = { version = "1", features = ["test-util"] }
 
