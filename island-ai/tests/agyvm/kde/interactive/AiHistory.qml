@@ -41,10 +41,14 @@ Item {
     // A reply may know of a change before the tab does.
     readonly property int shownRev: shown.loaded ? shown.rev : -1
     readonly property bool current: shown.loaded && shownRev >= rev && Object.keys(openActions).length === 0
-    // An export leaves out what is deleted while it is written: nothing goes in
-    // bulk until it has ended, so that the file is not the only copy of less.
-    readonly property bool canDeleteAll: deleteAllEnabled && canDownload && !answerRuns && totalCount > 0 && current
-    readonly property bool canDeleteChosen: canDownload || selectedCount < 2
+    // The save dialog of an export is open.
+    property bool saveAsking: false
+    // An export leaves out what is deleted before it is written: nothing goes in
+    // bulk from the question for its place to its end, so that the file is not the
+    // only copy of less.
+    readonly property bool bulkHeld: !canDownload || saveAsking
+    readonly property bool canDeleteAll: deleteAllEnabled && !bulkHeld && !answerRuns && totalCount > 0 && current
+    readonly property bool canDeleteChosen: !bulkHeld || selectedCount < 2
     readonly property bool confirmingAll: askAllActive
     readonly property bool deletingAll: Object.values(openActions).some(info => info.kind === "delete-all")
     // Above the list: the question about all, the search field, "elsewhere".
@@ -1101,7 +1105,7 @@ Item {
         }
         closeRowMenu()
         // Decided as it opens: an open menu does not move.
-        historyNoteShown = !canDownload
+        historyNoteShown = bulkHeld
         historyMenu.openAt(target)
     }
 
@@ -1801,7 +1805,7 @@ Item {
         }
     }
 
-    // The history menu's own rows. The note under them is the row menu's.
+    // The history menu's own rows, and the note under them.
     AiMenuEntry {
         id: selectEntry
         objectName: "aiHistoryMenuSelect"
@@ -1829,6 +1833,7 @@ Item {
         onTriggered: history.requestDownloadAll()
     }
     AiMenuEntry { id: historyRule; separator: true }
+    AiMenuEntry { id: heldEntry; text: history.bulkHeld ? "Đang tạo tệp khác." : " "; note: true }
     AiMenuEntry {
         id: deleteAllEntry
         objectName: "aiHistoryMenuDeleteAll"
@@ -1850,7 +1855,7 @@ Item {
         menuWidth: Math.max(0, widest + leftPadding + rightPadding)
         onAboutToShow: history.menuRequested(historyMenu)
         entries: [selectEntry, showArchivedEntry, downloadAllEntry, historyRule, deleteAllEntry]
-            .concat(history.historyNoteShown ? [exportingEntry] : [])
+            .concat(history.historyNoteShown ? [heldEntry] : [])
     }
 
     // Shared row menu lent to whichever row's more button opened it.

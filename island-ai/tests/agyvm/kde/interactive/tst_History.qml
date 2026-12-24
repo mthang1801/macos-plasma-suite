@@ -1658,6 +1658,37 @@ Item {
             tryCompare(menu, "opened", false, 1000)
         }
 
+        // What is picked in it after the end would be dropped without a word.
+        function test_the_end_of_a_session_closes_the_file_and_folder_dialogs_data() {
+            const rows = []
+            for (const state of ["interrupted", "failed", "limit"])
+                rows.push({ tag: state + "-files", state: state, folder: false },
+                          { tag: state + "-folder", state: state, folder: true })
+            // One unreadable reply is not the end: the next good one brings the session back.
+            rows.push({ tag: "unreadable-files", state: "", folder: false })
+            return rows
+        }
+        function test_the_end_of_a_session_closes_the_file_and_folder_dialogs(d) {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            showPage(chat, "ready", 1, "chat-a", question())
+            if (d.folder)
+                chat.openFolderDialog(true)
+            else
+                chat.openFileDialog()
+            const loader = findByName(chat, d.folder ? "aiFolderDialogLoader" : "aiFileDialogLoader", [], true)
+            tryVerify(() => loader.item !== null && loader.item.visible, 1000)
+            if (d.state === "") {
+                chat.protocolError()
+                compare(loader.active, true)
+                return
+            }
+            showPage(chat, d.state, 1, "chat-a", question())
+            compare(loader.active, false)
+            compare(chat.fileDialogOpen, false)
+            compare(chat.mentionAwaitsFolder, false)
+        }
+
         function test_an_interruption_takes_back_the_question_about_a_file_data() {
             return [{ tag: "secret" }, { tag: "consent" }]
         }
@@ -10553,6 +10584,72 @@ Item {
             compare(AiDraft.get(hexId(2)).text, "")
             compare(AiDraft.get(hexId(3)).text, "")
             compare(AiDraft.get(hexId(4)).text, "nháp 4")
+        }
+
+        // What a place is being asked for must not go before the place is given.
+        function test_no_bulk_deletion_while_the_save_dialog_is_open_data() {
+            return [{ tag: "all-rejected", all: true, save: false }, { tag: "all-saved", all: true, save: true },
+                    { tag: "several-rejected", all: false, save: false }, { tag: "several-saved", all: false, save: true }]
+        }
+        function test_no_bulk_deletion_while_the_save_dialog_is_open(d) {
+            const chat = loadChat(false)
+            const b = downloadBroker(chat)
+            const page = openedHistory(chat, 5)
+            if (d.all) {
+                page.beginDeleteAll()
+                compare(page.confirmingAll, true)
+                page.requestDownload(hexId(2))
+            } else {
+                page.startSelecting()
+                page.toggleSelected(hexId(2))
+                page.toggleSelected(hexId(3))
+                page.beginDeleteMany()
+                compare(page.confirmingMany, true)
+                page.requestDownloadMany()
+            }
+            saveDialog(chat)
+            const gone = () => {
+                compare(page.canDeleteAll, false)
+                if (d.all) {
+                    compare(page.confirmingAll, false, "the open question is taken back")
+                    page.beginDeleteAll()
+                    page.confirmDeleteAll()
+                    compare(page.confirmingAll, false)
+                } else {
+                    compare(page.confirmingMany, false, "the open question is taken back")
+                    compare(findByName(page, "aiHistoryBarDelete", [], false).enabled, false)
+                    page.beginDeleteMany()
+                    page.confirmDeleteMany()
+                    compare(page.confirmingMany, false)
+                }
+                compare(b.of("chat-delete").length, 0)
+            }
+            const usableFocus = () => {
+                const at = chat.Window.window.activeFocusItem
+                return at !== null && at.visible && at.enabled
+            }
+            gone()
+            tryVerify(usableFocus, 1000, "the focus is lost under the dialog")
+            if (d.save) {
+                choosePlace(chat, "file:///home/u/a." + (d.all ? "md" : "zip"))
+                tryVerify(() => exportRequests(b).length === 1 && !chat.pending, 2000)
+                compare(page.canDeleteAll, false, "the file is being written")
+                compare(b.of("chat-delete").length, 0)
+                b.exported = exportOf("done", 2, 2, "a.zip")
+                chat.pollNow()
+                tryCompare(page, "canDeleteAll", true, 2000)
+            } else {
+                saveDialog(chat).reject()
+                noSaveDialog(chat)
+                tryCompare(page, "canDeleteAll", true, 1000)
+                if (!d.all) {
+                    compare(page.selectedCount, 2, "the choice stays")
+                    compare(findByName(page, "aiHistoryBarDelete", [], false).enabled, true)
+                }
+            }
+            // The dialog was a window of its own.
+            chat.Window.window.requestActivate()
+            tryVerify(usableFocus, 1000, "the focus is lost")
         }
 
         function test_history_delete_all_goes_bare_and_the_page_stays_data() {

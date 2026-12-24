@@ -2643,6 +2643,12 @@ Item {
                 attachMenu.close()
             }
         }
+        // Nothing picked once the session has ended is taken: the dialogs go.
+        if (phase === "interrupted" || phase === "limit" || phase === "failed" && !invalidReply) {
+            fileDialogLoader.active = false
+            folderDialogLoader.active = false
+            mentionAwaitsFolder = false
+        }
         if (!modelCanOpen)
             closeModelMenu(false)
         // Signing out can still be asked for while the session has stopped.
@@ -4195,6 +4201,7 @@ Item {
                 historyMenuAnchor: headerRow.historyMoreButton
                 waitingStripSpec: chat.waitingStripSpec
                 downloadEnabled: !exporter.starting
+                saveAsking: exporter.dialogOpen
                 exportState: exporter.shown
                 exportFormat: exporter.format
                 onRequest: (serial, verb) => chat.requestHistory(serial, verb)

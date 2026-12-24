@@ -5173,7 +5173,7 @@ Item {
         }
 
         function test_no_bulk_deletion_while_an_export_is_written_data() {
-            return [{ tag: "running", how: "running" }, { tag: "asked", how: "asked" }]
+            return [{ tag: "running", how: "running" }, { tag: "asked", how: "asked" }, { tag: "dialog", how: "dialog" }]
         }
 
         function test_no_bulk_deletion_while_an_export_is_written(d) {
@@ -5207,7 +5207,7 @@ Item {
         }
 
         function test_an_export_that_starts_takes_back_the_question_about_all_data() {
-            return [{ tag: "running", how: "running" }, { tag: "asked", how: "asked" }]
+            return [{ tag: "running", how: "running" }, { tag: "asked", how: "asked" }, { tag: "dialog", how: "dialog" }]
         }
 
         function test_an_export_that_starts_takes_back_the_question_about_all(d) {
@@ -5228,7 +5228,7 @@ Item {
 
         function test_an_export_that_starts_takes_back_the_question_about_several_data() {
             return [{ tag: "running", how: "running", chosen: 2 }, { tag: "asked", how: "asked", chosen: 2 },
-                    { tag: "one", how: "running", chosen: 1 }]
+                    { tag: "dialog", how: "dialog", chosen: 2 }, { tag: "one", how: "running", chosen: 1 }]
         }
 
         function test_an_export_that_starts_takes_back_the_question_about_several(d) {
@@ -6470,7 +6470,9 @@ Item {
 
         // As the broker tells of it, or as the tab does while one is only asked for.
         function setExport(page, how, on) {
-            if (how === "asked")
+            if (how === "dialog")
+                page.saveAsking = on
+            else if (how === "asked")
                 page.downloadEnabled = !on
             else
                 page.exportState = on ? running : null
@@ -6577,7 +6579,7 @@ Item {
         }
 
         function test_the_history_menu_says_why_it_is_off_during_an_export_data() {
-            return [{ tag: "running", how: "running" }, { tag: "asked", how: "asked" }]
+            return [{ tag: "running", how: "running" }, { tag: "asked", how: "asked" }, { tag: "dialog", how: "dialog" }]
         }
 
         function test_the_history_menu_says_why_it_is_off_during_an_export(d) {
