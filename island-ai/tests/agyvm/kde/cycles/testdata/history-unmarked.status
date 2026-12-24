@@ -1,0 +1,86 @@
+PSS_BASE 300000
+SMAPS 0 base uptime=60.0 Rss=600000 Pss=300000 Anon=200000 File=90000 Shmem=10000 PrivDirty=250000 Anonymous=200000
+QA_HISTORY 1 rows=200 blocks=364 menu=1 left=0
+QA_PANEL pollers 0 cycle 1 loaded 1 tab ai
+PSS_CYCLE 1 closed 305000
+SMAPS 1 closed uptime=80.0 Rss=605000 Pss=305000 Anon=205000 File=90000 Shmem=10000 PrivDirty=255000 Anonymous=205000
+PSS_CYCLE 1 released 305000
+SMAPS 1 released uptime=80.0 Rss=605000 Pss=305000 Anon=205000 File=90000 Shmem=10000 PrivDirty=255000 Anonymous=205000
+SESSION 1 locked=no dpms=On
+QA_HISTORY 2 rows=200 blocks=364 menu=1 left=0
+QA_PANEL pollers 0 cycle 2 loaded 1 tab ai
+PSS_CYCLE 2 closed 305000
+SMAPS 2 closed uptime=100.0 Rss=605000 Pss=305000 Anon=205000 File=90000 Shmem=10000 PrivDirty=255000 Anonymous=205000
+PSS_CYCLE 2 released 305000
+SMAPS 2 released uptime=100.0 Rss=605000 Pss=305000 Anon=205000 File=90000 Shmem=10000 PrivDirty=255000 Anonymous=205000
+SESSION 2 locked=no dpms=On
+QA_HISTORY 3 rows=150 blocks=364 menu=1 left=0
+QA_PANEL pollers 0 cycle 3 loaded 1 tab ai
+PSS_CYCLE 3 closed 305000
+SMAPS 3 closed uptime=120.0 Rss=605000 Pss=305000 Anon=205000 File=90000 Shmem=10000 PrivDirty=255000 Anonymous=205000
+PSS_CYCLE 3 released 305000
+SMAPS 3 released uptime=120.0 Rss=605000 Pss=305000 Anon=205000 File=90000 Shmem=10000 PrivDirty=255000 Anonymous=205000
+SESSION 3 locked=no dpms=On
+QA_HISTORY 4 rows=200 blocks=364 menu=1 left=0
+QA_PANEL pollers 0 cycle 4 loaded 1 tab ai
+PSS_CYCLE 4 closed 305000
+SMAPS 4 closed uptime=140.0 Rss=605000 Pss=305000 Anon=205000 File=90000 Shmem=10000 PrivDirty=255000 Anonymous=205000
+PSS_CYCLE 4 released 305000
+SMAPS 4 released uptime=140.0 Rss=605000 Pss=305000 Anon=205000 File=90000 Shmem=10000 PrivDirty=255000 Anonymous=205000
+SESSION 4 locked=no dpms=On
+QA_HISTORY 5 rows=200 blocks=0 menu=1 left=0
+QA_PANEL pollers 0 cycle 5 loaded 1 tab ai
+PSS_CYCLE 5 closed 305000
+SMAPS 5 closed uptime=160.0 Rss=605000 Pss=305000 Anon=205000 File=90000 Shmem=10000 PrivDirty=255000 Anonymous=205000
+PSS_CYCLE 5 released 305000
+SMAPS 5 released uptime=160.0 Rss=605000 Pss=305000 Anon=205000 File=90000 Shmem=10000 PrivDirty=255000 Anonymous=205000
+SESSION 5 locked=no dpms=On
+QA_HISTORY 6 rows=200 blocks=364 menu=1 left=0
+QA_PANEL pollers 0 cycle 6 loaded 1 tab ai
+PSS_CYCLE 6 closed 305000
+SMAPS 6 closed uptime=180.0 Rss=605000 Pss=305000 Anon=205000 File=90000 Shmem=10000 PrivDirty=255000 Anonymous=205000
+PSS_CYCLE 6 released 305000
+SMAPS 6 released uptime=180.0 Rss=605000 Pss=305000 Anon=205000 File=90000 Shmem=10000 PrivDirty=255000 Anonymous=205000
+SESSION 6 locked=no dpms=On
+QA_HISTORY 7 rows=200 blocks=364 menu=0 left=0
+QA_PANEL pollers 0 cycle 7 loaded 1 tab ai
+PSS_CYCLE 7 closed 305000
+SMAPS 7 closed uptime=200.0 Rss=605000 Pss=305000 Anon=205000 File=90000 Shmem=10000 PrivDirty=255000 Anonymous=205000
+PSS_CYCLE 7 released 305000
+SMAPS 7 released uptime=200.0 Rss=605000 Pss=305000 Anon=205000 File=90000 Shmem=10000 PrivDirty=255000 Anonymous=205000
+SESSION 7 locked=no dpms=On
+QA_HISTORY 8 rows=200 blocks=364 menu=1 left=1
+QA_PANEL pollers 0 cycle 8 loaded 1 tab ai
+PSS_CYCLE 8 closed 305000
+SMAPS 8 closed uptime=220.0 Rss=605000 Pss=305000 Anon=205000 File=90000 Shmem=10000 PrivDirty=255000 Anonymous=205000
+PSS_CYCLE 8 released 305000
+SMAPS 8 released uptime=220.0 Rss=605000 Pss=305000 Anon=205000 File=90000 Shmem=10000 PrivDirty=255000 Anonymous=205000
+SESSION 8 locked=no dpms=On
+QA_HISTORY 9 rows=200 blocks=20 menu=1 left=0 stuck: step=text phase=ready
+QA_PANEL pollers 0 cycle 9 loaded 1 tab ai
+PSS_CYCLE 9 closed 305000
+SMAPS 9 closed uptime=240.0 Rss=605000 Pss=305000 Anon=205000 File=90000 Shmem=10000 PrivDirty=255000 Anonymous=205000
+PSS_CYCLE 9 released 305000
+SMAPS 9 released uptime=240.0 Rss=605000 Pss=305000 Anon=205000 File=90000 Shmem=10000 PrivDirty=255000 Anonymous=205000
+SESSION 9 locked=no dpms=On
+QA_HISTORY 10 rows=200 blocks=364 menu=1 left=0
+QA_PANEL pollers 0 cycle 10 loaded 1 tab ai
+PSS_CYCLE 10 closed 305000
+SMAPS 10 closed uptime=260.0 Rss=605000 Pss=305000 Anon=205000 File=90000 Shmem=10000 PrivDirty=255000 Anonymous=205000
+PSS_CYCLE 10 released 305000
+SMAPS 10 released uptime=260.0 Rss=605000 Pss=305000 Anon=205000 File=90000 Shmem=10000 PrivDirty=255000 Anonymous=205000
+SESSION 10 locked=no dpms=On
+QA_PANEL pollers 0 cycle 11 loaded 1 tab ai
+PSS_CYCLE 11 closed 305000
+SMAPS 11 closed uptime=280.0 Rss=605000 Pss=305000 Anon=205000 File=90000 Shmem=10000 PrivDirty=255000 Anonymous=205000
+PSS_CYCLE 11 released 305000
+SMAPS 11 released uptime=280.0 Rss=605000 Pss=305000 Anon=205000 File=90000 Shmem=10000 PrivDirty=255000 Anonymous=205000
+SESSION 11 locked=no dpms=On
+QA_HISTORY 12 rows=200 blocks=364 menu=1 left=0
+QA_PANEL pollers 0 cycle 12 loaded 1 tab ai
+PSS_CYCLE 12 closed 305000
+SMAPS 12 closed uptime=300.0 Rss=605000 Pss=305000 Anon=205000 File=90000 Shmem=10000 PrivDirty=255000 Anonymous=205000
+PSS_CYCLE 12 released 305000
+SMAPS 12 released uptime=300.0 Rss=605000 Pss=305000 Anon=205000 File=90000 Shmem=10000 PrivDirty=255000 Anonymous=205000
+SESSION 12 locked=no dpms=On
+FINISHED PASS

@@ -2,10 +2,11 @@
 set -euo pipefail
 
 usage() {
-    echo "usage: $0 [--work DIR] [--qml-dir DIR] [--skip-broker] [--attach] <morph|popup>" >&2
+    echo "usage: $0 [--work DIR] [--qml-dir DIR] [--skip-broker] [--attach|--history] <morph|popup>" >&2
     echo "  WORK_DIR (or --work): staging directory for overlay/, guest, kernel, status" >&2
     echo "  QML_DIR (or --qml-dir): default island-ai/tests/agyvm/kde/interactive" >&2
     echo "  --attach: attach files, record a clip and open every popup in each cycle" >&2
+    echo "  --history: list 200 stored conversations and open one in each cycle" >&2
     echo "  CYCLES: positive integer cycle count (default: 6)" >&2
 }
 
@@ -15,6 +16,7 @@ work="${WORK_DIR:-}"
 qml_dir="${QML_DIR:-$here/../interactive}"
 skip_broker="${SKIP_BROKER:-0}"
 attach=0
+history=0
 pos=()
 
 while [[ $# -gt 0 ]]; do
@@ -45,6 +47,10 @@ while [[ $# -gt 0 ]]; do
             attach=1
             shift
             ;;
+        --history)
+            history=1
+            shift
+            ;;
         -h|--help)
             usage
             exit 0
@@ -71,6 +77,10 @@ if [[ ${#pos[@]} -ne 1 || ( ${pos[0]} != morph && ${pos[0]} != popup ) ]]; then
     exit 2
 fi
 view="${pos[0]}"
+if ((attach && history)); then
+    echo "--history and --attach exclude each other" >&2
+    exit 2
+fi
 cycles="${CYCLES:-6}"
 [[ $cycles =~ ^[0-9]+$ && $cycles -ge 1 ]] || { echo "invalid CYCLES: $cycles" >&2; exit 2; }
 [[ -n "$work" ]] || { echo "WORK_DIR or --work is required" >&2; usage; exit 2; }
@@ -129,10 +139,13 @@ if [[ $view == popup ]]; then
     sed -i 's/readonly property bool useMonolithicMorph: root.inPanel/readonly property bool useMonolithicMorph: false/' "$ui/main.qml"
     grep -q 'readonly property bool useMonolithicMorph: false' "$ui/main.qml"
 fi
-sed -i 's/readonly property bool smoke: false/readonly property bool smoke: true/' "$ui/TrialChat.qml"
-grep -q 'readonly property bool smoke: true' "$ui/TrialChat.qml"
+# No agent turn is needed for the history, and the self test would end the polling.
+if ((!history)); then
+    sed -i 's/readonly property bool smoke: false/readonly property bool smoke: true/' "$ui/TrialChat.qml"
+    grep -q 'readonly property bool smoke: true' "$ui/TrialChat.qml"
+fi
 
-rm -rf -- "$fixture_dir/samples" "$fixture_dir/fake-record"
+rm -rf -- "$fixture_dir/samples" "$fixture_dir/fake-record" "$fixture_dir/guest-history"
 if ((attach)); then
     sed -i 's/property bool qaAttachEnabled: false/property bool qaAttachEnabled: true/' "$ui/main.qml"
     grep -q 'property bool qaAttachEnabled: true' "$ui/main.qml"
@@ -151,6 +164,28 @@ fi
 cp "$here/guest-cycles" "$work/guest"
 sed -i "s/^cycles=\"\${CYCLES:-6}\"$/cycles=\"\${CYCLES:-${cycles}}\"/" "$work/guest"
 grep -q "^cycles=\"\${CYCLES:-${cycles}}\"$" "$work/guest"
+if ((history)); then
+    once() {
+        [[ $(grep -cF -- "$2" "$1") == 1 ]] || { echo "failed to patch $1: no single '$2'" >&2; exit 1; }
+    }
+    once "$ui/main.qml" 'root.qaStage = "wait_stream"'
+    once "$ui/main.qml" '} else if (root.qaStage === "wait_stream") {'
+    sed -i "/property string activeTab:/r $here/qa-history" "$ui/main.qml"
+    sed -i 's/root\.qaStage = "wait_stream"/root.qaStage = "history"/' "$ui/main.qml"
+    sed -i '/} else if (root\.qaStage === "wait_stream") {/i\            } else if (root.qaStage === "history") {\n                interval = root.qaHistoryTick()\n                restart()' "$ui/main.qml"
+    once "$ui/main.qml" 'function qaHistoryTick()'
+    once "$ui/main.qml" 'root.qaStage = "history"'
+    once "$ui/main.qml" '} else if (root.qaStage === "history") {'
+    once "$ui/TrialChat.qml" 'id: panel'
+    sed -i 's/^\( *\)id: panel$/&\n\1objectName: "qaTranscript"/' "$ui/TrialChat.qml"
+    once "$ui/TrialChat.qml" 'objectName: "qaTranscript"'
+    cp -- "$here/guest-history" "$fixture_dir/guest-history"
+    once "$work/guest" 'cd /run/island'
+    sed -i 's#^cd /run/island$#&\n. /run/island/guest-history#' "$work/guest"
+    sed -i 's/\*QA_ATTACH\*|/&*QA_HISTORY*|/' "$work/guest"
+    once "$work/guest" '. /run/island/guest-history'
+    once "$work/guest" '*QA_HISTORY*|'
+fi
 cp "$work/guest" "$fixture_dir/guest"
 chmod +x "$fixture_dir/guest" "$work/guest"
 
@@ -162,4 +197,6 @@ elif [[ ! -x "$fixture_dir/broker" ]]; then
     echo "warning: --skip-broker set and $fixture_dir/broker is missing" >&2
 fi
 
-echo "PREPARED view=$view attach=$attach cycles=$cycles work=$work qml_dir=$qml_dir"
+mode=""
+if ((history)); then mode=" history=1"; fi
+echo "PREPARED view=$view attach=$attach cycles=$cycles work=$work qml_dir=$qml_dir$mode"

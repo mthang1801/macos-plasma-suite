@@ -248,6 +248,30 @@ check_fixture "attach-unchecked.status" \
     "exact:attach_incomplete_cycles=5" \
     "exact:staging_missing=7"
 
+# With --history every cycle must list all 200, open the row menu and show a conversation.
+check_fixture "history-ok.status" \
+    "verdict=PASS" \
+    "" \
+    "verdict_metric=Private_Dirty" \
+    "absent"
+
+check_fixture "history-incomplete.status" \
+    "verdict=FAIL (history_incomplete)" \
+    "" \
+    "verdict_metric=Private_Dirty" \
+    "absent" \
+    "" \
+    "exact:history_incomplete_cycles=3,5,7,8,9,11"
+
+# A damaged serial line can lose HISTORY_MODE: the cycle lines say it too.
+check_fixture "history-unmarked.status" \
+    "verdict=FAIL (history_incomplete)" \
+    "" \
+    "verdict_metric=Private_Dirty" \
+    "absent" \
+    "" \
+    "exact:history_incomplete_cycles=3,5,7,8,9,11"
+
 # Window fallback boundaries (N<10, N<12, 12<=N<20, N=20).
 check_fixture "plateau-over-warn.status" \
     "verdict=PASS" \

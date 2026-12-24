@@ -1,0 +1,109 @@
+    // Added to main.qml by prep-cycles --history, beside qa-cycles. Each cycle
+    // lists the stored conversations, scrolls to the end and back, opens the row
+    // menu once and opens one conversation.
+    property int qaHistoryCycle: 0
+    property string qaHistoryStep: ""
+    property string qaHistoryWanted: ""
+    property double qaHistorySince: 0
+    property int qaHistoryStill: 0
+    property int qaHistoryRows: 0
+    property int qaHistoryBlocks: 0
+    property int qaHistoryMenu: 0
+
+    // One step. True when the conversation stands on the page.
+    function qaHistoryAdvance(item) {
+        const step = qaHistoryStep
+        const page = item.historyPage
+        if (step === "tab") {
+            const button = qaFindNamed(item, "aiHeaderHistory", [])
+            if (item.phase !== "ready" || !item.hasHydrated || item.morePending || !item.historyAllowed
+                    || !button || !button.enabled)
+                return false
+            button.clicked()
+            qaHistoryStep = "list"
+            return false
+        }
+        if (step === "text") {
+            const transcript = qaFindNamed(item, "qaTranscript", [])
+            if (item.viewedChat !== qaHistoryWanted || item.historyOpen || item.phase !== "ready"
+                    || item.morePending || item.pageOwed || !transcript || transcript.blockCount === 0)
+                return false
+            // Still for five ticks: no page is on its way any more.
+            qaHistoryStill = transcript.blockCount === qaHistoryBlocks ? qaHistoryStill + 1 : 0
+            qaHistoryBlocks = transcript.blockCount
+            return qaHistoryStill >= 5
+        }
+        const list = page ? qaFindNamed(page, "aiHistoryList", []) : null
+        if (!list || page.isLoading || page.rowCount === 0)
+            return false
+        const rowMenu = qaFindNamed(page, "aiHistoryRowMenu", [])
+        if (step === "list") {
+            qaHistoryStep = "down"
+        } else if (step === "down") {
+            qaHistoryRows = page.rowCount
+            if (!list.atYEnd)
+                list.contentY = Math.min(list.contentY + list.height, list.originY + list.contentHeight - list.height)
+            else if (page.shown.next === "")
+                qaHistoryStep = "up"
+        } else if (step === "up") {
+            if (!list.atYBeginning)
+                list.contentY = Math.max(list.contentY - list.height, list.originY)
+            else
+                qaHistoryStep = "menu"
+        } else if (step === "menu") {
+            const slot = list.itemAtIndex(0)
+            if (!slot)
+                return false
+            slot.rowItem.openMore(false)
+            qaHistoryStep = "menushown"
+        } else if (step === "menushown") {
+            if (!rowMenu.opened)
+                return false
+            qaHistoryMenu = 1
+            page.closeMenus()
+            qaHistoryStep = "pick"
+        } else if (step === "pick") {
+            if (rowMenu.visible)
+                return false
+            // A different conversation each cycle.
+            const index = (qaCycle - 1) % page.rowCount
+            list.positionViewAtIndex(index, ListView.Center)
+            list.forceLayout()
+            const slot = list.itemAtIndex(index)
+            if (!slot)
+                return false
+            qaHistoryWanted = slot.chatId
+            slot.rowItem.clicked()
+            qaHistoryStep = "text"
+        }
+        return false
+    }
+
+    // Returns the wait before the next call. The stage is left when done or stuck.
+    function qaHistoryTick() {
+        if (qaHistoryCycle !== qaCycle) {
+            qaHistoryCycle = qaCycle
+            qaHistoryStep = "tab"
+            qaHistoryWanted = ""
+            qaHistorySince = Date.now()
+            qaHistoryStill = 0
+            qaHistoryRows = 0
+            qaHistoryBlocks = 0
+            qaHistoryMenu = 0
+        }
+        const aiLoader = qaGetAiLoader()
+        const item = aiLoader ? aiLoader.item : null
+        const done = item ? qaHistoryAdvance(item) : false
+        // guest-cycles gives up after 30 s without a line, however slow the ticks.
+        if (!done && Date.now() - qaHistorySince < 20000)
+            return 50
+        const page = item ? item.historyPage : null
+        const left = !item || item.historyOpen || (page && (page.rowMenuOpen || page.historyMenuOpen)) ? 1 : 0
+        console.error("QA_HISTORY " + qaCycle + " rows=" + qaHistoryRows + " blocks=" + qaHistoryBlocks
+            + " menu=" + qaHistoryMenu + " left=" + left
+            + (done ? "" : " stuck: step=" + qaHistoryStep + (item ? " phase=" + item.phase + " allowed=" + item.historyAllowed
+                + " open=" + item.historyOpen + " more=" + item.morePending + "/" + item.pageOwed : " no-tab")))
+        qaStage = "cycle_collapse"
+        return 500
+    }
+
