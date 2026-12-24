@@ -1,18 +1,22 @@
 import QtQuick
 
-// The question before files go to Google. It takes the composer's place.
+// The question before files go to Google, or before signing out. It takes the composer's place.
 Rectangle {
     id: notice
     objectName: "aiShareNotice"
 
     required property AiTheme theme
-    property string mode: "consent" // "consent" or "secret"
+    property string mode: "consent" // "consent", "secret" or "signout"
     property string secretNames: ""
 
-    signal accepted()
+    // With the question the pressed button belongs to.
+    signal accepted(string asked)
     signal cancelled()
+    // How the question was answered: it decides whether the focus gets a ring.
+    property bool answeredByKey: false
 
     readonly property bool isSecret: mode === "secret"
+    readonly property bool isSignOut: mode === "signout"
 
     radius: theme.radius
     color: theme.raised
@@ -27,13 +31,33 @@ Rectangle {
     Keys.onDownPressed: body.scroll(theme.bodyLine)
 
     function focusInitial() {
-        cancelBtn.forceActiveFocus()
+        // With its ring: it shows what Enter does here.
+        cancelBtn.forceActiveFocus(Qt.TabFocusReason)
     }
 
-    Component.onCompleted: focusInitial()
+    // "Hủy" of a file question may lie where the button of the one before was.
+    function guardCancel() {
+        if (isSignOut)
+            cancelGuard.stop()
+        else
+            cancelGuard.restart()
+    }
+
+    Component.onCompleted: {
+        focusInitial()
+        guardCancel()
+    }
+    // The sign-out question can take the place of an open one, in this same item.
+    onModeChanged: {
+        if (mode.length > 0) {
+            focusInitial()
+            guardCancel()
+        }
+    }
 
     Keys.onEscapePressed: event => {
         event.accepted = true
+        notice.answeredByKey = true
         notice.cancelled()
     }
 
@@ -55,8 +79,8 @@ Rectangle {
             x: 12
             y: title.y + 4
             width: notice.theme.icon
-            name: notice.isSecret ? "warning" : "info"
-            color: notice.isSecret ? notice.theme.warning : notice.theme.text
+            name: notice.isSecret || notice.isSignOut ? "warning" : "info"
+            color: notice.isSecret || notice.isSignOut ? notice.theme.warning : notice.theme.text
         }
 
         Text {
@@ -66,7 +90,8 @@ Rectangle {
             width: Math.max(0, notice.width - 24)
             // Room for the icon on the first line.
             leftPadding: notice.theme.icon + 8
-            text: notice.isSecret ? ("Vẫn gửi " + notice.secretNames + "?") : "Gửi tệp tới Google?"
+            text: notice.isSignOut ? "Đăng xuất?"
+                : notice.isSecret ? ("Vẫn gửi " + notice.secretNames + "?") : "Gửi tệp tới Google?"
             textFormat: Text.PlainText
             wrapMode: Text.Wrap
             font.family: notice.theme.sansFamily
@@ -83,8 +108,9 @@ Rectangle {
             x: 12
             y: title.y + title.height + 4
             width: title.width
-            text: notice.isSecret
-                ? (notice.secretNames + " có thể chứa khoá hoặc mật khẩu. Nội dung gửi tới Google không thể thu hồi. Sửa tệp xong, hãy gỡ rồi đính kèm lại.")
+            text: notice.isSignOut ? "Bạn sẽ không mở lại được lịch sử hiện tại."
+                : notice.isSecret
+                ? (notice.secretNames + " có thể chứa khóa hoặc mật khẩu. Nội dung gửi tới Google không thể thu hồi. Sửa tệp xong, hãy gỡ rồi đính kèm lại.")
                 : "Nội dung tệp, ảnh và ghi âm bạn đính kèm sẽ được gửi tới Gemini qua tài khoản Google của bạn. Google có thể lưu lại theo cài đặt tài khoản. Không thu hồi được sau khi gửi."
             textFormat: Text.PlainText
             wrapMode: Text.Wrap
@@ -107,20 +133,65 @@ Rectangle {
             objectName: "aiShareCancel"
             theme: notice.theme
             text: "Hủy"
-            KeyNavigation.tab: confirmBtn
-            KeyNavigation.backtab: confirmBtn
-            onClicked: notice.cancelled()
+            KeyNavigation.tab: notice.isSignOut ? signOutBtn : notice.isSecret ? secretBtn : consentBtn
+            KeyNavigation.backtab: notice.isSignOut ? signOutBtn : notice.isSecret ? secretBtn : consentBtn
+            onClicked: {
+                notice.answeredByKey = visualFocus
+                notice.cancelled()
+            }
+
+            // It only swallows: keys pass, and nothing looks disabled.
+            MouseArea {
+                anchors.fill: parent
+                enabled: cancelGuard.running
+                acceptedButtons: Qt.AllButtons
+
+                Timer {
+                    id: cancelGuard
+                    interval: Qt.styleHints.mouseDoubleClickInterval
+                }
+            }
         }
 
-        AiAction {
-            id: confirmBtn
+        // One button for each question: what was meant for one never reaches the next.
+        component SendAction: AiConfirmAction {
             objectName: "aiShareConfirm"
-            theme: notice.theme
+            destructive: false
             primary: true
-            text: notice.isSecret ? "Vẫn gửi" : "Đồng ý và gửi"
+        }
+
+        SendAction {
+            id: consentBtn
+            theme: notice.theme
+            visible: !notice.isSignOut && !notice.isSecret
+            text: "Đồng ý và gửi"
             KeyNavigation.tab: cancelBtn
             KeyNavigation.backtab: cancelBtn
-            onClicked: notice.accepted()
+            onConfirmed: notice.accepted("consent")
+        }
+
+        SendAction {
+            id: secretBtn
+            theme: notice.theme
+            visible: notice.isSecret
+            text: "Vẫn gửi"
+            KeyNavigation.tab: cancelBtn
+            KeyNavigation.backtab: cancelBtn
+            onConfirmed: notice.accepted("secret")
+        }
+
+        AiConfirmAction {
+            id: signOutBtn
+            objectName: "aiSignOutConfirm"
+            theme: notice.theme
+            visible: notice.isSignOut
+            text: "Đăng xuất"
+            KeyNavigation.tab: cancelBtn
+            KeyNavigation.backtab: cancelBtn
+            onConfirmed: byKey => {
+                notice.answeredByKey = byKey
+                notice.accepted("signout")
+            }
         }
     }
 }

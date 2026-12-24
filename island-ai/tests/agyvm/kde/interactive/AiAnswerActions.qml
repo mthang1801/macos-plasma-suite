@@ -16,7 +16,7 @@ Item {
 
     signal copyClicked(int message)
     signal rateClicked(int message, string value)
-    signal tipChanged(Item button, string text, bool shown)
+    signal tipChanged(Item button, string text, bool shown, bool byPointer)
     signal focusEntered(Item row)
 
     readonly property var focusButtons: [copyBtn, usefulBtn, notUsefulBtn]
@@ -100,17 +100,18 @@ Item {
 
         function syncTip() {
             const show = row.visible && btn.visible && (hovered || visualFocus)
-            row.tipChanged(btn, show ? tipText : "", show)
+            row.tipChanged(btn, show ? tipText : "", show, !visualFocus)
         }
 
+        onTipTextChanged: syncTip()
         onHoveredChanged: syncTip()
         onVisualFocusChanged: {
             syncTip()
             if (visualFocus)
                 row.focusEntered(row)
         }
-        onVisibleChanged: if (!visible) row.tipChanged(btn, "", false)
-        Component.onDestruction: row.tipChanged(btn, "", false)
+        onVisibleChanged: if (!visible) row.tipChanged(btn, "", false, false)
+        Component.onDestruction: row.tipChanged(btn, "", false, false)
 
         Keys.onReturnPressed: event => {
             if (!event.isAutoRepeat) {
@@ -146,9 +147,9 @@ Item {
 
     onVisibleChanged: {
         if (!visible) {
-            tipChanged(copyBtn, "", false)
-            tipChanged(usefulBtn, "", false)
-            tipChanged(notUsefulBtn, "", false)
+            tipChanged(copyBtn, "", false, false)
+            tipChanged(usefulBtn, "", false, false)
+            tipChanged(notUsefulBtn, "", false, false)
         }
     }
 
@@ -159,7 +160,7 @@ Item {
         y: 0
         glyphName: row.copied ? "check" : "copy"
         glyphColor: row.copied ? row.theme.success : row.theme.secondary
-        tipText: "Sao chép"
+        tipText: row.copied ? "Đã sao chép" : "Sao chép"
         Accessible.name: row.copied ? "Đã sao chép câu trả lời" : "Sao chép"
         onClicked: if (row.message > 0) row.copyClicked(row.message)
     }

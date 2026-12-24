@@ -412,7 +412,7 @@ func (t *trial) event(e trialEvent) bool {
 			v.State = "interrupted"
 			t.pendingModel = false
 			t.held, t.heldFresh = "", false
-			t.appendNotice("[Không đổi được mô hình · " + e.Value + " · Bấm ＋ Cuộc mới để tiếp tục.]")
+			t.appendNotice(modelNotChangedNotice)
 			fmt.Println("ISLAND_TRIAL interrupted=" + e.Value)
 			if v.Used >= trialLimit {
 				v.State = "limit"

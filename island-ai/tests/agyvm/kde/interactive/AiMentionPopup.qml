@@ -90,6 +90,18 @@ AiPopup {
             return
         currentIndex = (currentIndex + delta + matches.length) % matches.length
         resultsList.positionViewAtIndex(currentIndex, ListView.Contain)
+        sayMark()
+    }
+
+    function spoken(match) {
+        const where = location(match)
+        return String(match.Name || "") + (where.length > 0 ? ", " + where : "")
+    }
+
+    function sayMark() {
+        const match = opened ? selectedMatch() : null
+        if (match)
+            say(spoken(match) + ", " + (currentIndex + 1) + "/" + matches.length)
     }
 
     function selectedMatch() {
@@ -130,6 +142,8 @@ AiPopup {
         currentIndex = 0
         if (resultsList.count > 0)
             resultsList.positionViewAtIndex(0, ListView.Beginning)
+        // Once the rest of the answer is in too.
+        Qt.callLater(popup.sayMark)
     }
 
     onClosed: {
@@ -210,6 +224,11 @@ AiPopup {
                 radius: popup.theme.button
                 color: isActive ? popup.theme.bubble : "transparent"
                 border.width: 0
+                Accessible.role: Accessible.ListItem
+                Accessible.name: modelData ? popup.spoken(modelData) : ""
+                Accessible.selectable: true
+                Accessible.selected: isActive
+                Accessible.onPressAction: popup.pickRequested(index)
 
                 RowLayout {
                     anchors.fill: parent

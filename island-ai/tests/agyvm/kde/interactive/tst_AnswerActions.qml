@@ -328,7 +328,8 @@ TestCase {
 
         if (d.of === "answer-useful") {
             const tip = findByName(hostPanel, "answerTip")
-            verify(tip !== null && tip.visible, state + " tip must be visible")
+            verify(tip !== null)
+            tryCompare(tip, "visible", true, 600, state + " tip must be visible")
             drawing.matches(tip, state, "tip")
         }
         if (isStopped)
@@ -451,9 +452,9 @@ TestCase {
         wait(40)
         compare(findByName(wp, "answerTime").text, "14:32 · 8 giây")
 
-        // Panel has only tailLayout and answerCopiedTimer (no timer for "today").
+        // Panel has only tailLayout, answerCopiedTimer and the tip delay (no timer for "today").
         const timers = findTimers(wp)
-        compare(timers.length, 2, "Expected only tailLayout and answerCopiedTimer")
+        compare(timers.length, 3, "Expected only tailLayout, answerCopiedTimer and tipRest")
 
         // Mutate plain JS clock without reassigning nowFn: stays stale until shown again.
         fakeNow = day2
@@ -748,8 +749,8 @@ TestCase {
             const p = order[1].mapToItem(drawnPanel, order[1].width / 2, order[1].height / 2)
             mouseMove(drawnPanel, p.x, p.y)
             waitForPolish(drawnPanel)
-            compare(findVisibleByName(hostPanel, "answerTip").length, 1)
-            compare(findByName(hostPanel, "answerTipText").text, "Hữu ích · chỉ lưu trong Island")
+            tryCompare(findByName(hostPanel, "answerTipText"), "text", "Hữu ích · chỉ lưu trong Island", 600)
+            tryVerify(() => findVisibleByName(hostPanel, "answerTip").length === 1, 600)
 
             // Enter and Space activate copy and rating.
             order[0].forceActiveFocus(Qt.TabFocusReason)
@@ -1342,8 +1343,318 @@ TestCase {
         compare(copyCode.Accessible.name, "Sao chép")
         CodeBlock.waitPlaced(tc, copyCode)
         mouseClick(copyCode)
-        tryCompare(copyCode, "text", "Đã chép", 500)
-        compare(copyCode.Accessible.name, "Đã chép")
+        tryCompare(copyCode, "text", "Đã sao chép", 500)
+        compare(copyCode.Accessible.name, "Đã sao chép")
+    }
+
+    function talk(count) {
+        const blocks = []
+        for (let i = 1; i <= count; ++i) {
+            blocks.push({ ID: i * 2 - 1, Conversation: 1, Role: "user", Kind: "text", Text: "Hỏi " + i })
+            blocks.push({ ID: i * 2, Conversation: 1, Role: "assistant", Kind: "text", Text: "Trả lời " + i + "\nDòng hai của " + i,
+                          Message: i * 2, Ended: todayAt(14, 30), Millis: 2000, Status: "done", Rating: "" })
+        }
+        return { State: "ready", Next: blocks.length + ":0", More: false, Delta: "", Blocks: blocks }
+    }
+
+    function test_the_tip_waits_for_a_resting_pointer() {
+        const host = createTemporaryObject(tabHostComponent, drawnPanel)
+        const tp = host.panel
+        tp.acceptPage(talk(1), true)
+        waitForPolish(host)
+        wait(40)
+        const copy = findByName(tp, "answerCopy")
+        const useful = findByName(tp, "answerUseful")
+        const tip = findByName(tp, "answerTip")
+        const words = findByName(tp, "answerTipText")
+
+        mouseMove(copy, copy.width / 2, copy.height / 2)
+        wait(250)
+        compare(tip.visible, false, "a pointer that passes opens nothing")
+        tryCompare(tip, "visible", true, 600)
+        compare(words.text, "Sao chép")
+        mouseMove(host, 2, host.height - 2)
+        tryCompare(tip, "visible", false, 100)
+        mouseMove(useful, useful.width / 2, useful.height / 2)
+        wait(250)
+        compare(tip.visible, false, "each button waits anew")
+        tryCompare(tip, "visible", true, 600)
+        mouseMove(host, 2, host.height - 2)
+        tryCompare(tip, "visible", false, 100)
+
+        copy.forceActiveFocus(Qt.TabFocusReason)
+        compare(tip.visible, true, "a key does not wait")
+    }
+
+    function test_the_tip_says_that_the_answer_was_copied() {
+        const host = createTemporaryObject(tabHostComponent, drawnPanel)
+        const tp = host.panel
+        tp.acceptPage(talk(1), true)
+        waitForPolish(host)
+        wait(40)
+        const copy = findByName(tp, "answerCopy")
+        const words = findByName(tp, "answerTipText")
+        copy.forceActiveFocus(Qt.TabFocusReason)
+        compare(words.text, "Sao chép")
+        keyClick(Qt.Key_Return)
+        tp.copyDone(2, true)
+        compare(tp.copiedMessage, 2)
+        compare(words.text, "Đã sao chép")
+        verify(findByName(tp, "answerTip").width >= words.implicitWidth)
+        tryCompare(words, "text", "Sao chép", 2600)
+    }
+
+    function test_code_and_answers_keep_the_copied_mark_as_long() {
+        setupPanel(366, 350, false)
+        hostPanel.acceptPage({
+            State: "ready", Next: "1:0", More: false, Delta: "",
+            Blocks: [{ ID: 1, Conversation: 1, Role: "assistant", Kind: "code", Text: "let x = 1", Language: "js" }]
+        }, true)
+        flush()
+        const copyCode = findByName(hostPanel, "copyCode")
+        CodeBlock.waitPlaced(tc, copyCode)
+        mouseClick(copyCode)
+        compare(copyCode.text, "Đã sao chép")
+        wait(1700)
+        compare(copyCode.text, "Đã sao chép", "two seconds, as under an answer")
+        tryCompare(copyCode, "text", "Sao chép", 600)
+    }
+
+    function test_a_finished_answer_is_said_once() {
+        setupPanel(366, 350, false)
+        const done = "Gemini đã trả lời xong"
+        const q = id => ({ ID: id, Conversation: 1, Role: "user", Kind: "text", Text: "Hỏi " + id })
+        const a = (id, status) => ({ ID: id, Conversation: 1, Role: "assistant", Kind: "text", Text: "Đáp " + id,
+                                     Message: id, Ended: todayAt(14, 30), Millis: 2000, Status: status, Rating: "" })
+        const page = (state, n, blocks, extra) => hostPanel.acceptPage(Object.assign(
+            { State: state, Next: n + ":0", More: false, Delta: "", Blocks: blocks }, extra || {}), false)
+
+        hostPanel.acceptPage({ State: "ready", Next: "2:0", More: false, Delta: "", Blocks: [q(1), a(2, "done")] }, true)
+        flush()
+        compare(hostPanel.said, "", "an answer that was already there is not news")
+
+        page("streaming", 3, [q(1), a(2, "done"), q(3)])
+        page("streaming", 3, [q(1), a(2, "done"), q(3)], { Delta: "Đá" })
+        compare(hostPanel.said, "")
+        page("ready", 4, [q(1), a(2, "done"), q(3), a(4, "done")])
+        compare(hostPanel.said, done)
+        hostPanel.said = ""
+        page("ready", 4, [q(1), a(2, "done"), q(3), a(4, "done")])
+        page("ready", 5, [q(1), a(2, "done"), q(3), a(4, "done"), a(5, "done")])
+        compare(hostPanel.said, "", "once per answer")
+
+        page("streaming", 6, [q(1), a(2, "done"), q(3), a(4, "done"), a(5, "done"), q(6)])
+        page("ready", 7, [q(1), a(2, "done"), q(3), a(4, "done"), a(5, "done"), q(6), a(7, "stopped")])
+        compare(hostPanel.said, "", "a stopped answer is not a finished one")
+
+        // It finished between two polls of "connecting": "streaming" was never seen.
+        hostPanel.acceptPage({ State: "ready", Next: "2:0", More: false, Delta: "", Blocks: [q(1), a(2, "done")] }, true)
+        page("connecting", 3, [q(1), a(2, "done"), q(3)])
+        page("ready", 4, [q(1), a(2, "done"), q(3), a(4, "done")])
+        compare(hostPanel.said, done)
+        hostPanel.said = ""
+
+        // Another conversation is opened while the answer is awaited.
+        page("streaming", 8, [q(1), a(2, "done"), q(3), a(4, "done"), a(5, "done"), q(6), a(7, "stopped"), q(8)])
+        hostPanel.acceptPage({ State: "ready", Next: "2:0", More: false, Delta: "", Blocks: [q(11), a(12, "done")] }, true)
+        compare(hostPanel.said, "")
+    }
+
+    function test_a_notice_that_arrives_is_said() {
+        setupPanel(366, 350, false)
+        const q = { ID: 1, Conversation: 1, Role: "user", Kind: "text", Text: "Hỏi" }
+        const note = (id, text) => ({ ID: id, Conversation: 1, Role: "notice", Kind: "error", Text: text })
+        hostPanel.acceptPage({ State: "ready", Next: "2:0", More: false, Delta: "", Blocks: [q, note(2, "Cũ.")] }, true)
+        flush()
+        compare(hostPanel.said, "")
+        hostPanel.acceptPage({ State: "interrupted", Next: "3:0", More: false, Delta: "",
+                               Blocks: [q, note(2, "Cũ."), note(3, "Phiên bị ngắt.")] }, false)
+        compare(hostPanel.said, "Phiên bị ngắt.")
+    }
+
+    function test_keys_scroll_the_conversation() {
+        const host = createTemporaryObject(tabHostComponent, drawnPanel)
+        const tp = host.panel
+        const list = findByName(tp, "transcript")
+        const focus = findByName(tp, "transcriptFocus")
+        tp.acceptPage(talk(20), true)
+        waitForPolish(host)
+        wait(40)
+        focus.forceActiveFocus(Qt.TabFocusReason)
+        const end = list.contentY
+        const view = list.height - 48
+        verify(tp.atTail, "a new conversation is read at its end")
+
+        function moved(key, mods, by, what) {
+            const from = list.contentY
+            keyClick(key, mods)
+            fuzzyCompare(list.contentY - from, by, 1, what)
+        }
+        moved(Qt.Key_Down, Qt.NoModifier, 0, "Down at the end")
+        verify(tp.atTail)
+        moved(Qt.Key_Up, Qt.NoModifier, -48, "Up")
+        verify(!tp.atTail, "scrolling up leaves the end")
+        moved(Qt.Key_Down, Qt.NoModifier, 48, "Down")
+        verify(tp.atTail, "back at the end")
+        moved(Qt.Key_PageUp, Qt.NoModifier, -view, "PageUp")
+        moved(Qt.Key_Space, Qt.ShiftModifier, -view, "Shift+Space")
+        moved(Qt.Key_PageDown, Qt.NoModifier, view, "PageDown")
+        moved(Qt.Key_Space, Qt.NoModifier, view, "Space")
+        fuzzyCompare(list.contentY, end, 1)
+        verify(tp.atTail)
+        keyClick(Qt.Key_Home)
+        fuzzyCompare(list.contentY, list.originY, 1, "Home")
+        verify(!tp.atTail)
+        moved(Qt.Key_Up, Qt.NoModifier, 0, "Up at the start")
+        keyClick(Qt.Key_End)
+        verify(tp.atTail, "End")
+        verify(tp.endShown(), "End shows the end")
+
+        for (const mods of [Qt.ControlModifier, Qt.AltModifier, Qt.MetaModifier])
+            moved(Qt.Key_Up, mods, 0, "a chord is not ours")
+    }
+
+    function test_reading_at_the_end_follows_and_reading_up_does_not() {
+        const host = createTemporaryObject(tabHostComponent, drawnPanel)
+        const tp = host.panel
+        const list = findByName(tp, "transcript")
+        tp.acceptPage(talk(10), true)
+        waitForPolish(host)
+        wait(40)
+        findByName(tp, "transcriptFocus").forceActiveFocus(Qt.TabFocusReason)
+        keyClick(Qt.Key_End)
+        keyClick(Qt.Key_Down)
+        tp.acceptPage(talk(11), false)
+        waitForPolish(host)
+        wait(40)
+        verify(tp.endShown(), "still at the end after more arrived")
+
+        keyClick(Qt.Key_Up)
+        const at = list.contentY
+        tp.acceptPage(talk(12), false)
+        waitForPolish(host)
+        wait(40)
+        fuzzyCompare(list.contentY, at, 1, "what is being read stays")
+        verify(!tp.endShown())
+    }
+
+    function test_scroll_keys_from_an_answer_button_keep_the_keyboard() {
+        const host = createTemporaryObject(tabHostComponent, drawnPanel)
+        const tp = host.panel
+        const list = findByName(tp, "transcript")
+        tp.acceptPage(talk(20), true)
+        waitForPolish(host)
+        wait(40)
+        const copies = findAll(tp, n => n.objectName === "answerCopy" && n.visible, [], [])
+        const last = copies.reduce((a, b) => a.mapToItem(list, 0, 0).y > b.mapToItem(list, 0, 0).y ? a : b)
+        last.forceActiveFocus(Qt.TabFocusReason)
+        let from = list.contentY
+        keyClick(Qt.Key_PageUp)
+        keyClick(Qt.Key_PageUp)
+        fuzzyCompare(list.contentY - from, -2 * (list.height - 48), 1)
+        compare(findByName(tp, "transcriptFocus").activeFocus, true, "the button left the view")
+        from = list.contentY
+        keyClick(Qt.Key_Up)
+        fuzzyCompare(list.contentY - from, -48, 1)
+    }
+
+    // The list must not take Up and Down for itself and jump to another row.
+    function test_up_and_down_from_an_answer_button_scroll_a_step() {
+        const host = createTemporaryObject(tabHostComponent, drawnPanel)
+        const tp = host.panel
+        const list = findByName(tp, "transcript")
+        tp.acceptPage(talk(20), true)
+        waitForPolish(host)
+        wait(40)
+        const copies = findAll(tp, n => n.objectName === "answerCopy" && n.visible, [], [])
+        // One that stays in view after a step.
+        const y = b => b.mapToItem(list, 0, 0).y
+        const held = copies.filter(b => y(b) >= 0 && y(b) < list.height - 100).reduce((a, b) => y(a) > y(b) ? a : b)
+        held.forceActiveFocus(Qt.TabFocusReason)
+        const end = list.contentY
+        keyClick(Qt.Key_Down)
+        fuzzyCompare(list.contentY, end, 1, "Down at the end")
+        keyClick(Qt.Key_Up)
+        fuzzyCompare(list.contentY, end - 48, 1, "Up")
+        compare(held.activeFocus, true, "the button keeps the keys")
+        keyClick(Qt.Key_Down)
+        fuzzyCompare(list.contentY, end, 1, "Down")
+        compare(held.activeFocus, true)
+    }
+
+    function test_up_and_down_in_a_clicked_code_block_scroll_and_keep_the_selection() {
+        const host = createTemporaryObject(tabHostComponent, drawnPanel)
+        const tp = host.panel
+        const list = findByName(tp, "transcript")
+        const page = talk(12)
+        page.Blocks.push({ ID: 25, Conversation: 1, Role: "assistant", Kind: "code", Text: "let mot = 1\nlet hai = 2",
+                           Language: "js", Message: 25, Ended: todayAt(14, 30), Millis: 2000, Status: "done", Rating: "" })
+        page.Next = "25:0"
+        tp.acceptPage(page, true)
+        waitForPolish(host)
+        wait(40)
+        const code = findAll(tp, n => n.objectName === "blockText" && String(n.text).indexOf("let mot") === 0 && Boolean(n.select), [], [])[0]
+        const end = list.contentY
+        mouseClick(code, 4, 4)
+        code.select(0, 7)
+        compare(code.activeFocus, true)
+        keyClick(Qt.Key_Up)
+        fuzzyCompare(list.contentY, end - 48, 1, "Up")
+        compare(code.selectedText, "let mot")
+        keyClick(Qt.Key_Down)
+        fuzzyCompare(list.contentY, end, 1, "Down")
+        compare(code.selectedText, "let mot")
+    }
+
+    // A row far away is destroyed by the jump, with the focus in it.
+    function test_home_and_end_from_a_far_row_keep_the_ring_data() {
+        return [ { tag: "button-home", key: Qt.Key_Home, code: false }, { tag: "button-end", key: Qt.Key_End, code: false },
+                 { tag: "code-home", key: Qt.Key_Home, code: true }, { tag: "code-end", key: Qt.Key_End, code: true } ]
+    }
+    function test_home_and_end_from_a_far_row_keep_the_ring(d) {
+        const host = createTemporaryObject(tabHostComponent, drawnPanel)
+        const tp = host.panel
+        const page = talk(30)
+        const code = { ID: 0, Conversation: 1, Role: "assistant", Kind: "code", Text: "let mot = 1", Language: "js",
+                       Message: 0, Ended: todayAt(14, 30), Millis: 2000, Status: "done", Rating: "" }
+        if (d.code)
+            page.Blocks.splice(d.key === Qt.Key_Home ? page.Blocks.length : 2, 0,  // not the first row, which the list keeps
+                               Object.assign({}, code, { ID: 100, Message: 100 }))
+        page.Next = page.Blocks.length + ":0"
+        tp.acceptPage(page, true)
+        waitForPolish(host)
+        wait(40)
+        const focus = findByName(tp, "transcriptFocus")
+        keyClick(Qt.Key_Tab)
+        focus.forceActiveFocus(Qt.TabFocusReason)
+        // To the end of the conversation the row is not at.
+        keyClick(d.key === Qt.Key_Home ? Qt.Key_End : Qt.Key_Home)
+        waitForPolish(host)
+        wait(40)
+        const held = d.code
+            ? findAll(tp, n => n.objectName === "blockText" && String(n.text).indexOf("let mot") === 0 && Boolean(n.select), [], [])[0]
+            : findAll(tp, n => n.objectName === "answerCopy" && n.visible, [], [])[0]
+        verify(held)
+        held.forceActiveFocus(Qt.TabFocusReason)
+        compare(held.activeFocus, true)
+        keyClick(d.key)
+        wait(40)
+        compare(focus.activeFocus, true)
+        verify(tp.transcriptFocusVisible, "with its ring")
+    }
+
+    function test_keys_outside_the_conversation_do_not_scroll_it() {
+        const host = createTemporaryObject(tabHostComponent, drawnPanel)
+        const tp = host.panel
+        const list = findByName(tp, "transcript")
+        tp.acceptPage(talk(20), true)
+        waitForPolish(host)
+        wait(40)
+        host.nextBtn.forceActiveFocus(Qt.TabFocusReason)
+        const at = list.contentY
+        for (const key of [Qt.Key_Up, Qt.Key_PageUp, Qt.Key_Home, Qt.Key_Space])
+            keyClick(key)
+        compare(list.contentY, at)
     }
 
     function test_transcript_tab_ignores_other_modifiers() {

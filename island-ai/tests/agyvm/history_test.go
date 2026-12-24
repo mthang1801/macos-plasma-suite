@@ -1498,7 +1498,7 @@ func TestWorkerTimeoutKeepsTheBroker(t *testing.T) {
 	if now := r.state(); now.State != "failed" {
 		t.Fatalf("after the worker: %+v", now)
 	}
-	if got := r.notices(); !slices.Equal(got, []string{ended("timeout")}) {
+	if got := r.notices(); !slices.Equal(got, []string{endedNotice}) {
 		t.Fatalf("notices: %q", got)
 	}
 	readable(t, r, chat, "user: một")
@@ -1552,7 +1552,7 @@ func TestLogoutLocksHistory(t *testing.T) {
 		if out.State != "failed" || r.broker.Err() != nil {
 			t.Fatalf("reported as complete: %+v", out)
 		}
-		if _, blocks, _ := r.read(); !strings.Contains(blockText(blocks), "Chưa đăng xuất xong") {
+		if _, blocks, _ := r.read(); !strings.Contains(blockText(blocks), lockNotice) {
 			t.Fatalf("no notice:\n%s", blockText(blocks))
 		}
 		if _, errName := r.call("chat-new"); errName != "InvalidAction" {
@@ -1708,11 +1708,9 @@ func TestOldRequestsStillRecord(t *testing.T) {
 
 // ---- The session ends once, whoever notices ----
 
-const lockNotice = "[Không khóa được lịch sử · Chưa đăng xuất xong · Bấm Đăng xuất lại.]"
+const lockNotice = textSignOutUnfinished
 
-func ended(reason string) string {
-	return "[Phiên đã dừng · " + reason + " · Không tự gửi lại.]"
-}
+const endedNotice = textSessionFailed
 
 // notices lists the page's notices that do not stand for an answer.
 func (u *chatUI) notices() []string {
@@ -1843,9 +1841,9 @@ func TestSessionEndsOnceWhenTheSendFails(t *testing.T) {
 		x, draft := setup(t)
 		x.tr.failSession("transport")
 		x.h.pr.Close()
-		check(t, x, draft, ended("transport"))
+		check(t, x, draft, endedNotice)
 		x.tr.failSession("transport")
-		check(t, x, draft, ended("transport"))
+		check(t, x, draft, endedNotice)
 	})
 }
 
@@ -1880,7 +1878,7 @@ func TestSessionEndsOnceWhenTheOpenFails(t *testing.T) {
 		x.h.pr.Close()
 		x.tr.pipeMu.Unlock()
 		time.Sleep(50 * time.Millisecond) // the post has nothing to show
-		check(t, x, chat, draft, ended("transport"))
+		check(t, x, chat, draft, endedNotice)
 	})
 }
 
@@ -1916,7 +1914,7 @@ func TestSessionEndsOnceWhenCancelFails(t *testing.T) {
 		x.tr.failSession("transport")
 		x.h.pr.Close()
 		wait(t, done)
-		check(t, x, draft, ended("transport"))
+		check(t, x, draft, endedNotice)
 	})
 }
 
@@ -1958,7 +1956,7 @@ func TestDraftSurvivesALostModelChangeOrReconnect(t *testing.T) {
 			x.tr.failSession("transport")
 			x.h.pr.Close()
 			wait(t, done)
-			x.settled("failed", c.used, draft, ended("transport"))
+			x.settled("failed", c.used, draft, endedNotice)
 		})
 	}
 }
@@ -2001,7 +1999,7 @@ func TestCancelRacingTheLastTurn(t *testing.T) {
 	// No "done" ever comes: the end of the worker ends the turn.
 	lost := func(t *testing.T, x *histHarness, chat string, draft []stagedItem) {
 		t.Helper()
-		x.settled("failed", trialLimit, draft, ended("transport"))
+		x.settled("failed", trialLimit, draft, endedNotice)
 		x.disk(chat, "cuối", "interrupted:đủ")
 	}
 	t.Run("cancel fails, then worker end", func(t *testing.T) {
@@ -2483,7 +2481,7 @@ func TestNoNoticeAfterAFailedSignOut(t *testing.T) {
 		x.expect("send", "")
 		x.event("delta", "một phần")
 		x.tr.mu.Lock()
-		then := x.tr.endSessionLocked(ended("transport"), false)
+		then := x.tr.endSessionLocked(endedNotice, false)
 		x.tr.mu.Unlock()
 		unwritable(t, x.dir)
 		x.must("logout")

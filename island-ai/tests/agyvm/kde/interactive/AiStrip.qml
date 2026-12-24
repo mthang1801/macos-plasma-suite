@@ -15,6 +15,32 @@ Rectangle {
     property var actions: []
     readonly property var actionList: actions && actions.length ? actions : []
     readonly property int actionCount: actionList.length
+    signal actionFocused(Item button)
+    // False where the owner walks Tab through the buttons itself.
+    property bool tabStop: true
+    // False for a line that is part of a text being read, not news.
+    property bool announces: true
+    property string said: ""
+    // False where the same words shown again are not news.
+    property bool repeats: true
+    property string lastSaid: ""
+
+    function report() {
+        if (!announces || !visible || text.length === 0 || (!repeats && text === lastSaid))
+            return
+        said = lastSaid = text
+        if (typeof strip.Accessible.announce === "function")
+            strip.Accessible.announce(text, kind === "error" ? Accessible.Assertive : Accessible.Polite)
+    }
+    Accessible.role: kind === "error" ? Accessible.AlertMessage : Accessible.StaticText
+    Accessible.name: text
+    onTextChanged: {
+        if (text.length === 0)
+            lastSaid = ""
+        Qt.callLater(strip.report)
+    }
+    onVisibleChanged: if (visible) Qt.callLater(strip.report)
+    Component.onCompleted: Qt.callLater(strip.report)
 
     function actionAt(index) {
         return actionButtons.itemAt(index)
@@ -90,6 +116,8 @@ Rectangle {
                 textSize: strip.oneRow && !strip.isShelf ? strip.theme.metaSize : strip.theme.labelSize
                 textLine: strip.oneRow && !strip.isShelf ? strip.theme.metaLine : strip.theme.labelLine
                 onClicked: if (entry.run) entry.run()
+                activeFocusOnTab: strip.tabStop
+                onActiveFocusChanged: if (activeFocus) strip.actionFocused(this)
             }
         }
     }

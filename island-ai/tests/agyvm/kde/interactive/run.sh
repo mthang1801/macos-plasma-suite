@@ -58,9 +58,7 @@ done
     done
 )
 bash "$here/../overlay-ui.sh" "$ui"
-# An overlay would cover the file dialog. Step behind it until the Island gets the
-# keyboard back. "active" stays true while a dialog of this window has it.
-sed -i 's/^    LayerShell\.Window\.layer: LayerShell\.Window\.LayerOverlay$/    LayerShell.Window.layer: morphWin.fileDialogOpen \&\& morphWin.activeFocusItem === null ? LayerShell.Window.LayerBottom : LayerShell.Window.LayerOverlay/' "$ui/IslandMorphWindow.qml"
+# Without this rule the overlay covers the file dialog.
 grep -q 'activeFocusItem === null ? LayerShell.Window.LayerBottom' "$ui/IslandMorphWindow.qml"
 open_ai_tab() {
     sed -i '/property string activeTab:/a\    Timer { interval: 8500; running: true; onTriggered: root.openTab("ai") }' "$ui/main.qml"

@@ -485,6 +485,35 @@ function nearestInView(list, index) {
     return best
 }
 
+// The first row wholly in view, else the first one in sight.
+function firstRowInView(list) {
+    let partly = ""
+    for (let i = Math.max(0, list.indexAt(0, list.contentY)); i < list.count; ++i) {
+        const del = list.itemAtIndex(i)
+        if (!del)
+            break
+        if (wholeInList(list, del.rowItem))
+            return del.rowItem.chatId
+        if (partly === "" && rowInSight(list, i))
+            partly = del.rowItem.chatId
+    }
+    return partly
+}
+
+// The numbers of the first and last row wholly in view; -1 where none is.
+function wholeRows(list) {
+    let first = -1, last = -1
+    for (let i = 0; i < list.count; ++i) {
+        const del = list.itemAtIndex(i)
+        if (del && wholeInList(list, del.rowItem)) {
+            if (first < 0)
+                first = i
+            last = i
+        }
+    }
+    return { first: first, last: last }
+}
+
 function capturePlace(list, menuRowId) {
     const atTop = list.contentY <= list.originY + 1, anchors = []
     let menuPos = null

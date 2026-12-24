@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls as C
 import QtQuick.Templates as T
 
 // One conversation row in the history list.
@@ -27,6 +28,9 @@ T.AbstractButton {
     property bool confirming: false
     // Wholly inside the list: only then can a delete be confirmed.
     property bool inView: true
+    // The list is one Tab stop: only this row and its button are in the Tab order.
+    property bool tabStop: true
+    property bool tipAllowed: true
     // A property of its own, so that a test can stand in for an input method.
     property bool composing: renameInput.inputMethodComposing
     property int rowIndex: 0
@@ -45,6 +49,7 @@ T.AbstractButton {
     signal confirmCancelRequested(bool byKey)
     signal confirmDeleteRequested(bool byKey)
     signal stepFocus(int index, int delta)
+    signal jumpFocus(int index, int key)
 
     function openMore(byKey) {
         if (renaming || confirming || selecting)
@@ -78,6 +83,13 @@ T.AbstractButton {
         if (!syncingRename && renaming)
             renameEdited(renameInput.text, renameInput.cursorPosition,
                          renameInput.selectionStart, renameInput.selectionEnd)
+    }
+
+    function focusMore() {
+        // Visible first: a row that had the focus by pointer hides its button.
+        menuByKey = true
+        moreBtn.forceActiveFocus(Qt.TabFocusReason)
+        menuByKey = false
     }
 
     // To the field of a rename, or to the safe button of a confirmation.
@@ -119,8 +131,8 @@ T.AbstractButton {
     padding: 0
     hoverEnabled: true
     // Out of the Tab order while in work, once the focus has left the row itself.
-    focusPolicy: (renaming || confirming) && !activeFocus ? Qt.NoFocus : Qt.StrongFocus
-    activeFocusOnTab: !(renaming || confirming) || activeFocus
+    focusPolicy: activeFocusOnTab ? Qt.StrongFocus : renaming || confirming ? Qt.NoFocus : Qt.ClickFocus
+    activeFocusOnTab: renaming || confirming ? activeFocus : tabStop || activeFocus || moreBtn.activeFocus
     Accessible.role: row.selecting ? Accessible.CheckBox : Accessible.ListItem
     Accessible.checkable: row.selecting
     Accessible.checked: row.selecting && row.selected
@@ -156,6 +168,73 @@ T.AbstractButton {
             return
         stepFocus(rowIndex, 1)
         event.accepted = true
+    }
+    Keys.onRightPressed: event => {
+        if (renaming || confirming || selecting)
+            return
+        focusMore()
+        event.accepted = true
+    }
+
+    // Also from the row's button: the keys go up to the row.
+    Keys.onPressed: event => {
+        if (renaming || confirming || (event.key !== Qt.Key_Home && event.key !== Qt.Key_End
+                && event.key !== Qt.Key_PageUp && event.key !== Qt.Key_PageDown))
+            return
+        jumpFocus(rowIndex, event.key)
+        event.accepted = true
+    }
+
+    // Only a shortened title has a tooltip, made when it is wanted.
+    Loader {
+        active: titleLabel.truncated && !row.renaming && !row.confirming && row.tipAllowed
+            && row.inView && (row.hovered || row.visualFocus)
+        sourceComponent: C.ToolTip {
+            id: titleTip
+            parent: row
+            x: 8
+            y: -height - 4
+            width: Math.min(implicitWidth, row.width - 16)
+            margins: 6
+            delay: 400
+            // Visible once complete, or the delay is passed over. A popup keeps the pointer
+            // from what it covers; this one lets it through to the row above.
+            Component.onCompleted: {
+                contentItem.parent.containmentMask = noPointer
+                visible = true
+            }
+            // It must not take Esc from the page.
+            closePolicy: C.Popup.NoAutoClose
+            topPadding: 5
+            bottomPadding: 5
+            leftPadding: 8
+            rightPadding: 8
+            implicitWidth: Math.ceil(titleMetrics.advanceWidth(row.title)) + leftPadding + rightPadding
+            implicitHeight: Math.max(row.theme.tip, implicitContentHeight + topPadding + bottomPadding)
+            background: Rectangle {
+                radius: row.theme.button
+                color: row.theme.text
+            }
+            contentItem: Text {
+                objectName: "aiHistoryRowTip"
+                text: row.title
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                horizontalAlignment: Text.AlignLeft
+                verticalAlignment: Text.AlignVCenter
+                font: titleMetrics.font
+                color: row.theme.panel
+            }
+            QtObject {
+                id: noPointer
+                function contains(point: point): bool { return false }
+            }
+            FontMetrics {
+                id: titleMetrics
+                font.family: row.theme.sansFamily
+                font.pixelSize: row.theme.metaSize
+            }
+        }
     }
 
     TapHandler {
@@ -209,6 +288,8 @@ T.AbstractButton {
                 width: parent.width
                 text: row.title
                 textFormat: Text.PlainText
+                // Arabic and Hebrew would else move to the right, away from the line below.
+                horizontalAlignment: Text.AlignLeft
                 elide: Text.ElideRight
                 maximumLineCount: 1
                 font.family: row.theme.sansFamily
@@ -355,8 +436,8 @@ T.AbstractButton {
                 height: row.theme.target
                 anchors.verticalCenter: parent.verticalCenter
                 padding: 0
-                focusPolicy: Qt.StrongFocus
-                activeFocusOnTab: true
+                focusPolicy: activeFocusOnTab ? Qt.StrongFocus : Qt.ClickFocus
+                activeFocusOnTab: row.tabStop || row.activeFocus || activeFocus
                 hoverEnabled: true
                 Accessible.role: Accessible.ButtonMenu
                 Accessible.name: "Tùy chọn cho " + row.title
@@ -377,6 +458,7 @@ T.AbstractButton {
                     focusReason = Qt.ShortcutFocusReason
                     event.accepted = false
                 }
+                Keys.onLeftPressed: row.forceActiveFocus(Qt.TabFocusReason)
                 onClicked: row.moreClicked(moreBtn)
 
                 background: Rectangle {
@@ -417,6 +499,7 @@ T.AbstractButton {
                 rightPadding: 4
                 background: null
                 verticalAlignment: TextInput.AlignVCenter
+                horizontalAlignment: TextInput.AlignLeft
                 clip: true
                 selectByMouse: true
                 // The selection stays while the search field or the header has the focus.

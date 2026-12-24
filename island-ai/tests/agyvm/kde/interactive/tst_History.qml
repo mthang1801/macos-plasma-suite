@@ -39,11 +39,33 @@ Item {
             list[i]()
     }
 
+    // What the broker last said, for a poll that no test scripted: a live answer is
+    // polled on its own, whenever the machine gets to it, and an empty reply is invalid.
+    property var lastState: null
+    // Only a page is remembered: a row of the history has a State of its own, inside.
+    function remember(value) {
+        try {
+            const s = JSON.parse(String(value))
+            if (s && typeof s.State === "string" && typeof s.Used === "number")
+                lastState = s
+        } catch (e) {
+        }
+    }
+    function unchanged(req) {
+        const at = /(\d+:\d+)$/.exec(req)
+        if (!lastState || !at || req.indexOf("poll:") !== 0)
+            return undefined
+        return { value: JSON.stringify(Object.assign({}, lastState,
+            { Next: at[1], More: false, Blocks: null, Delta: "", Rejected: null, Items: undefined })) }
+    }
+
     property var fakeBus: ({
         asyncCall: function(msg, resolve, reject) {
             const req = String(msg.arguments[0])
             scene.sentRequests.push(req)
-            const queued = scene.pollReply && req.indexOf("poll:") === 0 ? scene.pollReply : scene.queuedReplies.shift()
+            let queued = scene.pollReply && req.indexOf("poll:") === 0 ? scene.pollReply : scene.queuedReplies.shift()
+            if (queued === undefined)
+                queued = scene.unchanged(req)
             const next = queued && typeof queued.fn === "function" ? queued.fn(req) : queued
             const reply = replyObj.createObject(scene, {
                 isError: Boolean(next && next.isError),
@@ -51,6 +73,8 @@ Item {
                 error: next && next.error !== undefined ? next.error : ({ name: "" })
             })
             const deliver = function() {
+                if (!reply.isError)
+                    scene.remember(reply.value)
                 if (reply.isError)
                     reject(reply)
                 else
@@ -78,6 +102,15 @@ Item {
     }
 
     Item { id: drawnPanel }
+    // grabImage crops at a screen scale above 1.
+    Canvas {
+        id: pixelSampler
+        visible: false
+        width: 1200
+        height: 1000
+        renderTarget: Canvas.Image
+        renderStrategy: Canvas.Immediate
+    }
     DrawingCheck { id: drawing; test: historyTest; panel: drawnPanel }
     Component { id: stripComponent; AiStrip {} }
     Component { id: boardComponent; KAddons.Clipboard {} }
@@ -101,6 +134,7 @@ Item {
             scene.sentRequests = []
             scene.queuedReplies = []
             scene.pollReply = null
+            scene.lastState = null
             scene.destroyedReplies = 0
             host.visible = true
             host.width = 550
@@ -568,6 +602,93 @@ Item {
             compare(composer.cursorPosition, 6)
         }
 
+        // Every answer, the poll's among them, until nothing more is asked.
+        function answerAll() {
+            for (let i = 0; i < 20 && scene.heldCallbacks.length > 0; ++i) {
+                scene.flushHeldReplies()
+                wait(20)
+            }
+            scene.holdReplies = false
+        }
+
+        function test_a_sign_out_notice_is_forgotten_with_its_broker() {
+            let chat = loadChat(false)
+            chat.transportEnabled = true
+            showPage(chat, "ready", 1, "chat-a", question())
+            const lockNotice = "Chưa khóa được lịch sử nên chưa đăng xuất xong. Hãy bấm Đăng xuất lại."
+            const page = () => ({ isError: false, value: pollViewReply("failed", 2, "", "1:0", [errorRow(1, lockNotice)]) })
+            scene.holdReplies = true
+            scene.queuedReplies = [ { isError: false, value: viewReply("failed", 2, "") } ]
+            verify(chat.enqueue("logout"))
+            scene.flushHeldReplies()
+            tryVerify(() => scene.heldCallbacks.length === 1, 1000)
+            // The broker is gone before its page arrives.
+            chat.disconnected()
+            scene.heldCallbacks = []
+            scene.holdReplies = false
+            loader.setSource("")
+            wait(20)
+            // The new broker counts its Views from the start again.
+            scene.queuedReplies = [page()]
+            chat = loadChat(true)
+            const panel = findAgentPanel(chat, [])
+            tryCompare(panel, "lastErrorNotice", lockNotice, 2000)
+            wait(40)
+            compare(panel.said, "")
+        }
+
+        // Island's tabs unload the chat: what was still to be said goes to the next one.
+        function test_a_sign_out_notice_is_said_by_the_tab_that_comes_back_data() {
+            return [ { tag: "page-on-its-way", when: "page", view: 2 },
+                     { tag: "sign-out-on-its-way", when: "answer", view: 2 },
+                     { tag: "read-while-hidden", when: "hidden", view: 2 },
+                     { tag: "sign-out-behind-a-poll", when: "queued", view: 2 },
+                     { tag: "another-view-since", when: "page", view: 3 } ]
+        }
+        function test_a_sign_out_notice_is_said_by_the_tab_that_comes_back(d) {
+            let chat = loadChat(false)
+            chat.transportEnabled = true
+            showPage(chat, "ready", 1, "chat-a", question())
+            const lockNotice = "Chưa khóa được lịch sử nên chưa đăng xuất xong. Hãy bấm Đăng xuất lại."
+            const page = view => ({ isError: false, value: pollViewReply("failed", view, "", "1:0", [errorRow(1, lockNotice)]) })
+            scene.holdReplies = true
+            scene.queuedReplies = [ { isError: false, value: viewReply("failed", 2, "") }, page(2) ]
+            if (d.when === "queued") {
+                scene.queuedReplies.unshift({ isError: false, value: "{}" })
+                chat.pollNow()
+            }
+            verify(chat.enqueue("logout"))
+            if (d.when !== "answer" && d.when !== "queued") {
+                scene.flushHeldReplies()
+                tryVerify(() => scene.heldCallbacks.length === 1, 1000)
+            }
+            if (d.when === "hidden") {
+                chat.visible = false
+                scene.flushHeldReplies()
+                wait(40)
+            }
+            loader.setSource("")
+            wait(20)
+            answerAll()
+
+            scene.queuedReplies = [page(d.view)]
+            chat = loadChat(true)
+            let panel = findAgentPanel(chat, [])
+            tryCompare(panel, "lastErrorNotice", lockNotice, 2000)
+            wait(40)
+            compare(panel.said, d.view === 2 ? lockNotice : "")
+
+            // Used up: the next tab only shows it.
+            loader.setSource("")
+            wait(20)
+            scene.queuedReplies = [page(d.view)]
+            chat = loadChat(true)
+            panel = findAgentPanel(chat, [])
+            tryCompare(panel, "lastErrorNotice", lockNotice, 2000)
+            wait(40)
+            compare(panel.said, "")
+        }
+
         function test_sent_text_clears_only_its_own_draft() {
             const chat = loadChat(false)
             verify(typeof chat.openChat === "function", "TrialChat.openChat must exist")
@@ -835,6 +956,7 @@ Item {
             reviewBox.currentIndex = 1
             reviewBox.activated(1)
             compare(chat.autoDemo, true)
+            tryVerify(() => scene.queuedReplies.length === 0 && !chat.pending, 2000)
             scene.queuedReplies = [
                 { isError: false, value: viewReply("ready", 3, "") },
                 { isError: false, value: pollViewReply("ready", 3, "", "0:0", null) }
@@ -847,6 +969,7 @@ Item {
             // Assigning an ID to "new" without a new View keeps the chosen mode.
             reviewBox.currentIndex = 1
             reviewBox.activated(1)
+            tryVerify(() => scene.queuedReplies.length === 0 && !chat.pending, 2000)
             scene.queuedReplies = [{ isError: false, value: pollViewReply("streaming", 3, "chat-n1", "0:0", null) }]
             chat.pollNow()
             tryCompare(chat, "pending", false, 2000)
@@ -1101,6 +1224,7 @@ Item {
             tryVerify(() => endedStrip.width > 0, 1000)
             const carryEnded = findByName(endedStrip, "aiStripAction", [], false)
             verify(carryEnded !== null)
+            tryVerify(() => scene.queuedReplies.length === 0 && !chat.pending, 2000)
             scene.sentRequests = []
             scene.queuedReplies = [
                 { isError: false, value: viewReply("ready", 4, "", { Access: "open" }) },
@@ -1124,6 +1248,7 @@ Item {
             composer.cursorPosition = 5
             waitForPolish(popupLayout)
             verify(findByName(chat, "aiStatusStrip", [], false) !== null)
+            tryVerify(() => scene.queuedReplies.length === 0 && !chat.pending, 2000)
             scene.sentRequests = []
             scene.queuedReplies = [
                 { isError: false, value: viewReply("ready", 6, "chat-r", { Access: "open", Title: "Thử lại mở" }) },
@@ -1214,6 +1339,7 @@ Item {
 
             // Open chat-b again and click Dừng -> sends cancel.
             mode = "other2"
+            tryVerify(() => scene.queuedReplies.length === 0 && !chat.pending, 2000)
             scene.queuedReplies = [
                 { isError: false, value: viewReply("streaming", 4, "chat-b", { Live: "chat-a", Title: "Cuộc B" }) },
                 { isError: false, value: pollViewReply("streaming", 4, "chat-b", "0:0", null, { Live: "chat-a", Title: "Cuộc B" }) }
@@ -1226,6 +1352,7 @@ Item {
             tryVerify(() => strip.width > 0, 1000)
             acts = actionsOf(strip)
             chat.sessionBus = savedBus
+            tryVerify(() => scene.queuedReplies.length === 0 && !chat.pending, 2000)
             scene.sentRequests = []
             scene.queuedReplies = [{ isError: false, value: viewReply("ready", 4, "chat-b", { Title: "Cuộc B" }) }]
             mouseClick(acts[1])
@@ -1249,6 +1376,7 @@ Item {
             tryVerify(() => !chat.pending && chat.viewedChat === "", 2000)
             composer.text = "Câu mới chưa có ID"
             let tok = ""
+            tryVerify(() => scene.queuedReplies.length === 0 && !chat.pending, 2000)
             scene.queuedReplies = [{ fn: function(req) {
                 tok = JSON.parse(req.slice(5)).Token
                 return { isError: false, value: turnReply("opening", { view: 5, chat: "", token: tok }) }
@@ -1271,6 +1399,7 @@ Item {
             acts = actionsOf(strip)
             compare(acts.length, 1, "new waiting conversation has no ID yet, so only Dừng is shown")
             compare(acts[0].text, "Dừng")
+            tryVerify(() => scene.queuedReplies.length === 0 && !chat.pending, 2000)
             scene.sentRequests = []
             scene.queuedReplies = [
                 { isError: false, value: turnReply("opening", { view: 6, chat: "chat-b", live: "", token: tok }) },
@@ -1290,6 +1419,7 @@ Item {
             tryVerify(() => !chat.pending && chat.viewNo === 7, 2000)
             composer.text = "Chờ ở cuộc mới 7"
             let tok2 = ""
+            tryVerify(() => scene.queuedReplies.length === 0 && !chat.pending, 2000)
             scene.queuedReplies = [{ fn: function(req) {
                 tok2 = JSON.parse(req.slice(5)).Token
                 return { isError: false, value: turnReply("opening", { view: 7, chat: "", token: tok2 }) }
@@ -1314,8 +1444,8 @@ Item {
                   text: "Lịch sử đã đầy 50 MiB. Tải xuống hoặc xóa bớt cuộc cũ rồi gửi lại.", action: "" },
                 { tag: "open", replyKind: "refused-open", reason: "open", state: "ready", access: "failed", kind: "error", readOnly: true,
                   text: "Không tiếp tục được phiên này. Tin nhắn chưa được gửi và vẫn còn ở dưới.", action: "Bắt đầu cuộc mới" },
-                { tag: "worker", replyKind: "refused-worker-failed", reason: "worker", state: "failed", access: "ended", kind: "warning", readOnly: true,
-                  text: "Phiên cũ đã kết thúc. Bạn vẫn đọc được cuộc trò chuyện này.", action: "Bắt đầu cuộc mới" },
+                { tag: "worker", replyKind: "refused-worker-failed", reason: "worker", state: "failed", access: "ended", kind: "error", readOnly: true,
+                  text: "Phiên Gemini đã dừng. Đóng và mở lại bản dùng thử để hỏi tiếp.", action: "" },
                 { tag: "worker-interrupted", replyKind: "refused-worker-interrupted", reason: "worker", state: "interrupted", access: "open", kind: "warning", readOnly: false,
                   text: "Phiên cũ đã kết thúc. Bạn vẫn đọc được cuộc trò chuyện này.", action: "Bắt đầu cuộc mới" },
                 { tag: "cancelled", replyKind: "refused-cancelled", reason: "cancelled", state: "ready", access: "open", kind: "", readOnly: false,
@@ -1392,6 +1522,975 @@ Item {
                 compare(composer.text, "Bản nháp giữ nguyên")
                 compare(composer.readOnly, false)
             }
+        }
+
+        readonly property string limitSentence: "Đã dùng hết 5/5 lượt thử. Bạn vẫn đọc được lịch sử."
+        readonly property string failedSentence: "Phiên Gemini đã dừng. Đóng và mở lại bản dùng thử để hỏi tiếp."
+        readonly property string interruptedSentence: "Phiên bị ngắt. Bắt đầu cuộc mới để hỏi tiếp."
+
+        function question(extra) {
+            const blocks = [{ ID: 1, Conversation: 1, Role: "user", Kind: "text", Text: "Câu hỏi còn đọc được" }]
+            return blocks.concat(extra || [])
+        }
+
+        function errorRow(id, text) {
+            return { ID: id, Conversation: 1, Role: "notice", Kind: "error", Text: text }
+        }
+
+        function showPage(chat, state, view, chatId, blocks, extra) {
+            const fields = Object.assign({ Used: state === "limit" ? 5 : 1 }, sampleCatalog(), extra || {})
+            tryCompare(chat, "pending", false, 2000)
+            scene.queuedReplies = [{ isError: false, value: pollViewReply(state, view, chatId, blocks.length + ":0", blocks, fields) }]
+            chat.pollNow()
+            tryCompare(chat, "pending", false, 2000)
+            waitForPolish(popupLayout)
+            wait(40)
+            // A live page owes a poll, which goes out when the machine gets to it: none
+            // may be out, or go out, under the step that follows.
+            tryCompare(chat, "pending", false, 2000)
+            findByName(chat, "aiPollTimer", [], true).stop()
+        }
+
+        function visibleActions(chat) {
+            const out = []
+            const walk = (node, seen) => {
+                if (!node || node.visible === false || seen.indexOf(node) !== -1)
+                    return
+                seen.push(node)
+                if (node.objectName === "aiStripAction")
+                    out.push(node)
+                const next = [node.contentItem, node.footerItem].concat(Array.from(node.data || []), Array.from(node.children || []))
+                for (const child of next)
+                    walk(child, seen)
+            }
+            walk(chat, [])
+            return out
+        }
+
+        function test_a_session_that_cannot_go_on_says_why_and_offers_nothing_data() {
+            const rows = []
+            for (const state of ["limit", "failed"])
+                for (const access of ["ended", "open", "empty"])
+                    rows.push({ tag: state + "-" + access, state: state, access: access })
+            return rows
+        }
+        function test_a_session_that_cannot_go_on_says_why_and_offers_nothing(d) {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            const composer = findComposer(chat, [])
+            const empty = d.access === "empty"
+            showPage(chat, d.state, 1, empty ? "" : "chat-a", empty ? [] : question(),
+                     { Access: empty ? undefined : d.access })
+
+            const strip = findByName(chat, "aiStatusStrip", [], false)
+            verify(strip !== null, "a strip")
+            compare(findByName(strip, "aiStripText", [], false).text, d.state === "limit" ? limitSentence : failedSentence)
+            compare(strip.kind, d.state === "limit" ? "warning" : "error")
+            compare(visibleActions(chat).length, 0, "no way out is offered that leads nowhere")
+            compare(composer.readOnly, true)
+            compare(composer.placeholderText, "Chỉ đọc")
+            compare(findByName(chat, "aiEmptyText", [], false), null, "nothing else is said")
+            verify(findByName(chat, "aiModelLock", [], false) !== null, "the model chip looks locked")
+            compare(findByName(chat, "aiModelCaret", [], false), null)
+            verify(findByName(chat, "aiReviewLock", [], false) !== null, "so does the review mode")
+            compare(findByName(chat, "aiReviewMode", [], false).enabled, false)
+        }
+
+        function test_an_interrupted_session_locks_the_model_and_the_review_mode() {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            showPage(chat, "interrupted", 1, "chat-a", question())
+            verify(findByName(chat, "aiModelLock", [], false) !== null)
+            verify(findByName(chat, "aiReviewLock", [], false) !== null)
+            compare(findByName(chat, "aiReviewMode", [], false).enabled, false)
+            compare(findComposer(chat, []).readOnly, false, "the draft goes to the new conversation")
+        }
+
+        function test_the_end_of_a_session_keeps_the_cursor_in_the_draft_data() {
+            return [{ tag: "limit" }, { tag: "failed" }]
+        }
+        function test_the_end_of_a_session_keeps_the_cursor_in_the_draft(d) {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            const composer = findComposer(chat, [])
+            showPage(chat, "ready", 1, "chat-a", question())
+            composer.text = "Bản nháp giữ nguyên"
+            composer.cursorPosition = 4
+            showPage(chat, d.tag, 1, "chat-a", question())
+            compare(composer.readOnly, true)
+            compare(composer.text, "Bản nháp giữ nguyên")
+            compare(composer.cursorPosition, 4)
+            compare(AiDraft.get("chat-a").cursor, 4)
+        }
+
+        function test_an_invalid_reply_is_not_the_end_of_the_session() {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            const composer = findComposer(chat, [])
+            showPage(chat, "ready", 1, "chat-a", question())
+            scene.queuedReplies = [{ isError: false, value: "{" }]
+            chat.pollNow()
+            tryCompare(chat, "pending", false, 2000)
+            compare(composer.readOnly, false, "the draft can still be written")
+            composer.text = "Gõ tiếp"
+            compare(composer.readOnly, false)
+            compare(findByName(chat, "aiStatusStrip", [], false), null, "Gemini is not said to have stopped")
+            // The session really ends later.
+            showPage(chat, "failed", 1, "chat-a", question())
+            compare(composer.readOnly, true)
+            verify(findByName(chat, "aiStatusStrip", [], false) !== null)
+        }
+
+        function test_the_first_good_reply_after_an_invalid_one_leaves_the_composer_alone() {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            const composer = findComposer(chat, [])
+            showPage(chat, "ready", 1, "chat-a", question())
+            chat.protocolError()
+            composer.text = "Đoạn đang chọn"
+            composer.select(0, 4)
+            const seen = []
+            const note = () => seen.push(chat.composerLocked + " " + (chat.stripSpec ? chat.stripSpec.text : ""))
+            chat.composerLockedChanged.connect(note)
+            chat.stripSpecChanged.connect(note)
+            showPage(chat, "ready", 1, "chat-a", question())
+            chat.composerLockedChanged.disconnect(note)
+            chat.stripSpecChanged.disconnect(note)
+            compare(seen.filter(s => s.indexOf("true") === 0 || s.indexOf(failedSentence) !== -1), [])
+            compare(composer.selectedText, "Đoạn")
+        }
+
+        // Shown again after the history page or another tab, it is not news.
+        function test_the_status_strip_is_announced_when_its_words_change() {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            showPage(chat, "limit", 1, "chat-a", question())
+            const strip = findByName(chat, "aiStatusStrip", [], false)
+            tryCompare(strip, "said", limitSentence, 500)
+            strip.said = ""
+
+            mouseClick(findByName(chat, "aiHeaderHistory", [], false))
+            tryCompare(strip, "visible", false, 500)
+            waitForPolish(popupLayout)
+            wait(40)
+            mouseClick(findByName(chat, "aiHeaderBack", [], false))
+            tryCompare(strip, "visible", true, 500)
+            wait(30)
+            compare(strip.said, "", "after the history page")
+            chat.visible = false
+            wait(30)
+            chat.visible = true
+            wait(30)
+            compare(strip.said, "", "after another tab")
+
+            // Gone and back: news again.
+            showPage(chat, "ready", 1, "chat-a", question())
+            showPage(chat, "limit", 1, "chat-a", question())
+            tryCompare(findByName(chat, "aiStatusStrip", [], false), "said", limitSentence, 500)
+        }
+
+        function test_the_failed_sentence_is_said_once() {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            showPage(chat, "failed", 1, "chat-a", question([errorRow(2, failedSentence)]), { Access: "ended" })
+            compare(findByName(chat, "aiStatusStrip", [], false), null, "the row already says it")
+            compare(visibleActions(chat).length, 0)
+        }
+
+        function test_an_interrupted_session_offers_a_new_conversation_in_its_notice_data() {
+            return [{ tag: "open", access: "open" }, { tag: "ended", access: "ended" }]
+        }
+        function test_an_interrupted_session_offers_a_new_conversation_in_its_notice(d) {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            const panel = findAgentPanel(chat, [])
+            const composer = findComposer(chat, [])
+            showPage(chat, "interrupted", 1, "chat-a",
+                     question([errorRow(2, "Lỗi cũ hơn."), errorRow(3, interruptedSentence)]), { Access: d.access })
+
+            const actions = visibleActions(chat)
+            compare(actions.length, 1, "one button, in the last notice; no strip repeats it")
+            compare(actions[0].text, "Bắt đầu cuộc mới")
+            compare(findByName(chat, "aiStatusStrip", [], false), null)
+            let row = actions[0]
+            while (row && row.objectName !== "aiNoticeStrip")
+                row = row.parent
+            compare(findByName(row, "blockText", [], false).text, interruptedSentence)
+
+            panel.focusTranscript()
+            keyClick(Qt.Key_Tab)
+            compare(actions[0].activeFocus, true, "Tab reaches it from the conversation")
+            keyClick(Qt.Key_Tab, Qt.ShiftModifier)
+            compare(findByName(chat, "transcriptFocus", [], false).activeFocus, true, "and goes back")
+            keyClick(Qt.Key_Tab)
+            scene.sentRequests = []
+            keyClick(Qt.Key_Return)
+            compare(scene.sentRequests[0], "chat-carry")
+            tryCompare(composer, "activeFocus", true, 500)
+        }
+
+        function test_the_notice_button_goes_with_the_interruption() {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            const notice = [errorRow(2, interruptedSentence)]
+            showPage(chat, "streaming", 1, "chat-a", question(notice))
+            compare(visibleActions(chat).length, 0, "not while the session goes on")
+            showPage(chat, "interrupted", 1, "chat-a", question(notice))
+            compare(visibleActions(chat).length, 1)
+            showPage(chat, "ready", 1, "chat-a", question(notice))
+            compare(visibleActions(chat).length, 0)
+            showPage(chat, "interrupted", 1, "chat-a", question(notice.concat([
+                { ID: 3, Conversation: 1, Role: "user", Kind: "text", Text: "Hỏi sau đó" }])))
+            const actions = visibleActions(chat)
+            compare(actions.length, 1)
+            verify(isInside(actions[0], "aiStatusStrip"), "an old notice in the middle gets none")
+        }
+
+        function isInside(item, name) {
+            while (item && item.objectName !== name)
+                item = item.parent
+            return item !== null
+        }
+
+        // A conversation opened from the history has no notice rows.
+        function test_an_interrupted_session_offers_a_new_conversation_over_a_stored_one_data() {
+            return [ { tag: "another", chatId: "chat-old" }, { tag: "reopened", chatId: "chat-a" } ]
+        }
+        function test_an_interrupted_session_offers_a_new_conversation_over_a_stored_one(d) {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            const composer = findComposer(chat, [])
+            showPage(chat, "interrupted", 1, "chat-a", question([errorRow(2, interruptedSentence)]))
+            compare(findByName(chat, "aiStatusStrip", [], false), null)
+
+            showPage(chat, "interrupted", 2, d.chatId, question())
+            const strip = findByName(chat, "aiStatusStrip", [], false)
+            verify(strip !== null)
+            compare(strip.kind, "error")
+            compare(strip.text, interruptedSentence)
+            const actions = visibleActions(chat)
+            compare(actions.length, 1)
+            compare(actions[0].text, "Bắt đầu cuộc mới")
+            scene.sentRequests = []
+            mouseClick(actions[0])
+            compare(scene.sentRequests[0], "chat-carry")
+            tryCompare(composer, "activeFocus", true, 500)
+        }
+
+        function test_the_interrupted_strip_waits_for_the_whole_page() {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            const blocks = question([errorRow(2, interruptedSentence)])
+            // Held, so that the page is looked at between its two parts.
+            scene.queuedReplies = [
+                { isError: false, value: pollViewReply("interrupted", 1, "chat-a", "1:0", blocks.slice(0, 1), { More: true }) },
+                { isError: false, value: pollViewReply("interrupted", 1, "chat-a", "2:0", blocks.slice(1)) }
+            ]
+            scene.holdReplies = true
+            chat.pollNow()
+            scene.flushHeldReplies()
+            tryVerify(() => scene.heldCallbacks.length === 1, 1000)
+            compare(findByName(chat, "aiStatusStrip", [], false), null, "the notice may still come")
+            scene.holdReplies = false
+            scene.flushHeldReplies()
+            tryCompare(chat, "pending", false, 2000)
+            waitForPolish(popupLayout)
+            wait(40)
+            compare(findByName(chat, "aiStatusStrip", [], false), null, "the notice has it")
+            compare(visibleActions(chat).length, 1)
+        }
+
+        function test_one_new_conversation_button_after_a_session_that_did_not_reopen_data() {
+            return [ { tag: "refused", refused: "open", access: "open" }, { tag: "failed-access", refused: "", access: "failed" } ]
+        }
+        function test_one_new_conversation_button_after_a_session_that_did_not_reopen(d) {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            showPage(chat, "interrupted", 1, "chat-a", question([errorRow(2, interruptedSentence)]), { Access: d.access })
+            chat.refusedReason = d.refused
+            waitForPolish(popupLayout)
+            wait(40)
+            const strip = findByName(chat, "aiStatusStrip", [], false)
+            verify(strip !== null, "what was not sent is still said")
+            const actions = visibleActions(chat)
+            compare(actions.length, 1)
+            verify(isInside(actions[0], "aiNoticeStrip"))
+        }
+
+        function test_history_is_offered_only_where_it_opens_data() {
+            return [
+                { tag: "offline", set: c => c.phase = "offline" },
+                { tag: "login", set: c => c.phase = "login" },
+                { tag: "closed", set: c => c.phase = "closed" },
+                { tag: "question-before-sending", set: c => c.openShareNotice("consent", { Text: "x", Items: [], Confirm: false }) },
+                { tag: "invalid-reply", set: c => c.protocolError() }
+            ]
+        }
+        function test_history_is_offered_only_where_it_opens(d) {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            showPage(chat, "ready", 1, "chat-a", question())
+            const button = findByName(chat, "aiHeaderHistory", [], false)
+            compare(button.enabled, true)
+            d.set(chat)
+            compare(button.enabled, false)
+            compare(String(findByName(button, "aiHeaderHistoryText", [], true).color), String(chat.theme.disabled))
+        }
+
+        function test_an_invalid_reply_can_be_asked_again_from_the_settings_menu_data() {
+            return [{ tag: "pointer", byKey: false }, { tag: "keys", byKey: true }]
+        }
+        function test_an_invalid_reply_can_be_asked_again_from_the_settings_menu(d) {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            showPage(chat, "ready", 1, "chat-a", question())
+            const gear = findByName(chat, "aiHeaderSettings", [], false)
+            const menu = findByName(chat, "aiSettingsMenu", [], true)
+            const names = () => Array.from(menu.entries).map(e => e.objectName)
+            compare(names(), ["aiStatusMenuItem", "aiLogoutMenuItem"])
+
+            scene.queuedReplies = [{ isError: false, value: "{" }]
+            chat.pollNow()
+            tryCompare(chat, "pending", false, 2000)
+            compare(names(), ["aiStatusMenuItem", "aiRetryMenuItem", "aiLogoutMenuItem"])
+
+            scene.sentRequests = []
+            scene.queuedReplies = [{ isError: false, value: pollViewReply("ready", 1, "chat-a", "1:0", question(), { Access: "open" }) }]
+            if (d.byKey) {
+                gear.forceActiveFocus(Qt.TabFocusReason)
+                keyClick(Qt.Key_Return)
+                tryCompare(menu, "opened", true, 1000)
+                keyClick(Qt.Key_Down)
+                keyClick(Qt.Key_Return)
+            } else {
+                mouseClick(gear)
+                tryCompare(menu, "opened", true, 1000)
+                wait(40)
+                const retry = findByName(menu.contentItem, "aiRetryMenuItem", [], false)
+                const out = findByName(menu.contentItem, "aiLogoutMenuItem", [], false)
+                verify(retry.mapToItem(chat, 0, retry.height).y <= out.mapToItem(chat, 0, 0).y + 0.5, "retry sits above sign-out")
+                mouseClick(retry)
+            }
+            tryCompare(chat, "note", "", 2000)
+            verify(scene.sentRequests.length > 0)
+            compare(scene.sentRequests[0].indexOf("poll:"), 0)
+            compare(chat.phase, "ready")
+            compare(names(), ["aiStatusMenuItem", "aiLogoutMenuItem"])
+        }
+
+        function shownColor(item, x, y) {
+            const w = Math.ceil(item.width)
+            const h = Math.ceil(item.height)
+            let got = null
+            item.grabToImage(res => got = res, Qt.size(w, h))
+            tryVerify(() => got !== null, 2000)
+            const url = String(got.url)
+            pixelSampler.loadImage(url)
+            tryVerify(() => pixelSampler.isImageLoaded(url), 2000)
+            const ctx = pixelSampler.getContext("2d")
+            ctx.reset()
+            ctx.drawImage(url, 0, 0, w, h)
+            const d = ctx.getImageData(Math.floor(x), Math.floor(y), 1, 1).data
+            pixelSampler.unloadImage(url)
+            return Qt.rgba(d[0] / 255, d[1] / 255, d[2] / 255, d[3] / 255)
+        }
+
+        function test_the_tip_of_the_last_answer_lies_below_over_the_composer() {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            let words = "Dòng"
+            for (let i = 0; i < 60; ++i)
+                words += "\nDòng " + i
+            showPage(chat, "ready", 1, "chat-a", question([{ ID: 2, Conversation: 1, Role: "assistant", Kind: "text",
+                Text: words, Message: 2, Ended: Date.now(), Millis: 2000, Status: "done", Rating: "" }]))
+            const panel = findAgentPanel(chat, [])
+            const copy = findByName(chat, "answerCopy", [], false)
+            const tip = findByName(chat, "answerTip", [], true)
+            copy.forceActiveFocus(Qt.TabFocusReason)
+            waitForPolish(popupLayout)
+            wait(40)
+            compare(tip.visible, true)
+            const button = copy.mapToItem(chat, 0, 0, copy.width, copy.height)
+            const box = tip.mapToItem(chat, 0, 0, tip.width, tip.height)
+            verify(button.y + button.height + chat.theme.unit + tip.height > panel.mapToItem(chat, 0, panel.height).y,
+                   "the case: no room left inside the conversation")
+            fuzzyCompare(box.y, button.y + button.height + chat.theme.unit, 1)
+            verify(Qt.colorEqual(shownColor(chat, box.x + 3, box.y + box.height - 4), chat.theme.text),
+                   "the composer does not cover the tip")
+        }
+
+        function test_the_word_for_locked_is_spelled_one_way() {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            for (const state of ["streaming", "limit"]) {
+                showPage(chat, state, 1, "chat-a", question())
+                const name = findByName(chat, "aiModelChip", [], false).Accessible.name
+                compare(name.indexOf("Khoá"), -1, name)
+            }
+            showPage(chat, "ready", 1, "chat-a", question())
+            chat.openShareNotice("secret", { Text: "x", Items: [], Confirm: false })
+            waitForPolish(popupLayout)
+            const texts = []
+            const walk = (node, seen) => {
+                if (!node || seen.indexOf(node) !== -1)
+                    return
+                seen.push(node)
+                if (typeof node.text === "string" && node.text.indexOf("mật khẩu") !== -1)
+                    texts.push(node.text)
+                for (const child of [node.contentItem, node.item].concat(Array.from(node.data || []), Array.from(node.children || [])))
+                    walk(child, seen)
+            }
+            walk(chat, [])
+            compare(texts.length, 1)
+            verify(texts[0].indexOf("chứa khóa hoặc mật khẩu") !== -1, texts[0])
+        }
+
+        function test_the_empty_page_keeps_quiet_over_files_and_the_question_before_sending() {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            const staged = { Items: [{ ID: "i1", Kind: "text", Name: "ghi-chu.txt", Bytes: 12, Warn: "", Thumb: "" }] }
+            const title = () => findByName(chat, "aiEmptyTitle", [], false)
+            const hint = () => findByName(chat, "aiEmptyText", [], false)
+
+            showPage(chat, "ready", 1, "", [], { Access: undefined })
+            verify(title() !== null && hint() !== null, "the empty page greets")
+
+            showPage(chat, "ready", 1, "", [], Object.assign({ Access: undefined }, staged))
+            compare(chat.stagedCount, 1)
+            compare(title(), null)
+            compare(hint(), null)
+
+            showPage(chat, "ready", 1, "", [], { Access: undefined, Items: [] })
+            verify(title() !== null)
+
+            chat.openShareNotice("consent", { Text: "x", Items: [], Confirm: false })
+            waitForPolish(popupLayout)
+            compare(title(), null)
+            compare(hint(), null)
+            chat.closeShareNotice(false)
+            waitForPolish(popupLayout)
+            verify(title() !== null)
+        }
+
+        function test_a_locked_model_chip_still_names_its_model_data() {
+            return [{ tag: "streaming" }, { tag: "limit" }, { tag: "interrupted" }]
+        }
+        function test_a_locked_model_chip_still_names_its_model(d) {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            showPage(chat, "ready", 1, "chat-a", question())
+            const chip = findByName(chat, "aiModelChip", [], false)
+            const name = chip.Accessible.name
+            compare(name, chat.chipTooltipText)
+            compare(chip.Accessible.description, "")
+            showPage(chat, d.tag, 1, "chat-a", question())
+            compare(chip.Accessible.name, name + ", đã khóa")
+            compare(chip.Accessible.description, chat.modelLockReason)
+        }
+
+        function test_a_strip_is_said_when_it_appears_and_old_notices_are_not() {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            showPage(chat, "limit", 1, "chat-a", question([errorRow(2, "Lỗi cũ.")]), { Access: "open" })
+            const strip = findByName(chat, "aiStatusStrip", [], false)
+            tryCompare(strip, "said", limitSentence, 500)
+            compare(strip.Accessible.name, limitSentence)
+            const row = findByName(findAgentPanel(chat, []), "aiNoticeStrip", [], false)
+            compare(findByName(row, "blockText", [], false).text, "Lỗi cũ.")
+            compare(row.said, "", "a row of the conversation is read, not announced")
+
+            showPage(chat, "ready", 1, "chat-a", question())
+            scene.queuedReplies = [{ isError: false, value: "{" }]
+            chat.pollNow()
+            tryCompare(chat, "pending", false, 2000)
+            const live = findByName(chat, "liveNotice", [], false)
+            tryCompare(live, "said", chat.protocolErrorNote, 500)
+            compare(live.Accessible.role, Accessible.AlertMessage)
+        }
+
+        function test_a_click_leaves_no_ring_on_worded_buttons_and_the_model_chip() {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            showPage(chat, "ready", 1, "chat-a", question(), { Access: "ended" })
+            const action = visibleActions(chat)[0]
+            scene.queuedReplies = []
+            action.forceActiveFocus(Qt.TabFocusReason)
+            verify(action.background.border.width > 0, "a key shows the ring")
+            mouseClick(action)
+            compare(action.background.border.width, 0, "a click does not")
+            tryCompare(chat, "pending", false, 2000)
+
+            showPage(chat, "ready", 2, "chat-b", question(), { Access: "open" })
+            const chip = findByName(chat, "aiModelChip", [], false)
+            const menu = findByName(chat, "aiModelMenu", [], true)
+            chip.forceActiveFocus(Qt.TabFocusReason)
+            verify(chip.background.border.width > 0)
+            mouseClick(chip)
+            tryCompare(menu, "opened", true, 1000)
+            mouseClick(chip)
+            tryCompare(menu, "visible", false, 1000)
+            compare(chip.background.border.width, 0)
+            // Opened and answered by key: the ring comes back with the focus.
+            chip.forceActiveFocus(Qt.TabFocusReason)
+            keyClick(Qt.Key_Space)
+            tryCompare(menu, "opened", true, 1000)
+            keyClick(Qt.Key_Return)
+            tryCompare(menu, "visible", false, 1000)
+            tryCompare(chip, "activeFocus", true, 500)
+            verify(chip.background.border.width > 0, "after a key")
+        }
+
+        function confirmSignOut(chat) {
+            tryVerify(() => findByName(chat, "aiSignOutConfirm", [], false) !== null, 1000)
+            const confirm = findByName(chat, "aiSignOutConfirm", [], false)
+            tryCompare(confirm, "guarded", false, 2000)
+            waitForPolish(popupLayout)
+            wait(40)
+            mouseClick(confirm)
+        }
+
+        function askToSignOut(chat, byKey) {
+            const gear = findByName(chat, "aiHeaderSettings", [], false)
+            const menu = findByName(chat, "aiSettingsMenu", [], true)
+            if (byKey) {
+                gear.forceActiveFocus(Qt.TabFocusReason)
+                keyClick(Qt.Key_Return)
+                tryCompare(menu, "opened", true, 1000)
+                keyClick(Qt.Key_Down)
+                keyClick(Qt.Key_Return)
+            } else {
+                mouseClick(gear)
+                tryCompare(menu, "opened", true, 1000)
+                wait(40)
+                mouseClick(findByName(menu.contentItem, "aiLogoutMenuItem", [], false))
+            }
+            tryCompare(menu, "visible", false, 1000)
+            waitForPolish(popupLayout)
+            wait(40)
+        }
+
+        function test_sign_out_asks_first_data() {
+            const rows = []
+            for (const byKey of [false, true])
+                for (const answer of ["escape", "cancel", "confirm"])
+                    rows.push({ tag: (byKey ? "keys-" : "pointer-") + answer, byKey: byKey, answer: answer })
+            return rows
+        }
+        function test_sign_out_asks_first(d) {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            showPage(chat, "ready", 1, "chat-a", question())
+            const composer = findComposer(chat, [])
+            composer.text = "Nháp chưa gửi"
+            scene.sentRequests = []
+            askToSignOut(chat, d.byKey)
+
+            const asked = findByName(chat, "aiShareNotice", [], false)
+            verify(asked !== null, "the question is on the page")
+            compare(findByName(asked, "aiShareTitle", [], false).text, "Đăng xuất?")
+            compare(findByName(asked, "aiShareText", [], false).text, "Bạn sẽ không mở lại được lịch sử hiện tại.")
+            const cancel = findByName(asked, "aiShareCancel", [], false)
+            const confirm = findByName(asked, "aiSignOutConfirm", [], false)
+            compare(findByName(asked, "aiShareConfirm", [], false), null)
+            compare(cancel.text, "Hủy")
+            compare(confirm.text, "Đăng xuất")
+            verify(Qt.colorEqual(confirm.background.color, chat.theme.error), "red")
+            compare(cancel.activeFocus, true)
+            verify(cancel.background.border.width > 0)
+            compare(scene.sentRequests.indexOf("logout"), -1, "nothing before the answer")
+            compare(AiDraft.get("chat-a").text, "Nháp chưa gửi")
+
+            if (d.answer === "confirm") {
+                if (d.byKey) {
+                    keyClick(Qt.Key_Tab)
+                    compare(confirm.activeFocus, true)
+                    keyClick(Qt.Key_Return)
+                } else {
+                    mouseClick(confirm)
+                    compare(scene.sentRequests.indexOf("logout"), -1, "not by the second click of a double click")
+                    tryCompare(confirm, "guarded", false, 2000)
+                    mouseClick(confirm)
+                }
+                tryVerify(() => scene.sentRequests.indexOf("logout") !== -1, 1000)
+                compare(AiDraft.get("chat-a").text, "")
+                compare(composer.text, "")
+            } else {
+                if (d.answer === "escape")
+                    keyClick(Qt.Key_Escape)
+                else if (d.byKey)
+                    keyClick(Qt.Key_Return)
+                else
+                    mouseClick(cancel)
+                wait(40)
+                compare(scene.sentRequests.indexOf("logout"), -1)
+                compare(composer.text, "Nháp chưa gửi")
+            }
+            compare(chat.shareNoticeOpen, false)
+            // The keyboard goes back to where the question came from, with a ring only after a key.
+            const gear = findByName(chat, "aiHeaderSettings", [], false)
+            tryCompare(gear, "activeFocus", true, 500)
+            compare(gear.visualFocus, d.byKey || d.answer === "escape")
+        }
+
+        function test_the_question_before_sign_out_outlives_a_change_of_files() {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            showPage(chat, "ready", 1, "chat-a", question())
+            askToSignOut(chat, false)
+            showPage(chat, "ready", 1, "chat-a", question(),
+                     { Items: [{ ID: "i1", Kind: "text", Name: "ghi-chu.txt", Bytes: 12, Warn: "", Thumb: "" }] })
+            compare(chat.shareNoticeMode, "signout", "it asks about the history, not about the files")
+            // Signed out elsewhere: there is nothing left to ask.
+            showPage(chat, "login", 1, "chat-a", question())
+            compare(chat.shareNoticeOpen, false)
+        }
+
+        // "Hãy bấm Đăng xuất lại" is said while the session has failed.
+        function test_the_question_before_sign_out_stands_when_the_session_stops_data() {
+            return [ { tag: "failed", phase: "failed" }, { tag: "limit", phase: "limit" },
+                     { tag: "invalid-reply", phase: "" } ]
+        }
+        function test_the_question_before_sign_out_stands_when_the_session_stops(d) {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            showPage(chat, "ready", 1, "chat-a", question())
+            const stop = () => d.phase.length ? showPage(chat, d.phase, 1, "chat-a", question()) : chat.protocolError()
+
+            askToSignOut(chat, false)
+            stop()
+            compare(chat.shareNoticeMode, "signout", "stopped while asking")
+
+            chat.closeShareNotice(false)
+            askToSignOut(chat, false)
+            compare(chat.shareNoticeMode, "signout", "asked after it stopped")
+            stop()
+            compare(chat.shareNoticeMode, "signout", "the next poll")
+            confirmSignOut(chat)
+            tryVerify(() => scene.sentRequests.indexOf("logout") !== -1, 1000)
+        }
+
+        function test_a_failed_session_is_said_once_after_a_sign_out_that_did_not_finish_data() {
+            const lock = "Chưa khóa được lịch sử nên chưa đăng xuất xong. Hãy bấm Đăng xuất lại."
+            const stopped = "Phiên Gemini đã dừng. Đóng và mở lại bản dùng thử để hỏi tiếp."
+            return [ { tag: "read-anew", texts: [lock], stopped: 0 },
+                     { tag: "stopped-before", texts: [stopped, lock], stopped: 1 },
+                     { tag: "stopped-after", texts: [lock, stopped], stopped: 1 } ]
+        }
+        function test_a_failed_session_is_said_once_after_a_sign_out_that_did_not_finish(d) {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            showPage(chat, "failed", 2, "", d.texts.map((text, i) => errorRow(i + 1, text)))
+            const panel = findAgentPanel(chat, [])
+            compare(panel.countText("Hãy bấm Đăng xuất lại"), 1)
+            compare(panel.countText("Phiên Gemini đã dừng"), d.stopped, "in the rows")
+            compare(findByName(chat, "aiStatusStrip", [], false), null)
+        }
+
+        // "Cuộc mới", then "Đăng xuất" before the new view has arrived.
+        function test_the_question_before_sign_out_outlives_a_view_on_its_way() {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            showPage(chat, "ready", 1, "chat-a", question())
+            askToSignOut(chat, false)
+            showPage(chat, "ready", 2, "", [])
+            compare(chat.shareNoticeMode, "signout")
+            compare(findByName(chat, "aiShareCancel", [], false).activeFocus, true)
+        }
+
+        function test_sign_out_asked_over_a_file_question_data() {
+            const rows = []
+            for (const open of ["consent", "secret"])
+                for (const byKey of [true, false])
+                    rows.push({ tag: open + (byKey ? "-key" : "-pointer"), open: open, byKey: byKey })
+            return rows
+        }
+        function test_sign_out_asked_over_a_file_question(d) {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            showPage(chat, "ready", 1, "chat-a", question())
+            chat.openShareNotice(d.open, { Text: "x", Items: [] })
+            waitForPolish(popupLayout)
+            wait(40)
+            scene.sentRequests = []
+            askToSignOut(chat, d.byKey)
+
+            compare(chat.shareNoticeMode, "signout")
+            const cancel = findByName(chat, "aiShareCancel", [], false)
+            tryCompare(cancel, "activeFocus", true, 500)
+            verify(cancel.background.border.width > 0, "its ring shows what Enter does")
+            keyClick(Qt.Key_Escape)
+            compare(chat.shareNoticeOpen, false)
+            compare(scene.sentRequests, [])
+        }
+
+        function test_a_refused_turn_leaves_the_sign_out_question_data() {
+            const rows = []
+            for (const refusal of ["ConsentRequired", "SecretWarning"])
+                for (const byKey of [true, false])
+                    rows.push({ tag: refusal + (byKey ? "-key" : "-click"), refusal: refusal, byKey: byKey })
+            return rows
+        }
+        function test_a_refused_turn_leaves_the_sign_out_question(d) {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            showPage(chat, "ready", 1, "chat-a", question())
+            const composer = findComposer(chat, [])
+            composer.text = "Đọc tệp này"
+            scene.sentRequests = []
+            scene.holdReplies = true
+            scene.queuedReplies = [{ isError: true, error: { name: "org.example." + d.refusal } }]
+            mouseClick(findByName(chat, "aiSend", [], false))
+            compare(scene.sentRequests.length, 1)
+
+            askToSignOut(chat, d.byKey)
+            const confirm = findByName(chat, "aiSignOutConfirm", [], false)
+            tryCompare(confirm, "guarded", false, 2000)
+            if (d.byKey) {
+                keyClick(Qt.Key_Tab)
+                compare(confirm.activeFocus, true)
+            }
+            scene.holdReplies = false
+            scene.flushHeldReplies()
+            wait(40)
+            compare(chat.shareNoticeMode, "signout", "nothing takes its place")
+            compare(composer.text, "Đọc tệp này", "the draft stays and Send asks again")
+
+            if (d.byKey)
+                keyClick(Qt.Key_Return)
+            else
+                mouseClick(confirm)
+            tryVerify(() => scene.sentRequests.indexOf("logout") !== -1, 1000)
+            compare(scene.sentRequests.indexOf("share-accept"), -1)
+        }
+
+        // Asking to sign out takes back the turn's permission to ask about its files.
+        function test_a_late_refusal_opens_no_file_question_after_sign_out_was_asked_data() {
+            const rows = []
+            for (const refusal of ["ConsentRequired", "SecretWarning"])
+                for (const then of ["cancelled", "hidden-and-shown", "refused-while-hidden", "queued-turn"])
+                    rows.push({ tag: refusal + "-" + then, refusal: refusal, then: then })
+            return rows
+        }
+        function test_a_late_refusal_opens_no_file_question_after_sign_out_was_asked(d) {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            showPage(chat, "ready", 1, "chat-a", question())
+            const composer = findComposer(chat, [])
+            composer.text = "Đọc tệp này"
+            const refused = { isError: true, error: { name: "org.example." + d.refusal } }
+            scene.pollReply = { isError: false, value: pollViewReply("ready", 1, "chat-a", "1:0", null) }
+            scene.sentRequests = []
+            scene.holdReplies = true
+            scene.queuedReplies = [refused]
+            if (d.then === "queued-turn") {
+                // Send waits behind a poll that is still out.
+                chat.pollNow()
+                chat.submit()
+                compare(chat.turnQueued, true)
+            } else {
+                mouseClick(findByName(chat, "aiSend", [], false))
+            }
+
+            askToSignOut(chat, false)
+            if (d.then === "cancelled" || d.then === "queued-turn") {
+                mouseClick(findByName(chat, "aiShareCancel", [], false))
+            } else {
+                chat.visible = false
+                if (d.then === "hidden-and-shown")
+                    chat.visible = true
+            }
+            compare(chat.shareNoticeOpen, false)
+
+            scene.flushHeldReplies()
+            if (d.then === "queued-turn")
+                tryVerify(() => scene.heldCallbacks.length === 1, 1000)
+            scene.holdReplies = false
+            scene.flushHeldReplies()
+            wait(40)
+            chat.visible = true
+            wait(40)
+            compare(chat.shareNoticeMode, "", "no question without another Send")
+            tryCompare(composer, "text", "Đọc tệp này", 500)
+
+            // The next Send asks again.
+            tryCompare(chat, "pending", false, 2000)
+            scene.queuedReplies = [refused]
+            chat.submit()
+            tryCompare(chat, "shareNoticeMode", d.refusal === "ConsentRequired" ? "consent" : "secret", 2000)
+        }
+
+        // A Send still held when the sign-out question comes up is not a Send any more.
+        function test_a_send_held_across_the_sign_out_question_sends_nothing_data() {
+            return [{ tag: "mouse" }, { tag: "space" }]
+        }
+        function test_a_send_held_across_the_sign_out_question_sends_nothing(d) {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            showPage(chat, "ready", 1, "chat-a", question())
+            findComposer(chat, []).text = "Đọc tệp này"
+            const send = findByName(chat, "aiSend", [], false)
+            scene.sentRequests = []
+            if (d.tag === "mouse") {
+                mousePress(send)
+            } else {
+                send.forceActiveFocus(Qt.TabFocusReason)
+                keyPress(Qt.Key_Space)
+            }
+            chat.openShareNotice("signout", null)
+            waitForPolish(popupLayout)
+            chat.closeShareNotice(true)
+            waitForPolish(popupLayout)
+            wait(20)
+            if (d.tag === "mouse")
+                mouseRelease(findByName(chat, "aiSend", [], false))
+            else
+                keyRelease(Qt.Key_Space)
+            wait(40)
+            compare(scene.sentRequests.filter(r => r.indexOf("turn:") === 0), [])
+        }
+
+        // The narrower "Vẫn gửi" puts "Hủy" where "Đồng ý và gửi" was.
+        function test_a_second_click_at_the_same_place_does_not_cancel_the_next_question() {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            showPage(chat, "ready", 1, "chat-a", question())
+            const rest = () => {
+                wait(Qt.styleHints.mouseDoubleClickInterval + 60)
+                waitForPolish(popupLayout)
+                wait(40)
+            }
+            chat.openShareNotice("consent", { Text: "x", Items: [] })
+            rest()
+            const consent = findByName(chat, "aiShareConfirm", [], false)
+            const at = consent.mapToItem(chat, 4, consent.height / 2)
+            scene.sentRequests = []
+            scene.queuedReplies = [{ isError: false, value: viewReply("ready", 1, "chat-a") },
+                                   { isError: true, error: { name: "org.example.SecretWarning" } }]
+            mouseClick(chat, at.x, at.y)
+            tryCompare(chat, "shareNoticeMode", "secret", 2000)
+            waitForPolish(popupLayout)
+            wait(40)
+            const cancel = findByName(chat, "aiShareCancel", [], false)
+            verify(cancel.contains(cancel.mapFromItem(chat, at.x, at.y)), "Hủy lies where the click was")
+            mouseClick(chat, at.x, at.y)
+            compare(chat.shareNoticeMode, "secret", "the second click of a double click")
+            // A single click a moment later.
+            rest()
+            mouseClick(chat, at.x, at.y)
+            compare(chat.shareNoticeOpen, false)
+        }
+
+        // A file question that has just come up does not take what was meant for the one before.
+        function test_a_new_file_question_does_not_take_the_click_before_it_data() {
+            return [ { tag: "consent", first: "", open: "consent" },
+                     { tag: "secret", first: "", open: "secret" },
+                     { tag: "secret-over-consent", first: "consent", open: "secret" },
+                     { tag: "secret-after-consent", first: "consent-answered", open: "secret" } ]
+        }
+        function test_a_new_file_question_does_not_take_the_click_before_it(d) {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            showPage(chat, "ready", 1, "chat-a", question())
+            const turn = { Text: "x", Items: [] }
+            const confirm = () => findByName(chat, "aiShareConfirm", [], false)
+            const settle = () => {
+                waitForPolish(popupLayout)
+                wait(40)
+            }
+            const rest = () => {
+                wait(Qt.styleHints.mouseDoubleClickInterval + 60)
+                settle()
+            }
+            if (d.first === "consent") {
+                chat.openShareNotice("consent", turn)
+                rest()
+            }
+            scene.sentRequests = []
+            if (d.first === "consent-answered") {
+                chat.openShareNotice("consent", turn)
+                rest()
+                scene.queuedReplies = [{ isError: false, value: viewReply("ready", 1, "chat-a") },
+                                       { isError: true, error: { name: "org.example.SecretWarning" } }]
+                mouseClick(confirm())
+                tryCompare(chat, "shareNoticeMode", "secret", 2000)
+                scene.sentRequests = []
+            } else {
+                chat.openShareNotice(d.open, turn)
+            }
+            settle()
+            mouseClick(confirm())
+            compare(scene.sentRequests, [], "the second click of a double click")
+            compare(chat.shareNoticeMode, d.open)
+            // Nor an Enter still held from the answer before.
+            confirm().forceActiveFocus(Qt.TabFocusReason)
+            confirm().pressKey({ isAutoRepeat: true })
+            compare(scene.sentRequests, [])
+
+            // A single click a moment later.
+            rest()
+            mouseClick(confirm())
+            compare(chat.shareNoticeOpen, false)
+            compare(scene.sentRequests[0].indexOf(d.open === "consent" ? "share-accept" : "turn:"), 0)
+        }
+
+        function test_a_press_on_one_file_question_released_on_the_next_does_nothing() {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            showPage(chat, "ready", 1, "chat-a", question())
+            chat.openShareNotice("consent", { Text: "x", Items: [] })
+            const rest = () => {
+                wait(Qt.styleHints.mouseDoubleClickInterval + 60)
+                waitForPolish(popupLayout)
+                wait(40)
+            }
+            rest()
+            scene.sentRequests = []
+            mousePress(findByName(chat, "aiShareConfirm", [], false))
+            chat.openShareNotice("secret", { Text: "x", Items: [] })
+            rest()
+            mouseRelease(findByName(chat, "aiShareConfirm", [], false))
+            compare(scene.sentRequests, [])
+            compare(chat.shareNoticeMode, "secret")
+        }
+
+        function test_an_answer_counts_only_for_the_question_it_was_given_to_data() {
+            return [ { tag: "sign-out-to-consent", asked: "signout", open: "consent" },
+                     { tag: "consent-to-sign-out", asked: "consent", open: "signout" },
+                     { tag: "consent-to-secret", asked: "consent", open: "secret" } ]
+        }
+        function test_an_answer_counts_only_for_the_question_it_was_given_to(d) {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            showPage(chat, "ready", 1, "chat-a", question())
+            chat.openShareNotice(d.open, d.open === "signout" ? null : { Text: "x", Items: [] })
+            scene.sentRequests = []
+            findByName(chat, "aiShareNotice", [], false).accepted(d.asked)
+            wait(40)
+            compare(scene.sentRequests, [])
+            compare(chat.shareNoticeMode, d.open)
+        }
+
+        function test_a_copy_that_fails_is_said() {
+            const t = answerChat()
+            const panel = findAgentPanel(t.chat, [])
+            const tall = panel.height
+            t.broker.override = req => req.indexOf("answer:") === 0 ? { error: "org.example.InvalidAction" } : undefined
+            mouseClick(answerButton(t.chat, "answerCopy"))
+            tryVerify(() => t.chat.dockNoticeLines.length === 1, 1000)
+            compare(t.chat.dockNoticeLines[0], "Không sao chép được.")
+            compare(marked(t.chat), false)
+            compare(clipboard(), "untouched")
+            tryCompare(findByName(t.chat, "aiDockNotice", [], false), "said", "Không sao chép được.", 500)
+
+            t.broker.override = req => undefined
+            t.broker.parts[t.broker.chat + ":2"] = ["được rồi"]
+            // The notice takes room from the conversation, which only then follows its end
+            // again. A click in between lands where the button no longer is.
+            const again = answerButton(t.chat, "answerCopy")
+            tryVerify(() => panel.height < tall && again.mapToItem(panel, 0, again.height).y <= panel.height, 2000)
+            mouseClick(again)
+            tryVerify(() => marked(t.chat), 2000)
+            compare(t.chat.dockNoticeLines.length, 0, "the old failure is not left standing")
         }
 
         function test_damaged_chat_is_read_only() {
@@ -1593,6 +2692,7 @@ Item {
             tryVerify(() => !chat.pending && chat.viewedChat === "chat-b", 2000)
             composer.text = "Nháp B"
 
+            tryVerify(() => scene.queuedReplies.length === 0 && !chat.pending, 2000)
             scene.queuedReplies = [{
                 isError: false,
                 value: turnReply("refused-open", {
@@ -1991,6 +3091,143 @@ Item {
             }
         }
 
+        // The gear was pressed to sign out: its name does not stand beside the question,
+        // nor over the answer once the question is gone.
+        function test_the_pressed_gear_keeps_its_name_to_itself_around_the_question() {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            showPage(chat, "ready", 1, "chat-a", question())
+            const gear = findByName(chat, "aiHeaderSettings", [], false)
+            mouseMove(gear, gear.width / 2, gear.height / 2)
+            mouseClick(gear)
+            const entry = findByName(chat, "aiLogoutMenuItem", [], true)
+            tryVerify(() => entry.visible, 1000)
+            // Chosen with the keys: the pointer rests on the gear.
+            entry.triggered()
+            compare(chat.shareNoticeMode, "signout")
+            wait(600)
+            compare(gear.tip.visible, false, "beside the question")
+            keyClick(Qt.Key_Escape)
+            compare(chat.shareNoticeOpen, false)
+            tryCompare(gear, "activeFocus", true, 500)
+            compare(gear.visualFocus, true, "the ring")
+            wait(600)
+            compare(gear.tip.visible, false, "after the question")
+            mouseMove(scene, 1, 1)
+        }
+
+        function test_a_sign_out_notice_that_came_while_hidden_is_said_on_return_data() {
+            return [{ tag: "same-view", another: false }, { tag: "another-view-since", another: true }]
+        }
+        function test_a_sign_out_notice_that_came_while_hidden_is_said_on_return(d) {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            const panel = findAgentPanel(chat, [])
+            showPage(chat, "ready", 1, "chat-a", question())
+            const lockNotice = "Chưa khóa được lịch sử nên chưa đăng xuất xong. Hãy bấm Đăng xuất lại."
+            panel.said = ""
+            scene.holdReplies = true
+            scene.queuedReplies = [
+                { isError: false, value: viewReply("failed", 2, "") },
+                { isError: false, value: pollViewReply("failed", 2, "", "1:0", [errorRow(1, lockNotice)]) }
+            ]
+            verify(chat.enqueue("logout"))
+            scene.flushHeldReplies()
+            tryVerify(() => scene.heldCallbacks.length === 1, 1000)
+            // The tab is left while the page is on its way.
+            chat.visible = false
+            scene.holdReplies = false
+            scene.flushHeldReplies()
+            tryCompare(panel, "lastErrorNotice", lockNotice, 1000)
+            compare(panel.said, "", "nothing is said to a hidden tab")
+            if (d.another)
+                panel.clearAll()
+            scene.pollReply = { isError: false, value: pollViewReply("failed", 2, "", "1:0", []) }
+            chat.visible = true
+            wait(60)
+            compare(panel.said, d.another ? "" : lockNotice)
+            panel.said = ""
+            chat.visible = false
+            chat.visible = true
+            wait(60)
+            compare(panel.said, "", "said once")
+            scene.pollReply = null
+        }
+
+        // Stop's answer has no rows: whether the page brings a notice is not yet known.
+        function test_a_stop_answered_interrupted_waits_for_its_page_data() {
+            return [ { tag: "with-notice", notice: "Đã dừng theo yêu cầu.", line: false },
+                     { tag: "without-notice", notice: "", line: true } ]
+        }
+        function test_a_stop_answered_interrupted_waits_for_its_page(d) {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            const panel = findAgentPanel(chat, [])
+            showPage(chat, "streaming", 1, "chat-a", question())
+            const strip = () => findByName(chat, "aiStatusStrip", [], true)
+            scene.sentRequests = []
+            scene.holdReplies = true
+            scene.queuedReplies = [
+                { isError: false, value: viewReply("interrupted", 1, "chat-a") },
+                { isError: false, value: pollViewReply("interrupted", 1, "chat-a", "2:0",
+                                                       d.notice ? [errorRow(2, d.notice)] : []) }
+            ]
+            verify(chat.enqueue(chat.stopCommand))
+            scene.flushHeldReplies()
+            tryVerify(() => scene.heldCallbacks.length === 1, 1000)
+            wait(40)
+            compare(scene.sentRequests[1].indexOf("poll:"), 0, "the page is fetched")
+            compare(chat.phase, "interrupted")
+            compare(strip().visible, false)
+            compare(strip().said, "")
+
+            scene.holdReplies = false
+            scene.flushHeldReplies()
+            tryCompare(chat, "pageOwed", false, 1000)
+            wait(40)
+            compare(strip().visible, d.line)
+            compare(strip().said, d.line ? chat.interruptedText : "")
+            compare(panel.lastErrorNotice, d.notice)
+        }
+
+        // Between the sign-out's answer and its page nothing is known yet but that it is owed.
+        function test_a_failed_sign_out_says_only_its_own_notice_and_once() {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            const panel = findAgentPanel(chat, [])
+            showPage(chat, "ready", 1, "chat-a", question())
+            const strip = () => findByName(chat, "aiStatusStrip", [], true)
+            const lockNotice = "Chưa khóa được lịch sử nên chưa đăng xuất xong. Hãy bấm Đăng xuất lại."
+            panel.said = ""
+            scene.sentRequests = []
+            scene.holdReplies = true
+            scene.queuedReplies = [
+                { isError: false, value: viewReply("failed", 2, "") },
+                { isError: false, value: pollViewReply("failed", 2, "", "1:0", [errorRow(1, lockNotice)]) }
+            ]
+            verify(chat.enqueue("logout"))
+            scene.flushHeldReplies()
+            tryVerify(() => scene.heldCallbacks.length === 1, 1000)
+            wait(40)
+            compare(chat.phase, "failed")
+            compare(strip().visible, false, "no failed line while the page is on its way")
+            compare(strip().said, "")
+
+            scene.holdReplies = false
+            scene.flushHeldReplies()
+            tryCompare(panel, "said", lockNotice, 1000)
+            wait(40)
+            compare(strip().visible, false)
+            compare(strip().said, "")
+
+            panel.said = ""
+            scene.queuedReplies = [{ isError: false, value: pollViewReply("failed", 2, "", "1:0", []) }]
+            chat.pollNow()
+            tryCompare(chat, "pending", false, 1000)
+            wait(40)
+            compare(panel.said, "", "said once")
+        }
+
         function test_failed_sign_out_shows_notice_and_allows_retry() {
             const chat = loadChat(false)
             chat.transportEnabled = true
@@ -1998,19 +3235,19 @@ Item {
             const panel = findAgentPanel(chat, [])
             verify(composer && panel)
 
-            scene.queuedReplies = [{ isError: false, value: pollViewReply("ready", 1, "chat-a", "0:0", null, { Used: 1 }) }]
-            chat.pollNow()
-            tryCompare(chat, "pending", false, 2000)
+            showPage(chat, "ready", 1, "chat-a", question([
+                { ID: 2, Conversation: 1, Role: "assistant", Kind: "text", Text: "Câu trả lời cũ", Message: 2, Status: "done" }]))
+            compare(panel.countText("Câu trả lời cũ"), 1)
             composer.text = "Nháp cần xóa"
 
             // Broker fails LockProfile: replies State "failed" with bumped View and puts notice in panel.
-            const lockNotice = "[Không khóa được lịch sử · Chưa đăng xuất xong · Bấm Đăng xuất lại.]"
+            const lockNotice = "Chưa khóa được lịch sử nên chưa đăng xuất xong. Hãy bấm Đăng xuất lại."
             scene.sentRequests = []
             scene.queuedReplies = [
                 { isError: false, value: viewReply("failed", 2, "", { Used: 1 }) },
-                { isError: false, value: pollViewReply("failed", 2, "", "1:0", [
-                    { ID: 1, Conversation: 1, Role: "notice", Kind: "error", Text: lockNotice, Language: "" }
-                ], { Used: 1 }) }
+                // The broker's new view has this one row: it refuses a cursor past it.
+                { fn: req => req !== "poll:2:0:0" ? { isError: true, error: { name: "org.example.InvalidAction" } }
+                    : { isError: false, value: pollViewReply("failed", 2, "", "1:0", [errorRow(1, lockNotice)], { Used: 1 }) } }
             ]
             verify(chat.enqueue("logout"))
             tryVerify(() => !chat.pending && scene.sentRequests.length >= 2, 2000)
@@ -2020,7 +3257,11 @@ Item {
             compare(chat.viewNo, 2)
             compare(AiDraft.viewNo, 2)
             compare(AiDraft.get("chat-a").text, "")
-            compare(panel.countText("Không khóa được lịch sử"), 1, "failed logout notice must be visible in panel")
+            compare(panel.countText("Chưa khóa được lịch sử"), 1, "failed logout notice must be visible in panel")
+            compare(panel.countText("Câu trả lời cũ"), 0, "the old conversation is gone")
+            compare(chat.dockNoticeLines.length, 0)
+            // "Đóng và mở lại" under "Hãy bấm Đăng xuất lại" would say the opposite.
+            compare(findByName(chat, "aiStatusStrip", [], false), null)
 
             // "Đăng xuất" remains enabled in settings menu and retries cleanly to closed.
             const gear = findByName(chat, "aiHeaderSettings", [], false)
@@ -2032,9 +3273,10 @@ Item {
             scene.sentRequests = []
             scene.queuedReplies = [{ isError: false, value: viewReply("closed", 3, "", { Used: 1 }) }]
             mouseClick(logoutItem)
+            confirmSignOut(chat)
             tryVerify(() => !chat.pending && chat.phase === "closed", 2000)
             compare(scene.sentRequests[0], "logout")
-            compare(panel.countText("Không khóa được lịch sử"), 0)
+            compare(panel.countText("Chưa khóa được lịch sử"), 0)
         }
 
         function test_new_chat_while_opening_and_queued_carry() {
@@ -2064,6 +3306,7 @@ Item {
             tryVerify(() => !chat.pending && chat.viewNo === 8, 2000)
             compare(composer.text, "", "View 8 must not load View 7's in-flight draft")
             composer.text = "Nháp 8"
+            tryVerify(() => scene.queuedReplies.length === 0 && !chat.pending, 2000)
             scene.queuedReplies = [{ isError: false, value: turnReply("streaming", { poll: true, view: 8, chat: "", live: "chat-7-id", token: tok7 }) }]
             chat.pollNow()
             tryCompare(chat, "pending", false, 2000)
@@ -2081,6 +3324,7 @@ Item {
             tryVerify(() => !chat.pending && chat.viewNo === 10, 2000)
             composer.text = "Câu hỏi 10"
             let tok10 = ""
+            tryVerify(() => scene.queuedReplies.length === 0 && !chat.pending, 2000)
             scene.queuedReplies = [{ fn: function(req) {
                 tok10 = JSON.parse(req.slice(5)).Token
                 return { isError: false, value: turnReply("opening", { view: 10, chat: "", token: tok10 }) }
@@ -2094,6 +3338,7 @@ Item {
             verify(chat.newChat(false))
             tryVerify(() => !chat.pending && chat.viewNo === 11, 2000)
             compare(composer.text, "")
+            tryVerify(() => scene.queuedReplies.length === 0 && !chat.pending, 2000)
             scene.queuedReplies = [{ isError: false, value: turnReply("refused-cancelled", { poll: true, view: 11, chat: "", token: tok10 }) }]
             chat.pollNow()
             tryCompare(chat, "pending", false, 2000)
@@ -2118,6 +3363,7 @@ Item {
             verify(chat.newChat(false))
             tryVerify(() => !chat.pending && chat.viewNo === 13, 2000)
             composer.text = "Nháp 13"
+            tryVerify(() => scene.queuedReplies.length === 0 && !chat.pending, 2000)
             scene.queuedReplies = [{ isError: false, value: turnReply("refused-cancelled", { poll: true, view: 13, chat: "", token: tok12 }) }]
             chat.pollNow()
             tryCompare(chat, "pending", false, 2000)
@@ -2136,6 +3382,7 @@ Item {
 
             // Part B: chat-carry queued behind chat-open:chat-b carries chat-b's draft, not chat-a's.
             composer.text = ""
+            tryVerify(() => scene.queuedReplies.length === 0 && !chat.pending, 2000)
             scene.queuedReplies = [
                 { isError: false, value: viewReply("ready", 20, "chat-a", { Access: "ended" }) },
                 { isError: false, value: pollViewReply("ready", 20, "chat-a", "0:0", null, { Access: "ended" }) }
@@ -2144,6 +3391,7 @@ Item {
             tryVerify(() => !chat.pending && chat.viewedChat === "chat-a", 2000)
             composer.text = "Nháp A"
             AiDraft.set("chat-b", "Nháp B", 2)
+            tryVerify(() => scene.queuedReplies.length === 0 && !chat.pending, 2000)
             scene.holdReplies = true
             scene.queuedReplies = [
                 { isError: false, value: viewReply("ready", 21, "chat-b", { Access: "ended" }) },
@@ -2342,10 +3590,10 @@ Item {
 
             let view = 1
             for (const row of [
-                { state: "ready", access: "ended", used: 1, name: "Gemini 4 Hydrogen · Medium" },
-                { state: "ready", access: "damaged", used: 1, name: "Gemini 4 Hydrogen · Medium" },
-                { state: "ready", access: "failed", used: 1, name: "Gemini 4 Hydrogen · Medium" },
-                { state: "streaming", access: "ended", used: 1, name: "Gemini 4 Hydrogen · Medium", live: "chat-live" },
+                { state: "ready", access: "ended", used: 1, name: "Gemini 4 Hydrogen · Medium, đã khóa" },
+                { state: "ready", access: "damaged", used: 1, name: "Gemini 4 Hydrogen · Medium, đã khóa" },
+                { state: "ready", access: "failed", used: 1, name: "Gemini 4 Hydrogen · Medium, đã khóa" },
+                { state: "streaming", access: "ended", used: 1, name: "Gemini 4 Hydrogen · Medium, đã khóa", live: "chat-live" },
                 { state: "choose", access: "ended", used: 1, name: "Chọn mô hình" }
             ]) {
                 const extra = Object.assign({ Access: row.access, Used: row.used }, cat)
@@ -2357,7 +3605,7 @@ Item {
                 waitForPolish(popupLayout)
                 const tag = row.state + "/" + row.access
                 compare(modelChip.enabled, false, tag + " modelChip must be disabled")
-                compare(modelChip.Accessible.name, row.name, tag + " accessible name must say model only")
+                compare(modelChip.Accessible.name, row.name, tag + " accessible name says the model, and that it is locked")
                 compare(modelChip.Accessible.role, Accessible.Button, tag + " read-only modelChip role")
                 verify(findByName(modelChip, "aiModelLock", [], false) !== null, tag + " lock icon must remain visible")
                 chat.activateModelChip()
@@ -2865,6 +4113,7 @@ Item {
             tryVerify(() => !chat.pending && chat.viewNo === 6, 2000)
             composer.text = "Câu 6"
             let tok6 = ""
+            tryVerify(() => scene.queuedReplies.length === 0 && !chat.pending, 2000)
             scene.queuedReplies = [{ fn: function(req) {
                 tok6 = JSON.parse(req.slice(5)).Token
                 return { isError: false, value: turnReply("opening", { view: 6, chat: "", token: tok6 }) }
@@ -2891,6 +4140,7 @@ Item {
             tryVerify(() => !chat.pending && chat.viewNo === 7, 2000)
             composer.text = "Câu bị bỏ"
             let tok7 = ""
+            tryVerify(() => scene.queuedReplies.length === 0 && !chat.pending, 2000)
             scene.queuedReplies = [{ fn: function(req) {
                 tok7 = JSON.parse(req.slice(5)).Token
                 return { isError: false, value: turnReply("opening", { view: 7, chat: "", token: tok7 }) }
@@ -2922,6 +4172,7 @@ Item {
             tryVerify(() => !chat.pending && chat.viewNo === 8, 2000)
             composer.text = "Câu 8"
             let tok8 = ""
+            tryVerify(() => scene.queuedReplies.length === 0 && !chat.pending, 2000)
             scene.queuedReplies = [{ fn: function(req) {
                 tok8 = JSON.parse(req.slice(5)).Token
                 return { isError: false, value: turnReply("opening", { view: 8, chat: "", token: tok8 }) }
@@ -2936,6 +4187,7 @@ Item {
             verify(chat.openChat("chat-b"))
             tryVerify(() => !chat.pending && chat.viewedChat === "chat-b", 2000)
             composer.text = "Nháp B"
+            tryVerify(() => scene.queuedReplies.length === 0 && !chat.pending, 2000)
             scene.queuedReplies = [{
                 isError: false,
                 value: turnReply("streaming", { poll: true, view: 9, chat: "chat-b", live: "chat-8", token: tok8, used: 3 })
@@ -3649,7 +4901,9 @@ Item {
                 { tag: "access" },
                 { tag: "view" },
                 { tag: "another-chat" },
-                { tag: "enter-only" }
+                { tag: "enter-only" },
+                { tag: "sign-out-asked-and-cancelled" },
+                { tag: "sign-out-asked-word-ends-under-it" }
             ]
         }
 
@@ -3658,6 +4912,13 @@ Item {
             const composer = findComposer(chat, [])
             if (d.tag === "enter-only") {
                 composer.handleEnter({ modifiers: 0, accepted: true, isAutoRepeat: false }, true)
+                commit(chat, "chào")
+            } else if (d.tag.indexOf("sign-out-") === 0) {
+                mouseClick(findByName(chat, "aiSend", [], false))
+                askToSignOut(chat, false)
+                if (d.tag === "sign-out-asked-and-cancelled")
+                    mouseClick(findByName(chat, "aiShareCancel", [], false))
+                waitForPolish(popupLayout)
                 commit(chat, "chào")
             } else {
                 mouseClick(findByName(chat, "aiSend", [], false))
@@ -3932,6 +5193,7 @@ Item {
             tryVerify(() => !chat.pending && chat.viewedChat === "chat-b", 2000)
             compare(AiDraft.get("new").text, "Chưa gửi", "the unsent text must be reachable in the new chat")
             compare(composer.text, "")
+            tryVerify(() => scene.queuedReplies.length === 0 && !chat.pending, 2000)
             scene.queuedReplies = [
                 { isError: false, value: viewReply("ready", 3, "") },
                 { isError: false, value: pollViewReply("ready", 3, "", "0:0", null) }
@@ -4071,6 +5333,7 @@ Item {
             tryVerify(() => !chat.pending && chat.viewedChat === "chat-a", 2000)
             composer.text = "Hỏi A"
             let tokA = ""
+            tryVerify(() => scene.queuedReplies.length === 0 && !chat.pending, 2000)
             scene.queuedReplies = [{ fn: function(req) {
                 tokA = JSON.parse(req.slice(5)).Token
                 return { isError: false, value: turnReply("opening", { view: 2, chat: "chat-a", token: tokA }) }
@@ -4245,6 +5508,7 @@ Item {
             tryCompare(composer, "activeFocus", true, 500)
 
             // Opening "Cuộc mới" from the empty history page sends chat-new, closes the page, and focuses the composer.
+            tryVerify(() => scene.queuedReplies.length === 0 && !chat.pending, 2000)
             scene.sentRequests = []
             scene.queuedReplies = [
                 { isError: false, value: historyListJson([], { rev: 3 }) },
@@ -4585,10 +5849,7 @@ Item {
                     "pencil", "archive", "download", "trash"
                 ]
                 compare(mRows[3].enabled, true, state + ": Tải xuống… is offered")
-                compare(menu.current, 0)
-                compare(drawing.differences(mRows[0], state, "menuRow0"),
-                        state + " menuRow0: background expected none, got " + String(chat.theme.hover))
-                menu.current = -1
+                compare(menu.current, -1)
                 for (let i = 0; i < 5; ++i) {
                     const g = findGlyphInItem(mRows[i])
                     check(mRows[i], "menuRow" + i)
@@ -5188,9 +6449,11 @@ Item {
             // A turn sends immediately while history: stays unanswered.
             composer.text = "Tin nhắn khi history treo"
             scene.sentRequests = []
-            scene.queuedReplies = [{ isError: false, value: viewReply("streaming", 1, idA, { Rev: 1, Live: idA }) }]
+            scene.queuedReplies = [{ isError: false, value: pollViewReply("ready", 1, idA, "0:0", null, { Rev: 1 }) }]
             // Close history briefly just so submit() is allowed by dockActive, keeping history call unanswered?
             // No: test direct enqueue/send path while history: stays unanswered on the wire via openChat first, then close and send turn.
+            tryVerify(() => scene.queuedReplies.length === 0 && !chat.pending, 2000)
+            verify(chat.historyOpen, "History must still be open while history: is unanswered")
             scene.queuedReplies = [{ isError: false, value: viewReply("ready", 2, idB, { Rev: 1 }) }]
             verify(chat.openChat(idB), "openChat must run while history: is unanswered")
             verify(scene.sentRequests.indexOf("chat-open:" + idB) !== -1, "chat-open: must go out while history: is unanswered")
@@ -5546,7 +6809,8 @@ Item {
 
             function checkHeaderEnabled(label) {
                 compare(backBtn.enabled, backBtn.visible, label + ": back enabled follows visible")
-                compare(histBtn.enabled, histBtn.visible, label + ": history enabled follows visible")
+                compare(histBtn.enabled, histBtn.visible && chat.historyAllowed && chat.dockActive,
+                        label + ": history is enabled only where it opens")
                 compare(newBtn.enabled, newBtn.visible && header.newEnabled, label + ": new enabled follows visible && newEnabled")
                 compare(moreBtn.enabled, moreBtn.visible, label + ": more enabled follows visible")
                 compare(gearBtn.enabled, gearBtn.visible, label + ": gear enabled follows visible")
@@ -5667,7 +6931,7 @@ Item {
                 "refused chat-new must close history page")
             const notice = findByName(chat, "aiDockNotice", [], false)
             verify(notice !== null, "refused chat-new notice must be visible in the dock")
-            compare(chat.dockNoticeLines[0], "Thao tác không hợp lệ.")
+            compare(chat.dockNoticeLines[0], "Chưa thực hiện được. Hãy thử lại.")
             tryCompare(findByName(chat, "aiHeaderHistory", [], false), "activeFocus", true, 500)
         }
 
@@ -5681,15 +6945,15 @@ Item {
                 { tag: "current-row-readonly", stayOpen: false, focus: "transcriptFocus", ring: true },
                 { tag: "new-chat", stayOpen: false, focus: "composer" },
                 { tag: "refused-open", stayOpen: true, focus: "aiHistorySearchInput" },
-                { tag: "refused-new-chat", stayOpen: false, focus: "aiHeaderHistory", notice: "Thao tác không hợp lệ." },
-                { tag: "sign-out", stayOpen: false, focus: "aiHeaderHistory" },
-                { tag: "offline", stayOpen: false, focus: "aiHeaderHistory" },
-                { tag: "offline-phase", stayOpen: false, focus: "aiHeaderHistory" },
-                { tag: "login-phase", stayOpen: false, focus: "aiHeaderHistory" },
-                { tag: "protocol-error", stayOpen: false, focus: "aiHeaderHistory" },
-                { tag: "reconnect", stayOpen: false, focus: "aiHeaderHistory" },
+                { tag: "refused-new-chat", stayOpen: false, focus: "aiHeaderHistory", notice: "Chưa thực hiện được. Hãy thử lại." },
+                { tag: "sign-out", stayOpen: false, focus: "aiHeaderSettings" },
+                { tag: "offline", stayOpen: false, focus: "aiHeaderSettings" },
+                { tag: "offline-phase", stayOpen: false, focus: "aiHeaderSettings" },
+                { tag: "login-phase", stayOpen: false, focus: "aiHeaderSettings" },
+                { tag: "protocol-error", stayOpen: false, focus: "aiHeaderSettings" },
+                { tag: "reconnect", stayOpen: false, focus: "aiHeaderSettings" },
                 { tag: "share-notice", stayOpen: false, focus: "aiShareCancel" },
-                { tag: "transport-off", stayOpen: false, focus: "aiHeaderHistory" },
+                { tag: "transport-off", stayOpen: false, focus: "aiHeaderSettings" },
                 { tag: "tab-hidden-shown", stayOpen: true, focus: "aiHistorySearchInput" }
             ]
         }
@@ -6716,6 +7980,85 @@ Item {
             chat.sessionBus = baseBus
         }
 
+        // An action chosen while a poll is out waits for that poll's answer. It is kept,
+        // and the keys stay on the rows meanwhile and afterwards.
+        function test_a_row_action_chosen_while_a_poll_is_out_is_sent_after_it() {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            const rows = [1, 2, 3].map(n => historyRowObj(n, "Cuộc " + n, "today", { time: "14:0" + n }))
+            let brokerRows = rows.slice()
+            let brokerRev = 1
+            let holdPolls = false
+            const polls = []
+            const actions = []
+            const reply = value => replyObj.createObject(scene, { isError: false, value: value, error: ({ name: "" }) })
+            const status = () => ({ Live: hexId(99), Rev: brokerRev })
+            const baseBus = chat.sessionBus
+            chat.sessionBus = {
+                asyncCall: function(msg, resolve) {
+                    const req = String(msg.arguments[0])
+                    if (/^(chat-archive:|chat-delete:)/.test(req)) {
+                        actions.push({ req: req, resolve: resolve })
+                        return
+                    }
+                    const r = reply(req.indexOf("history:") === 0
+                        ? historyListJson(brokerRows, { rev: brokerRev, total: brokerRows.length })
+                        : pollViewReply("streaming", 1, hexId(1), "0:0", null, status()))
+                    if (holdPolls && req.indexOf("poll:") === 0)
+                        polls.push(() => resolve(r))
+                    else
+                        Qt.callLater(() => resolve(r))
+                }
+            }
+            chat.pollNow()
+            tryCompare(chat, "pending", false, 2000)
+            mouseClick(findByName(chat, "aiHeaderHistory", [], false))
+            tryVerify(() => collectHistoryPage(chat) !== null && collectHistoryPage(chat).rowCount === 3, 2000)
+            const page = collectHistoryPage(chat)
+            waitForPolish(page)
+
+            // Chosen from the row menu with the keys.
+            holdPolls = true
+            tryVerify(() => polls.length === 1, 1000)
+            const row = visibleHistoryRows(page, chat)[1]
+            row.forceActiveFocus(Qt.TabFocusReason)
+            keyClick(Qt.Key_Menu)
+            tryCompare(page, "rowMenuOpen", true, 1000)
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Return)
+            tryCompare(page, "rowMenuOpen", false, 1000)
+            wait(50)
+            compare(actions.length, 0, "not sent while the poll is out")
+            compare(row.activeFocus, true)
+            compare(row.visualFocus, true)
+
+            holdPolls = false
+            polls.shift()()
+            tryVerify(() => actions.length === 1, 1000)
+            compare(actions[0].req.indexOf("chat-archive:"), 0)
+            brokerRows = [rows[0], rows[2]]
+            brokerRev += 1
+            actions[0].resolve(reply(viewReply("streaming", 1, hexId(1), status())))
+            tryVerify(() => !page.busy && page.rowCount === 2, 2000)
+            tryVerify(() => visibleHistoryRows(page, chat).some(r => r.activeFocus && r.visualFocus), 1000,
+                      "the keys stay on a row")
+
+            // Confirmed, and the page left before the poll answers.
+            holdPolls = true
+            tryVerify(() => polls.length === 1, 1000)
+            page.beginDelete(hexId(3))
+            page.confirmDelete()
+            chat.closeHistory(true)
+            tryCompare(chat, "historyOpen", false, 1000)
+            compare(actions.length, 1)
+            holdPolls = false
+            polls.shift()()
+            tryVerify(() => actions.length === 2, 1000)
+            compare(actions[1].req.indexOf("chat-delete:"), 0)
+            chat.sessionBus = baseBus
+        }
+
         function test_critic_vanish_sizes_titles_late_replies_counts_and_a11y() {
             const chat = loadChat(false)
             chat.transportEnabled = true
@@ -6837,7 +8180,8 @@ Item {
             chat.chatRev = brokerRev
             tryVerify(() => !page.busy && page.rowCount === 3, 2000)
             page.requestArchive(hexId(2), true)
-            compare(heldActions.length, 1)
+            // Behind a poll that is out it goes when that has answered.
+            tryVerify(() => heldActions.length === 1, 1000)
             brokerArchived = true
             page.setArchived(true)
             tryVerify(() => !page.busy && page.shown.archived, 2000)
@@ -6851,7 +8195,7 @@ Item {
             AiDraft.set(hexId(3), "Nháp sẽ xóa", 4)
             page.beginDelete(hexId(3))
             page.confirmDelete()
-            compare(heldActions.length, 1)
+            tryVerify(() => heldActions.length === 1, 1000)
             chat.closeHistory(true)
             tryCompare(chat, "historyOpen", false, 1000)
             brokerRev += 1
@@ -7353,6 +8697,8 @@ Item {
                             found.push(what + field + " is " + got + ", not " + want)
                     }
                     let page = openedHistory(chat, 2)
+                    // Behind a poll the action waits its turn.
+                    tryCompare(chat, "pending", false, 2000)
                     acts[first](page)
                     compare(broker.held.length, 1)
                     chat.closeHistory(true)
@@ -9297,6 +10643,8 @@ Item {
             exporter.retry()
             wait(20)
             noSaveDialog(chat)
+            // It may still be waiting behind a poll of the running export.
+            tryVerify(() => b.waiting(d.held) === 1, 2000)
             b.hold = req => false
             b.release(d.held)
             tryVerify(() => b.of("export:").length === 1 && !chat.pending && chat.queuedCount === 0, 2000)

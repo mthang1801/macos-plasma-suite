@@ -48,11 +48,33 @@ Item {
             list[i]()
     }
 
+    // What the broker last said, for a poll that no test scripted: a live answer is
+    // polled on its own, whenever the machine gets to it, and an empty reply is invalid.
+    property var lastState: null
+    // Only a page is remembered: a row of the history has a State of its own, inside.
+    function remember(value) {
+        try {
+            const s = JSON.parse(String(value))
+            if (s && typeof s.State === "string" && typeof s.Used === "number")
+                lastState = s
+        } catch (e) {
+        }
+    }
+    function unchanged(req) {
+        const at = /(\d+:\d+)$/.exec(req)
+        if (!lastState || !at || req.indexOf("poll:") !== 0)
+            return undefined
+        return { value: JSON.stringify(Object.assign({}, lastState,
+            { Next: at[1], More: false, Blocks: null, Delta: "", Rejected: null, Items: undefined })) }
+    }
+
     property var fakeBus: ({
         asyncCall: function(msg, resolve, reject) {
             const req = String(msg.arguments[0])
             scene.sentRequests.push(req)
-            const queued = scene.queuedReplies.shift()
+            let queued = scene.queuedReplies.shift()
+            if (queued === undefined)
+                queued = scene.unchanged(req)
             const next = queued && typeof queued.fn === "function" ? queued.fn(req) : queued
             const reply = replyObj.createObject(scene, {
                 isError: Boolean(next && next.isError),
@@ -60,6 +82,8 @@ Item {
                 error: next && next.error !== undefined ? next.error : ({ name: "" })
             })
             const deliver = function() {
+                if (!reply.isError)
+                    scene.remember(reply.value)
                 if (reply.isError)
                     reject(reply)
                 else
@@ -83,6 +107,7 @@ Item {
             scene.heldCallbacks = []
             scene.sentRequests = []
             scene.queuedReplies = []
+            scene.lastState = null
             scene.destroyedReplies = 0
             scene.destroyedChats = 0
             scene.postDestroySignals = 0
@@ -540,16 +565,17 @@ Item {
                 "streaming Auto notice must not say Stop ends the session, got: " + noticeText.text)
 
             // Clicking ■ dispatches cancel once per answer, also after a double click while still streaming.
+            // The heartbeat of the streaming answer goes out when the machine gets to it.
+            const verbs = () => scene.sentRequests.filter(r => r.indexOf("poll:") !== 0)
             scene.queuedReplies = [{ isError: false, value: JSON.stringify({ State: "streaming", Model: "fixture", Used: 1 }) }]
             mouseClick(send)
             tryCompare(chat, "pending", false, 2000)
-            compare(scene.sentRequests.length, 1)
-            compare(scene.sentRequests[0], "cancel", "■ must dispatch cancel")
+            compare(verbs(), ["cancel"], "■ must dispatch cancel")
             compare(send.enabled, false, "■ must stay disabled after cancel until answer leaves streaming")
             mouseClick(send)
             chat.requestStop()
             compare(chat.enqueue("cancel"), false, "duplicate cancel for the same answer must be refused")
-            compare(scene.sentRequests.length, 1, "double click on ■ must send cancel only once")
+            compare(verbs(), ["cancel"], "double click on ■ must send cancel only once")
 
             // Next answer allows cancel again.
             chat.phase = "ready"
@@ -561,12 +587,15 @@ Item {
             scene.queuedReplies = [{ isError: false, value: JSON.stringify({ State: "ready", Model: "fixture", Used: 2 }) }]
             mouseClick(send)
             tryCompare(chat, "pending", false, 2000)
-            compare(scene.sentRequests.length, 2)
-            compare(scene.sentRequests[1], "cancel")
+            compare(verbs(), ["cancel", "cancel"])
 
             // Double-click while a poll is pending queues cancel once and sends it immediately after the poll.
             chat.phase = "streaming"
             chat.used = 3
+            // Nothing out and no heartbeat owed: the poll below is the one waited behind.
+            tryCompare(chat, "pending", false, 2000)
+            findByName(chat, "aiPollTimer", []).stop()
+            scene.sentRequests = []
             scene.holdReplies = true
             scene.queuedReplies = [
                 { isError: false, value: pollPage("streaming", 3) },
@@ -576,15 +605,15 @@ Item {
             mouseClick(send)
             mouseClick(send)
             chat.requestStop()
-            compare(scene.sentRequests.length, 1 + 2, "only the poll should be sent so far")
+            compare(scene.sentRequests.length, 1, "only the poll should be sent so far")
             scene.flushHeldReplies()
-            compare(scene.sentRequests.length, 4, "cancel must be sent immediately after the pending poll")
-            compare(scene.sentRequests[2], "poll:0:0")
-            compare(scene.sentRequests[3], "cancel")
+            compare(scene.sentRequests.length, 2, "cancel must be sent immediately after the pending poll")
+            compare(scene.sentRequests[0], "poll:0:0")
+            compare(scene.sentRequests[1], "cancel")
             scene.flushHeldReplies()
             compare(chat.pending, false)
             compare(send.enabled, false)
-            compare(scene.sentRequests.length, 4, "cancel must not be sent twice")
+            compare(scene.sentRequests.length, 2, "cancel must not be sent twice")
         }
 
         function test_queue_keeps_user_action_while_polling() {

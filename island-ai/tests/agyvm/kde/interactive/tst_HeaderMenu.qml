@@ -130,6 +130,7 @@ Item {
         when: windowShown
 
         function init() {
+            panel.y = 20
             panel.width = 366
             panel.height = 350
             header.title = "Island AI"
@@ -185,7 +186,7 @@ Item {
         }
 
         function test_menu_keys() {
-            opener.forceActiveFocus()
+            opener.forceActiveFocus(Qt.TabFocusReason)
             keyClick(Qt.Key_Space)
             tryCompare(menu, "opened", true)
             const row = name => find(menu.contentItem, name)
@@ -395,6 +396,7 @@ Item {
             const body = menu.contentItem
             verify(body.contentHeight > body.height, "it must scroll")
             keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Down)
             const last = find(menu.contentItem, "eLast")
             tryVerify(() => last.mapToItem(body, 0, 0).y >= -0.5
                 && last.mapToItem(body, 0, last.height).y <= body.height + 0.5,
@@ -431,6 +433,339 @@ Item {
             mouseWheel(menu.contentItem, menu.contentItem.width / 2, 20, 0, 120)
             mouseWheel(menu.background, 4, 4, 0, -120)
             compare(scene.wheelsBelow, 0)
+        }
+
+        function test_a_cut_title_is_shown_whole_on_hover() {
+            const brand = find(header, "aiHeaderBrand")
+            const title = find(header, "aiHeaderTitle")
+            header.showsChat = true
+            header.title = "So sánh ba cách lập chỉ mục cho bảng đơn hàng của kho miền Bắc trong quý bốn"
+            waitForPolish(panel)
+            wait(20)
+            compare(title.truncated, true)
+            mouseMove(brand, 40, 10)
+            wait(250)
+            compare(brand.tip.visible, false)
+            tryCompare(brand.tip, "visible", true, 600)
+            compare(brand.tip.text, header.title)
+            verify(brand.tip.y >= brand.height, "below the title")
+            mouseMove(scene, scene.width - 2, scene.height - 2)
+            tryCompare(brand.tip, "visible", false, 500)
+
+            header.title = "Ngắn"
+            waitForPolish(panel)
+            mouseMove(brand, 30, 10)
+            wait(600)
+            compare(brand.tip.visible, false, "nothing to add to a whole title")
+        }
+
+        function test_a_title_written_from_the_right_stays_at_the_left() {
+            header.title = "מסד הנתונים"
+            waitForPolish(panel)
+            compare(find(header, "aiHeaderTitle").horizontalAlignment, Text.AlignLeft)
+        }
+
+        function test_buttons_without_words_are_named_by_a_tip_data() {
+            return [
+                { tag: "settings", name: "aiHeaderSettings", words: "Cài đặt", narrow: false },
+                { tag: "history", name: "aiHeaderHistory", words: "Lịch sử", narrow: true },
+                { tag: "new", name: "aiHeaderNew", words: "Cuộc mới", narrow: true }
+            ]
+        }
+        function test_buttons_without_words_are_named_by_a_tip(d) {
+            header.newEnabled = true
+            header.showsChat = d.narrow
+            waitForPolish(panel)
+            wait(20)
+            const button = find(header, d.name)
+            mouseMove(button, button.width / 2, button.height / 2)
+            wait(250)
+            compare(button.tip.visible, false)
+            tryCompare(button.tip, "visible", true, 600)
+            compare(button.tip.text, d.words)
+            verify(button.tip.y >= button.height, "below the button")
+            mouseMove(scene, scene.width - 2, scene.height - 2)
+            tryCompare(button.tip, "visible", false, 500)
+            button.forceActiveFocus(Qt.TabFocusReason)
+            tryCompare(button.tip, "visible", true, 100, "a key does not wait")
+            mouseMove(scene, scene.width - 2, scene.height - 2)
+        }
+
+        // One tip at a time: that of the last input.
+        function test_one_tip_and_the_last_input_has_it() {
+            header.newEnabled = true
+            header.showsChat = true
+            waitForPolish(panel)
+            wait(20)
+            const gear = find(header, "aiHeaderSettings")
+            const plus = find(header, "aiHeaderNew")
+            const history = find(header, "aiHeaderHistory")
+            // An earlier test may have left the focus on one of them.
+            opener.forceActiveFocus()
+            mouseMove(gear, gear.width / 2, gear.height / 2)
+            tryCompare(gear.tip, "visible", true, 600)
+            plus.forceActiveFocus(Qt.TabFocusReason)
+            tryCompare(plus.tip, "visible", true, 100)
+            tryCompare(gear.tip, "visible", false, 100, "the keys came last")
+            // The pointer moves again, on the button it was on.
+            mouseMove(gear, gear.width / 2 + 2, gear.height / 2)
+            tryCompare(plus.tip, "visible", false, 100)
+            tryCompare(gear.tip, "visible", true, 600)
+            // And onto another one.
+            mouseMove(history, history.width / 2, history.height / 2)
+            tryCompare(history.tip, "visible", true, 600)
+            compare(gear.tip.visible, false)
+            compare(plus.tip.visible, false)
+            // It leaves: the focused button has its tip back.
+            mouseMove(scene, scene.width - 2, scene.height - 2)
+            tryCompare(plus.tip, "visible", true, 100)
+            compare(history.tip.visible, false)
+        }
+
+        function away() {
+            mouseMove(scene, scene.width - 2, scene.height - 2)
+        }
+
+        function reset() {
+            header.historyOpen = false
+            header.historyArchived = false
+            header.historySelecting = false
+            header.historySelectAllEnabled = false
+        }
+
+        // The header spans the card inside its padding: a tip stays within that.
+        function test_a_tip_stays_inside_the_card_data() {
+            const rows = []
+            for (const width of [366, 600]) {
+                rows.push({ tag: "gear-" + width, width: width, name: "aiHeaderSettings" })
+                rows.push({ tag: "back-" + width, width: width, name: "aiHeaderBack", history: true })
+                rows.push({ tag: "history-more-" + width, width: width, name: "aiHeaderMore", history: true })
+                rows.push({ tag: "select-close-" + width, width: width, name: "aiHeaderSelectClose", history: true, selecting: true })
+                rows.push({ tag: "title-" + width, width: width, name: "aiHeaderBrand", title: true })
+            }
+            rows.push({ tag: "history-366", width: 366, name: "aiHeaderHistory", chat: true })
+            rows.push({ tag: "new-366", width: 366, name: "aiHeaderNew", chat: true })
+            return rows
+        }
+        function test_a_tip_stays_inside_the_card(d) {
+            panel.width = d.width
+            reset()
+            header.newEnabled = true
+            header.showsChat = Boolean(d.chat || d.title)
+            if (d.title)
+                header.title = "So sánh ba cách lập chỉ mục cho bảng đơn hàng của kho miền Bắc trong quý bốn và cả năm sau đó"
+            header.historyOpen = Boolean(d.history)
+            header.historySelecting = Boolean(d.selecting)
+            away()
+            waitForPolish(panel)
+            wait(20)
+            const item = find(header, d.name)
+            if (d.title) {
+                mouseMove(item, 10, 10)
+            } else {
+                opener.forceActiveFocus()
+                item.forceActiveFocus(Qt.TabFocusReason)
+            }
+            tryCompare(item.tip, "visible", true, 700)
+            wait(30)
+            const left = item.tip.background.mapToItem(header, 0, 0).x
+            verify(left >= -0.5, "left of the card: " + left)
+            verify(left + item.tip.width <= header.width + 0.5, "right of the card: " + (left + item.tip.width - header.width))
+            reset()
+            away()
+            opener.forceActiveFocus()
+        }
+
+        // A card too low for the tip below the title: it goes above its item.
+        function test_a_long_tip_does_not_pass_the_bottom_of_the_card() {
+            panel.width = 366
+            panel.height = 80
+            // Room in the window above the card, as under the island's tabs.
+            panel.y = 300
+            header.showsChat = true
+            header.title = "W".repeat(200)
+            if ("card" in header)
+                header.card = panel
+            away()
+            waitForPolish(panel)
+            wait(20)
+            const brand = find(header, "aiHeaderBrand")
+            mouseMove(brand, 10, 10)
+            tryCompare(brand.tip, "visible", true, 700)
+            wait(30)
+            const top = brand.tip.background.mapToItem(panel, 0, 0).y
+            verify(brand.tip.y + brand.tip.height <= 0, "above the title: " + brand.tip.y)
+            verify(top + brand.tip.height <= panel.height, "inside the bottom: " + top + " + " + brand.tip.height)
+            away()
+            if ("card" in header)
+                header.card = null
+            panel.y = 20
+        }
+
+        function test_a_pressed_button_keeps_its_tip_away_data() {
+            return [ { tag: "mouse", key: false }, { tag: "return", key: true }, { tag: "space", key: true, space: true } ]
+        }
+        function test_a_pressed_button_keeps_its_tip_away(d) {
+            header.settingsMenu.panel = panel
+            opener.forceActiveFocus()
+            away()
+            waitForPolish(panel)
+            wait(20)
+            const gear = find(header, "aiHeaderSettings")
+            const menuOfGear = header.settingsMenu
+            mouseMove(gear, gear.width / 2, gear.height / 2)
+            tryCompare(gear.tip, "visible", true, 700)
+            if (d.key) {
+                // The pointer rests on it while the keys press it.
+                gear.forceActiveFocus(Qt.TabFocusReason)
+                keyClick(d.space ? Qt.Key_Space : Qt.Key_Return)
+            } else {
+                mouseClick(gear)
+            }
+            tryCompare(menuOfGear, "opened", true)
+            compare(gear.tip.visible, false)
+            menuOfGear.close()
+            tryCompare(menuOfGear, "visible", false)
+            wait(600)
+            compare(gear.tip.visible, false, "pressed, and the pointer has not left")
+            mouseMove(gear, gear.width / 2 + 2, gear.height / 2)
+            wait(600)
+            compare(gear.tip.visible, false, "moving on it is not leaving it")
+            away()
+            wait(20)
+            mouseMove(gear, gear.width / 2, gear.height / 2)
+            tryCompare(gear.tip, "visible", true, 700, "it left and came back")
+            away()
+            // And for the keys, only Tab brings it back.
+            opener.forceActiveFocus()
+            gear.forceActiveFocus(Qt.TabFocusReason)
+            tryCompare(gear.tip, "visible", true, 100)
+            keyClick(Qt.Key_Return)
+            tryCompare(menuOfGear, "opened", true)
+            keyClick(Qt.Key_Escape)
+            tryCompare(menuOfGear, "visible", false)
+            tryCompare(gear, "activeFocus", true)
+            compare(gear.visualFocus, true, "the ring")
+            wait(100)
+            compare(gear.tip.visible, false, "no tip with the focus given back")
+            // A key press with the pointer elsewhere takes nothing from the pointer later.
+            mouseMove(gear, gear.width / 2, gear.height / 2)
+            tryCompare(gear.tip, "visible", true, 700)
+            away()
+            opener.forceActiveFocus()
+            gear.forceActiveFocus(Qt.BacktabFocusReason)
+            tryCompare(gear.tip, "visible", true, 100)
+            opener.forceActiveFocus()
+        }
+
+        function test_a_focus_given_back_shows_the_ring_and_no_tip_data() {
+            return [ { tag: "shortcut", reason: Qt.ShortcutFocusReason }, { tag: "other", reason: Qt.OtherFocusReason } ]
+        }
+        function test_a_focus_given_back_shows_the_ring_and_no_tip(d) {
+            away()
+            waitForPolish(panel)
+            const gear = find(header, "aiHeaderSettings")
+            opener.forceActiveFocus()
+            gear.forceActiveFocus(d.reason)
+            compare(gear.activeFocus, true)
+            wait(600)
+            compare(gear.tip.visible, false)
+            opener.forceActiveFocus()
+        }
+
+        // The pointer left while the button was gone: that counts as leaving it.
+        function test_a_button_left_while_it_was_gone_names_itself_again() {
+            header.showsChat = true
+            opener.forceActiveFocus()
+            away()
+            waitForPolish(panel)
+            wait(20)
+            const history = find(header, "aiHeaderHistory")
+            mouseMove(history, history.width / 2, history.height / 2)
+            mouseClick(history)
+            header.historyOpen = true
+            waitForPolish(panel)
+            wait(50)
+            away()
+            wait(20)
+            header.historyOpen = false
+            waitForPolish(panel)
+            wait(50)
+            mouseMove(history, history.width / 2, history.height / 2)
+            tryCompare(history.tip, "visible", true, 700)
+            away()
+        }
+
+        // The focus Escape gave back asks for no tip: the pointer waits as anywhere else.
+        function test_a_focus_given_back_does_not_hurry_the_pointer_s_tip() {
+            header.settingsMenu.panel = panel
+            opener.forceActiveFocus()
+            away()
+            waitForPolish(panel)
+            wait(20)
+            const gear = find(header, "aiHeaderSettings")
+            gear.forceActiveFocus(Qt.TabFocusReason)
+            tryCompare(gear.tip, "visible", true, 100, "a key does not wait")
+            keyClick(Qt.Key_Return)
+            tryCompare(header.settingsMenu, "opened", true)
+            keyClick(Qt.Key_Escape)
+            tryCompare(header.settingsMenu, "visible", false)
+            compare(gear.visualFocus, true)
+            mouseMove(gear, gear.width / 2, gear.height / 2)
+            wait(200)
+            compare(gear.tip.visible, false, "the pointer has not rested yet")
+            tryCompare(gear.tip, "visible", true, 700)
+            away()
+            opener.forceActiveFocus()
+        }
+
+        // The button is gone while its page is shown, and comes back under the pointer.
+        function test_a_pressed_button_that_comes_back_has_no_tip() {
+            header.showsChat = true
+            opener.forceActiveFocus()
+            away()
+            waitForPolish(panel)
+            wait(20)
+            const history = find(header, "aiHeaderHistory")
+            mouseMove(history, history.width / 2, history.height / 2)
+            mouseClick(history)
+            header.historyOpen = true
+            waitForPolish(panel)
+            wait(50)
+            header.historyOpen = false
+            waitForPolish(panel)
+            wait(600)
+            compare(history.tip.visible, false)
+            away()
+            wait(20)
+            mouseMove(history, history.width / 2, history.height / 2)
+            tryCompare(history.tip, "visible", true, 700)
+            away()
+        }
+
+        // When the whole page goes, the theme goes before the tip.
+        function test_a_tip_that_outlives_its_theme_is_quiet() {
+            failOnWarning(/TypeError/)
+            const gear = find(header, "aiHeaderSettings")
+            const theme = gear.tip.theme
+            gear.tip.theme = null
+            wait(0)
+            gear.tip.theme = theme
+        }
+
+        function test_a_button_with_words_has_no_tip() {
+            header.showsChat = false
+            panel.width = 600
+            waitForPolish(panel)
+            wait(20)
+            const button = find(header, "aiHeaderHistory")
+            compare(header.iconsOnly, false)
+            mouseMove(button, button.width / 2, button.height / 2)
+            wait(600)
+            compare(button.tip.visible, false)
+            button.forceActiveFocus(Qt.TabFocusReason)
+            wait(20)
+            compare(button.tip.visible, false)
         }
 
         function test_history_button() {

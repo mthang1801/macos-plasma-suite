@@ -32,6 +32,10 @@ for item in IslandPopup IslandMorphWindow; do
         || fail "$item: the pill is not in the tab button"
 done
 
+# A layer surface over everything would hide the Island's own file dialog.
+grep -Fxq '    LayerShell.Window.layer: morphWin.fileDialogOpen && morphWin.activeFocusItem === null ? LayerShell.Window.LayerBottom : LayerShell.Window.LayerOverlay' \
+    "$work/whole/IslandMorphWindow.qml" || fail "IslandMorphWindow: the Island does not step behind its file dialog"
+
 # The three files that are patched, as one checksum.
 state() {
     cat -- "$work/$1"/{main.qml,IslandPopup.qml,IslandMorphWindow.qml} | sha256sum
@@ -65,6 +69,7 @@ stops twice "failed to patch the tab list in $work/twice/IslandMorphWindow.qml: 
 # file, anchor as it stands in the Island, name in the message
 cases=(
     'main.qml|function isTabEnabled(tabId) {|isTabEnabled'
+    'IslandMorphWindow.qml|LayerShell.Window.layer: LayerShell.Window.LayerOverlay|the layer rule'
 )
 for item in IslandPopup IslandMorphWindow; do
     cases+=(

@@ -29,7 +29,7 @@ T.Button {
         color: action.destructive ? action.theme.error
             : action.primary ? action.theme.accent
             : (action.hovered || action.down) ? action.theme.hover : "transparent"
-        border.width: action.activeFocus ? action.theme.focus : 0
+        border.width: action.visualFocus ? action.theme.focus : 0
         border.color: (action.primary || action.destructive) ? action.theme.text : action.theme.accent
     }
     contentItem: Text {
@@ -44,6 +44,11 @@ T.Button {
         color: (action.primary || action.destructive) ? action.theme.accentText : action.ink
         horizontalAlignment: Text.AlignHCenter
         verticalAlignment: Text.AlignVCenter
+    }
+
+    // A press on a button that has the focus leaves its ring behind.
+    PointHandler {
+        onActiveChanged: if (active) action.focusReason = Qt.MouseFocusReason
     }
 
     // A held key must not act again.

@@ -927,11 +927,11 @@ Item {
             verify(ring.x + ring.w - ring.bw >= cPos.x + copyCode.contentItem.width + 1,
                 "copyCode focus ring overlaps text right: innerRight=" + (ring.x + ring.w - ring.bw) + " contentRight=" + (cPos.x + copyCode.contentItem.width))
             keyClick(Qt.Key_Return)
-            tryCompare(copyCode, "text", "Đã chép", 500)
+            tryCompare(copyCode, "text", "Đã sao chép", 500)
             copyDiff.forceActiveFocus(Qt.TabFocusReason)
             tryCompare(copyDiff, "visualFocus", true, 500)
             keyClick(Qt.Key_Enter)
-            tryCompare(copyDiff, "text", "Đã chép", 500)
+            tryCompare(copyDiff, "text", "Đã sao chép", 500)
         }
 
         function test_new_messages_focus_and_return() {
@@ -1156,7 +1156,7 @@ Item {
             verify(copyBtn !== null)
             CodeBlock.waitPlaced(footTest, copyBtn)
             mouseClick(copyBtn)
-            tryCompare(copyBtn, "text", "Đã chép", 500)
+            tryCompare(copyBtn, "text", "Đã sao chép", 500)
             const activeTimers = findTimers(codeBlocks[1], [], []).filter(t => t.running)
             compare(activeTimers.length, 1, "copiedReset timer must run after clicking copyCode")
             panel.visible = false

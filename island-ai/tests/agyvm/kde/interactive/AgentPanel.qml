@@ -16,6 +16,12 @@ Item {
     property string notice: ""
     property string errorNotice: ""
     property var errorActions: []
+    // What lies under the panel and may be covered by a tip.
+    property real tipOverhang: 0
+    // For the last error notice of the conversation, with no message after it.
+    property var noticeActions: []
+    property int errorNoticeRow: -1
+    property string lastErrorNotice: ""
     readonly property bool isShown: visible && Window.window !== null && Window.window.visible
     readonly property bool transcriptFocusVisible: transcriptHost.visualFocus
     readonly property bool scrolledAbove: transcript.contentY > transcript.originY + 0.5
@@ -176,6 +182,22 @@ Item {
     property int lastRowIndex: -1
     property bool lastMsgHasText: false
     property int copiedMessage: -1
+    // News for a screen reader that nothing on the page takes the focus for.
+    property string said: ""
+    // An error that is news even when it comes with a page being read anew.
+    property string awaitedNotice: ""
+    // It has come, while the panel was hidden.
+    property bool awaitedHere: false
+    // The last question's block while its answer is on the way.
+    property int awaitedAfter: -1
+    property int lastUserId: 0
+    property bool caughtUp: false
+
+    function say(message, politeness) {
+        said = message
+        if (typeof panel.Accessible.announce === "function")
+            panel.Accessible.announce(message, politeness)
+    }
     property var pendingCopies: ({})
     property var pendingRatings: ({})
     property var nowFn: function() { return new Date() }
@@ -422,26 +444,44 @@ Item {
         blockModel.setProperty(idx, "rating", clean)
     }
 
+    // A pointer only on its way must not cover the answer with a tip.
+    Timer {
+        id: tipRest
+        interval: 400
+        onTriggered: panel.updateTipGeometry()
+    }
+
     function clearTip() {
+        tipRest.stop()
         tipItem = null
         tipBtn = null
         tipText = ""
         tipShown = false
     }
 
-    function handleTipChanged(row, btn, text, shown) {
+    function handleTipChanged(row, btn, text, shown, byPointer) {
         if (shown && isShown && text.length > 0) {
+            // New words for the tip that is up are not a new tip.
+            const wait = byPointer && !(tipBtn === btn && (tipShown || tipRest.running))
             tipItem = row
             tipBtn = btn
             tipText = text
-            updateTipGeometry()
+            if (wait) {
+                tipShown = false
+                tipRest.restart()
+            } else {
+                if (!byPointer)
+                    tipRest.stop()
+                updateTipGeometry()
+            }
         } else if (tipBtn === btn) {
             clearTip()
         }
     }
 
     function updateTipGeometry() {
-        if (!isShown || !tipBtn || !tipItem || tipText.length === 0 || height <= 0 || transcript.height <= 0) {
+        if (tipRest.running || !isShown || !tipBtn || !tipItem || tipText.length === 0
+                || height <= 0 || transcript.height <= 0) {
             tipShown = false
             return
         }
@@ -457,7 +497,7 @@ Item {
         const aboveY = r.y - theme.unit - tipH
         tipRect.width = tipW
         tipRect.x = Math.max(0, Math.min(r.x, Math.max(0, panel.width - tipW)))
-        tipRect.y = belowY + tipH <= panel.height ? belowY : Math.max(0, aboveY)
+        tipRect.y = belowY + tipH <= panel.height + tipOverhang ? belowY : Math.max(0, aboveY)
         tipShown = true
     }
 
@@ -513,6 +553,8 @@ Item {
         const out = []
         for (let i = 0; i < rows.length; ++i) {
             const del = rows[i]
+            if (del.noticeStrip && isButtonPartlyInView(del.noticeStrip.actionAt(0)))
+                out.push(del.noticeStrip.actionAt(0))
             if (del.copyCodeBtn && isButtonPartlyInView(del.copyCodeBtn))
                 out.push(del.copyCodeBtn)
             const actions = del.answerActionsItem
@@ -589,11 +631,62 @@ Item {
         return false
     }
 
+    function scrollByKey(dy) {
+        autoScrolling = true
+        transcript.contentY += dy
+        // Where the list starts and ends is an estimate until the rows are there.
+        transcript.forceLayout()
+        transcript.contentY = Math.max(transcript.originY - transcript.topMargin,
+            Math.min(maxContentY(), transcript.contentY))
+        lastContentY = transcript.contentY
+        autoScrolling = false
+        pruneCodeHolds()
+        atTail = endShown()
+        if (atTail && !holdingCode)
+            hasNewMessages = false
+        updateTipGeometry()
+    }
+
+    function handleScrollKey(event) {
+        if (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))
+            return
+        const shift = Boolean(event.modifiers & Qt.ShiftModifier)
+        if (shift && event.key !== Qt.Key_Space)
+            return
+        const view = Math.max(48, transcript.height - 48)
+        // Read before the jump, which may destroy the row that has the keys.
+        const held = Window.window ? Window.window.activeFocusItem : null
+        if (event.key === Qt.Key_Home) {
+            transcript.positionViewAtBeginning()
+            transcript.forceLayout()
+            transcript.positionViewAtBeginning()
+        } else if (event.key === Qt.Key_End) {
+            scrollToLatest()
+        } else {
+            const step = event.key === Qt.Key_Up ? -48 : event.key === Qt.Key_Down ? 48
+                : event.key === Qt.Key_PageUp ? -view : event.key === Qt.Key_PageDown ? view
+                : event.key === Qt.Key_Space ? (shift ? -view : view) : 0
+            if (step === 0)
+                return
+            scrollByKey(step)
+        }
+        event.accepted = true
+        // A button that left the view goes with its row, and would take the keys along.
+        if (held && held !== transcriptHost
+                && (Window.window.activeFocusItem !== held || !isButtonPartlyInView(held)))
+            transcriptHost.forceActiveFocus(Qt.TabFocusReason)
+    }
+
     Component.onCompleted: refreshToday()
 
     onIsShownChanged: {
         if (isShown) {
             refreshToday()
+            if (awaitedHere) {
+                say(awaitedNotice, Accessible.Assertive)
+                awaitedNotice = ""
+                awaitedHere = false
+            }
         } else {
             stopCopied()
             clearTip()
@@ -617,6 +710,12 @@ Item {
         lastMsgId = -1
         lastMsgFirstIndex = -1
         lastRowIndex = -1
+        errorNoticeRow = -1
+        lastErrorNotice = ""
+        awaitedHere = false
+        awaitedAfter = -1
+        lastUserId = 0
+        caughtUp = false
         lastMsgHasText = false
         lastConv = -1
         lastRole = ""
@@ -834,8 +933,14 @@ Item {
             clearAll()
         const blocks = p.Blocks || []
         const added = next.n - committedCount
-        if (added < 0 || added > blocks.length || (!added && next.k <= previewOffset))
+        // "connecting" too: a short answer may be done before the next poll.
+        const awaits = (p.State === "streaming" || p.State === "connecting") && p.More !== true
+        if (added < 0 || added > blocks.length || (!added && next.k <= previewOffset)) {
+            if (awaits)
+                awaitedAfter = lastUserId
             return
+        }
+        let answered = false
         if (added) {
             clearPreview()
             previewOffset = 0
@@ -907,6 +1012,28 @@ Item {
                 rating: rating,
                 showActions: showActions
             })
+            if (role === "user")
+                lastUserId = msgId
+            else if (role === "assistant" && status === "done" && awaitedAfter >= 0 && msgId > awaitedAfter) {
+                awaitedAfter = -1
+                answered = true
+            }
+            if (role === "notice" && kind === "error") {
+                errorNoticeRow = rowIndex
+                lastErrorNotice = body
+                // Not the ones that were there when the conversation was read.
+                const awaited = body === awaitedNotice
+                if ((caughtUp || awaited) && isShown) {
+                    if (awaited)
+                        awaitedNotice = ""
+                    say(body, Accessible.Assertive)
+                } else if (awaited) {
+                    awaitedHere = true
+                }
+            } else if (role === "user" || role === "assistant") {
+                errorNoticeRow = -1
+                lastErrorNotice = ""
+            }
             // The broker marks Status on the answer's last block, which may arrive in a later poll.
             if (!firstInMsg && lastMsgFirstIndex >= 0 && lastMsgFirstIndex < rowIndex
                     && status.length > 0 && blockModel.get(lastMsgFirstIndex).status !== status) {
@@ -929,6 +1056,13 @@ Item {
         if (p.State === "streaming" && next.k > previewOffset)
             appendPreview(p.Delta)
         previewOffset = next.k
+        // After the blocks: the answers of earlier turns are not the awaited one.
+        if (awaits)
+            awaitedAfter = lastUserId
+        if (p.More !== true)
+            caughtUp = true
+        if (answered && isShown)
+            say("Gemini đã trả lời xong", Accessible.Polite)
         hasNewMessages = !followTail
         scheduleTailLayout()
     }
@@ -1003,7 +1137,10 @@ Item {
         activeFocusOnTab: true
         background: null
 
-        Keys.onPressed: event => panel.handleTranscriptTab(event)
+        Keys.onPressed: event => {
+            if (!panel.handleTranscriptTab(event))
+                panel.handleScrollKey(event)
+        }
         onActiveFocusChanged: {
             if (activeFocus && focusReason === Qt.BacktabFocusReason && !panel.skipBackRedirect) {
                 const buttons = panel.tabButtonsInView()
@@ -1016,6 +1153,8 @@ Item {
             id: transcript
             objectName: "transcript"
             activeFocusOnTab: false
+            // Up and Down scroll a step (handleScrollKey), not to another row.
+            keyNavigationEnabled: false
             clip: true
             cacheBuffer: 64
             topMargin: 0
@@ -1186,6 +1325,10 @@ Item {
                         readonly property string headerStatus: isAssistant && Boolean(model && model.firstInMsg)
                             ? panel.headerStatusText(model.status) : ""
                         implicitHeight: eCol.implicitHeight + topGap
+                        readonly property int rowModelIndex: index
+                        readonly property Item copyCodeBtn: null
+                        readonly property Item answerActionsItem: null
+                        readonly property Item noticeStrip: eStrip
 
                         Column {
                             id: eCol
@@ -1226,11 +1369,16 @@ Item {
                             }
 
                             AiStrip {
+                                id: eStrip
                                 width: parent.width
                                 theme: panel.theme
                                 kind: "error"
                                 text: model.body
                                 textObjectName: "blockText"
+                                tabStop: false
+                                announces: false
+                                actions: eRow.rowModelIndex === panel.errorNoticeRow ? panel.noticeActions : []
+                                onActionFocused: button => panel.ensureItemVisible(button)
                             }
                         }
                     }
@@ -1365,7 +1513,7 @@ Item {
                                 todayKey: panel.todayKey
                                 onCopyClicked: msg => panel.requestCopy(msg)
                                 onRateClicked: (msg, val) => panel.requestRate(msg, val)
-                                onTipChanged: (btn, text, shown) => panel.handleTipChanged(pRow, btn, text, shown)
+                                onTipChanged: (btn, text, shown, byPointer) => panel.handleTipChanged(pRow, btn, text, shown, byPointer)
                                 onFocusEntered: item => panel.ensureItemVisible(item)
                             }
                         }
@@ -1471,7 +1619,7 @@ Item {
                                             activeFocusOnTab: false
                                             hoverEnabled: true
                                             onVisualFocusChanged: if (visualFocus) panel.ensureItemVisible(copyBtn)
-                                            text: codeBox.copied ? "Đã chép" : "Sao chép"
+                                            text: codeBox.copied ? "Đã sao chép" : "Sao chép"
                                             Accessible.name: copyBtn.text
                                             font.family: panel.theme.sansFamily
                                             font.pixelSize: panel.theme.metaSize
@@ -1481,7 +1629,7 @@ Item {
 
                                             Timer {
                                                 id: copiedReset
-                                                interval: 1400
+                                                interval: 2000
                                                 repeat: false
                                                 running: false
                                                 onTriggered: codeBox.copied = false
@@ -1620,7 +1768,7 @@ Item {
                                 todayKey: panel.todayKey
                                 onCopyClicked: msg => panel.requestCopy(msg)
                                 onRateClicked: (msg, val) => panel.requestRate(msg, val)
-                                onTipChanged: (btn, text, shown) => panel.handleTipChanged(cRow, btn, text, shown)
+                                onTipChanged: (btn, text, shown, byPointer) => panel.handleTipChanged(cRow, btn, text, shown, byPointer)
                                 onFocusEntered: item => panel.ensureItemVisible(item)
                             }
                         }

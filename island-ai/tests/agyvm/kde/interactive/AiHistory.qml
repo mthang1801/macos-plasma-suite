@@ -130,9 +130,13 @@ Item {
     property int groupHeadingCount: 0
     property bool syncing: false
     property bool suppressSearch: false
+    // Typed in since the list was last asked for by other means.
+    property bool searchEdited: false
 
     // Shared row menu target; cleared only when the row closes, vanishes or moves.
     property string menuRowId: ""
+    property bool exportNoteShown: false
+    property bool answerNoteShown: false
     readonly property var menuRow: shown.rows[findRowIndex(menuRowId)] || null
     readonly property string menuRowTitle: menuRow ? menuRow.title : ""
     readonly property bool menuRowPinned: menuRow !== null && menuRow.pinned
@@ -159,6 +163,34 @@ Item {
     property bool askAllActive: false
     property string lastRowFocusId: ""
     property int selectGen: 0
+    // Unlike lastRowFocusId, kept while the focus is off the page.
+    property string tabMemory: ""
+    property string tabRowId: ""
+    // The row title's tooltip goes with the last input: the row the pointer moved onto,
+    // or the row the keys brought the focus to.
+    property Item hoveredRow: null
+    property Item keyRow: null
+    property bool tipByPointer: false
+    readonly property Item tipRow: hoveredRow && (tipByPointer || !keyRow) ? hoveredRow : keyRow
+    onKeyRowChanged: {
+        if (keyRow)
+            tipByPointer = false
+    }
+    // Only a pointer that moves counts, not a list that scrolls under a resting one.
+    HoverHandler {
+        property point at
+        onPointChanged: {
+            const now = point.scenePosition
+            if (hovered && (now.x !== at.x || now.y !== at.y))
+                history.tipByPointer = true
+            at = now
+        }
+    }
+
+    // A question shows the ring on its safe button however it was opened. Opened by
+    // the pointer, that ring does not say the keys are in use.
+    property Item ringOnly: null
+    function ringByKey(item) { return Boolean(item && item.visualFocus === true && item !== ringOnly) }
 
     // What had the focus on this page, and so where it goes when that goes away.
     property Item focused: null
@@ -181,6 +213,13 @@ Item {
         interval: history.undoDurationMs
         repeat: false
         onTriggered: history.clearUndo()
+    }
+
+    // Not Qt.callLater: the view still moves while the page is destroyed.
+    Timer {
+        id: tabSync
+        interval: 0
+        onTriggered: history.syncTabRow()
     }
 
     Connections {
@@ -234,15 +273,22 @@ Item {
         undoTimer.stop()
         undoItem = { id: id, title: title, nextId: near ? near.nextId : "", prevId: near ? near.prevId : "" }
         undoRemainingMs = undoDurationMs
-        if (!undoHover.hovered) { undoStartedAt = Date.now(); undoTimer.interval = undoRemainingMs; undoTimer.start() }
+        if (!undoHeld) { undoStartedAt = Date.now(); undoTimer.interval = undoRemainingMs; undoTimer.start() }
     }
 
-    function syncUndoHover() {
+    // While a name is edited, Ctrl+Z is the text's.
+    readonly property bool undoByKey: active && undoVisible && editingRowId === ""
+    // The time to undo stands still under the pointer, or a focus that came by key.
+    readonly property bool undoHeld: undoHover.hovered
+        || Logic.isWithin(focused, undoStrip) && focused.visualFocus === true
+    onUndoHeldChanged: syncUndoHold()
+
+    function syncUndoHold() {
         if (!undoItem || hasOpenAction(undoItem.id)) return
-        if (undoHover.hovered && undoTimer.running) {
+        if (undoHeld && undoTimer.running) {
             undoRemainingMs = Math.max(1, undoRemainingMs - Math.max(0, Date.now() - undoStartedAt))
             undoTimer.stop()
-        } else if (!undoHover.hovered && !undoTimer.running && undoRemainingMs > 0) {
+        } else if (!undoHeld && !undoTimer.running && undoRemainingMs > 0) {
             undoStartedAt = Date.now(); undoTimer.interval = undoRemainingMs; undoTimer.start()
         }
     }
@@ -258,7 +304,7 @@ Item {
         return -1
     }
 
-    function activeFocusByKey() { return Boolean(focused && focused.visualFocus === true) }
+    function activeFocusByKey() { return ringByKey(focused) }
     function renameComposing() { const row = editingRowId ? workRow() : null; return row !== null && row.composing }
 
     // The view keeps the row in work as its current item, also far out of sight,
@@ -306,22 +352,49 @@ Item {
             return
         }
         endLeftWork()
+        reveal(cur)
         noteFocus()
+    }
+
+    // Tab can reach a row, its button or its field after it was scrolled away.
+    function reveal(item) {
+        if (!item || (item.focusReason !== Qt.TabFocusReason && item.focusReason !== Qt.BacktabFocusReason
+                && item.focusReason !== Qt.ShortcutFocusReason))
+            return
+        const i = findRowIndex(rowIdOf(item))
+        if (i < 0) return
+        const del = historyList.itemAtIndex(i)
+        if (!del || !Logic.wholeInList(historyList, del.rowItem))
+            historyList.positionViewAtIndex(i, ListView.Contain)
+    }
+
+    // The list is entered at the row last focused, or where the user is looking.
+    function syncTabRow() {
+        let id = workRowId || rowIdOf(Window.activeFocusItem)
+        if (id === "") {
+            const del = historyList.itemAtIndex(findRowIndex(tabMemory))
+            id = del && Logic.wholeInList(historyList, del.rowItem) ? tabMemory : Logic.firstRowInView(historyList)
+        }
+        tabRowId = id
     }
 
     function noteFocus() {
         const cur = Window.activeFocusItem
         if (!cur || !usable(cur)) return
+        if (cur !== ringOnly) ringOnly = null
         const id = rowIdOf(cur)
-        if (id !== "")
+        if (id !== "") {
             lastRowFocusId = id
+            tabMemory = id
+        }
+        syncTabRow()
         if (undoItem && undoStrip.containsItem(cur))
-            held = { id: undoItem.id, nextId: undoItem.nextId, prevId: undoItem.prevId, byKey: cur.visualFocus === true }
+            held = { id: undoItem.id, nextId: undoItem.nextId, prevId: undoItem.prevId, byKey: ringByKey(cur) }
         else if (Logic.isWithin(cur, exportStrip) || askAllActive && Logic.isWithin(cur, deleteAllAsk)
                 || selectMode && (Logic.isWithin(cur, historyBar) || selectLiveStrip.containsItem(cur)))
-            held = Object.assign(neighborsOf(lastRowFocusId), { byKey: cur.visualFocus === true })
+            held = Object.assign(neighborsOf(lastRowFocusId), { byKey: ringByKey(cur) })
         else if (Logic.isWithin(cur, history))
-            held = Object.assign(neighborsOf(id), { byKey: cur.visualFocus === true || id !== "" && id === editingRowId })
+            held = Object.assign(neighborsOf(id), { byKey: ringByKey(cur) || id !== "" && id === editingRowId })
         else if (!Logic.isWithin(cur, rowMenu.contentItem.parent)) {
             held = null
             if (!selectMode && cur.objectName !== "aiHeaderMore" && !Logic.isWithin(cur, historyMenu.contentItem.parent))
@@ -351,7 +424,13 @@ Item {
             if (i >= 0 && !to.follow && !Logic.rowInSight(historyList, i)) i = Logic.nearestInView(historyList, i)
             if (i < 0) i = findRowIndex(to.nextId)
             if (i < 0) i = findRowIndex(to.prevId)
-            done = i >= 0 && focusRow(i, reason)
+            // After the pointer the list stays where it is, so what takes the place of a
+            // row that left is one in sight.
+            if (i >= 0 && !to.byKey && findRowIndex(to.id) < 0 && !Logic.rowInSight(historyList, i)) {
+                const near = Logic.nearestInView(historyList, i)
+                if (near >= 0) i = near
+            }
+            done = i >= 0 && focusRow(i, reason, !to.byKey)
         }
         if (!done) focusItem((hasError && errorStrip.actionAt(0)) || searchInput, reason)
         syncing = false
@@ -365,10 +444,11 @@ Item {
         return true
     }
 
-    function focusRow(index, reason) {
+    // With stay, a row that is only partly in view is left there.
+    function focusRow(index, reason, stay) {
         let del = historyList.itemAtIndex(index)
         // No new layout for a row in view: the view may be in the middle of one.
-        if (!del || !Logic.wholeInList(historyList, del.rowItem)) {
+        if (!del || !(stay ? Logic.rowInSight(historyList, index) : Logic.wholeInList(historyList, del.rowItem))) {
             historyList.positionViewAtIndex(index, ListView.Contain); historyList.forceLayout()
             del = historyList.itemAtIndex(index)
         }
@@ -383,6 +463,24 @@ Item {
     function stepFocusRow(index, delta) {
         if (rowsModel.count > 0)
             focusRow(Math.max(0, Math.min(rowsModel.count - 1, index + delta)), Qt.TabFocusReason)
+    }
+
+    function jumpFocusRow(index, key) {
+        if (key === Qt.Key_Home) {
+            historyList.positionViewAtBeginning(); historyList.forceLayout()
+            focusRow(0, Qt.TabFocusReason)
+        } else if (key === Qt.Key_End) {
+            focusRow(rowsModel.count - 1, Qt.TabFocusReason)
+        } else {
+            // On from what is wholly in view, so that no row is passed unseen.
+            const down = key === Qt.Key_PageDown, whole = Logic.wholeRows(historyList)
+            let to = whole.first < 0 ? index + (down ? 1 : -1)
+                : down ? Math.max(whole.last, index) + 1 : Math.min(whole.first, index) - 1
+            to = Math.max(0, Math.min(rowsModel.count - 1, to))
+            historyList.positionViewAtIndex(to, down ? ListView.Beginning : ListView.End)
+            historyList.forceLayout()
+            focusRow(to, Qt.TabFocusReason)
+        }
     }
 
     // The row in work stays the current item, so that its delegate, its text and
@@ -403,7 +501,7 @@ Item {
         syncing = was
     }
 
-    function beginWork(id, confirm) {
+    function beginWork(id, confirm, byKey) {
         if (!active || selectMode || !id || hasOpenAction(id)) return
         const idx = findRowIndex(id)
         if (idx < 0) return
@@ -415,12 +513,13 @@ Item {
         confirmRowId = confirm ? id : ""
         syncKeptRow()
         focusWork()
+        ringOnly = confirm && byKey === false ? Window.activeFocusItem : null
         syncing = false
         noteFocus()
     }
 
     function beginRename(id) { beginWork(id, false) }
-    function beginDelete(id) { beginWork(id, true) }
+    function beginDelete(id, byKey) { beginWork(id, true, byKey) }
 
     function updateRename(id, text, cursor, selStart, selEnd) {
         if (editingRowId === id)
@@ -490,7 +589,7 @@ Item {
         const vanishing = cur !== null && (Logic.isWithin(cur, historyBar) || selectLiveStrip.containsItem(cur)
             || cur.objectName === "aiHeaderSelectClose" || cur.objectName === "aiHeaderSelectAll")
         const target = held || (lastRowFocusId !== "" ? neighborsOf(lastRowFocusId) : {})
-        const useKey = byKey === undefined ? Boolean((vanishing && cur && cur.visualFocus) || target.byKey) : Boolean(byKey)
+        const useKey = byKey === undefined ? Boolean((vanishing && ringByKey(cur)) || target.byKey) : Boolean(byKey)
         syncing = true
         selectMode = false
         clearSelection()
@@ -575,7 +674,8 @@ Item {
         syncing = true
         endWork(); noteAction()
         askAllActive = true
-        deleteAllAsk.focusCancel(byKey)
+        deleteAllAsk.focusCancel()
+        ringOnly = byKey ? null : Window.activeFocusItem
         syncing = false
         noteFocus()
     }
@@ -603,8 +703,10 @@ Item {
         if (!canActOnSelection() || bulkPending || hasLiveSelected) return
         noteAction()
         syncing = true
+        const k = byKey === undefined ? activeFocusByKey() : Boolean(byKey)
         confirmManyActive = true
-        historyBar.focusCancel(byKey === undefined ? activeFocusByKey() : Boolean(byKey))
+        historyBar.focusCancel(true)
+        ringOnly = k ? null : Window.activeFocusItem
         syncing = false
         noteFocus()
     }
@@ -697,7 +799,7 @@ Item {
         const info = takeAction(req)
         if (info) {
             if (info.kind === "archive" && undoItem && undoItem.id === info.id)
-                syncUndoHover()
+                syncUndoHold()
             if (info.kind === "delete" && confirmRowId === info.id)
                 cancelWork(info.byKey)
             if (info.kind === "delete-all")
@@ -729,19 +831,22 @@ Item {
         closeMenus()
         held = null
         lastRowFocusId = ""
+        tabMemory = ""
         syncing = true
         selectMode = false; clearSelection()
         askAllActive = false
         clearUndo(); endWork(); noteAction(); openActions = ({})
         emptyInput(); query = ""; load = null; shown = Logic.emptyShown()
-        hasError = false; nextError = false; groupHeadingCount = 0
+        hasError = false; nextError = false; groupHeadingCount = 0; searchEdited = false
         rowsModel.clear()
         syncing = false
     }
 
     function retry() {
         if (!active) return
-        searchDebounce.stop(); query = Logic.cleanSearch(searchInput.text, maxSearchBytes); hasError = false; refresh()
+        searchDebounce.stop(); query = Logic.cleanSearch(searchInput.text, maxSearchBytes); hasError = false
+        searchEdited = false
+        refresh()
     }
 
     function retryNext() { if (nextError) loadNext() }
@@ -766,9 +871,10 @@ Item {
         const cur = Window.activeFocusItem
         const gone = cur !== null && (rowIdOf(cur) !== "" || undoStrip.containsItem(cur)
             || Logic.isWithin(cur, deleteAllAsk) || Logic.isWithin(cur, exportStrip))
-        const byKey = gone && (cur.visualFocus === true || editingRowId !== "")
+        const byKey = gone && (ringByKey(cur) || editingRowId !== "")
         held = null
         lastRowFocusId = ""
+        tabMemory = ""
         syncing = true
         selectMode = false; clearSelection()
         askAllActive = false
@@ -776,7 +882,7 @@ Item {
         if (gone) focusItem(searchInput, byKey ? Qt.TabFocusReason : Qt.MouseFocusReason)
         clearUndo(); noteAction()
         syncing = false
-        emptyInput(); query = ""; hasError = false
+        emptyInput(); query = ""; hasError = false; searchEdited = false
         noteFocus()
         refresh()
     }
@@ -803,11 +909,20 @@ Item {
         return -1
     }
 
-    function updateRowMenuAbove(anchor) {
+    // While the menu is open its entries keep their place, so which notes it has
+    // room for is decided only when it opens.
+    function updateRowMenuAbove(anchor, opening) {
         if (!anchor) return
         const pos = anchor.mapToItem(panel, 0, 0)
-        const expectedHeight = shown.archived ? (4 * theme.control + 25) : (5 * theme.control + 25 + (menuRowLive ? (theme.metaLine + 8) : 0))
+        const note = theme.metaLine + 8
+        if (opening)
+            answerNoteShown = menuRowLive && !shown.archived
+        let expectedHeight = (shown.archived ? 4 : 5) * theme.control + 25 + (answerNoteShown ? note : 0)
         const roomAbove = pos.y - 8, roomBelow = panel.height - (pos.y + anchor.height) - 8
+        // Beside the note about the answer, the one about the file only where both fit.
+        if (opening)
+            exportNoteShown = !canDownload && (!answerNoteShown || expectedHeight + note <= Math.max(roomAbove, roomBelow))
+        if (exportNoteShown) expectedHeight += note
         rowMenu.above = roomBelow < expectedHeight && roomAbove > roomBelow
     }
 
@@ -877,6 +992,7 @@ Item {
         syncOpenRowMenu(place)
         heal()
         if (held) held.follow = false
+        syncTabRow()
     }
 
     function appendRows(added, rows) {
@@ -892,6 +1008,7 @@ Item {
         Logic.restorePlace(historyList, rows, place)
         syncing = false
         syncOpenRowMenu(place)
+        syncTabRow()
     }
 
     function reply(serial, data, error) {
@@ -908,6 +1025,7 @@ Item {
             request(load.serial, load.verb)
             return
         }
+        const wasLoaded = shown.loaded, failedBefore = hasError
         shown = res.shown
         if (res.mode === "error-full") {
             selectAllRun = null
@@ -919,6 +1037,10 @@ Item {
             syncing = false
             closeMenus()
             heal()
+            // Not from someone at the field again: after the error was shown, or typing.
+            if (!wasLoaded && !failedBefore && !searchEdited && !searchComposing
+                    && searchInput.activeFocus && searchInput.text === "" && errorStrip.actionAt(0))
+                focusItem(errorStrip.actionAt(0), Qt.TabFocusReason)
             return
         }
         if (res.mode === "error-next") {
@@ -996,7 +1118,7 @@ Item {
             historyList.forceLayout()
         }
         menuRowId = id
-        updateRowMenuAbove(anchor)
+        updateRowMenuAbove(anchor, true)
         rowMenu.openAt(anchor)
     }
 
@@ -1034,11 +1156,8 @@ Item {
             applyArchivedChange()
     }
 
-    onMenuRowLiveChanged: {
-        if (rowMenuOpen)
-            updateRowMenuAbove(rowMenu.anchorItem)
-    }
 
+    onWorkRowIdChanged: syncTabRow()
     onRevChanged: refresh()
     // The question named a number, and nothing is deleted while an answer runs.
     onSelectedCountChanged: cancelDeleteMany()
@@ -1051,6 +1170,15 @@ Item {
 
     Keys.onEscapePressed: event => {
         event.accepted = history.handleEscape()
+    }
+
+    // A text field with the focus keeps the key for its own text.
+    Shortcut {
+        sequences: [StandardKey.Undo]
+        context: Qt.WindowShortcut
+        autoRepeat: false
+        enabled: history.undoByKey
+        onActivated: history.triggerUndo()
     }
 
     Component.onCompleted: {
@@ -1140,6 +1268,7 @@ Item {
             onTextChanged: {
                 if (history.suppressSearch || !history.active)
                     return
+                history.searchEdited = true
                 if (!inputMethodComposing) {
                     const cleaned = Logic.cleanSearch(text, history.maxSearchBytes)
                     if (cleaned !== text) {
@@ -1157,6 +1286,15 @@ Item {
             Keys.onEscapePressed: event => {
                 event.accepted = history.handleEscape()
             }
+            // The field takes the key even with nothing of its own to undo.
+            // A property, so that a test can stand in for a held key.
+            property var undoKey: function (event) {
+                if (event.matches(StandardKey.Undo) && !event.isAutoRepeat && !canUndo && history.undoByKey) {
+                    history.triggerUndo()
+                    event.accepted = true
+                }
+            }
+            Keys.onPressed: event => undoKey(event)
         }
 
         // T.TextField draws no placeholder of its own.
@@ -1277,7 +1415,7 @@ Item {
             CenterText {
                 objectName: "aiHistoryCenterTitle"
                 visible: !history.isLoading && history.shown.search.length === 0
-                text: "Chưa có cuộc trò chuyện nào."
+                text: history.shown.archived ? "Chưa có cuộc nào được lưu trữ." : "Chưa có cuộc trò chuyện nào."
                 font.pixelSize: history.theme.titleSize
                 font.weight: Font.DemiBold
                 lineHeight: history.theme.titleLine
@@ -1384,11 +1522,14 @@ Item {
                 if (!history.syncing)
                     history.closeRowMenu()
                 history.maybeLoadMore()
+                tabSync.restart()
             }
+            onContentHeightChanged: tabSync.restart()
             onHeightChanged: {
                 if (!history.syncing)
                     history.syncOpenRowMenu(null)
                 history.maybeLoadMore()
+                tabSync.restart()
             }
 
             delegate: FocusScope {
@@ -1455,6 +1596,21 @@ Item {
                     renameSpec: history.renameState && history.renameState.id === slot.chatId ? history.renameState : null
                     canSaveRename: history.editingRowId === slot.chatId && history.canSaveRename
                     confirming: history.confirmRowId === slot.chatId
+                    tabStop: history.tabRowId === slot.chatId
+                    // One tooltip at most, and none over a menu.
+                    tipAllowed: !history.rowMenuOpen && !history.historyMenuOpen && history.tipRow === rowControl
+                    onVisualFocusChanged: {
+                        if (visualFocus)
+                            history.keyRow = rowControl
+                        else if (history.keyRow === rowControl)
+                            history.keyRow = null
+                    }
+                    onHoveredChanged: {
+                        if (hovered)
+                            history.hoveredRow = rowControl
+                        else if (history.hoveredRow === rowControl)
+                            history.hoveredRow = null
+                    }
                     inView: slot.y + y >= historyList.contentY - 0.5
                         && slot.y + y + height <= historyList.contentY + historyList.height + 0.5
                     onClicked: {
@@ -1470,6 +1626,7 @@ Item {
                     onConfirmCancelRequested: byKey => history.cancelDelete(byKey)
                     onConfirmDeleteRequested: byKey => history.confirmDelete(byKey)
                     onStepFocus: (idx, delta) => history.stepFocusRow(idx, delta)
+                    onJumpFocus: (idx, key) => history.jumpFocusRow(idx, key)
                 }
             }
         }
@@ -1486,14 +1643,46 @@ Item {
                 id: thumbHover
             }
 
+            MouseArea {
+                id: thumbDrag
+                anchors.fill: parent
+                enabled: scrollThumb.visible
+                preventStealing: true
+                // Where in the thumb it was taken, as a share of its height.
+                property real grab: 0.5
+
+                function moveTo(y) {
+                    const share = Math.max(0, Math.min(1,
+                        (y - grab * scrollThumb.height) / Math.max(1, height - scrollThumb.height)))
+                    // The view only estimates its height and origin, so both come from it: an
+                    // exact height would point past the last row. The ends are asked for by name.
+                    if (share <= 0)
+                        historyList.positionViewAtBeginning()
+                    else if (share >= 1)
+                        historyList.positionViewAtEnd()
+                    else
+                        historyList.contentY = historyList.originY
+                            + share * Math.max(0, historyList.contentHeight - historyList.height)
+                }
+
+                onPressed: mouse => {
+                    const onThumb = mouse.y >= scrollThumb.y && mouse.y <= scrollThumb.y + scrollThumb.height
+                    grab = onThumb ? (mouse.y - scrollThumb.y) / Math.max(1, scrollThumb.height) : 0.5
+                    if (!onThumb)
+                        moveTo(mouse.y)
+                }
+                onPositionChanged: mouse => moveTo(mouse.y)
+            }
+
             AiScrollThumb {
                 id: scrollThumb
                 theme: history.theme
                 view: historyList
                 trailing: historyList.contentHeight - history.totalListHeight
-                thumbWidth: history.listHovered ? history.theme.over : history.theme.thumb
+                readonly property bool held: history.listHovered || thumbDrag.pressed
+                thumbWidth: held ? history.theme.over : history.theme.thumb
                 minHeight: history.theme.minimum
-                thumbColor: history.listHovered ? history.theme.secondary : history.theme.outline
+                thumbColor: held ? history.theme.secondary : history.theme.outline
                 x: Math.round((parent.width - width) / 2)
             }
         }
@@ -1566,7 +1755,6 @@ Item {
             HoverHandler {
                 id: undoHover
                 enabled: history.undoItem !== null
-                onHoveredChanged: history.syncUndoHover()
             }
         }
 
@@ -1660,8 +1848,10 @@ Item {
     AiMenuEntry { id: unarchiveEntry; text: "Bỏ lưu trữ"; icon: "unarchive"; onTriggered: history.requestArchive(history.menuRowId, false, rowMenu.keyboard) }
     AiMenuEntry { id: downloadEntry; text: "Tải xuống…"; icon: "download"; enabled: history.canDownload; onTriggered: history.requestDownload(history.menuRowId) }
     AiMenuEntry { id: ruleEntry; separator: true }
-    AiMenuEntry { id: deleteEntry; text: "Xóa…"; icon: "trash"; danger: true; enabled: history.shown.archived || !history.menuRowLive; onTriggered: history.beginDelete(history.menuRowId) }
-    AiMenuEntry { id: busyEntry; text: "Dừng câu trả lời trước."; note: true }
+    AiMenuEntry { id: deleteEntry; text: "Xóa…"; icon: "trash"; danger: true; enabled: history.shown.archived || !history.menuRowLive; onTriggered: history.beginDelete(history.menuRowId, rowMenu.keyboard) }
+    // The two notes are emptied, not taken away, when their reason ends.
+    AiMenuEntry { id: busyEntry; text: history.menuRowLive ? "Dừng câu trả lời trước." : " "; note: true }
+    AiMenuEntry { id: exportingEntry; text: history.canDownload ? " " : "Đang tạo tệp khác."; note: true }
 
     AiMenu {
         id: rowMenu
@@ -1669,12 +1859,19 @@ Item {
         theme: history.theme
         panel: history.panel
         anchorItem: history
-        menuWidth: Math.max(0, widest + leftPadding + rightPadding)
+        // Nor does it get narrower while open.
+        property real openWidest: 0
+        onWidestChanged: openWidest = Math.max(openWidest, widest)
+        menuWidth: Math.max(0, Math.max(widest, openWidest) + leftPadding + rightPadding)
         // Row menus align to the panel's right margin, not the row button inside the gutter.
         x: !live ? held.x : !panel || !anchorItem ? 0
             : Math.round(Math.max(theme.pad, panel.width - theme.pad - width))
-        onAboutToShow: history.menuRequested(rowMenu)
-        entries: history.shown.archived ? [renameEntry, unarchiveEntry, downloadEntry, ruleEntry, deleteEntry]
-            : [pinEntry, renameEntry, archiveEntry, downloadEntry, ruleEntry, deleteEntry].concat(history.menuRowLive ? [busyEntry] : [])
+        onAboutToShow: {
+            openWidest = widest
+            history.menuRequested(rowMenu)
+        }
+        entries: (history.shown.archived ? [renameEntry, unarchiveEntry, downloadEntry, ruleEntry, deleteEntry]
+            : [pinEntry, renameEntry, archiveEntry, downloadEntry, ruleEntry, deleteEntry].concat(history.answerNoteShown ? [busyEntry] : []))
+            .concat(history.exportNoteShown ? [exportingEntry] : [])
     }
 }

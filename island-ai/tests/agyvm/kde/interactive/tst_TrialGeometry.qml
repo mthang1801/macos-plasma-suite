@@ -156,7 +156,12 @@ Item {
             v.list.positionViewAtBeginning(); waitForPolish(popupLayout); waitForPolish(v.list); waitForRendering(v.list)
             let y0 = v.list.originY
             mouseWheel(v.list, v.list.width / 2, v.list.height / 2, 0, -120)
-            tryVerify(() => v.list.contentY > y0, 500, "Transcript must wheel scroll")
+            // Failed once in a suite run and never again: the message says what the list held.
+            for (let i = 0; i < 10 && !(v.list.contentY > y0); ++i)
+                wait(50)
+            verify(v.list.contentY > y0, "Transcript must wheel scroll: y0=" + y0 + " y=" + v.list.contentY
+                   + " originY=" + v.list.originY + " height=" + v.list.height + " content=" + v.list.contentHeight
+                   + " moving=" + v.list.moving + " atYEnd=" + v.list.atYEnd)
             let f = v.compV.contentItem
             verify(f && f.contentHeight > f.height, "Composer must overflow")
             f.contentY = 0; mouseWheel(v.compV, v.compV.width / 2, v.compV.height / 2, 0, -120)
@@ -258,7 +263,7 @@ Item {
             verify(btn && inside(box(btn)))
             wait(60)
             mouseClick(btn,btn.width/2,btn.height/2)
-            tryCompare(btn, "text", "Đã chép", 350)
+            tryCompare(btn, "text", "Đã sao chép", 350)
             v.compA.forceActiveFocus()
             v.compA.paste()
             tryCompare(v.compA, "text", snippet)

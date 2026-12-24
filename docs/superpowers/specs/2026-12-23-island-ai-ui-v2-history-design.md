@@ -107,6 +107,25 @@ One plan in three slices, each usable by itself: (1) the new look without histor
 
 Menus sit 4 px from their button. The `@` list sits 4 px above the composer.
 
+### Texts added after the review
+
+Approved by the owner on 24 December 2026. They are not in the drawing. Signing out now asks first (7).
+
+| No. | When | Text |
+|---|---|---|
+| 1 | Turn limit reached | Đã dùng hết 5/5 lượt thử. Bạn vẫn đọc được lịch sử. |
+| 2 | Session failed | Phiên Gemini đã dừng. Đóng và mở lại bản dùng thử để hỏi tiếp. |
+| 3 | Session interrupted | Phiên bị ngắt. Bắt đầu cuộc mới để hỏi tiếp. (with the button "Bắt đầu cuộc mới") |
+| 4 | Answer interrupted | Câu trả lời bị ngắt. Lượt này vẫn được tính và không tự gửi lại. |
+| 5 | Model change failed | Không đổi được mô hình. Bắt đầu cuộc mới để tiếp tục. |
+| 6 | Sign-out not finished | Chưa khóa được lịch sử nên chưa đăng xuất xong. Hãy bấm Đăng xuất lại. |
+| 7 | Question before sign-out | Đăng xuất? Bạn sẽ không mở lại được lịch sử hiện tại. (buttons "Hủy" and "Đăng xuất") |
+| 8 | Another export is running | Đang tạo tệp khác. |
+| 9 | Empty archive page | Chưa có cuộc nào được lưu trữ. |
+| 10 | Message empty or too long | Chưa gửi được. Tin nhắn trống hoặc quá dài, hãy sửa rồi gửi lại. |
+| 11 | Action refused | Chưa thực hiện được. Hãy thử lại. |
+| 12 | Copy failed | Không sao chép được. |
+
 ## 6. Storage
 
 ```

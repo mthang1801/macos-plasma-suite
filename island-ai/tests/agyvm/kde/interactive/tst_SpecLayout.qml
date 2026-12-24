@@ -52,16 +52,38 @@ Item {
             list[i]()
     }
 
+    // What the broker last said, for a poll that no test scripted: a live answer is
+    // polled on its own, whenever the machine gets to it, and an empty reply is invalid.
+    property var lastState: null
+    // Only a page is remembered: a row of the history has a State of its own, inside.
+    function remember(value) {
+        try {
+            const s = JSON.parse(String(value))
+            if (s && typeof s.State === "string" && typeof s.Used === "number")
+                lastState = s
+        } catch (e) {
+        }
+    }
+    function unchanged(req) {
+        const at = /(\d+:\d+)$/.exec(req)
+        if (!lastState || !at || req.indexOf("poll:") !== 0)
+            return undefined
+        return { value: JSON.stringify(Object.assign({}, lastState,
+            { Next: at[1], More: false, Blocks: null, Delta: "", Rejected: null, Items: undefined })) }
+    }
+
     property var fakeBus: ({
         asyncCall: function(msg, resolve, reject) {
             scene.sentRequests.push(String(msg.arguments[0]))
-            const next = scene.queuedReplies.shift()
+            const next = scene.queuedReplies.shift() || scene.unchanged(String(msg.arguments[0]))
             const reply = replyObj.createObject(scene, {
                 isError: Boolean(next && next.isError),
                 value: next ? next.value : "",
                 error: next && next.error !== undefined ? next.error : ({ name: "" })
             })
             const deliver = function() {
+                if (!reply.isError)
+                    scene.remember(reply.value)
                 if (reply.isError)
                     reject(reply)
                 else
@@ -107,6 +129,16 @@ Item {
         name: "SpecLayout"
         when: windowShown
 
+        // Views make their delegates, and layouts place them, in polishes that no
+        // fixed wait promises.
+        function waitUntilLaidOut() {
+            let top = popupLayout
+            while (top.parent)
+                top = top.parent
+            const owes = item => isPolishScheduled(item) || Array.prototype.some.call(item.children, owes)
+            tryVerify(() => !owes(top), 1000)
+        }
+
         function cleanup() {
             scene.holdReplies = false
             scene.heldCallbacks = []
@@ -115,6 +147,7 @@ Item {
             loader.setSource("")
             scene.sentRequests = []
             scene.queuedReplies = []
+            scene.lastState = null
             scene.menuDestroyed = 0
             scene.noticeDestroyed = 0
             AiDraft.clear()
@@ -152,6 +185,7 @@ Item {
             chat.availableHeight = availH
             waitForPolish(popupLayout)
             wait(50)
+            waitUntilLaidOut()
         }
 
         function findComposer(node, seen) {
@@ -299,6 +333,8 @@ Item {
 
             const histText = findByName(hist, "aiHeaderHistoryText", [], false)
             const newText = findByName(newBtn, "aiHeaderNewText", [], false)
+            // The drawing shows the header of a connected session.
+            findByName(chat, "aiHeader", [], false).historyEnabled = true
             compare(histText.text, "Lịch sử", "History text must match the drawing")
             compare(newText.text, "Cuộc mới", "New chat text must match the drawing")
             compare(histText.font.pixelSize, 13)
@@ -436,6 +472,7 @@ Item {
             chat.modelName = "Hydrogen"
             waitForPolish(popupLayout)
             wait(50)
+            waitUntilLaidOut()
 
             const frame = findByName(chat, "aiFrame", [], false)
             const compBox = findByName(chat, "aiComposer", [], false)
@@ -561,11 +598,13 @@ Item {
             composer.text = "Dòng 1\nDòng 2\nDòng 3"
             waitForPolish(popupLayout)
             wait(20)
+            waitUntilLaidOut()
             const h3 = compScroll.height
             verify(h3 > h1, "Composer must grow from 1 line (" + h1 + ") to 3 lines (" + h3 + ")")
             composer.text = "Dòng dài\n".repeat(20)
             waitForPolish(popupLayout)
             wait(20)
+            waitUntilLaidOut()
             const h20 = compScroll.height
             verify(h20 <= 64.5, "Composer height must stay bounded (<= 64 px), got " + h20)
             verify(compScroll.contentItem && compScroll.contentItem.contentHeight > compScroll.contentItem.height,
@@ -586,6 +625,7 @@ Item {
             chat.modelName = "Hydrogen"
             waitForPolish(popupLayout)
             wait(30)
+            waitUntilLaidOut()
 
             const frame = findByName(chat, "aiFrame", [], false)
             const title = findByName(chat, "aiHeaderTitle", [], false)
@@ -616,6 +656,7 @@ Item {
                 host.width = w
                 waitForPolish(popupLayout)
                 wait(30)
+                waitUntilLaidOut()
                 compare(chat.width, w)
                 compare(chat.compact, true, "compact must be true at width " + w)
                 compare(chat.narrow, false, "narrow must be false at width " + w)
@@ -637,6 +678,7 @@ Item {
             host.width = 261
             waitForPolish(popupLayout)
             wait(30)
+            waitUntilLaidOut()
             compare(chat.compact, true)
             compare(chat.narrow, false, "narrow must be false at width 261")
             compare(settings.visible, true, "⚙ must stay visible at width 261")
@@ -650,6 +692,7 @@ Item {
             host.width = 260
             waitForPolish(popupLayout)
             wait(30)
+            waitUntilLaidOut()
             compare(chat.compact, true)
             compare(chat.narrow, true, "narrow must be true at width 260")
             compare(settings.visible, false, "⚙ must be hidden at width 260")
@@ -691,6 +734,7 @@ Item {
             composer.text = nfd
             waitForPolish(popupLayout)
             wait(50)
+            waitUntilLaidOut()
 
             verify(list.contentWidth <= list.width + 0.5,
                 "Transcript must not horizontally overflow at 368: contentWidth=" + list.contentWidth + " width=" + list.width)
@@ -755,6 +799,7 @@ Item {
             verify(review !== null)
             review.activated(1)
             waitForPolish(popupLayout)
+            waitUntilLaidOut()
             notices = topNotices()
             compare(notices.length, 1)
             verify(findAll(notices[0], n => n instanceof Text && n.text === "Auto chỉ minh họa · Công cụ bị khóa", [], [], false).length === 1,
@@ -763,6 +808,7 @@ Item {
             // Streaming keeps the active mode hint without the old Stop-ends-session warning.
             chat.phase = "streaming"
             waitForPolish(popupLayout)
+            waitUntilLaidOut()
             notices = topNotices()
             compare(notices.length, 1)
             verify(findAll(notices[0], n => n instanceof Text && n.text === "Auto chỉ minh họa · Công cụ bị khóa", [], [], false).length === 1,
@@ -771,6 +817,7 @@ Item {
             // chat.note shows in footer AiStrip without replacing top notice or growing blockModel.
             chat.note = "Lỗi thứ nhất"
             waitForPolish(popupLayout)
+            waitUntilLaidOut()
             notices = liveNotices()
             compare(notices.length, 1)
             compare(topNotices().length, 1)
@@ -779,6 +826,7 @@ Item {
 
             chat.note = "Lỗi thứ hai"
             waitForPolish(popupLayout)
+            waitUntilLaidOut()
             notices = liveNotices()
             compare(notices.length, 1)
             compare(panel.blockCount, 0, "Replacing note must not append to blockModel")
@@ -790,6 +838,7 @@ Item {
             chat.phase = "ready"
             composer.text = "Câu hỏi mới"
             waitForPolish(popupLayout)
+            waitUntilLaidOut()
             compare(chat.note, "", "Editing composer must clear chat.note")
             verify(findAll(list, n => n instanceof Text && String(n.text).indexOf("Lỗi thứ hai") !== -1, [], [], false).length === 0,
                 "Cleared note must disappear from transcript")
@@ -800,12 +849,14 @@ Item {
             // Also verify AgentPanel.showNotice() API replaces notice directly without growing blockModel.
             panel.showNotice("Thông báo trực tiếp")
             waitForPolish(popupLayout)
+            waitUntilLaidOut()
             notices = liveNotices()
             compare(notices.length, 1)
             compare(panel.blockCount, 0)
             verify(findAll(notices[0], n => n instanceof Text && n.text === "Thông báo trực tiếp", [], [], false).length === 1)
             panel.showNotice("")
             waitForPolish(popupLayout)
+            waitUntilLaidOut()
             compare(liveNotices().length, 0, "showNotice('') must clear live notice")
         }
 
@@ -844,6 +895,7 @@ Item {
             tryCompare(review.popup, "opened", true, 1000)
             waitForPolish(popupLayout)
             wait(50)
+            waitUntilLaidOut()
 
             const popup = review.popup
             const bg = popup.background
@@ -932,6 +984,7 @@ Item {
                 tryCompare(popup, "opened", true, 1000)
                 waitForPolish(popupLayout)
                 wait(30)
+                waitUntilLaidOut()
                 const rp = rectIn(popup.background, chat)
                 verify(rp.x >= -0.5 && rp.y >= -0.5 && rp.r <= chat.width + 0.5 && rp.b <= chat.height + 0.5,
                     "Review popup must stay inside chat bounds (" + chat.width + "x" + chat.height + "), got x="
@@ -957,10 +1010,12 @@ Item {
             tryCompare(popup, "opened", true, 1000)
             host.width = 260
             waitForPolish(popupLayout)
+            waitUntilLaidOut()
             tryCompare(popup, "opened", false, 1000)
             compare(popup.visible, false, "Review popup must close when entering narrow width")
             host.width = 368
             waitForPolish(popupLayout)
+            waitUntilLaidOut()
 
             // Popup closes on hide and leaves 0 running timers while hidden.
             review.forceActiveFocus()
@@ -975,6 +1030,7 @@ Item {
                 verify(!timersWhileHidden[t].running, "No timer may remain running while hidden: " + timersWhileHidden[t].objectName)
             host.visible = true
             waitForPolish(popupLayout)
+            waitUntilLaidOut()
 
             // Popup closes and leaves 0 visible overlay children on unload.
             review.forceActiveFocus()
@@ -1009,10 +1065,12 @@ Item {
             chat.acceptPage({ State: "ready", Model: "fixture", Used: 5, Next: "20:0", More: false, Blocks: blocks, Delta: "" }, true)
             waitForPolish(popupLayout)
             wait(50)
+            waitUntilLaidOut()
             verify(list.contentHeight > list.height + 60, "Transcript must overflow")
 
             list.positionViewAtEnd()
             waitForPolish(popupLayout)
+            waitUntilLaidOut()
             for (let s = 0; s < 6 && list.contentY > list.originY + 20; ++s)
                 mouseWheel(list, list.width / 2, list.height / 2, 0, 240)
             tryVerify(() => !list.moving && !list.atYEnd, 1000, "Must scroll up away from bottom")
@@ -1024,6 +1082,7 @@ Item {
             chat.protocolError()
             waitForPolish(popupLayout)
             wait(30)
+            waitUntilLaidOut()
             verify(Math.abs(list.contentY - pinnedY) <= 2, "Protocol error notice must preserve scrolled-up reading anchor")
             compare(panel.followTail, false, "Reading older messages must stay unpinned on notice")
             compare(panel.blockCount, 20, "Protocol error notice must not append to blockModel")
@@ -1037,6 +1096,7 @@ Item {
             tryVerify(() => list.atYEnd, 500, "Clicking 'Tin mới' must jump to bottom")
             tryCompare(panel, "hasNewMessages", false, 500)
             waitForPolish(popupLayout)
+            waitUntilLaidOut()
             const liveRow = findByName(list.footerItem, "liveNotice", [], false)
             verify(liveRow !== null, "liveNotice must be visible at bottom")
             const rNotice = rectIn(liveRow, list)
@@ -1060,7 +1120,7 @@ Item {
             scene.queuedReplies = [{ isError: true, value: "", error: { name: "org.example.InvalidTurn" } }]
             chat.submit()
             tryCompare(chat, "pending", false, 2000)
-            compare(findByName(list.footerItem, "liveNoticeText", [], false).text, "Kiểm tra nội dung và giới hạn 4 KiB.", "InvalidTurn error must render in liveNoticeText")
+            compare(findByName(list.footerItem, "liveNoticeText", [], false).text, "Chưa gửi được. Tin nhắn trống hoặc quá dài, hãy sửa rồi gửi lại.", "InvalidTurn error must render in liveNoticeText")
             composer.text = "Sửa lại"
             compare(chat.note, "")
             compare(findByName(list.footerItem, "liveNotice", [], true), null, "Editing composer must clear InvalidTurn notice")
@@ -1089,6 +1149,7 @@ Item {
             for (let i = 0; i < 1000; ++i)
                 panel2.showNotice("Thông báo lần " + i)
             waitForPolish(popupLayout)
+            waitUntilLaidOut()
             compare(recreated, 0, "1000 non-empty notice changes must reuse the single NoticeRow")
             compare(noticeLoader.item, initialItem, "NoticeRow instance identity must stay unchanged")
             compare(findAll(list2, n => n.objectName === "liveNotice", [], [], true).length, 1)
@@ -1176,6 +1237,7 @@ Item {
                     chat.availableHeight = heights[h]
                     waitForPolish(popupLayout)
                     wait(30)
+                    waitUntilLaidOut()
                     const tag = data.tag + " " + pastes[p].label + " @ h=" + heights[h]
                     compare(chat.height, heights[h], tag + ": chat height must remain pinned to availableHeight")
                     verify(compScroll.height <= 64.5, tag + ": composerScroll height must stay <= 64, got " + compScroll.height)
@@ -1203,6 +1265,7 @@ Item {
             composer.clear()
             waitForPolish(popupLayout)
             wait(20)
+            waitUntilLaidOut()
             compare(compBox.height, singleLineH, "Clearing composer must shrink aiComposer back to 1-line height")
         }
 
@@ -1259,7 +1322,9 @@ Item {
             scene.queuedReplies = [{ isError: false, value: JSON.stringify({ State: "streaming", Model: "fixture", Used: 1 }) }]
             keyClick(Qt.Key_Return)
             tryCompare(chat, "pending", false, 2000)
-            compare(scene.sentRequests.length, 1, "Enter must send exactly once")
+            // The heartbeat of the streaming answer goes out when the machine gets to it.
+            const verbs = () => scene.sentRequests.filter(r => r.indexOf("poll:") !== 0)
+            compare(verbs().length, 1, "Enter must send exactly once")
             verify(scene.sentRequests[0].indexOf("turn:") === 0, "Enter must send turn:")
             const sentTurn = JSON.parse(scene.sentRequests[0].slice(5))
             compare(sentTurn.Text, "Gửi bằng Enter")
@@ -1274,7 +1339,7 @@ Item {
             composer.cursorPosition = composer.text.length
             keyClick(Qt.Key_Return)
             wait(20)
-            compare(scene.sentRequests.length, 1, "Enter while streaming must not send")
+            compare(verbs().length, 1, "Enter while streaming must not send")
 
             // Stop state: enabled only while streaming && !stopQueued.
             compare(send.Accessible.name, "Dừng trả lời")
@@ -1288,8 +1353,8 @@ Item {
             scene.queuedReplies = [{ isError: false, value: JSON.stringify({ State: "interrupted", Model: "fixture", Used: 1 }) }]
             mouseClick(send)
             tryCompare(chat, "pending", false, 2000)
-            compare(scene.sentRequests.length, 2)
-            compare(scene.sentRequests[1], "cancel", "Clicking stop must dispatch cancel")
+            compare(verbs().length, 2)
+            compare(verbs()[1], "cancel", "Clicking stop must dispatch cancel")
             compare(chat.phase, "interrupted")
             compare(send.enabled, false)
         }
@@ -1350,12 +1415,16 @@ Item {
             chat.phase = "interrupted"
             chat.used = 1
             waitForPolish(popupLayout)
+            waitUntilLaidOut()
             newBtn.forceActiveFocus()
             compare(Window.window.activeFocusItem, newBtn)
             keyClick(Qt.Key_Tab)
             tryCompare(Window.window, "activeFocusItem", settings, 500)
             keyClick(Qt.Key_Tab)
             tryCompare(Window.window, "activeFocusItem", transcriptFocus, 500)
+            keyClick(Qt.Key_Tab)
+            // Interrupted with no notice on the page: the strip's "Bắt đầu cuộc mới".
+            tryCompare(Window.window.activeFocusItem, "objectName", "aiStripAction", 500)
             keyClick(Qt.Key_Tab)
             tryCompare(Window.window, "activeFocusItem", composer, 500)
 
@@ -1389,6 +1458,10 @@ Item {
             keyClick(Qt.Key_Down)
             keyClick(Qt.Key_Return)
             tryCompare(menu, "opened", false, 1000)
+            // The question starts on "Hủy".
+            tryVerify(() => findByName(chat, "aiSignOutConfirm", [], false) !== null, 1000)
+            keyClick(Qt.Key_Tab)
+            keyClick(Qt.Key_Return)
             tryCompare(chat, "pending", false, 2000)
             compare(scene.sentRequests.length, 1, "Keyboard activation must dispatch logout exactly once")
             compare(scene.sentRequests[0], "logout")
@@ -1438,6 +1511,7 @@ Item {
             tryCompare(menu, "opened", true, 1000)
             host.width = 260
             waitForPolish(popupLayout)
+            waitUntilLaidOut()
             tryCompare(menu, "opened", false, 1000)
             compare(settings.visible, false)
         }
@@ -1461,6 +1535,7 @@ Item {
             tryCompare(menu, "opened", true, 1000)
             waitForPolish(popupLayout)
             wait(50)
+            waitUntilLaidOut()
 
             const statusItem = findByName(menu, "aiStatusMenuItem", [], true)
             const logoutItem = findByName(menu, "aiLogoutMenuItem", [], true)
@@ -1551,6 +1626,7 @@ Item {
             chat.phase = "offline"
             chat.used = 2
             waitForPolish(popupLayout)
+            waitUntilLaidOut()
             compare(newBtn.enabled, false, "＋ Cuộc mới must be disabled when offline")
 
             mouseClick(settings)
@@ -1607,17 +1683,24 @@ Item {
             tryCompare(menu, "opened", true, 1000)
             const logoutReady = findByName(menu, "aiLogoutMenuItem", [], true)
             verify(logoutReady !== null && logoutReady.enabled, "Đăng xuất must be enabled when ready")
+            mouseClick(logoutReady)
+            tryVerify(() => findByName(chat, "aiSignOutConfirm", [], false) !== null, 1000)
+            const confirm = findByName(chat, "aiSignOutConfirm", [], false)
+            tryCompare(confirm, "guarded", false, 2000)
+            wait(40)
+            // Queued only now: a poll during the question would take it.
             scene.queuedReplies = [{
                 isError: false,
                 value: JSON.stringify({ State: "closed", Model: "", Used: 2 })
             }]
-            mouseClick(logoutReady)
+            scene.sentRequests = []
+            mouseClick(confirm)
             tryCompare(chat, "pending", false, 2000)
             tryCompare(menu, "visible", false, 1000)
-            compare(scene.sentRequests.length, 3)
-            compare(scene.sentRequests[2], "logout", "Đăng xuất must dispatch logout")
+            compare(scene.sentRequests, ["logout"], "Đăng xuất must dispatch logout")
             compare(chat.phase, "closed")
-            compare(logoutReady.enabled, false, "Đăng xuất must be disabled when closed")
+            const logoutClosed = findByName(menu, "aiLogoutMenuItem", [], true)
+            compare(logoutClosed.enabled, false, "Đăng xuất must be disabled when closed")
         }
 
         function test_rows_match_mockup_data() {
@@ -1748,6 +1831,7 @@ Item {
             loader.Layout.preferredHeight = 472
             waitForPolish(popupLayout)
             wait(50)
+            waitUntilLaidOut()
 
             const panel = findAgentPanel(chat, [])
             const list = findByName(panel, "transcript", [], false)
@@ -1790,6 +1874,7 @@ Item {
             }, true)
             waitForPolish(popupLayout)
             wait(50)
+            waitUntilLaidOut()
 
             // No "Bạn" label anywhere.
             compare(findAll(list, n => n instanceof Text && String(n.text).indexOf("Bạn") === 0 && String(n.text) === "Bạn", [], [], false).length, 0,
@@ -2004,6 +2089,7 @@ Item {
             }, true)
             waitForPolish(popupLayout)
             wait(50)
+            waitUntilLaidOut()
             let labels = findAll(list, n => n.objectName === "assistantLabel", [], [], false)
             compare(labels.length, 2, "Expected assistantLabel on assistant error and code rows")
             for (let i = 0; i < labels.length; ++i) {
@@ -2037,7 +2123,7 @@ Item {
             tryCompare(outline, "visible", true, 500)
             CodeBlock.waitPlaced(spec, copyCode[0])
             mouseClick(copyCode[0], copyCode[0].width / 2, copyCode[0].height / 2)
-            tryCompare(copyCode[0], "text", "Đã chép", 500)
+            tryCompare(copyCode[0], "text", "Đã sao chép", 500)
             compare(outline.visible, false, "Clicking copyCode must clear keyboard outline")
             settings.forceActiveFocus()
             keyClick(Qt.Key_Tab)
@@ -2063,6 +2149,7 @@ Item {
             }, true)
             waitForPolish(popupLayout)
             wait(50)
+            waitUntilLaidOut()
             labels = findAll(list, n => n.objectName === "assistantLabel", [], [], false)
             compare(labels.length, 3, "Expected assistantLabel on diff, table and streaming preview rows")
             compare(findAll(panel, n => n instanceof Rectangle && n.rotation === 45 && n.width === 6 && n.height === 6, [], [], false).length, 0)
@@ -2088,6 +2175,7 @@ Item {
             loader.Layout.preferredHeight = 472
             waitForPolish(popupLayout)
             wait(50)
+            waitUntilLaidOut()
 
             const panel = findAgentPanel(chat, [])
             const list = findByName(panel, "transcript", [], false)
@@ -2141,6 +2229,7 @@ Item {
                 chat.acceptPage({ State: "ready", Model: "gemini", Used: 1, Next: "2:0", More: false, Delta: "", Blocks: cases[i].blocks }, true)
                 waitForPolish(popupLayout)
                 wait(30)
+                waitUntilLaidOut()
                 const ub = findAll(list, n => n.objectName === "blockText" && n.text === "Q1", [], [], false)[0].parent
                 const nxt = cases[i].nextTarget()
                 verify(ub && nxt, cases[i].name + ": missing items")
@@ -2157,6 +2246,7 @@ Item {
             }, true)
             waitForPolish(popupLayout)
             wait(30)
+            waitUntilLaidOut()
             let ub = findAll(list, n => n.objectName === "blockText" && n.text === "Q1", [], [], false)[0].parent
             let prevLbl = findAll(list.footerItem, n => n.objectName === "assistantLabel", [], [], false)[0]
             verify(ub && prevLbl)
@@ -2171,6 +2261,7 @@ Item {
             panel.showNotice("Live notice")
             waitForPolish(popupLayout)
             wait(30)
+            waitUntilLaidOut()
             ub = findAll(list, n => n.objectName === "blockText" && n.text === "Q1", [], [], false)[0].parent
             const liveBox = findByName(list.footerItem, "liveNoticeText", [], false).parent
             verify(ub && liveBox)
@@ -2186,6 +2277,7 @@ Item {
             }, true)
             waitForPolish(popupLayout)
             wait(30)
+            waitUntilLaidOut()
             const bub = findByName(list, "userBubble", [], false)
             const txt = findByName(bub, "blockText", [], false)
             const w300 = bub.width
@@ -2193,6 +2285,7 @@ Item {
             host.width = 522
             waitForPolish(popupLayout)
             wait(30)
+            waitUntilLaidOut()
             verify(bub.width > w300, "User bubble must widen when panel widens: " + w300 + " -> " + bub.width)
             compare(txt.lineCount, 1, "Should unwrap to 1 line at width 522")
             verify(Math.abs(bub.width - (Math.ceil(txt.implicitWidth) + 24)) <= 1, "Widened bubble must fit content + 24 px padding")
@@ -2209,6 +2302,7 @@ Item {
                 chat.modelName = "Hydrogen"
                 waitForPolish(popupLayout)
                 wait(50)
+                waitUntilLaidOut()
 
                 const compBox = findByName(chat, "aiComposer", [], false)
                 const chip = findByName(compBox, "aiModelChip", [], false)
@@ -2266,6 +2360,7 @@ Item {
             }, true)
             waitForPolish(popupLayout)
             wait(60)
+            waitUntilLaidOut()
 
             const list = findByName(panel, "transcript", [], false)
             const gLabel = findAll(list, n => n.objectName === "assistantLabel", [], [], false)[0]
@@ -2304,6 +2399,7 @@ Item {
             }, true)
             waitForPolish(popupLayout)
             wait(50)
+            waitUntilLaidOut()
 
             const uNode = findAll(list, n => n.objectName === "blockText" && n.text === q, [], [], false)[0]
             const aNode = findAll(list, n => n.objectName === "blockText" && n.text === a, [], [], false)[0]
@@ -2364,6 +2460,7 @@ Item {
             chat.availableHeight = d.h
             chat.transportEnabled = true
             waitForPolish(popupLayout)
+            waitUntilLaidOut()
             tryCompare(chat, "height", d.h)
             tryCompare(chat, "width", d.w)
             Window.window.requestActivate()
@@ -2384,6 +2481,7 @@ Item {
                 Value: name.toLowerCase(), Name: name, Current: name === "Medium" }))
             waitForPolish(popupLayout)
             wait(20)
+            waitUntilLaidOut()
             const byName = name => findByName(chat, name, [], false)
             let button = null, popup = null
             if (of === "gear") {
@@ -2422,6 +2520,7 @@ Item {
             tryCompare(popup, "opened", true, 1000)
             waitForPolish(popupLayout)
             wait(30)
+            waitUntilLaidOut()
             return { button: button, popup: popup }
         }
 
@@ -2486,6 +2585,7 @@ Item {
                 // The gear is hidden at this width.
                 host.width = 261
                 waitForPolish(popupLayout)
+                waitUntilLaidOut()
             }
             if (d.notice)
                 chat.showDockNotice(["Danh sách tệp vừa thay đổi. Kiểm tra lại rồi gửi."], false)
@@ -2505,6 +2605,7 @@ Item {
                 host.width = width
                 waitForPolish(popupLayout)
                 wait(30)
+                waitUntilLaidOut()
                 compare(open.popup.opened, true, "still open at " + width)
                 placedWell(open)
             }
@@ -2525,6 +2626,7 @@ Item {
             // The drawing shows "Cuộc mới" in its ink; today it can only be used after a cut.
             chat.phase = "interrupted"
             const bar = headerBar()
+            bar.historyEnabled = true
             const state = d.of + d.suffix
             if (d.of === "opened") {
                 bar.title = Drawing.states[state].titleText.text
@@ -2532,6 +2634,7 @@ Item {
             }
             waitForPolish(popupLayout)
             wait(30)
+            waitUntilLaidOut()
             const byName = name => findByName(chat, name, [], false)
             const brand = byName("aiHeaderBrand")
             drawing.matches(byName("aiFrame"), state, "panel")
@@ -2557,6 +2660,7 @@ Item {
                 bar.showsChat = showsChat
                 waitForPolish(popupLayout)
                 wait(20)
+                waitUntilLaidOut()
                 const title = findByName(chat, "aiHeaderTitle", [], false)
                 const history = findByName(chat, "aiHeaderHistory", [], false)
                 compare(title.truncated, true)
@@ -2631,6 +2735,7 @@ Item {
             const open = menuStates[of] ? openDrawnMenu(menuStates[of]) : null
             waitForPolish(popupLayout)
             wait(60)
+            waitUntilLaidOut()
             if (!open && ["focused", "consent-first"].indexOf(of) === -1)
                 scene.forceActiveFocus()
             wait(20)
@@ -2755,6 +2860,7 @@ Item {
             chat.phase = "closed"
             waitForPolish(popupLayout)
             wait(60)
+            waitUntilLaidOut()
             scene.forceActiveFocus()
             const state = d.of + d.suffix
             const found = []
@@ -2798,6 +2904,7 @@ Item {
             findComposer(chat, []).text = "Xem giúp mình tệp này."
             waitForPolish(popupLayout)
             wait(40)
+            waitUntilLaidOut()
             if (d.of === "card-notice")
                 chat.showDockNotice(["Không hỗ trợ video.mp4."])
             if (d.of === "rejected")
@@ -2812,6 +2919,7 @@ Item {
                 chat.openShareNotice("secret", { Text: "", Items: ["a", "b", "c"] })
             waitForPolish(popupLayout)
             wait(80)
+            waitUntilLaidOut()
 
             const bottom = d.h - 12
             const on = (item, ref) => item.mapToItem(ref, 0, 0, item.width, item.height)
@@ -2913,6 +3021,7 @@ Item {
             tryCompare(chat, "pending", false, 2000)
             waitForPolish(popupLayout)
             wait(60)
+            waitUntilLaidOut()
 
             compare(chat.stagedCount, 2)
             const on = item => item.mapToItem(chat, 0, 0, item.width, item.height)
@@ -2944,6 +3053,7 @@ Item {
             chat.syncItems(items)
             waitForPolish(popupLayout)
             wait(60)
+            waitUntilLaidOut()
             const strip = findByName(chat, "aiStrip", [], false)
             compare(strip.hasOverflow, true)
             const metas = shownNamed(chat, "aiItemMeta", [], [])
@@ -2966,6 +3076,7 @@ Item {
             chat.showDockNotice(["Không hỗ trợ một tệp có tên rất dài.exe.", "Không hỗ trợ video.mp4.", "và 2 tệp khác"])
             waitForPolish(popupLayout)
             wait(60)
+            waitUntilLaidOut()
             const notice = findByName(chat, "aiDockNotice", [], false)
             const body = findByName(notice, "aiDockNoticeBody", [], false)
             body.forceActiveFocus(Qt.TabFocusReason)
@@ -2995,6 +3106,7 @@ Item {
             chat.syncItems(textFiles(d.count))
             waitForPolish(popupLayout)
             wait(60)
+            waitUntilLaidOut()
             const strip = findByName(chat, "aiStrip", [], false)
             const list = findByName(strip, "aiStripList", [], false)
             list.positionViewAtEnd()
@@ -3006,6 +3118,7 @@ Item {
             tryCompare(chat, "width", d.width)
             waitForPolish(popupLayout)
             wait(60)
+            waitUntilLaidOut()
             compare(strip.hasOverflow, false)
             const first = shownNamed(chat, "aiAttachmentCard", [], []).find(c => c.index === 0)
             fuzzyCompare(first.mapToItem(strip, 0, 0).y, 0, 0.5, "the first row is whole")
@@ -3030,6 +3143,7 @@ Item {
             chat.syncItems(textFiles(5))
             waitForPolish(popupLayout)
             wait(60)
+            waitUntilLaidOut()
             const strip = findByName(chat, "aiStrip", [], false)
             const list = findByName(strip, "aiStripList", [], false)
             const thumb = thumbOf(strip)
@@ -3041,6 +3155,7 @@ Item {
             chat.syncItems(textFiles(5).slice(1))
             waitForPolish(popupLayout)
             wait(40)
+            waitUntilLaidOut()
             list.positionViewAtBeginning()
             wait(20)
             compare(thumb.y, 0, "back at the top")
@@ -3060,6 +3175,7 @@ Item {
             chat.syncItems(textFiles(5))
             waitForPolish(popupLayout)
             wait(60)
+            waitUntilLaidOut()
             const strip = findByName(chat, "aiStrip", [], false)
             compare(strip.hasOverflow, true)
             const thumb = thumbOf(strip)
@@ -3087,6 +3203,7 @@ Item {
             findComposer(chat, []).text = "Xin chào"
             waitForPolish(popupLayout)
             wait(60)
+            waitUntilLaidOut()
             const wide = d.w >= 520
             const inset = wide ? 12 : 8, step = wide ? 8 : 4, control = wide ? 32 : 28
             const composer = findByName(chat, "aiComposer", [], false)
@@ -3138,6 +3255,14 @@ Item {
             const inMenu = name => findByName(popup.contentItem, name, [], false)
             const all = name => shownNamed(popup.contentItem, name, [], [])
             const check = (item, name) => drawing.matches(item, state, name)
+            // The drawing's lit row is the one under the pointer.
+            const hovered = of === "gear" ? "aiLogoutMenuItem" : of === "plus" ? "aiAttachFilesItem" : ""
+            if (hovered) {
+                const row = inMenu(hovered)
+                mouseMove(row, row.width / 2 - 4, row.height / 2)
+                mouseMove(row, row.width / 2, row.height / 2)
+                tryCompare(row, "highlighted", true, 500)
+            }
             if (of === "gear") {
                 check(inMenu("aiStatusMenuItem"), "menuRow0")
                 check(inMenu("aiLogoutMenuItem"), "menuRow1")
@@ -3233,6 +3358,7 @@ Item {
             if (d.of === "empty") {
                 waitForPolish(popupLayout)
                 wait(40)
+                waitUntilLaidOut()
                 checkTopNotice()
                 check(byName(panel, "aiEmptyTitle"), "centerTitle")
                 check(byName(panel, "aiEmptyText"), "centerText")
@@ -3261,9 +3387,11 @@ Item {
                 chat.acceptPage({ State: "ready", Model: "gemini-4-hydrogen-medium", Used: 2, Next: blocks.length + ":0", More: false, Delta: "", Blocks: blocks }, true)
                 waitForPolish(popupLayout)
                 wait(60)
+                waitUntilLaidOut()
                 list.positionViewAtEnd()
                 waitForPolish(popupLayout)
                 wait(20)
+                waitUntilLaidOut()
                 // Never shift drawnPanel to fit the drawing; on 366 the sample crops 8 px below question1 (ruling GG).
                 drawnPanel.y = 0
                 const bubbles = shownNamed(list, "userBubble", [], []).sort((a, b) => a.mapToItem(panel, 0, 0).y - b.mapToItem(panel, 0, 0).y)
@@ -3321,6 +3449,7 @@ Item {
                 }, true)
                 waitForPolish(popupLayout)
                 wait(60)
+                waitUntilLaidOut()
                 checkTopNotice()
                 check(byName(list, "userBubble"), "question0")
                 const g0 = byName(list.footerItem, "assistantLabel")
@@ -3341,6 +3470,7 @@ Item {
                 }, true)
                 waitForPolish(popupLayout)
                 wait(60)
+                waitUntilLaidOut()
                 checkTopNotice()
                 check(byName(list, "userBubble"), "question0")
                 const g0 = byName(list, "assistantLabel")
@@ -3355,6 +3485,7 @@ Item {
                 panel.errorActions = [{ text: drawn.stripAction0.text, run: () => {} }]
                 waitForPolish(popupLayout)
                 wait(60)
+                waitUntilLaidOut()
                 const strip = byName(list.footerItem, "liveNotice")
                 verify(strip !== null, "Expected visible liveNotice AiStrip")
                 const action = byName(strip, "aiStripAction")
@@ -3393,6 +3524,7 @@ Item {
             }, true)
             waitForPolish(popupLayout)
             wait(40)
+            waitUntilLaidOut()
             compare(thumb.visible, false, "thumb must be hidden when content fits")
 
             // Honest height = max(32, round(viewport^2 / content)).
@@ -3402,6 +3534,7 @@ Item {
             chat.acceptPage({ State: "ready", Model: "gemini", Used: 2, Next: "14:0", More: false, Delta: "", Blocks: medium }, true)
             waitForPolish(popupLayout)
             wait(60)
+            waitUntilLaidOut()
             verify(list.contentHeight > list.height + 1, "medium conversation must scroll")
             compare(thumb.visible, true, "thumb must be visible when content overflows")
             const expectedH = Math.max(32, Math.round(list.height * list.height / list.contentHeight))
@@ -3416,9 +3549,11 @@ Item {
             }
             verify(list.contentY <= list.originY + 1, "scroll up to top: contentY=" + list.contentY + " originY=" + list.originY + " followTail=" + panel.followTail + " tailRunning=" + findByName(panel, "tailLayout", [], true).running)
             waitForPolish(popupLayout)
+            waitUntilLaidOut()
             fuzzyCompare(thumb.y, 0, 1, "thumb at top")
             panel.scrollToLatest()
             waitForPolish(popupLayout)
+            waitUntilLaidOut()
             tryVerify(() => list.atYEnd, 500)
             fuzzyCompare(thumb.y + thumb.height, list.height, 1, "thumb at bottom")
 
@@ -3429,6 +3564,7 @@ Item {
             chat.acceptPage({ State: "ready", Model: "gemini", Used: 3, Next: "80:0", More: false, Delta: "", Blocks: longBlocks }, true)
             waitForPolish(popupLayout)
             wait(60)
+            waitUntilLaidOut()
             verify(list.height * list.height / list.contentHeight < 32, "long conversation must shrink ratio below 32")
             compare(thumb.height, 32, "thumb minimum height must be 32")
 
@@ -3464,9 +3600,11 @@ Item {
             chat.acceptPage({ State: "ready", Model: "gemini", Used: 2, Next: "16:0", More: false, Delta: "", Blocks: blocks }, true)
             waitForPolish(popupLayout)
             wait(60)
+            waitUntilLaidOut()
             list.positionViewAtEnd()
             waitForPolish(popupLayout)
             wait(20)
+            waitUntilLaidOut()
             const topNotice = findByName(list.headerItem, "aiTopNotice", [], true)
             verify(topNotice !== null, "Expected aiTopNotice in transcript.header")
             verify(rectIn(topNotice, list).b <= 0, "top notice must scroll off above viewport")
@@ -3481,6 +3619,7 @@ Item {
             }
             verify(list.contentY <= list.originY + 1, "scroll up to top")
             waitForPolish(popupLayout)
+            waitUntilLaidOut()
             verify(rectIn(topNotice, list).y >= -0.5 && rectIn(topNotice, list).y < 1, "top notice must return to top on scroll up")
         }
 
@@ -3507,6 +3646,7 @@ Item {
             }, true)
             waitForPolish(popupLayout)
             wait(40)
+            waitUntilLaidOut()
             compare(line.visible, false, "header line must be hidden when nothing scrolls")
 
             // Shown when scrolled down.
@@ -3516,9 +3656,11 @@ Item {
             chat.acceptPage({ State: "ready", Model: "gemini", Used: 2, Next: "16:0", More: false, Delta: "", Blocks: blocks }, true)
             waitForPolish(popupLayout)
             wait(60)
+            waitUntilLaidOut()
             list.positionViewAtEnd()
             waitForPolish(popupLayout)
             wait(20)
+            waitUntilLaidOut()
             compare(line.visible, true, "header line must show when scrolled down")
             compare(line.height, 1)
             compare(colorHex(line.color), Drawing.tokens.light.hairline, "header line color must be hairline")
@@ -3533,6 +3675,7 @@ Item {
             }
             verify(list.contentY <= list.originY + 1, "scroll up to top")
             waitForPolish(popupLayout)
+            waitUntilLaidOut()
             compare(line.visible, false, "header line must hide again at the top")
         }
 
@@ -3565,8 +3708,10 @@ Item {
             }, true)
             waitForPolish(popupLayout)
             wait(40)
+            waitUntilLaidOut()
             list.positionViewAtBeginning()
             waitForPolish(popupLayout)
+            waitUntilLaidOut()
             compare(statusLabels(), ["Đã dừng.", ""], "Older stopped multi-block answer must show Đã dừng., finished answer must not")
 
             // Disconnect/failure must never stamp Đã dừng. onto the finished answer.
@@ -3576,6 +3721,7 @@ Item {
             }, false)
             waitForPolish(popupLayout)
             wait(20)
+            waitUntilLaidOut()
             compare(statusLabels(), ["Đã dừng.", ""], "interrupted state must not stamp Đã dừng. onto A2")
 
             chat.acceptPage({
@@ -3584,6 +3730,7 @@ Item {
             }, false)
             waitForPolish(popupLayout)
             wait(20)
+            waitUntilLaidOut()
             compare(statusLabels(), ["Đã dừng.", ""], "failed state must not stamp Đã dừng. onto A2")
 
             // Multi-block stopped answer arriving in different polls.
@@ -3596,6 +3743,7 @@ Item {
             }, true)
             waitForPolish(popupLayout)
             wait(30)
+            waitUntilLaidOut()
             compare(statusLabels(), [""], "First block without Status must not show Đã dừng.")
 
             chat.acceptPage({
@@ -3606,6 +3754,7 @@ Item {
             }, false)
             waitForPolish(popupLayout)
             wait(30)
+            waitUntilLaidOut()
             compare(statusLabels(), ["Đã dừng."], "Second poll with Status=stopped must update first block header")
 
             // Interrupted answer keeps its red strip and shows Lượt bị ngắt.
@@ -3614,13 +3763,14 @@ Item {
                 Blocks: [
                     { ID: 7, Conversation: 1, Role: "user", Kind: "text", Text: "Q4" },
                     { ID: 8, Conversation: 1, Role: "assistant", Kind: "text", Text: "A4 cut", Status: "interrupted" },
-                    { ID: 9, Conversation: 1, Role: "notice", Kind: "error", Text: "[Lượt bị ngắt · timeout · Đã tính lượt, không tự gửi lại.]" }
+                    { ID: 9, Conversation: 1, Role: "notice", Kind: "error", Text: "Câu trả lời bị ngắt. Lượt này vẫn được tính và không tự gửi lại." }
                 ]
             }, true)
             waitForPolish(popupLayout)
             wait(30)
+            waitUntilLaidOut()
             compare(statusLabels(), ["Lượt bị ngắt."], "Interrupted answer must show Lượt bị ngắt.")
-            const strip = findAll(list, n => n.objectName === "blockText" && String(n.text).indexOf("Lượt bị ngắt") !== -1, [], [], false)
+            const strip = findAll(list, n => n.objectName === "blockText" && String(n.text).indexOf("Câu trả lời bị ngắt") !== -1, [], [], false)
             compare(strip.length, 1, "Interrupted answer must keep its red strip")
         }
     }

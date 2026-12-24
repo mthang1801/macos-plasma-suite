@@ -61,6 +61,26 @@ Item {
         return true
     }
 
+    // What the broker last said, for a poll that no test scripted: a live answer is
+    // polled on its own, whenever the machine gets to it, and an empty reply is invalid.
+    property var lastState: null
+    // Only a page is remembered: a row of the history has a State of its own, inside.
+    function remember(value) {
+        try {
+            const s = JSON.parse(String(value))
+            if (s && typeof s.State === "string" && typeof s.Used === "number")
+                lastState = s
+        } catch (e) {
+        }
+    }
+    function unchanged(req) {
+        const at = /(\d+:\d+)$/.exec(req)
+        if (!lastState || !at || req.indexOf("poll:") !== 0)
+            return undefined
+        return { value: JSON.stringify(Object.assign({}, lastState,
+            { Next: at[1], More: false, Blocks: null, Delta: "", Rejected: null, Items: undefined })) }
+    }
+
     property var fakeBus: ({
         asyncCall: function(msg, resolve, reject) {
             const req = String(msg.arguments[0])
@@ -82,13 +102,15 @@ Item {
                 return
             }
             scene.sentRequests.push(req)
-            const next = scene.queuedReplies.shift()
+            const next = scene.queuedReplies.shift() || scene.unchanged(req)
             const reply = replyObj.createObject(scene, {
                 isError: Boolean(next && next.isError),
                 value: next ? next.value : "",
                 error: next && next.error !== undefined ? next.error : ({ name: "" })
             })
             const deliver = function() {
+                if (!reply.isError)
+                    scene.remember(reply.value)
                 if (reply.isError)
                     reject(reply)
                 else
@@ -119,6 +141,16 @@ Item {
         name: "Mention"
         when: windowShown
 
+        // Views make their delegates, and layouts place them, in polishes that no
+        // fixed wait promises.
+        function waitUntilLaidOut() {
+            let top = popupLayout
+            while (top.parent)
+                top = top.parent
+            const owes = item => isPolishScheduled(item) || Array.prototype.some.call(item.children, owes)
+            tryVerify(() => !owes(top), 1000)
+        }
+
         function init() {
             AiDraft.clear()
             scene.holdReplies = false
@@ -126,6 +158,7 @@ Item {
             scene.heldCallbacks = []
             scene.sentRequests = []
             scene.queuedReplies = []
+            scene.lastState = null
             scene.destroyedReplies = 0
             scene.destroyedChats = 0
             scene.destroyedOverlays = 0
@@ -176,6 +209,7 @@ Item {
             chat.foldersRequested.connect(function() { scene.foldersRequestedCount += 1 })
             waitForPolish(popupLayout)
             wait(20)
+            waitUntilLaidOut()
             return chat
         }
 
@@ -539,6 +573,7 @@ Item {
             scene.flushOneReply()
             waitForPolish(popupLayout)
             wait(20)
+            waitUntilLaidOut()
             compare(mention.opened, true)
             compare(composer.activeFocus, true)
             compare(composer.cursorPosition, 16)
@@ -627,6 +662,7 @@ Item {
             tryCompare(mention, "opened", true, 1000)
             waitForPolish(popupLayout)
             wait(20)
+            waitUntilLaidOut()
             const notice = findByName(chat, "aiDockNotice", [], false)
             compare(notice.visible, true)
             const top = mention.contentItem.mapToItem(chat, 0, 0).y - mention.topPadding
@@ -665,6 +701,38 @@ Item {
             compare(scene.sentRequests[2], 'mention:{"Folder":"f1","Rel":"new.pdf"}')
         }
 
+        function test_results_have_names_and_the_marked_one_is_said() {
+            scene.holdReplies = true
+            const chat = loadChat(350, false)
+            chat.transportEnabled = true
+            chat.phase = "ready"
+            const composer = findComposer(chat, [])
+            const mention = findByName(chat, "aiMention", [], true)
+            const folders = [{ ID: "f1", Name: "Kế toán", Parent: "" }]
+            const matches = [{ Folder: "f1", Rel: "a.pdf", Name: "a.pdf" }, { Folder: "f1", Rel: "b.txt", Name: "b.txt" }]
+            composer.forceActiveFocus()
+            scene.queuedReplies = [{ isError: false, value: findReply(folders, matches, false) }]
+            setDraft(composer, "@a", 2)
+            tryVerify(() => scene.sentRequests.length === 1, 500)
+            scene.flushOneReply()
+            waitForPolish(popupLayout)
+            wait(20)
+            waitUntilLaidOut()
+            const rows = findAll(mention, n => n.objectName === "aiMentionRow", [], [], false)
+                .sort((a, b) => a.index - b.index)
+            compare(rows.length, 2)
+            const where = rows[0].locText
+            verify(where.length > 0)
+            compare(rows[0].Accessible.role, Accessible.ListItem)
+            compare(rows[0].Accessible.name, "a.pdf, " + where)
+            compare(rows[0].Accessible.selected, true)
+            compare(rows[1].Accessible.selected, false)
+            compare(mention.said, "a.pdf, " + where + ", 1/2")
+            keyClick(Qt.Key_Down)
+            compare(mention.said, "b.txt, " + where + ", 2/2")
+            compare(rows[1].Accessible.selected, true)
+        }
+
         function test_same_names_show_where_they_are() {
             const chat = loadChat(350, false)
             chat.transportEnabled = true
@@ -681,6 +749,7 @@ Item {
             setDraft(composer, "@m", 2)
             tryVerify(() => mention.matches.length === 4, 1000)
             waitForPolish(popupLayout)
+            waitUntilLaidOut()
             const shown = allTexts(mention).filter(t => t.indexOf("Dự án") === 0)
             compare(shown.sort(), ["Dự án", "Dự án", "Dự án/api/v2", "Dự án/web"])
 
@@ -688,6 +757,7 @@ Item {
             const deep = "một thư mục có tên rất dài/bên trong nó"
             chat.mentionMatches = [{ Folder: "f1", Rel: deep + "/a.md", Name: "a.md" }, { Folder: "f1", Rel: "a.md", Name: "a.md" }]
             waitForPolish(popupLayout)
+            waitUntilLaidOut()
             const cut = findAll(mention, n => n instanceof Text && n.text === "Dự án/" + deep, [], [], false)[0]
             verify(cut && cut.truncated)
             compare(cut.horizontalAlignment, Text.AlignRight)
@@ -722,6 +792,7 @@ Item {
             scene.flushOneReply()
             waitForPolish(popupLayout)
             wait(20)
+            waitUntilLaidOut()
             compare(mention.width, data.popupW, "mention width at " + data.w)
             compare(mention.height, 148, "mention height with 3 results")
             const firstRow = findByName(mention, "aiMentionRow", [], false)
@@ -750,6 +821,7 @@ Item {
             scene.flushOneReply()
             waitForPolish(popupLayout)
             wait(20)
+            waitUntilLaidOut()
             compare(mention.height, 183, "mention height with 3 results + partial footer")
             verify(allTexts(mention).indexOf("Mới tìm trong một phần thư mục") !== -1)
 
@@ -761,6 +833,7 @@ Item {
             scene.flushOneReply()
             waitForPolish(popupLayout)
             wait(20)
+            waitUntilLaidOut()
             compare(mention.height, 70, "mention height when empty")
             verify(allTexts(mention).indexOf("Không tìm thấy tệp.") !== -1)
             const glyphs = findAll(mention, n => n.objectName === "aiGlyph", [], [], false).map(g => g.name)
@@ -774,6 +847,7 @@ Item {
             scene.flushOneReply()
             waitForPolish(popupLayout)
             wait(20)
+            waitUntilLaidOut()
             compare(mention.height, 106, "mention height with no folder")
             verify(allTexts(mention).indexOf("Bạn chưa thêm thư mục.") !== -1)
             verify(allTexts(mention).indexOf("Chọn thư mục…") !== -1)
@@ -875,6 +949,7 @@ Item {
             scene.flushOneReply()
             waitForPolish(popupLayout)
             wait(20)
+            waitUntilLaidOut()
 
             compare(folderPopup.width, data.popupW, "folder popup width at " + data.w)
             compare(folderPopup.height, data.popupH, "folder popup height at " + data.w)
@@ -954,6 +1029,7 @@ Item {
             scene.flushOneReply()
             waitForPolish(popupLayout)
             wait(20)
+            waitUntilLaidOut()
             compare(folderPopup.opened, true, "FolderRejected must keep folder popup open")
             compare(folderList.height, data.refusedListH, "FolderRejected must shrink list height")
             compare(folderPopup.height, data.refusedH, "FolderRejected popup height")
@@ -1002,6 +1078,7 @@ Item {
             ])
             waitForPolish(popupLayout)
             wait(30)
+            waitUntilLaidOut()
             const popup = findByName(chat, "aiFolderPopup", [], true)
             const list = findByName(popup, "aiFolderList", [], true)
             const rows = findAll(popup, n => n.objectName === "aiFolderRow", [], [], true).sort((x, y) => x.index - y.index)
@@ -1066,6 +1143,7 @@ Item {
             chat.acceptPage(baseView("ready", 0, threeCards()), false)
             waitForPolish(popupLayout)
             wait(20)
+            waitUntilLaidOut()
 
             // 1. Mention popup with 20 results + partial footer.
             const composer = findComposer(chat, [])
@@ -1081,6 +1159,7 @@ Item {
             scene.flushOneReply()
             waitForPolish(popupLayout)
             wait(20)
+            waitUntilLaidOut()
             inside(chat, mention, "mention popup with 3 cards at " + data.w)
             const mList = findByName(mention, "aiMentionList", [], false)
             verify(mList !== null && mList.contentHeight > mList.height, "mention list must scroll with 20 results")
@@ -1098,6 +1177,7 @@ Item {
             scene.flushOneReply()
             waitForPolish(popupLayout)
             wait(20)
+            waitUntilLaidOut()
             inside(chat, folderPopup, "folder popup with 3 cards at " + data.w)
             const fList = findByName(folderPopup, "aiFolderList", [], false)
             verify(fList !== null && fList.contentHeight > fList.height, "folder list must scroll with 8 folders")
@@ -1107,6 +1187,7 @@ Item {
             scene.flushOneReply()
             waitForPolish(popupLayout)
             wait(20)
+            waitUntilLaidOut()
             inside(chat, folderPopup, "refused folder popup with 3 cards at " + data.w)
             verify(fList.contentHeight > fList.height, "refused folder list must scroll")
         }

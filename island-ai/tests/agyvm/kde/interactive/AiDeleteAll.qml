@@ -12,10 +12,10 @@ Rectangle {
     signal cancelRequested(bool byKey)
     signal confirmRequested(bool byKey)
 
-    function focusCancel(byKey) {
-        const reason = byKey ? Qt.TabFocusReason : Qt.MouseFocusReason
-        cancel.forceActiveFocus(reason)
-        cancel.focusReason = reason
+    // The ring is there however the question was opened, as drawn: it says what Enter does.
+    function focusCancel() {
+        cancel.forceActiveFocus(Qt.TabFocusReason)
+        cancel.focusReason = Qt.TabFocusReason
     }
 
     implicitHeight: actions.y + actions.height + edge

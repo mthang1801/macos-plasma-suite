@@ -178,10 +178,19 @@ C.Popup {
         }
     }
 
+    // The focus stays on the popup's body, so what the keys mark is said from there.
+    property string said: ""
+    function say(message) {
+        said = message
+        if (typeof contentItem.Accessible.announce === "function")
+            contentItem.Accessible.announce(message, Accessible.Polite)
+    }
+
     // The row it hung from is gone.
     onAnchorItemChanged: if (live && !anchorItem) close()
     onAboutToShow: {
         live = true
+        said = ""
         pointerMoved = false
         keyboard = !!opener && opener.visualFocus === true
         flick.contentY = 0
@@ -189,6 +198,9 @@ C.Popup {
     onClosed: {
         held = Qt.rect(x, y, width, height)
         live = false
+        // A popup hands the focus back without the ring the keys had.
+        if (keyboard && opener && opener.activeFocus)
+            opener.focusReason = Qt.ShortcutFocusReason
     }
     onOpened: {
         // Not from a button in the body that has it already.

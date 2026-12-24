@@ -55,11 +55,33 @@ Item {
             list[i]()
     }
 
+    // What the broker last said, for a poll that no test scripted: a live answer is
+    // polled on its own, whenever the machine gets to it, and an empty reply is invalid.
+    property var lastState: null
+    // Only a page is remembered: a row of the history has a State of its own, inside.
+    function remember(value) {
+        try {
+            const s = JSON.parse(String(value))
+            if (s && typeof s.State === "string" && typeof s.Used === "number")
+                lastState = s
+        } catch (e) {
+        }
+    }
+    function unchanged(req) {
+        const at = /(\d+:\d+)$/.exec(req)
+        if (!lastState || !at || req.indexOf("poll:") !== 0)
+            return undefined
+        return { value: JSON.stringify(Object.assign({}, lastState,
+            { Next: at[1], More: false, Blocks: null, Delta: "", Rejected: null, Items: undefined })) }
+    }
+
     property var fakeBus: ({
         asyncCall: function(msg, resolve, reject) {
             const req = String(msg.arguments[0])
             scene.sentRequests.push(req)
-            const queued = scene.queuedReplies.shift()
+            let queued = scene.queuedReplies.shift()
+            if (queued === undefined)
+                queued = scene.unchanged(req)
             const next = queued && typeof queued.fn === "function" ? queued.fn(req) : queued
             const reply = replyObj.createObject(scene, {
                 isError: Boolean(next && next.isError),
@@ -67,6 +89,8 @@ Item {
                 error: next && next.error !== undefined ? next.error : ({ name: "" })
             })
             const deliver = function() {
+                if (!reply.isError)
+                    scene.remember(reply.value)
                 if (reply.isError)
                     reject(reply)
                 else
@@ -97,6 +121,16 @@ Item {
         name: "Attachments"
         when: windowShown
 
+        // Views make their delegates, and layouts place them, in polishes that no
+        // fixed wait promises.
+        function waitUntilLaidOut() {
+            let top = popupLayout
+            while (top.parent)
+                top = top.parent
+            const owes = item => isPolishScheduled(item) || Array.prototype.some.call(item.children, owes)
+            tryVerify(() => !owes(top), 1000)
+        }
+
         function init() {
             AiDraft.clear()
             scene.unloaded = false
@@ -104,6 +138,7 @@ Item {
             scene.heldCallbacks = []
             scene.sentRequests = []
             scene.queuedReplies = []
+            scene.lastState = null
             scene.destroyedReplies = 0
             scene.destroyedChats = 0
             scene.destroyedOverlays = 0
@@ -156,6 +191,7 @@ Item {
             chat.foldersRequested.connect(function() { scene.foldersRequestedCount += 1 })
             waitForPolish(popupLayout)
             wait(20)
+            waitUntilLaidOut()
             return chat
         }
 
@@ -286,6 +322,7 @@ Item {
             chat.acceptPage(JSON.parse(pollReply(chat.phase || "ready", chat.used, items)), false)
             waitForPolish(popupLayout)
             wait(20)
+            waitUntilLaidOut()
         }
 
         function colorHex(c) {
@@ -389,6 +426,7 @@ Item {
             // An empty reply to the next poll would end the session and close the questions.
             scene.holdReplies = true
             waitForPolish(popupLayout)
+            waitUntilLaidOut()
             let view = composer
             while (view && !(view instanceof C.ScrollView))
                 view = view.parent
@@ -402,6 +440,7 @@ Item {
                 chat.openShareNotice(mode, { Text: "a", Items: ["a", "b", "c"] })
                 waitForPolish(popupLayout)
                 wait(20)
+                waitUntilLaidOut()
                 inside(chat, findByName(chat, "aiShareConfirm", [], false), mode + " confirm")
                 inside(chat, findByName(chat, "aiShareNotice", [], false), mode + " notice")
                 chat.closeShareNotice(true)
@@ -606,6 +645,78 @@ Item {
             verify(allTexts(strip).indexOf("Có thể có mật khẩu") !== -1)
         }
 
+        function test_a_shortened_file_name_is_shown_whole() {
+            const chat = loadChat(350, false)
+            chat.transportEnabled = true
+            chat.phase = "ready"
+            const longName = "Biên bản họp nhóm thiết kế giao diện tháng 12 năm 2026 – bản đã chỉnh sửa.txt"
+            stageItems(chat, [item("a1", "text", longName), item("a2", "text", "ngắn.txt")])
+            const cards = findAll(chat, n => n.objectName === "aiAttachmentCard", [], [], false)
+                .sort((a, b) => a.index - b.index)
+            compare(cards.length, 2)
+            const name = findByName(cards[0], "aiItemName", [], false)
+            compare(name.truncated, true)
+            mouseMove(name, 10, name.height / 2)
+            wait(250)
+            compare(cards[0].tip.visible, false)
+            tryCompare(cards[0].tip, "visible", true, 600)
+            compare(cards[0].tip.text, longName)
+            const strip = findByName(chat, "aiStrip", [], false)
+            wait(30)
+            const left = cards[0].tip.background.mapToItem(strip, 0, 0).x
+            verify(left >= -0.5, "left of the card: " + left)
+            verify(left + cards[0].tip.width <= strip.width + 0.5, "right of the card")
+            const whole = findByName(cards[1], "aiItemName", [], false)
+            mouseMove(whole, 5, whole.height / 2)
+            tryCompare(cards[0].tip, "visible", false, 500)
+            wait(600)
+            compare(cards[1].tip.visible, false, "a whole name needs no tip")
+            findByName(cards[0], "aiItemRemove", [], false).forceActiveFocus(Qt.TabFocusReason)
+            tryCompare(cards[0].tip, "visible", true, 100, "the keys reach it through the card's button")
+        }
+
+        // A name of many lines: the card has no room for it below, the window still has.
+        function test_a_very_long_file_name_tip_stays_above_the_bottom_of_the_card() {
+            const chat = loadChat(350, false)
+            chat.transportEnabled = true
+            chat.phase = "ready"
+            stageItems(chat, [item("a1", "text", "W".repeat(240) + ".txt")])
+            const card = findByName(chat, "aiAttachmentCard", [], false)
+            findByName(card, "aiItemRemove", [], false).forceActiveFocus(Qt.TabFocusReason)
+            tryCompare(card.tip, "visible", true, 100)
+            wait(30)
+            const top = card.tip.background.mapToItem(chat, 0, 0).y
+            verify(card.tip.height > chat.height - card.mapToItem(chat, 0, card.height).y, "too tall to go below")
+            verify(top + card.tip.height <= chat.height, "inside the bottom: " + (top + card.tip.height) + " of " + chat.height)
+            verify(top >= 0, "and inside the top: " + top)
+        }
+
+        // Two rows put the first name higher: neither side of it has room.
+        function test_a_very_long_name_in_the_upper_row_has_its_tip_inside_the_card() {
+            const at = host.y
+            // The window has room above the card, as under the island's tabs.
+            host.y = 120
+            const chat = loadChat(350, false)
+            chat.transportEnabled = true
+            chat.phase = "ready"
+            stageItems(chat, [item("a1", "text", "W".repeat(240) + ".txt"), item("a2", "text", "hai.txt"),
+                              item("a3", "text", "ba.txt")])
+            const cards = findAll(chat, n => n.objectName === "aiAttachmentCard", [], [], false)
+                .sort((a, b) => a.index - b.index)
+            const first = cards[0]
+            verify(cards[2].mapToItem(chat, 0, 0).y > first.mapToItem(chat, 0, 0).y, "two rows")
+            findByName(first, "aiItemRemove", [], false).forceActiveFocus(Qt.TabFocusReason)
+            tryCompare(first.tip, "visible", true, 100)
+            wait(30)
+            const top = first.tip.background.mapToItem(chat, 0, 0).y
+            const height = first.tip.height
+            verify(height > first.mapToItem(chat, 0, 0).y, "no room above")
+            verify(height > chat.height - first.mapToItem(chat, 0, first.height).y, "nor below")
+            verify(top >= 3.5, "inside the top: " + top)
+            verify(top + height <= chat.height, "inside the bottom: " + (top + height) + " of " + chat.height)
+            host.y = at
+        }
+
         function test_removing_a_card_keeps_the_ring_for_the_keys_data() {
             return [{ tag: "keys", keys: true }, { tag: "mouse", keys: false },
                     { tag: "mouse on the ringed button", keys: false, ringed: true }]
@@ -784,7 +895,7 @@ Item {
             const errs = [
                 { name: "org.example.ItemsChanged", want: "Danh sách tệp vừa thay đổi. Kiểm tra lại rồi gửi." },
                 { name: "org.example.FolderRejected", want: "Không thể thêm thư mục này. Hãy chọn một thư mục nhỏ hơn bên trong." },
-                { name: "org.example.InvalidAction", want: "Thao tác không hợp lệ." }
+                { name: "org.example.InvalidAction", want: "Chưa thực hiện được. Hãy thử lại." }
             ]
             for (let i = 0; i < errs.length; ++i) {
                 chat.phase = "ready"
@@ -808,7 +919,7 @@ Item {
             chat.submit()
             tryCompare(chat, "pending", false, 2000)
             compare(chat.phase, "ready", "InvalidTurn must not disconnect")
-            compare(chat.note, "Kiểm tra nội dung và giới hạn 4 KiB.")
+            compare(chat.note, "Chưa gửi được. Tin nhắn trống hoặc quá dài, hãy sửa rồi gửi lại.")
         }
 
         // A new notice moves for a few frames. If it moves between press and release, the click
@@ -820,7 +931,8 @@ Item {
                 const p = item.mapToItem(null, 0, 0)
                 const still = last !== null && p.x === last.x && p.y === last.y
                 last = p
-                return still
+                // A new question's button does not take a click at once.
+                return still && item.guarded !== true
             }, 2000)
             mouseClick(item)
         }
@@ -875,7 +987,7 @@ Item {
             compare(cancelBtn.text, "Hủy")
             compare(confirmBtn.text, "Đồng ý và gửi")
             compare(colorHex(confirmBtn.background.color), "#6bb4ff")
-            confirmBtn.forceActiveFocus()
+            confirmBtn.forceActiveFocus(Qt.TabFocusReason)
             compare(colorHex(confirmBtn.background.border.color), "#f2f5fa", "Focused accent button must use fg inner border")
             compare(confirmBtn.background.border.width, 2)
 
@@ -1075,6 +1187,11 @@ Item {
             const logout = findByName(menu, "aiLogoutMenuItem", [], true)
             compare(logout.enabled, true, "Đăng xuất must work during a slow call")
             mouseClick(logout)
+            tryVerify(() => findByName(chat, "aiSignOutConfirm", [], false) !== null, 1000)
+            const confirm = findByName(chat, "aiSignOutConfirm", [], false)
+            tryCompare(confirm, "guarded", false, 2000)
+            wait(40)
+            mouseClick(confirm)
             compare(scene.sentRequests.slice(3), ["paste", "logout"])
             const late = scene.heldCallbacks.shift()
             scene.flushHeldReplies()
@@ -1092,6 +1209,7 @@ Item {
             let chat = loadChat(350, false)
             chat.modelName = "Hydrogen"
             waitForPolish(popupLayout)
+            waitUntilLaidOut()
             const notice = findByName(chat, "aiTopNoticeText", [], false)
             verify(notice !== null)
             compare(notice.text, "Chạy trong môi trường cách ly, không dùng công cụ.")
@@ -1107,6 +1225,7 @@ Item {
 
             host.width = 550
             waitForPolish(popupLayout)
+            waitUntilLaidOut()
             compare(findByName(chip, "aiModelSpark", [], false), null, "The drawn chip has no spark")
             compare(chipName.text + chipEffort.text, "Hydrogen · Medium")
             compare(chipCaret.visible, true)

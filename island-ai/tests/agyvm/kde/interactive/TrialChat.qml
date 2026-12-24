@@ -56,6 +56,7 @@ Item {
     property int copyCallToken: 0
     // The answer whose copy the page is still waiting to hear about.
     property int copyMessage: 0
+    readonly property string copyFailedText: "Không sao chép được."
     // The longest text the history store reads back.
     readonly property int maxCopyBytes: 96 << 10
     readonly property bool dockActive: isShown && !historyOpen && !shareNoticeOpen
@@ -75,6 +76,21 @@ Item {
     }
     readonly property bool showingChatTitle: viewedChat.length > 0 && chatTitle.length > 0
     readonly property bool chatReadOnly: chatAccess === "ended" || chatAccess === "damaged" || chatAccess === "failed"
+    // "failed" after an unreadable reply is the page's own: the next good one undoes it.
+    property bool invalidReply: false
+    readonly property bool sessionFailed: phase === "failed" && !invalidReply
+    readonly property bool composerLocked: chatReadOnly || phase === "limit" || sessionFailed
+    // Nothing can change the model or the review mode here.
+    readonly property bool sessionStopped: phase === "limit" || phase === "failed" || phase === "interrupted"
+    onComposerLockedChanged: {
+        const keepCursor = composer.cursorPosition
+        const prevUpdating = updatingAccess
+        updatingAccess = true
+        composer.readOnly = composerLocked
+        // Qt's TextEdit moves the cursor to the end when readOnly toggles.
+        composer.cursorPosition = Math.min(keepCursor, composer.text.length)
+        updatingAccess = prevUpdating
+    }
     readonly property bool liveTurnActive: phase === "connecting" || phase === "streaming"
     readonly property bool openingTurn: phase === "connecting" && turnState === "opening"
     property bool stripHadFocus: false
@@ -100,20 +116,41 @@ Item {
         acts.push({ text: "Dừng", danger: true, run: () => chat.requestStop() })
         return { kind: "info", text: "Gemini đang trả lời ở cuộc khác", actions: acts }
     }
+    readonly property string limitText: "Đã dùng hết " + trialLimit + "/" + trialLimit + " lượt thử. Bạn vẫn đọc được lịch sử."
+    readonly property string failedText: "Phiên Gemini đã dừng. Đóng và mở lại bản dùng thử để hỏi tiếp."
+    // The broker's notice after a sign-out that did not finish. It asks for another
+    // press on "Đăng xuất", which "Đóng và mở lại" under it would contradict.
+    readonly property string signOutUnfinishedText: "Chưa khóa được lịch sử nên chưa đăng xuất xong. Hãy bấm Đăng xuất lại."
+    readonly property string interruptedText: "Phiên bị ngắt. Bắt đầu cuộc mới để hỏi tiếp."
+    // The broker's last notice carries the button while the session is interrupted.
+    readonly property var noticeActions: phase !== "interrupted" ? []
+        : [{ text: "Bắt đầu cuộc mới", run: () => { chat.newChat(true); chat.focusComposer() } }]
     readonly property var stripSpec: {
         const startNew = [{ text: "Bắt đầu cuộc mới", primary: true, run: () => chat.newChat(true) }]
+        const inNotice = noticeActions.length > 0 && panel.errorNoticeRow >= 0
         if (chatAccess === "damaged")
             return { kind: "warning", text: "Cuộc trò chuyện này bị hỏng một phần. Bạn vẫn đọc được phần còn lại.", actions: [] }
+        if (phase === "limit")
+            return { kind: "warning", text: limitText, actions: [] }
+        // No new conversation can be sent from here.
+        if (sessionFailed)
+            return pageOwed || panel.lastErrorNotice === failedText || panel.lastErrorNotice === signOutUnfinishedText ? null
+                : { kind: "error", text: failedText, actions: [] }
         if (chatAccess === "ended")
-            return { kind: "warning", text: "Phiên cũ đã kết thúc. Bạn vẫn đọc được cuộc trò chuyện này.", actions: startNew }
+            return inNotice ? waitingStripSpec
+                : { kind: "warning", text: "Phiên cũ đã kết thúc. Bạn vẫn đọc được cuộc trò chuyện này.", actions: startNew }
         if (chatAccess === "failed" || refusedReason === "open")
-            return { kind: "error", text: "Không tiếp tục được phiên này. Tin nhắn chưa được gửi và vẫn còn ở dưới.", actions: startNew }
+            return { kind: "error", text: "Không tiếp tục được phiên này. Tin nhắn chưa được gửi và vẫn còn ở dưới.",
+                     actions: inNotice ? [] : startNew }
         if (refusedReason === "history")
             return { kind: "error", text: "Không lưu được lịch sử. Tin nhắn chưa được gửi.", actions: [] }
         if (refusedReason === "full")
             return { kind: "error", text: "Lịch sử đã đầy 50 MiB. Tải xuống hoặc xóa bớt cuộc cũ rồi gửi lại.", actions: [] }
-        if (refusedReason === "worker")
+        if (refusedReason === "worker" && !inNotice)
             return { kind: "warning", text: "Phiên cũ đã kết thúc. Bạn vẫn đọc được cuộc trò chuyện này.", actions: startNew }
+        // A conversation read from the history has no notice to carry the button.
+        if (phase === "interrupted" && panel.errorNoticeRow < 0 && !pageOwed)
+            return { kind: "error", text: interruptedText, actions: noticeActions }
         return waitingStripSpec
     }
     property bool morePending: false
@@ -158,6 +195,8 @@ Item {
     property bool turnQueued: false
     property var inFlightTurn: null
     property var pendingShareTurn: null
+    // The turn that may no longer ask to send its files: a sign-out was asked after its Send.
+    property string revokedToken: ""
     property string shareNoticeMode: ""
     readonly property bool shareNoticeOpen: shareNoticeMode.length > 0
     property var dockNoticeLines: []
@@ -232,18 +271,10 @@ Item {
             return "Đã đủ " + trialLimit + " lượt, không thể đổi mô hình."
         return ""
     }
-    readonly property string chipAccessibleName: {
-        if (phase === "choose")
-            return "Chọn mô hình"
-        if (modelLocked) {
-            if (phase === "streaming")
-                return "Khoá mô hình khi đang trả lời"
-            if (phase === "connecting")
-                return "Khoá mô hình khi đang mở"
-            return "Khoá mô hình khi đã đủ lượt"
-        }
-        return chipTooltipText
-    }
+    readonly property bool chipLocked: modelLocked || chatReadOnly || phase === "connecting" || sessionStopped
+    // The model stays in the name; why it cannot change is the description.
+    readonly property string chipAccessibleName: phase === "choose" ? "Chọn mô hình"
+        : chipLocked ? chipTooltipText + ", đã khóa" : chipTooltipText
     property bool dragActive: false
     property int pendingFocusIndex: -1
     property bool mentionOpen: false
@@ -295,6 +326,34 @@ Item {
     readonly property bool compact: width <= 400
     readonly property bool narrow: width <= 260
 
+    // An unreadable reply stops the polls: asking again is the way out. A bool,
+    // so that the menu keeps its rows while the note and the phase change.
+    readonly property bool asksAgain: note === protocolErrorNote && phase !== "closed"
+    property AiMenuEntry statusEntry: AiMenuEntry {
+        objectName: "aiStatusMenuItem"
+        status: true
+        enabled: false
+        text: chat.used + "/" + chat.trialLimit + "  ·  " + (chat.statusLabels[chat.phase] || "")
+    }
+    property AiMenuEntry askAgainEntry: AiMenuEntry {
+        objectName: "aiRetryMenuItem"
+        text: "Thử lại"
+        enabled: !chat.pending
+        onTriggered: chat.pollNow()
+    }
+    property AiMenuEntry sessionEntry: AiMenuEntry {
+        objectName: chat.phase === "offline" ? "aiRetryMenuItem" : "aiLogoutMenuItem"
+        text: chat.phase === "offline" ? "Thử lại" : "Đăng xuất"
+        enabled: chat.phase === "offline" ? !chat.pending : chat.phase !== "closed"
+        onTriggered: {
+            if (chat.phase === "offline") {
+                if (!chat.pending)
+                    chat.reconnect()
+            } else if (chat.phase !== "closed")
+                chat.openShareNotice("signout", null)
+        }
+    }
+
     AiTheme {
         id: aiTheme
         dark: chat.palette.window.hslLightness < 0.5
@@ -302,8 +361,11 @@ Item {
     }
 
     function acceptPage(p, isReplay) {
-        if (p.State !== undefined)
+        if (p.State !== undefined) {
+            // The phase first, so that the composer is not locked in between.
             chat.phase = String(p.State)
+            chat.invalidReply = false
+        }
         if (p.Used !== undefined)
             chat.used = Number(p.Used)
         if (p.Model !== undefined)
@@ -528,21 +590,23 @@ Item {
             Qt.callLater(() => {
                 if (!chat || chat.disposed || !chat.dockActive)
                     return
+                // Where the history button is off, the settings hold the way on.
+                const target = headerRow.historyButton.enabled ? headerRow.historyButton : headerRow.settingsButton
                 if (restoreFocus) {
-                    headerRow.historyButton.forceActiveFocus(Qt.ShortcutFocusReason)
+                    target.forceActiveFocus(Qt.ShortcutFocusReason)
                     return
                 }
                 const win = chat.Window.window
                 const cur = win ? win.activeFocusItem : null
                 if (chat.isAncestorOrSelf(cur) || cur === mainLayout || cur === historyLoader || !cur.visible)
-                    headerRow.historyButton.forceActiveFocus(Qt.ShortcutFocusReason)
+                    target.forceActiveFocus(Qt.ShortcutFocusReason)
             })
     }
 
     function focusAfterHistoryClose() {
         if (disposed || !dockActive)
             return
-        if (chatReadOnly)
+        if (composerLocked)
             panel.focusTranscript()
         else
             composer.forceActiveFocus(Qt.TabFocusReason)
@@ -593,10 +657,18 @@ Item {
     }
 
     // Reads the stored answer part by part, beside the queue: nothing waits for it.
+    function copyFailed() {
+        if (!disposed && isShown)
+            showDockNotice([copyFailedText], false)
+    }
+
     function copyAnswer(message) {
         dropCopy()
+        if (dockNoticeLines.length === 1 && dockNoticeLines[0] === copyFailedText)
+            clearDockNotice()
         if (disposed || !historyAllowed || !isShown || viewedChat.length === 0) {
             panel.copyDone(message, false)
+            copyFailed()
             return
         }
         copyMessage = message
@@ -629,7 +701,10 @@ Item {
                 }
                 chat.copyMessage = 0
                 // Only answers with text have the button, so an empty one is wrong too.
-                panel.copyDone(job.message, part !== null && job.text.length > 0 && chat.writeClipboard(job.text))
+                const copied = part !== null && job.text.length > 0 && chat.writeClipboard(job.text)
+                panel.copyDone(job.message, copied)
+                if (!copied)
+                    chat.copyFailed()
             } finally {
                 if (call)
                     call.destroy()
@@ -688,7 +763,7 @@ Item {
     function closeModelMenu(restoreFocus) {
         modelMenu.closeSilently()
         if (restoreFocus && !disposed && dockActive && modelInteractive)
-            modelChip.forceActiveFocus()
+            modelChip.forceActiveFocus(modelMenu.keyboard ? Qt.ShortcutFocusReason : Qt.OtherFocusReason)
     }
 
     function activateModelChip() {
@@ -826,7 +901,7 @@ Item {
         }
         // The notice asks about the items it was opened with.
         if ((removedAny || addedAny) && chat.shareNoticeOpen)
-            chat.closeShareNotice(false)
+            chat.dropFileQuestion()
     }
 
     function stagedIds() {
@@ -920,6 +995,11 @@ Item {
     }
 
     function openShareNotice(mode, turnObj) {
+        // Nothing takes the place of the sign-out question: Send asks again.
+        if (shareNoticeMode === "signout" && mode !== "signout")
+            return
+        if (turnObj && turnObj.Token && turnObj.Token === revokedToken)
+            return
         chat.closeHistory(false)
         closeMention(false)
         closeFolderPopup(false)
@@ -930,6 +1010,15 @@ Item {
         if (headerRow.settingsMenu.visible || headerRow.settingsMenu.opened)
             headerRow.settingsMenu.close()
         clearDockNotice()
+        // The question takes the recorder's place; the clip is kept, as on leaving the tab.
+        if (mode === "signout") {
+            const queued = requestQueue.find(isTurnRequest)
+            if (inFlightTurn || queued)
+                revokedToken = inFlightTurn ? String(inFlightTurn.Token || "") : turnToken(queued)
+            // Nor does a Send that still waits for the input method.
+            sendWanted = ""
+            endRecording("rec-stop")
+        }
         pendingShareTurn = turnObj ? {
             Text: String(turnObj.Text),
             Items: Array.isArray(turnObj.Items) ? turnObj.Items.slice() : [],
@@ -940,18 +1029,33 @@ Item {
         shareNoticeMode = mode
     }
 
-    function closeShareNotice(restoreFocus) {
-        const wasOpen = shareNoticeMode.length > 0
+    function dropFileQuestion() {
+        if (shareNoticeMode !== "signout")
+            closeShareNotice(false)
+    }
+
+    // byKey matters for the question before sign-out only, which the settings menu asked.
+    function closeShareNotice(restoreFocus, byKey) {
+        const mode = shareNoticeMode
         shareNoticeMode = ""
         pendingShareTurn = null
-        if (wasOpen && restoreFocus && !disposed && dockActive)
+        if (mode.length === 0 || !restoreFocus || disposed || !dockActive)
+            return
+        if (mode === "signout")
+            headerRow.settingsButton.forceActiveFocus(byKey ? Qt.ShortcutFocusReason : Qt.OtherFocusReason)
+        else
             composer.forceActiveFocus()
     }
 
-    function acceptShareNotice() {
+    function acceptShareNotice(byKey) {
         const mode = shareNoticeMode
         const turn = pendingShareTurn
-        closeShareNotice(false)
+        closeShareNotice(mode === "signout", byKey)
+        if (mode === "signout") {
+            if (transportActive && phase !== "closed")
+                enqueue("logout")
+            return
+        }
         if (!turn || !transportActive)
             return
         const out = {
@@ -1004,7 +1108,7 @@ Item {
         if (!transportActive || disposed)
             return
         if (shareNoticeOpen)
-            closeShareNotice(false)
+            dropFileQuestion()
         clearDockNotice()
         pendingFocusIndex = index
         const req = "detach:" + String(itemId)
@@ -1319,22 +1423,7 @@ Item {
     }
 
     function setChatAccess(next) {
-        const nextStr = String(next || "")
-        if (chat.chatAccess === nextStr)
-            return
-        const wasReadOnly = chat.chatReadOnly
-        const nextReadOnly = nextStr === "ended" || nextStr === "damaged" || nextStr === "failed"
-        if (wasReadOnly === nextReadOnly) {
-            chat.chatAccess = nextStr
-            return
-        }
-        const keepCursor = composer.cursorPosition
-        const prevUpdating = chat.updatingAccess
-        chat.updatingAccess = true
-        chat.chatAccess = nextStr
-        // Qt's TextEdit moves the cursor to the end when readOnly toggles.
-        composer.cursorPosition = Math.min(keepCursor, composer.text.length)
-        chat.updatingAccess = prevUpdating
+        chat.chatAccess = String(next || "")
     }
 
     function loadDraft(key) {
@@ -1478,7 +1567,7 @@ Item {
         panel.clearAll()
         // A history page that stays keeps its menu and the focus in it.
         closeMenus(keepHistory && historyLoader.item ? historyLoader.item.rowMenuItem : null)
-        closeShareNotice(false)
+        dropFileQuestion()
         clearDockNotice()
         modelFailedDismissed = false
         dragActive = false
@@ -1520,8 +1609,10 @@ Item {
     // Leaving the tab drops what is queued, but not a sign-out or the stop of an export.
     function sendOwed() {
         for (const req of requestQueue) {
-            if (req === "logout" || req === "export-cancel")
-                sessionBus.asyncCall(serviceCall(req), AiDraft.release, AiDraft.release)
+            if (req === "logout" || req === "export-cancel") {
+                const done = req === "logout" ? AiDraft.signOutSent(AiDraft.release) : AiDraft.release
+                sessionBus.asyncCall(serviceCall(req), done, done)
+            }
         }
     }
 
@@ -1667,6 +1758,8 @@ Item {
     function disconnected() {
         pollTimer.stop()
         panel.clearAll()
+        panel.awaitedNotice = ""
+        AiDraft.unsaidView = 0
         phase = "offline"
         brokerConnected = false
         viewNo = 0
@@ -1713,7 +1806,7 @@ Item {
         pollTimer.stop()
         morePending = false
         dragActive = false
-        closeShareNotice(false)
+        dropFileQuestion()
         closeMention(false)
         closeFolderPopup(false)
         closeModelMenu(false)
@@ -1729,8 +1822,12 @@ Item {
             pageOwed = false
         if (viewNo > 0)
             hasHydrated = false
-        if (phase !== "closed")
+        if (phase !== "closed") {
+            // Before the phase, so that the composer is not locked in between.
+            if (phase !== "failed")
+                invalidReply = true
             phase = "failed"
+        }
         note = protocolErrorNote
     }
 
@@ -2044,7 +2141,7 @@ Item {
                         chat.setQueue(chat.requestQueue.filter(r => r !== "rec-stop" && r !== "rec-cancel"))
                         chat.recEndRequested = false
                         chat.showDockNotice([errName === "org.example.NoRoom"
-                            ? chat.rejectionSentence("Ghi âm.wav", "total") : "Thao tác không hợp lệ."], false)
+                            ? chat.rejectionSentence("Ghi âm.wav", "total") : "Chưa thực hiện được. Hãy thử lại."], false)
                         if (chat.micUsable)
                             micBtn.forceActiveFocus(Qt.TabFocusReason)
                         else
@@ -2112,7 +2209,7 @@ Item {
                         } else {
                             if (req === "chat-new" && chat.historyOpen)
                                 chat.closeHistory(true)
-                            chat.showDockNotice(["Thao tác không hợp lệ."], false)
+                            chat.showDockNotice(["Chưa thực hiện được. Hãy thử lại."], false)
                         }
                         if (chat.drainQueue())
                             return
@@ -2121,7 +2218,7 @@ Item {
                     }
                     if (errName === "org.example.InvalidTurn") {
                         chat.clearDockNotice()
-                        chat.note = "Kiểm tra nội dung và giới hạn 4 KiB."
+                        chat.note = "Chưa gửi được. Tin nhắn trống hoặc quá dài, hãy sửa rồi gửi lại."
                         if (chat.drainQueue())
                             return
                         chat.schedulePoll()
@@ -2209,6 +2306,18 @@ Item {
                 if (isPoll) {
                     chat.hasHydrated = true
                     chat.pageOwed = Boolean(s.More)
+                }
+                // A status without rows may end the session: its notice is on the page.
+                if (s.Next === undefined && s.State === "interrupted" && chat.phase !== "interrupted")
+                    chat.pageOwed = true
+                // Also for the chat that takes over from one that was unloaded.
+                if (hasView && AiDraft.unsaidView > 0) {
+                    if (s.View === AiDraft.unsaidView) {
+                        panel.awaitedNotice = chat.signOutUnfinishedText
+                    } else {
+                        AiDraft.unsaidView = 0
+                        panel.awaitedNotice = ""
+                    }
                 }
                 chat.acceptPage(s, pageReplay)
                 // An export reply leaves no page to read: the end of a live turn is owed one.
@@ -2298,6 +2407,10 @@ Item {
                     chat.closeShareNotice(false)
                     chat.dragActive = false
                     if (retryFailed) {
+                        // The broker's page is a new one: the old cursor is past its end.
+                        chat.handleViewChanged(s, false)
+                        // It comes with that page, and it is news.
+                        panel.awaitedNotice = chat.signOutUnfinishedText
                         chat.schedulePoll(true)
                     } else if (!isPoll && chat.phase === "closed") {
                         panel.clearAll()
@@ -2312,7 +2425,7 @@ Item {
                     return
                 }
                 if (chat.phase === "failed") {
-                    chat.closeShareNotice(false)
+                    chat.dropFileQuestion()
                     chat.dragActive = false
                     const kept = chat.requestQueue.filter(r => chat.worksWithoutWorker(r))
                     chat.setQueue(kept)
@@ -2361,7 +2474,8 @@ Item {
                     call.destroy()
             }
         }
-        sessionBus.asyncCall(serviceCall(req), received, received)
+        const done = req === "logout" ? AiDraft.signOutSent(received) : received
+        sessionBus.asyncCall(serviceCall(req), done, done)
     }
 
     function serviceCall(req) {
@@ -2486,8 +2600,11 @@ Item {
         }
         if (!modelCanOpen)
             closeModelMenu(false)
-        if (phase === "offline" || phase === "closed" || phase === "failed" || phase === "limit" || phase === "choose")
+        // Signing out can still be asked for while the session has stopped.
+        if (phase === "offline" || phase === "login" || phase === "closed")
             closeShareNotice(false)
+        else if (phase === "failed" || phase === "limit" || phase === "choose")
+            dropFileQuestion()
     }
 
     onRecordingChanged: {
@@ -2496,7 +2613,7 @@ Item {
             swapGuardTimer.restart()
         if (recording) {
             closeRecordingRivals()
-            closeShareNotice(false)
+            dropFileQuestion()
             dragActive = false
             // After the popups have given the focus back.
             Qt.callLater(focusRecorder)
@@ -2883,6 +3000,7 @@ Item {
 
         AiHeader {
             id: headerRow
+            card: chat
             Layout.fillWidth: true
             Layout.alignment: Qt.AlignTop
             theme: aiTheme
@@ -2924,32 +3042,15 @@ Item {
                     event.accepted = historyLoader.item.handleEscape()
             }
 
+            historyEnabled: chat.historyAllowed && chat.dockActive
             settingsMenu.objectName: "aiSettingsMenu"
             settingsMenu.panel: chat
             // While recording Esc belongs to the recording.
             settingsMenu.closePolicy: chat.recordingActive ? C.Popup.CloseOnPressOutsideParent
                 : (C.Popup.CloseOnEscape | C.Popup.CloseOnPressOutsideParent)
             settingsMenu.onAboutToShow: chat.closeMenus(headerRow.settingsMenu)
-            settingsMenu.entries: [
-                AiMenuEntry {
-                    objectName: "aiStatusMenuItem"
-                    status: true
-                    enabled: false
-                    text: chat.used + "/" + chat.trialLimit + "  ·  " + (chat.statusLabels[chat.phase] || "")
-                },
-                AiMenuEntry {
-                    objectName: chat.phase === "offline" ? "aiRetryMenuItem" : "aiLogoutMenuItem"
-                    text: chat.phase === "offline" ? "Thử lại" : "Đăng xuất"
-                    enabled: chat.phase === "offline" ? !chat.pending : chat.phase !== "closed"
-                    onTriggered: {
-                        if (chat.phase === "offline") {
-                            if (!chat.pending)
-                                chat.reconnect()
-                        } else if (chat.phase !== "closed")
-                            chat.enqueue("logout")
-                    }
-                }
-            ]
+            settingsMenu.entries: chat.asksAgain
+                ? [statusEntry, askAgainEntry, sessionEntry] : [statusEntry, sessionEntry]
         }
 
         Item {
@@ -2960,6 +3061,8 @@ Item {
 
         AgentPanel {
             id: panel
+            onAwaitedNoticeChanged: if (!awaitedNotice)
+                AiDraft.unsaidView = 0
             visible: !chat.historyOpen
             enabled: !chat.historyOpen
             Layout.fillWidth: true
@@ -2969,11 +3072,18 @@ Item {
             theme: aiTheme
             notice: chat.autoDemo ? "Auto chỉ minh họa · Công cụ bị khóa" : "Chạy trong môi trường cách ly, không dùng công cụ."
             errorNotice: chat.note
+            noticeActions: chat.noticeActions
+            // The composer comes after the panel, and a tip goes over it.
+            z: tipShown ? 1 : 0
+            tipOverhang: Math.max(0, mainLayout.height - y - height)
             onCopyRequested: message => chat.copyAnswer(message)
             onRateRequested: (message, value) => chat.rateAnswer(message, value)
-            placeholderTitle: chat.phase === "ready" ? "Bạn muốn hỏi gì?" : ""
-            placeholderText: chat.phase === "ready"
-                ? "Nhập câu hỏi hoặc thêm tệp bên dưới."
+            // Staged files and the question before sending take the greeting's place.
+            readonly property bool greets: chat.stagedCount === 0 && !chat.shareNoticeOpen
+            placeholderTitle: chat.phase === "ready" && greets ? "Bạn muốn hỏi gì?" : ""
+            placeholderText: chat.phase === "limit" || chat.sessionFailed ? ""
+                : chat.phase === "ready"
+                ? (greets ? "Nhập câu hỏi hoặc thêm tệp bên dưới." : "")
                 : (chat.phase === "offline"
                     ? "Mở Konsole để bắt đầu hoặc nhấn Thử lại."
                     : chat.hasModelList ? "" : "Xác nhận trong Konsole và đăng nhập Google trong Firefox của máy ảo.")
@@ -2996,6 +3106,7 @@ Item {
 
             AiAttachmentStrip {
                 id: attachStrip
+                card: chat
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
                 theme: aiTheme
@@ -3039,6 +3150,23 @@ Item {
                 // Around the whole notice: on the words it would cover the icon.
                 border.width: noticeBody.activeFocus ? aiTheme.focus : 0
                 border.color: aiTheme.accent
+
+                // What was refused is news for a screen reader too.
+                property string said: ""
+                function report() {
+                    if (!visible || chat.dockNoticeLines.length === 0)
+                        return
+                    said = chat.dockNoticeLines.join(" ")
+                    if (typeof dockNotice.Accessible.announce === "function")
+                        dockNotice.Accessible.announce(said, Accessible.Polite)
+                }
+                Accessible.role: Accessible.AlertMessage
+                Accessible.name: chat.dockNoticeLines.join(" ")
+                onVisibleChanged: Qt.callLater(dockNotice.report)
+                Connections {
+                    target: chat
+                    function onDockNoticeLinesChanged() { Qt.callLater(dockNotice.report) }
+                }
 
                 AiScrollBody {
                     id: noticeBody
@@ -3107,8 +3235,12 @@ Item {
                             - (attachStrip.visible ? attachStrip.implicitHeight + dockLayout.spacing : 0))
                         mode: chat.shareNoticeMode
                         secretNames: chat.secretItemNames()
-                        onAccepted: chat.acceptShareNotice()
-                        onCancelled: chat.closeShareNotice(true)
+                        // A press meant for one question never answers another.
+                        onAccepted: asked => {
+                            if (asked === chat.shareNoticeMode)
+                                chat.acceptShareNotice(answeredByKey)
+                        }
+                        onCancelled: chat.closeShareNotice(true, answeredByKey)
                     }
                 }
             }
@@ -3116,6 +3248,8 @@ Item {
             AiStrip {
                 id: statusStrip
                 objectName: "aiStatusStrip"
+                // It comes back after the history page and the other tabs.
+                repeats: false
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
                 Layout.preferredHeight: implicitHeight
@@ -3399,7 +3533,6 @@ Item {
                                 chat.updateMention(inputMethodComposing)
                             }
                             textFormat: TextEdit.PlainText
-                            readOnly: chat.chatReadOnly
                             wrapMode: TextEdit.Wrap
                             padding: 0
                             // One line sits in the middle of 24 px.
@@ -3411,13 +3544,13 @@ Item {
                             font.pixelSize: aiTheme.bodySize
                             background: null
                             color: aiTheme.text
-                            placeholderTextColor: chat.chatReadOnly ? aiTheme.disabled : aiTheme.secondary
+                            placeholderTextColor: chat.composerLocked ? aiTheme.disabled : aiTheme.secondary
                             // org.kde.desktop draws the placeholder with this colour instead.
                             Kirigami.Theme.inherit: false
-                            Kirigami.Theme.disabledTextColor: chat.chatReadOnly ? aiTheme.disabled : aiTheme.secondary
+                            Kirigami.Theme.disabledTextColor: chat.composerLocked ? aiTheme.disabled : aiTheme.secondary
                             selectionColor: aiTheme.selection
                             selectedTextColor: aiTheme.text
-                            placeholderText: chat.chatReadOnly
+                            placeholderText: chat.composerLocked
                                 ? "Chỉ đọc"
                                 : (panel.blockCount === 0 && chat.phase !== "streaming"
                                     ? "Nhập câu hỏi…" : "Nhập câu hỏi tiếp theo…")
@@ -3517,6 +3650,10 @@ Item {
                             Keys.onEnterPressed: if (enabled) { byKey(); clicked() }
                             Keys.onSpacePressed: event => { byKey(); event.accepted = false }
                             Keys.onDownPressed: if (enabled && !attachMenu.opened) { byKey(); attachMenu.open() }
+                            // A press on a button that has the focus leaves its ring, and what the keys mark.
+                            PointHandler {
+                                onActiveChanged: if (active) attachBtn.focusReason = Qt.MouseFocusReason
+                            }
                             // The folder list hangs from this button too.
                             onClicked: {
                                 if (folderPopup.opened)
@@ -3531,8 +3668,26 @@ Item {
                         C.ToolButton {
                             id: modelChip
                             objectName: "aiModelChip"
-                            readonly property bool showModelLock: chat.modelLocked || chat.chatReadOnly
-                                || chat.phase === "connecting" || chat.phase === "limit"
+                            readonly property alias tip: modelTip
+                            // A press sends the tip away until the pointer has left the chip,
+                            // which may be gone for a while meanwhile, or Tab comes back to it.
+                            property bool tipAway: false
+                            onActiveFocusChanged: {
+                                if (activeFocus && (focusReason === Qt.TabFocusReason || focusReason === Qt.BacktabFocusReason))
+                                    tipAway = false
+                            }
+                            Connections {
+                                target: chat.pointerWatch
+                                function onHoveredChanged() {
+                                    if (!chat.pointerWatch.hovered)
+                                        modelChip.tipAway = false
+                                }
+                                function onMovedTo(where) {
+                                    if (!modelChip.contains(modelChip.mapFromItem(null, where.x, where.y)))
+                                        modelChip.tipAway = false
+                                }
+                            }
+                            readonly property bool showModelLock: chat.chipLocked
                             readonly property color chipColor: showModelLock ? aiTheme.disabled
                                 : modelMenu.opened ? aiTheme.accent : aiTheme.text
                             // Keep the full name while it fits; drop the shared Gemini prefix first, then elide.
@@ -3550,7 +3705,7 @@ Item {
                                 objectName: "aiModelTip"
                                 text: chat.chipTooltipText
                                 delay: 400
-                                visible: modelChip.hovered && !modelMenu.opened && text.length > 0
+                                visible: modelChip.hovered && !modelChip.tipAway && !modelMenu.opened && text.length > 0
                                 topPadding: 5
                                 bottomPadding: 5
                                 leftPadding: 8
@@ -3599,7 +3754,16 @@ Item {
                             enabled: chat.modelInteractive
                             focusPolicy: chat.modelInteractive ? Qt.StrongFocus : Qt.NoFocus
                             activeFocusOnTab: chat.modelInteractive
+                            PointHandler {
+                                onActiveChanged: {
+                                    if (active) {
+                                        modelChip.tipAway = true
+                                        modelChip.focusReason = Qt.MouseFocusReason
+                                    }
+                                }
+                            }
                             Accessible.name: chat.chipAccessibleName
+                            Accessible.description: chat.chipLocked ? chat.modelLockReason : ""
                             Accessible.role: (chat.modelLocked || chat.chatReadOnly) ? Accessible.Button : Accessible.ButtonMenu
                             font.family: aiTheme.sansFamily
                             font.pixelSize: aiTheme.metaSize
@@ -3609,7 +3773,7 @@ Item {
                                 radius: aiTheme.button
                                 color: modelMenu.opened ? aiTheme.bubble
                                     : modelChip.hovered && !chat.modelLocked && !chat.chatReadOnly ? aiTheme.hover : aiTheme.panel
-                                border.width: modelChip.activeFocus ? aiTheme.focus : 0
+                                border.width: modelChip.visualFocus ? aiTheme.focus : 0
                                 border.color: aiTheme.accent
                             }
                             contentItem: Item {
@@ -3678,6 +3842,9 @@ Item {
                             }
                             function openByKey(event) {
                                 event.accepted = true
+                                // The keys may press it while the pointer rests somewhere else.
+                                if (hovered)
+                                    tipAway = true
                                 focusReason = Qt.ShortcutFocusReason
                                 chat.activateModelChip()
                             }
@@ -3697,7 +3864,7 @@ Item {
                             Accessible.name: "Chế độ duyệt"
                             // The mode cannot change while the model cannot.
                             readonly property bool locked: chat.chatReadOnly || chat.phase === "streaming"
-                                || chat.phase === "connecting" || chat.phase === "limit" || chat.modelLocked
+                                || chat.phase === "connecting" || chat.sessionStopped || chat.modelLocked
                             readonly property color ink: locked ? aiTheme.disabled
                                 : reviewMenu.opened ? aiTheme.accent : aiTheme.text
                             enabled: !locked

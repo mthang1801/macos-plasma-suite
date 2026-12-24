@@ -314,7 +314,24 @@ AiPopup {
         }
     }
 
-    onOpened: resetFocusToCurrent()
+    function sayMark() {
+        if (!opened || !keyboard)
+            return
+        if (focusZone === "reset") {
+            say("Đặt lại mặc định")
+            return
+        }
+        const model = focusZone === "model"
+        const index = model ? focusedModelIndex : focusedEffortIndex
+        const choice = (model ? modelList : effortList)[index]
+        if (choice)
+            say(String(choice.Name) + ", " + (index + 1) + "/" + (model ? modelCount : effortCount))
+    }
+
+    onOpened: {
+        resetFocusToCurrent()
+        sayMark()
+    }
 
     onClosed: {
         if (!suppressCloseSignal)
@@ -343,6 +360,7 @@ AiPopup {
         }
         event.accepted = true
         revealFocused()
+        sayMark()
     }
 
     // Warning row for state choose: the model is missing, or the change failed.
@@ -426,6 +444,11 @@ AiPopup {
                 // The software renderer ignores an empty clip and draws a row just past the edge.
                 opacity: y < modelListView.contentY + modelListView.height && y + height > modelListView.contentY ? 1 : 0
                 radius: popup.theme.button
+                Accessible.role: Accessible.RadioButton
+                Accessible.name: modelData && modelData.Name !== undefined ? String(modelData.Name) : ""
+                Accessible.checkable: true
+                Accessible.checked: isCurrent
+                Accessible.onPressAction: popup.chooseModel(index)
                 color: isCurrent ? popup.theme.bubble
                     : isFocused || (popup.pointerMoved && rowMouse.containsMouse) ? popup.theme.hover : "transparent"
                 border.width: popup.keyboard && isFocused ? popup.theme.focus : 0
@@ -538,6 +561,11 @@ AiPopup {
                 width: modelData.width
                 height: popup.rowHeight
                 radius: popup.theme.button
+                Accessible.role: Accessible.RadioButton
+                Accessible.name: String(modelData.name)
+                Accessible.checkable: true
+                Accessible.checked: isCurrent
+                Accessible.onPressAction: popup.chooseEffort(modelData.index)
                 color: isCurrent ? popup.theme.bubble
                     : isFocused || (popup.pointerMoved && cellMouse.containsMouse) ? popup.theme.hover : "transparent"
                 border.width: popup.keyboard && isFocused ? popup.theme.focus : 0
@@ -582,6 +610,9 @@ AiPopup {
         id: resetRow
         objectName: "aiModelReset"
         readonly property bool isFocused: popup.focusZone === "reset"
+        Accessible.role: Accessible.Button
+        Accessible.name: "Đặt lại mặc định"
+        Accessible.onPressAction: popup.chooseDefault()
         y: effortGrid.y + effortGrid.height + popup.resetGap
         width: parent.width
         height: popup.rowHeight

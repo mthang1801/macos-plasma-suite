@@ -7,6 +7,7 @@ Item {
     objectName: "aiHeader"
 
     property AiTheme theme
+    property Item card: null
     property string title: "Island AI"
     property bool showsChat: false
     property bool historyOpen: false
@@ -16,9 +17,11 @@ Item {
     property bool historyMenuOpen: false
     property bool newEnabled: false
     property bool settingsVisible: true
+    property bool historyEnabled: true
     property bool scrolled: false
     property alias settingsMenu: settings
     readonly property alias historyButton: history
+    readonly property alias settingsButton: gear
     readonly property alias historyMoreButton: moreBtn
     signal historyClicked()
     signal newClicked()
@@ -31,6 +34,41 @@ Item {
     // nowhere else when the panel has no room for them.
     readonly property bool iconsOnly: showsChat && !theme.wide || width > 0 && width < (showsChat ? 80 : brand.implicitWidth)
         + history.wordsWidth + fresh.wordsWidth + 2 * bar.spacing + (settingsVisible ? bar.spacing + theme.control : 0)
+
+    // One tip at a time, that of the last input: the button or title under a
+    // pointer that moved, or the button the keys brought the focus to.
+    property Item hoveredTip: null
+    property Item keyTip: null
+    property bool tipByPointer: false
+    readonly property Item tipOwner: hoveredTip && (tipByPointer || !keyTip) ? hoveredTip : keyTip
+    onHoveredTipChanged: if (hoveredTip) tipByPointer = true
+    onKeyTipChanged: if (keyTip) tipByPointer = false
+    // A press sends a button's tip away until the pointer has left the place
+    // that was pressed. The button itself may be gone and back meanwhile.
+    property Item pressedTip: null
+    property rect pressedPlace
+    function press(button) {
+        pressedTip = button
+        pressedPlace = button.mapToItem(header, 0, 0, button.width, button.height)
+    }
+    function isPressedPlace(where) {
+        return where.x >= pressedPlace.x && where.x < pressedPlace.x + pressedPlace.width
+            && where.y >= pressedPlace.y && where.y < pressedPlace.y + pressedPlace.height
+    }
+    HoverHandler {
+        id: pointer
+        property point at
+        onHoveredChanged: if (!hovered) header.pressedTip = null
+        onPointChanged: {
+            const now = point.scenePosition
+            if (hovered && (now.x !== at.x || now.y !== at.y)) {
+                header.tipByPointer = true
+                if (!header.isPressedPlace(point.position))
+                    header.pressedTip = null
+            }
+            at = now
+        }
+    }
 
     implicitWidth: bar.implicitWidth
     implicitHeight: theme.header
@@ -62,6 +100,72 @@ Item {
             onClicked: header.selectCloseClicked()
         }
 
+    // Below what it names: at once for the keys, after a rest for the pointer.
+    component Tip: T.ToolTip {
+        id: tip
+
+        required property AiTheme theme
+        property bool byKey: false
+        property real room: 320
+        // The tip does not pass the left and right edges of this item.
+        property Item within: null
+        // Nor the bottom of this one: it goes above what it names instead.
+        property Item card: null
+
+        delay: byKey ? 0 : 400
+        x: {
+            if (!parent)
+                return 0
+            const centred = Math.round((parent.width - width) / 2)
+            if (!within)
+                return centred
+            // Read step by step, so that the tip follows.
+            let at = 0
+            for (let item = parent; item && item !== within; item = item.parent)
+                at += item.x
+            return Math.max(Math.ceil(-at), Math.min(centred, Math.floor(within.width - width - at)))
+        }
+        y: {
+            // theme goes before the tip when the whole page does.
+            if (!parent || !theme)
+                return 0
+            const below = parent.height + theme.unit
+            if (!card)
+                return below
+            let top = 0
+            for (let item = parent; item && item !== card; item = item.parent)
+                top += item.y
+            if (top + below + height <= card.height - 4)
+                return below
+            // With no room on either side it stops at the card's top edge. One taller
+            // than the card goes above all the same: never past the bottom.
+            const above = -height - theme.unit
+            return height <= card.height - 8 ? Math.max(above, 4 - top) : above
+        }
+        width: Math.min(Math.ceil(words.implicitWidth) + leftPadding + rightPadding, room, within ? within.width : room)
+        height: Math.max(theme ? theme.tip : 0, words.implicitHeight + topPadding + bottomPadding)
+        margins: 4
+        topPadding: 5
+        bottomPadding: 5
+        leftPadding: 8
+        rightPadding: 8
+        // An Esc meant for the panel must not be spent on a tip.
+        closePolicy: T.Popup.NoAutoClose
+        background: Rectangle {
+            radius: tip.theme ? tip.theme.button : 0
+            color: tip.theme ? tip.theme.text : "transparent"
+        }
+        contentItem: Text {
+            id: words
+            text: tip.text
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
+            font.family: tip.theme ? tip.theme.sansFamily : ""
+            font.pixelSize: tip.theme ? tip.theme.metaSize : 1
+            color: tip.theme ? tip.theme.panel : "transparent"
+        }
+    }
+
     component HeadButton: T.AbstractButton {
         id: button
 
@@ -72,6 +176,26 @@ Item {
         property bool iconOnly: false
         property bool active: false
         property bool accentInk: false
+        readonly property alias tip: nameTip
+        readonly property bool named: visible && enabled && !active && (iconOnly || words.length === 0)
+        readonly property bool underPointer: named && hovered && header.pressedTip !== button
+        // Only Tab asks for the name: a focus given back shows the ring alone.
+        readonly property bool underKeys: named && visualFocus
+            && (focusReason === Qt.TabFocusReason || focusReason === Qt.BacktabFocusReason)
+        onUnderPointerChanged: {
+            if (underPointer)
+                header.hoveredTip = button
+            else if (header.hoveredTip === button)
+                header.hoveredTip = null
+        }
+        onUnderKeysChanged: {
+            // Before the tip is asked for: only the keys do not wait for it.
+            nameTip.byKey = underKeys
+            if (underKeys)
+                header.keyTip = button
+            else if (header.keyTip === button)
+                header.keyTip = null
+        }
         // Down to whole pixels: a layout would round up and take it from the title.
         readonly property real wordsWidth: Math.max(theme.control, Math.floor((glyph.length > 0 ? theme.icon + 4 : 0) + word.implicitWidth + 16))
         readonly property color ink: !enabled ? theme.disabled : (active || accentInk) ? theme.accent : theme.secondary
@@ -85,6 +209,9 @@ Item {
         padding: 0
         // A key makes the ring show, and what it opens, even after a click.
         function byKey() {
+            // The keys may press it while the pointer rests somewhere else.
+            if (button.hovered)
+                header.press(button)
             focusReason = Qt.ShortcutFocusReason
         }
         function pressKey(event) {
@@ -96,6 +223,25 @@ Item {
         Keys.onReturnPressed: event => pressKey(event)
         Keys.onEnterPressed: event => pressKey(event)
         Keys.onSpacePressed: event => { byKey(); event.accepted = false }
+        // A press on a button that has the focus leaves its ring, and what the keys mark.
+        PointHandler {
+            onActiveChanged: {
+                if (active) {
+                    header.press(button)
+                    button.focusReason = Qt.MouseFocusReason
+                }
+            }
+        }
+
+        Tip {
+            id: nameTip
+            objectName: "aiHeaderTip"
+            theme: button.theme
+            text: button.Accessible.name
+            within: header
+            card: header.card
+            visible: button.named && header.tipOwner === button
+        }
 
         contentItem: Item {
             Row {
@@ -144,6 +290,7 @@ Item {
         Item {
             id: brand
             objectName: "aiHeaderBrand"
+            readonly property alias tip: titleTip
             implicitWidth: (header.historyOpen ? 0 : 24) + Math.ceil(titleText.implicitWidth)
             width: Math.min(implicitWidth, parent.width)
             height: header.theme.titleLine
@@ -163,6 +310,8 @@ Item {
                 width: Math.max(0, brand.width - x)
                 text: header.title
                 textFormat: Text.PlainText
+                // Also for a title written from right to left: it starts where the others do.
+                horizontalAlignment: Text.AlignLeft
                 elide: Text.ElideRight
                 maximumLineCount: 1
                 font.family: header.theme.sansFamily
@@ -172,6 +321,26 @@ Item {
                 lineHeightMode: Text.FixedHeight
                 color: header.theme.text
             }
+
+            HoverHandler { id: titleHover }
+            readonly property bool underPointer: titleText.truncated && titleHover.hovered
+            onUnderPointerChanged: {
+                if (underPointer)
+                    header.hoveredTip = brand
+                else if (header.hoveredTip === brand)
+                    header.hoveredTip = null
+            }
+
+            Tip {
+                id: titleTip
+                objectName: "aiTitleTip"
+                theme: header.theme
+                text: header.title
+                room: header.width
+                within: header
+                card: header.card
+                visible: header.tipOwner === brand
+            }
         }
     }
 
@@ -179,6 +348,7 @@ Item {
         id: history
         objectName: "aiHeaderHistory"
         visible: !header.historyOpen
+        enabled: visible && header.historyEnabled
         theme: header.theme
         glyph: "history"
         words: "Lịch sử"
@@ -246,6 +416,7 @@ Item {
                 id: settings
                 theme: header.theme
                 anchorItem: gear
+                marksFirst: false
                 above: false
                 menuWidth: Math.max(header.theme.settingsMenu, widest + leftPadding + rightPadding)
             }

@@ -567,6 +567,111 @@ Item {
             compare(find(menu("review").contentItem, "aiReviewAuto").highlighted, true)
         }
 
+        function marked(of) {
+            return menu(of).entries.map((entry, i) => i)
+                .filter(i => row(of, menu(of).entries[i].objectName).highlighted)
+        }
+
+        function test_a_menu_opened_by_the_pointer_marks_no_row_data() {
+            return [{ tag: "gear", of: "gear", first: 1, last: 1 },
+                    { tag: "attach", of: "attach", first: 0, last: 1 }]
+        }
+        function test_a_menu_opened_by_the_pointer_marks_no_row(d) {
+            load(368, 350)
+            open(d.of)
+            wait(30)
+            compare(menu(d.of).current, -1)
+            compare(marked(d.of), [])
+            keyClick(Qt.Key_Return)
+            wait(30)
+            compare(menu(d.of).visible, true, "Enter takes nothing")
+            keyClick(Qt.Key_Down)
+            compare(marked(d.of), [d.first])
+            shut(d.of)
+            open(d.of)
+            compare(marked(d.of), [], "nothing is left over")
+            keyClick(Qt.Key_Up)
+            compare(marked(d.of), [d.last], "Up from none goes to the last row")
+        }
+
+        // Tab left the ring on the button, then the pointer opened the menu.
+        function test_a_click_on_a_button_that_has_the_ring_marks_no_row_data() {
+            return [{ tag: "gear", of: "gear" }, { tag: "attach", of: "attach" }]
+        }
+        function test_a_click_on_a_button_that_has_the_ring_marks_no_row(d) {
+            load(368, 350)
+            button(d.of).forceActiveFocus(Qt.TabFocusReason)
+            compare(button(d.of).visualFocus, true)
+            mouseClick(button(d.of))
+            settle(d.of)
+            compare(menu(d.of).current, -1)
+            compare(marked(d.of), [])
+        }
+
+        function test_the_settings_menu_waits_for_an_arrow_data() {
+            return [{ tag: "return", key: Qt.Key_Return, arrow: Qt.Key_Down },
+                    { tag: "enter", key: Qt.Key_Enter, arrow: Qt.Key_Up },
+                    { tag: "space", key: Qt.Key_Space, arrow: Qt.Key_Down },
+                    { tag: "down", key: Qt.Key_Down, arrow: Qt.Key_Up }]
+        }
+        function test_the_settings_menu_waits_for_an_arrow(d) {
+            load(368, 350)
+            button("gear").forceActiveFocus(Qt.TabFocusReason)
+            keyClick(d.key)
+            settle("gear")
+            compare(menu("gear").current, -1)
+            compare(marked("gear"), [])
+            const taken = []
+            menu("gear").entries[1].triggered.connect(() => taken.push(1))
+            keyClick(d.key === Qt.Key_Down ? Qt.Key_Return : d.key)
+            wait(30)
+            compare(menu("gear").visible, true, "one more press signs nobody out")
+            compare(taken, [])
+            keyClick(d.arrow)
+            compare(marked("gear"), [1])
+            keyClick(Qt.Key_Return)
+            tryCompare(menu("gear"), "visible", false, 500)
+            compare(taken, [1])
+        }
+
+        function test_the_attach_menu_opened_by_key_marks_the_first_row_data() {
+            return [{ tag: "return", key: Qt.Key_Return }, { tag: "space", key: Qt.Key_Space },
+                    { tag: "down", key: Qt.Key_Down }]
+        }
+        function test_the_attach_menu_opened_by_key_marks_the_first_row(d) {
+            load(368, 350)
+            button("attach").forceActiveFocus(Qt.TabFocusReason)
+            keyClick(d.key)
+            settle("attach")
+            compare(marked("attach"), [0])
+        }
+
+        function test_the_marked_row_is_said_to_a_screen_reader() {
+            load(368, 350)
+            button("attach").forceActiveFocus(Qt.TabFocusReason)
+            keyClick(Qt.Key_Return)
+            settle("attach")
+            const list = menu("attach")
+            const words = i => list.entries[i].text + ", " + (i + 1) + "/2"
+            compare(list.said, words(0))
+            keyClick(Qt.Key_Down)
+            compare(list.said, words(1))
+            const first = row("attach", "aiAttachFilesItem")
+            mouseMove(first, 10, 10)
+            mouseMove(first, 14, 12)
+            tryCompare(list, "current", 0, 500)
+            compare(list.said, words(1), "the pointer brings its own mark")
+            shut("attach")
+
+            // The line of state is not counted, and nothing is said before the first arrow.
+            button("gear").forceActiveFocus(Qt.TabFocusReason)
+            keyClick(Qt.Key_Return)
+            settle("gear")
+            compare(menu("gear").said, "")
+            keyClick(Qt.Key_Down)
+            compare(menu("gear").said, menu("gear").entries[1].text + ", 1/1")
+        }
+
         function test_closed_menus_ignore_the_panel() {
             load(368, 350)
             const watched = []

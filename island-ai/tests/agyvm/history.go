@@ -27,6 +27,15 @@ import (
 
 const unsentNotice = "[Không gửi được yêu cầu.]"
 
+// What the page says when something broke. The reason code goes to the log only.
+const (
+	sessionFailedNotice      = "Phiên Gemini đã dừng. Đóng và mở lại bản dùng thử để hỏi tiếp."
+	sessionInterruptedNotice = "Phiên bị ngắt. Bắt đầu cuộc mới để hỏi tiếp."
+	answerInterruptedNotice  = "Câu trả lời bị ngắt. Lượt này vẫn được tính và không tự gửi lại."
+	modelNotChangedNotice    = "Không đổi được mô hình. Bắt đầu cuộc mới để tiếp tục."
+	signOutUnfinishedNotice  = "Chưa khóa được lịch sử nên chưa đăng xuất xong. Hãy bấm Đăng xuất lại."
+)
+
 const (
 	turnOpening = "opening"
 	turnSent    = "sent"
@@ -949,7 +958,7 @@ func (t *trial) turnEnded(e trialEvent) {
 	case "cancelled":
 		status, notice = "stopped", "[Đã dừng.]"
 	case "interrupted":
-		status, notice, kind = "interrupted", "[Lượt bị ngắt · "+e.Value+" · Đã tính lượt, không tự gửi lại.]", "error"
+		status, notice, kind = "interrupted", answerInterruptedNotice, "error"
 	}
 	dir, paths, atLimit := t.finishTurnEvent(e, status, notice, kind)
 	// Not under histMu: the voice lock comes first.
@@ -1094,7 +1103,7 @@ func (t *trial) openFailedLocked(reason string) {
 	if reason == "sign-in" { // the worker has no session and waits for "reset"
 		t.held, t.heldFresh = "", false
 		t.view.State = "interrupted"
-		t.appendNotice("[Phiên bị ngắt · " + reason + " · Bấm ＋ Cuộc mới để tiếp tục.]")
+		t.appendNotice(sessionInterruptedNotice)
 		return
 	}
 	// The worker still has the session it had before.
@@ -1115,9 +1124,9 @@ func (t *trial) openInterruptedLocked(reason string) {
 	t.held, t.heldFresh = "", false
 	t.view.State = "interrupted"
 	if o.model != nil {
-		t.appendNotice("[Không đổi được mô hình · " + reason + " · Bấm ＋ Cuộc mới để tiếp tục.]")
+		t.appendNotice(modelNotChangedNotice)
 	} else {
-		t.appendNotice("[Phiên bị ngắt · " + reason + " · Bấm ＋ Cuộc mới để tiếp tục.]")
+		t.appendNotice(sessionInterruptedNotice)
 	}
 	fmt.Println("ISLAND_TRIAL interrupted=" + reason)
 }
@@ -1185,7 +1194,8 @@ func (t *trial) endSession(notice string, keep bool) {
 
 // failSession ends a worker that broke. The history stays readable.
 func (t *trial) failSession(reason string) {
-	t.endSession("[Phiên đã dừng · "+reason+" · Không tự gửi lại.]", false)
+	fmt.Println("ISLAND_TRIAL session-failed=" + reason)
+	t.endSession(sessionFailedNotice, false)
 }
 
 // workerEnded is an end that was expected.
@@ -1324,7 +1334,7 @@ func (t *trial) signOut() (string, *dbus.Error) {
 	t.mu.Lock()
 	if !locked {
 		v.State = "failed"
-		t.appendNotice("[Không khóa được lịch sử · Chưa đăng xuất xong · Bấm Đăng xuất lại.]")
+		t.appendNotice(signOutUnfinishedNotice)
 		fmt.Println("ISLAND_TRIAL history=not-locked")
 	}
 	reply := t.replyLocked()

@@ -6,6 +6,8 @@ AiPopup {
 
     property list<QtObject> entries
     property int current: -1
+    // False where one more Enter must not act.
+    property bool marksFirst: true
     // The widest row, for a menu as wide as its words.
     property real widest: 0
 
@@ -36,8 +38,27 @@ AiPopup {
         return !!entry && entry.enabled && !entry.separator && !entry.note && !entry.status
     }
 
+    // "<row>, <n>/<total>", counting only rows that can be taken.
+    function sayMark() {
+        if (!opened || !keyboard || !usable(current))
+            return
+        let at = 0, total = 0
+        for (let i = 0; i < entries.length; ++i) {
+            if (!usable(i))
+                continue
+            ++total
+            if (i <= current)
+                at = total
+        }
+        say(entries[current].text + ", " + at + "/" + total)
+    }
+    onCurrentChanged: sayMark()
+    onOpened: sayMark()
+
     function step(delta) {
-        for (let i = current + delta; i >= 0 && i < entries.length; i += delta) {
+        // Up from no row starts at the last one.
+        const from = current < 0 && delta < 0 ? entries.length : current
+        for (let i = from + delta; i >= 0 && i < entries.length; i += delta) {
             if (usable(i)) {
                 current = i
                 reveal(rows.itemAt(i))
@@ -69,7 +90,8 @@ AiPopup {
         // A menu that takes no focus is walked by what owns it.
         if (!focus)
             return
-        let first = 0
+        // A mark says where the keys are: the pointer brings its own.
+        let first = marksFirst && opener && opener.visualFocus === true ? 0 : entries.length
         while (first < entries.length && !usable(first))
             ++first
         current = first < entries.length ? first : -1

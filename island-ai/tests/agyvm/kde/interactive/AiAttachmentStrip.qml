@@ -9,6 +9,8 @@ Item {
     objectName: "aiStrip"
 
     required property AiTheme theme
+    // A name's tip does not pass the bottom of this item.
+    property Item card: null
     required property ListModel itemsModel
     readonly property int count: itemsModel.count
     property int maxRows: 2
@@ -167,6 +169,7 @@ Item {
             Rectangle {
                 id: card
                 objectName: "aiAttachmentCard"
+                readonly property alias tip: nameTip
 
                 readonly property int index: slot.index
                 readonly property string itemId: slot.itemId
@@ -278,6 +281,20 @@ Item {
                     lineHeightMode: Text.FixedHeight
                     lineHeight: strip.theme.labelLine
                     color: strip.theme.text
+
+                    HoverHandler { id: nameHover }
+                }
+
+                AiHeader.Tip {
+                    id: nameTip
+                    objectName: "aiItemTip"
+                    theme: strip.theme
+                    text: card.name
+                    room: strip.width
+                    within: strip
+                    card: strip.card
+                    byKey: removeBtn.visualFocus
+                    visible: nameLabel.truncated && (nameHover.hovered || removeBtn.visualFocus)
                 }
 
                 // Type and size, or what is wrong with the file.

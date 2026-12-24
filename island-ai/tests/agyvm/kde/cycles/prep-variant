@@ -125,7 +125,7 @@ elif variant == "staticrender":
                         Blocks: [
                             { ID: 1, Conversation: 1, Role: "user", Kind: "text", Text: "Kiểm tra 43", Language: "" },
                             { ID: 2, Conversation: 1, Role: "assistant", Kind: "text", Text: "Một phần", Language: "" },
-                            { ID: 3, Conversation: 1, Role: "notice", Kind: "error", Text: "[Lượt bị ngắt · protocol · Đã tính lượt, không tự gửi lại.]", Language: "" },
+                            { ID: 3, Conversation: 1, Role: "notice", Kind: "error", Text: "Câu trả lời bị ngắt. Lượt này vẫn được tính và không tự gửi lại.", Language: "" },
                             { ID: 4, Conversation: 2, Role: "notice", Kind: "text", Text: "— Phiên mới · chưa gửi lại nội dung cũ —", Language: "" },
                             { ID: 5, Conversation: 2, Role: "user", Kind: "text", Text: "Kiểm tra 43", Language: "" },
                             { ID: 6, Conversation: 2, Role: "assistant", Kind: "text", Text: "Đã nhận 43", Language: "" },

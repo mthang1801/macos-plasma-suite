@@ -73,6 +73,15 @@ for item in IslandPopup IslandMorphWindow; do
     need "$name" 'AiTabPill {' 'the AI pill'
 done
 
+# An overlay would cover the file dialog. Step behind it until the Island gets the
+# keyboard back. "active" stays true while a dialog of this window has it.
+behind='    LayerShell.Window.layer: morphWin.fileDialogOpen && morphWin.activeFocusItem === null ? LayerShell.Window.LayerBottom : LayerShell.Window.LayerOverlay'
+name=IslandMorphWindow.qml
+absent "$name" 'activeFocusItem === null ? LayerShell.Window.LayerBottom' 'the layer rule'
+once "$name" '^    LayerShell\.Window\.layer: LayerShell\.Window\.LayerOverlay$' 'the layer rule'
+sed -i 's/^    LayerShell\.Window\.layer: LayerShell\.Window\.LayerOverlay$/    LayerShell.Window.layer: morphWin.fileDialogOpen \&\& morphWin.activeFocusItem === null ? LayerShell.Window.LayerBottom : LayerShell.Window.LayerOverlay/' "$work/$name"
+need "$name" "$behind" 'the layer rule'
+
 for file in "${files[@]}"; do
     mv -- "$work/$file" "$ui/$file"
 done

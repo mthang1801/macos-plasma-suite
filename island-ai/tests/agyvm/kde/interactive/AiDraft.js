@@ -17,6 +17,8 @@ var viewNo = 0
 var tokenSerial = 0
 // The last voice notice shown. The broker repeats it until the next verb.
 var voiceNotice = ""
+// The View of a sign-out that did not finish, while nobody has heard its notice.
+var unsaidView = 0
 
 function draftKey(chat) {
     return (chat === undefined || chat === null || String(chat) === "") ? "new" : String(chat)
@@ -310,6 +312,7 @@ function clearAll() {
     viewedChat = ""
     viewNo = 0
     voiceNotice = ""
+    unsaidView = 0
 }
 
 function clear() {
@@ -320,6 +323,20 @@ function clear() {
 function nextToken() {
     tokenSerial += 1
     return "t" + Date.now().toString(36) + "-" + tokenSerial + "-" + Math.floor(Math.random() * 0xffffffff).toString(36)
+}
+
+// The callback for a sign-out, which also may answer a chat that is gone.
+function signOutSent(received) {
+    return function(call) {
+        if (!call.isError) {
+            try {
+                const s = JSON.parse(String(call.value))
+                unsaidView = s.State !== "closed" && s.View !== undefined ? Number(s.View) : 0
+            } catch (e) {
+            }
+        }
+        received(call)
+    }
 }
 
 // Recording and clip lengths as mm:ss.

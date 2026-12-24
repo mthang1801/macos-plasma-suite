@@ -446,7 +446,7 @@ Item {
 
         // Pins production behavior when a user copies a code snippet and immediately
         // hides the host window while Loader.active remains true: AgentPanel's
-        // copiedReset Timer (1400 ms one-shot UI feedback) must be bounded, never
+        // copiedReset Timer (2000 ms one-shot UI feedback) must be bounded, never
         // repeat/re-arm, and leave zero running timers and a reset "Sao chép" label.
         function test_hidden_window_stops_copy_timer() {
             scene.currentCycle = 0
@@ -469,7 +469,7 @@ Item {
             const btns = findAll(chat, n => n.objectName === "copyCode", [], [])
             compare(btns.length, 1, "Expected one visible copyCode button")
             mouseClick(btns[0], btns[0].width / 2, btns[0].height / 2)
-            tryCompare(btns[0], "text", "Đã chép", 350)
+            tryCompare(btns[0], "text", "Đã sao chép", 350)
 
             subWin.visible = false
             tryCompare(chat, "isShown", false, 500)
@@ -482,9 +482,9 @@ Item {
                 verify(initialRunning[i].interval <= 2000, "Copy feedback timer interval must be bounded (<=2000ms): " + timerDesc(initialRunning[i]))
             }
 
-            // Within the bounded 1400 ms feedback window, all timers stop and label resets.
+            // Within the bounded 2000 ms feedback window, all timers stop and label resets.
             tryVerify(() => findSchedulers(chat, [], []).every(s => !s.running), 2000, "Copy feedback timer must stop within 2 s while hidden")
-            compare(btns[0].text, "Sao chép", "Copy button label must reset to Sao chép rather than staying stuck on Đã chép")
+            compare(btns[0].text, "Sao chép", "Copy button label must reset to Sao chép rather than staying stuck on Đã sao chép")
 
             // Confirm no timer re-arms afterwards.
             for (let step = 0; step < 10; ++step) {

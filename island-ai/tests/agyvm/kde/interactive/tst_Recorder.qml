@@ -689,7 +689,7 @@ Item {
             compare(done.background.border.width, 2)
             compare(colorHex(done.background.border.color), ink.text)
             compare(cancel.background.border.width, 0)
-            cancel.forceActiveFocus()
+            cancel.forceActiveFocus(Qt.TabFocusReason)
             compare(cancel.background.border.width, 2)
             compare(colorHex(cancel.background.border.color), ink.accent)
         }
@@ -707,7 +707,7 @@ Item {
             tryCompare(cancel, "activeFocus", true, 500, "Shift+Tab: Xong → Huỷ")
             keyClick(Qt.Key_Tab)
             tryCompare(done, "activeFocus", true, 500, "Tab: Huỷ → Xong")
-            cancel.forceActiveFocus()
+            cancel.forceActiveFocus(Qt.TabFocusReason)
             keyClick(Qt.Key_Return)
             keyClick(Qt.Key_Enter)
             click(cancel)
@@ -811,7 +811,7 @@ Item {
             return [
                 { tag: "NoRoom", error: "org.example.NoRoom",
                     text: "Nếu thêm Ghi âm.wav, tổng dung lượng của lượt này sẽ vượt quá 20 MB." },
-                { tag: "InvalidAction", error: "org.example.InvalidAction", text: "Thao tác không hợp lệ." }
+                { tag: "InvalidAction", error: "org.example.InvalidAction", text: "Chưa thực hiện được. Hãy thử lại." }
             ]
         }
 
@@ -1012,6 +1012,31 @@ Item {
             compare(byName(chat, "aiStripList").count, 1, "the clip is a card")
             compare(byName(chat, "aiRecorder").visible, false)
             compare(verbs(), ["rec-start", "rec-stop"])
+        }
+
+        // The question takes the recorder's place: nothing may go on recording unseen.
+        function test_the_question_before_sign_out_stops_the_recording_data() {
+            return [ { tag: "recording", started: true }, { tag: "starting", started: false } ]
+        }
+        function test_the_question_before_sign_out_stops_the_recording(d) {
+            failOnWarning(quiet)
+            const chat = loadChat()
+            apply(chat, view({ CanRecord: true }))
+            if (d.started) {
+                startRecording(chat)
+            } else {
+                click(byName(chat, "aiMic"))
+                waitForRequest("rec-start")
+            }
+            chat.openShareNotice("signout", null)
+            if (!d.started)
+                answer(view(rec(0, 0)))
+            waitForRequest("rec-stop")
+            answer(view({ CanRecord: true, Items: [clip()] }))
+            compare(chat.recording, false)
+            compare(verbs(), ["rec-start", "rec-stop"], "the clip is kept")
+            compare(chat.shareNoticeMode, "signout")
+            compare(byName(chat, "aiShareCancel").activeFocus, true)
         }
 
         function test_destroy_while_recording_data() {

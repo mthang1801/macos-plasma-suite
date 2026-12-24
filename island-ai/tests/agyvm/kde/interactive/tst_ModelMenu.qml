@@ -752,6 +752,144 @@ Item {
             keyClick(Qt.Key_Escape)
         }
 
+        // A press sends the chip's tip away until the pointer has left the chip.
+        function test_a_pressed_model_chip_keeps_its_tip_away_data() {
+            return [{ tag: "mouse", keys: false }, { tag: "space", keys: true }]
+        }
+        function test_a_pressed_model_chip_keeps_its_tip_away(d) {
+            scene.holdReplies = true
+            const chat = loadChat(350, false)
+            chat.transportEnabled = true
+            const chip = findByName(chat, "aiModelChip", [], false)
+            const menu = findByName(chat, "aiModelMenu", [], true)
+            activateWindow()
+            applyReply(chat, { state: "ready", model: "gemini-4-hydrogen", models: twoModels(), efforts: sixEfforts("medium") })
+            waitForPolish(popupLayout)
+            // As on a desktop: offscreen there are no hover effects.
+            chip.hoverEnabled = true
+            const rest = () => mouseMove(chip, chip.width / 2, chip.height / 2)
+            const leave = () => {
+                mouseMove(chat, chat.width / 2, 20)
+                wait(20)
+            }
+            leave()
+            rest()
+            tryCompare(chip.tip, "visible", true, 700)
+
+            if (d.keys) {
+                chip.forceActiveFocus(Qt.TabFocusReason)
+                keyClick(Qt.Key_Space)
+            } else {
+                mouseClick(chip)
+            }
+            tryCompare(menu, "opened", true, 500)
+            keyClick(Qt.Key_Escape)
+            tryCompare(menu, "visible", false, 500)
+            wait(600)
+            compare(chip.tip.visible, false, "pressed, and the pointer has not left")
+            mouseMove(chip, chip.width / 2 + 2, chip.height / 2)
+            wait(600)
+            compare(chip.tip.visible, false, "moving on it is not leaving it")
+            leave()
+            rest()
+            tryCompare(chip.tip, "visible", true, 700, "it left and came back")
+
+            // Or the focus comes to it again by Tab.
+            mouseClick(chip)
+            tryCompare(menu, "opened", true, 500)
+            keyClick(Qt.Key_Escape)
+            tryCompare(menu, "visible", false, 500)
+            findComposer(chat, []).forceActiveFocus()
+            chip.forceActiveFocus(Qt.TabFocusReason)
+            tryCompare(chip.tip, "visible", true, 700, "Tab brings it back")
+            leave()
+            // A key press with the pointer elsewhere takes nothing from the pointer later.
+            keyClick(Qt.Key_Space)
+            tryCompare(menu, "opened", true, 500)
+            keyClick(Qt.Key_Escape)
+            tryCompare(menu, "visible", false, 500)
+            findComposer(chat, []).forceActiveFocus()
+            rest()
+            tryCompare(chip.tip, "visible", true, 700)
+            leave()
+        }
+
+        // The pointer left while the composer had made way for a question.
+        function test_a_model_chip_left_while_it_was_gone_names_its_model_again() {
+            scene.holdReplies = true
+            const chat = loadChat(350, false)
+            chat.transportEnabled = true
+            const chip = findByName(chat, "aiModelChip", [], false)
+            const menu = findByName(chat, "aiModelMenu", [], true)
+            activateWindow()
+            applyReply(chat, { state: "ready", model: "gemini-4-hydrogen", models: twoModels(), efforts: sixEfforts("medium") })
+            waitForPolish(popupLayout)
+            chip.hoverEnabled = true
+            mouseMove(chip, chip.width / 2, chip.height / 2)
+            mouseClick(chip)
+            tryCompare(menu, "opened", true, 500)
+            keyClick(Qt.Key_Escape)
+            tryCompare(menu, "visible", false, 500)
+            chat.openShareNotice("consent", { Text: "x", Items: [] })
+            waitForPolish(popupLayout)
+            wait(20)
+            mouseMove(chat, chat.width / 2, 20)
+            wait(20)
+            chat.closeShareNotice(false)
+            waitForPolish(popupLayout)
+            wait(20)
+            mouseMove(chip, chip.width / 2, chip.height / 2)
+            tryCompare(chip.tip, "visible", true, 700)
+            mouseMove(chat, chat.width / 2, 20)
+        }
+
+        function test_rows_have_roles_and_the_mark_is_said() {
+            scene.holdReplies = true
+            const chat = loadChat(350, false)
+            chat.transportEnabled = true
+            const chip = findByName(chat, "aiModelChip", [], false)
+            const menu = findByName(chat, "aiModelMenu", [], true)
+            activateWindow()
+            applyReply(chat, { state: "ready", model: "gemini-4-hydrogen", models: twoModels(), efforts: sixEfforts("medium") })
+            chip.forceActiveFocus(Qt.TabFocusReason)
+            keyClick(Qt.Key_Space)
+            tryCompare(menu, "opened", true, 500)
+            waitForPolish(popupLayout)
+            const names = twoModels().map(m => m.Name), efforts = sixEfforts("medium").map(e => e.Name)
+            const rows = findAll(menu.contentItem, n => n.objectName === "aiModelRow", [], [], false)
+                .sort((a, b) => a.index - b.index)
+            compare(rows.length, 2)
+            rows.forEach((row, i) => {
+                compare(row.Accessible.role, Accessible.RadioButton)
+                compare(row.Accessible.name, names[i])
+                compare(row.Accessible.checkable, true)
+                compare(row.Accessible.checked, i === 0)
+            })
+            const cells = findAll(menu.contentItem, n => n.objectName === "aiEffortCell", [], [], false)
+            compare(cells.length, 6)
+            for (const cell of cells) {
+                compare(cell.Accessible.role, Accessible.RadioButton)
+                compare(cell.Accessible.name, cell.modelData.name)
+                compare(cell.Accessible.checkable, true)
+                compare(cell.Accessible.checked, cell.modelData.name === "Medium")
+            }
+            const reset = findByName(menu.contentItem, "aiModelReset", [], false)
+            compare(reset.Accessible.role, Accessible.Button)
+            compare(reset.Accessible.name, "Đặt lại mặc định")
+
+            compare(menu.said, names[0] + ", 1/2")
+            keyClick(Qt.Key_Down)
+            compare(menu.said, names[1] + ", 2/2")
+            keyClick(Qt.Key_Down)
+            compare(menu.said, efforts[0] + ", 1/6")
+            keyClick(Qt.Key_Right)
+            compare(menu.said, efforts[1] + ", 2/6")
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Down)
+            compare(menu.said, "Đặt lại mặc định")
+            keyClick(Qt.Key_Escape)
+        }
+
         function test_locked_states_and_reason_notice() {
             failOnWarning(/TypeError|ReferenceError|Binding loop|Cannot read|Cannot assign/)
             scene.holdReplies = true
@@ -1046,7 +1184,7 @@ Item {
             // The symbol font has its own small digits.
             verify(name.font.family !== "Noto Sans Symbols 2", "Names with digits need the text font")
             verify(effort.font.family !== "Noto Sans Symbols 2")
-            chip.forceActiveFocus()
+            chip.forceActiveFocus(Qt.TabFocusReason)
             const ring = chip.background.border.width
             compare(ring, 2)
             const nameLeft = name.mapToItem(chip, 0, 0).x

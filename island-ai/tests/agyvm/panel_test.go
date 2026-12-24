@@ -138,7 +138,7 @@ func TestTrialIncrementalPollContract(t *testing.T) {
 	r, bs, d, _ = drain(r.Next)
 	hasErr := false
 	for _, b := range bs {
-		hasErr = hasErr || (b.Kind == "error" && strings.Contains(b.Text, "timeout") && b.ID != u2ID)
+		hasErr = hasErr || (b.Kind == "error" && b.Text == textAnswerInterrupted && b.ID != u2ID)
 	}
 	check(r.State == "interrupted" && d == "" && hasErr, "interrupted: %q %q %+v", r.State, d, bs)
 	status("reset", "connecting", 2)
