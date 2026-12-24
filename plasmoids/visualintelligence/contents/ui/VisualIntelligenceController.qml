@@ -1,6 +1,8 @@
 import QtCore
 import QtQuick
 import org.kde.plasma.plasma5support as Plasma5Support
+import "shared"
+import "shared/AgentCommand.js" as AgentCommand
 import "shared/CommandSlots.js" as CommandSlots
 
 Item {
@@ -49,8 +51,23 @@ Item {
         Qt.resolvedUrl("../code/vi_engine.py").toString().replace(/^file:\/\//, "")
     )
 
-    function shellQuote(arg) {
-        return "'" + String(arg || "").replace(/'/g, "'\\''") + "'";
+    // The agent's program; empty while there is none, then Python does the work.
+    property string program: ""
+    // At the start nobody waits for the languages, so they are asked for once it is known who answers.
+    property bool wantsLanguages: false
+
+    AgentLink {
+        id: link
+
+        objectPath: "/org/macosglass/Agent/Tools"
+        interfaceName: "org.macosglass.Agent.Tools1"
+
+        onUpdated: ctrl.program = String(values.Program || "")
+        onWaitingChanged: {
+            if (ctrl.wantsLanguages) {
+                ctrl.refreshLanguages();
+            }
+        }
     }
 
     function showToast(msg) {
@@ -207,7 +224,7 @@ Item {
 
     // The AI key, prompt and screen text go through a one-shot file, never through the command: any user can
     // read a command line, and plasmashell keeps every command string until logout. Settings writes the file
-    // without a shell, in the runtime directory that Qt keeps private (0700); the engine deletes it on read.
+    // without a shell, in the runtime directory that Qt keeps private (0700); whoever reads it deletes it.
     function storeRequest(fileName, request) {
         const runtimeDir = String(StandardPaths.writableLocation(StandardPaths.RuntimeLocation));
         if (runtimeDir.length === 0) {
@@ -228,28 +245,34 @@ Item {
         if (enginePath.length === 0) {
             return;
         }
-        let base = "python3 -B " + shellQuote(enginePath);
-        for (let i = 0; i < argsList.length; ++i) {
-            base += " " + shellQuote(argsList[i]);
-        }
-        let cmd = CommandSlots.acquire(base, "vi");
+        const words = argsList.map(word => AgentCommand.quote(word)).join(" ");
+        const python = AgentCommand.build("", "", enginePath, words);
+        // The slot counts for both programs: two requests never share a file, also when the agent comes
+        // or goes between them.
+        const slot = CommandSlots.acquire(python, "vi").slice(python.length);
+        let args = words;
         if (request) {
             // The slot number also names the file, so the command stays reusable:
             // ... 'ask' --request-file '/run/user/1000/.../request-123-ask-0.ini' #vi=0
-            const at = cmd.lastIndexOf(" #vi=");
-            const fileName = requestPrefix + "-" + argsList[0] + "-" + cmd.slice(at + " #vi=".length) + ".ini";
-            cmd = cmd.slice(0, at) + " --request-file " + shellQuote(storeRequest(fileName, request)) + cmd.slice(at);
+            const fileName = requestPrefix + "-" + argsList[0] + "-" + slot.slice(" #vi=".length) + ".ini";
+            args += " --request-file " + AgentCommand.quote(storeRequest(fileName, request));
         }
-        execEngine.connectSource(cmd);
+        execEngine.connectSource(AgentCommand.build(program, "vision " + args, enginePath, args) + slot);
     }
 
-    // The name CommandSlots handed out, before runEngine added the request file.
+    // The name CommandSlots handed out: only the Python part, without the request file. It reads nothing
+    // of this item, since it also runs while that is taken down.
     function slotName(sourceName) {
-        return sourceName.replace(/ --request-file .*(?= #vi=\d+$)/, "");
+        const at = sourceName.indexOf("; fi; exec python3 -B ");
+        const python = at < 0 ? sourceName : sourceName.slice(at + "; fi; ".length);
+        return python.replace(/ --request-file .*(?= #vi=\d+$)/, "");
     }
 
     function refreshLanguages() {
-        runEngine(["langs"]);
+        wantsLanguages = link.waiting;
+        if (!wantsLanguages) {
+            runEngine(["langs"]);
+        }
     }
 
     function startCapture(mode, silent) {
