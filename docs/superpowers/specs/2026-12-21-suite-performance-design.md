@@ -87,10 +87,10 @@ macosglass-agent (Rust, systemd --user, one process)
    ├─ media        MPRIS (zbus) incl. xesam:url
    ├─ continuity   KDE Connect (zbus signals), iPhone ANCS (bluer), clipboard, QR, LAN HTTP (axum)
    ├─ activeoutput KWin script → SetActiveOutput (event-driven active screen for D6)
-   ├─ appmenu      replaces appmenu_bridge hold-view processes
+   ├─ appmenu      `Menu1`: asks applications for their menus, holds `org.kde.kappmenuview` while a Top Bar wants it. Recent files, desktop actions: `menu …`
    ├─ dock         `Dock1`: trash count (inotify). App list, launch, folders: one-shot subcommands of the same program (`apps …`, `dock …`)
-   ├─ widgets      weather (cached), KDE Connect devices, time-zone offsets
-   ├─ theme        theme switch, glass sync
+   ├─ widgets      not resident, one-shot subcommands: `weather` (cached), `devices`, `zones`
+   ├─ theme        not resident, one-shot subcommands: `theme …`, `glass …`. `Tools1` says where the program is
    └─ vi           OCR/QR for Visual Intelligence (one-shot method)
 ```
 
@@ -199,7 +199,7 @@ Rust first. The order inside the Rust work follows two rules: the largest measur
 
 N1 was a serious defect and independent of the Rust work.
 
-**Status on 2026-12-24:** R1, N1 and R5a are done. R2 is written and measured (plan: `../plans/2026-12-24-suite-rust-agent-r2.md`). Measured on the way: the closed Control Center started no sound helper by itself before R2 either; the periodic starts were the Dock's trash check. Next: R3.
+**Status on 2026-12-24:** R1, N1, R5a and R2 are done. R3 is written and measured (plan: `../plans/2026-12-24-suite-rust-agent-r3.md`): two resident Python processes with 37 MB of private memory are gone, no helper starts in 60 s. Measured on the way: the closed Control Center started no sound helper by itself before R2 either; the periodic starts were the Dock's trash check. Next: R4.
 
 R5 also has to cover two things found while checking the owner's iPhone:
 

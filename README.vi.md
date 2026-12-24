@@ -320,14 +320,16 @@ Các tuỳ chọn thường dùng của `install-suite.sh`:
 
 ## Dịch vụ System Services (tuỳ chọn)
 
-`macosglass-agent` là một dịch vụ user nhỏ làm bốn việc:
+`macosglass-agent` là một dịch vụ user nhỏ làm sáu việc:
 
 - Báo cho Control Center khi camera, micro, ghi màn hình, ứng dụng chặn ngủ, vị trí hoặc Night Light thay đổi, nhờ đó Control Center không phải chạy script Python liên tục.
 - Báo cho Control Center khi âm lượng, trạng thái tắt tiếng hoặc thiết bị phát thay đổi, và thực hiện các thao tác âm thanh.
 - Đếm thùng rác cho Dock mỗi khi có thay đổi; chương trình của nó cũng liệt kê và mở ứng dụng, thư mục cho Dock.
+- Hỏi menu của ứng dụng cho Top Bar, thay cho một tiến trình Python chạy thường trực trên mỗi màn hình.
+- Chương trình của nó lấy thời tiết, thiết bị KDE Connect và giờ thế giới cho Notification Center, đổi giao diện sáng/tối và đồng bộ kính cho Control Center.
 - Lưu [lịch sử thông báo](#lịch-sử-thông-báo) mà Notification Center hiển thị.
 
-Khi không có dịch vụ, hoặc dịch vụ đã dừng hay không trả lời, các widget dùng script Python và Center hiện danh sách của chính Plasma. Không có dữ liệu nào nó đọc được rời khỏi máy.
+Khi không có dịch vụ, hoặc dịch vụ đã dừng hay không trả lời, các widget dùng script Python và Center hiện danh sách của chính Plasma. Không có dữ liệu nào nó đọc được rời khỏi máy; riêng widget thời tiết, dù có dịch vụ hay không, hỏi wttr.in về địa điểm bạn đặt.
 
 Cần Rust và `cargo` để build. `install-suite.sh` tự cài khi tìm thấy `cargo`.
 
@@ -390,7 +392,7 @@ Trong phần cài đặt của widget, vào **General → Notification History �
 | Hình nền Tahoe                                    |        9 MB |            5 |
 | Kvantum, Plasma, Aurorae, KWin và bảng màu        |        8 MB |         ~415 |
 | **Toàn bộ suite kèm theme**                       | **~152 MB** |  **~25.000** |
-| `macosglass-agent`, tuỳ chọn, không tính vào tổng |     10,8 MB |            1 |
+| `macosglass-agent`, tuỳ chọn, không tính vào tổng |     12,5 MB |            1 |
 
 - Bộ icon gồm hàng nghìn file rất nhỏ, nên toàn bộ suite chiếm khoảng **320 MB dung lượng đĩa thực tế** trên Btrfs.
 - Clone rút gọn (`git clone --depth 1`) tải khoảng 87 MB và chiếm 187 MB trên đĩa.
@@ -494,6 +496,39 @@ cargo build --release --locked --manifest-path agent/Cargo.toml
 python3 tests/agent/audio_parity.py agent/target/release/macosglass-agent              # trạng thái giống Python
 python3 tests/agent/audio_parity.py agent/target/release/macosglass-agent --time       # dòng âm lượng
 python3 tests/agent/audio_parity.py agent/target/release/macosglass-agent --soak 5000  # dòng bộ nhớ
+```
+
+### Menu, widget và giao diện khi có agent
+
+Đo ngày 24/12/2026 trên máy nói trên. Cột "Python" là cách widget làm khi không có agent. Thời gian là trung vị / chậm nhất của 20 lần, chỉ tính câu hỏi hoặc script, chưa tính phần vẽ. Menu là của một ứng dụng thử có 500 mục trên bus riêng; các dòng còn lại đọc desktop thật và không thay đổi gì. Dòng về Top Bar và cú click đo trong phiên cô lập với hai màn hình ảo và KWrite.
+
+| Thao tác                                                 |       Python |       Agent | Giới hạn |
+| -------------------------------------------------------- | -----------: | ----------: | -------: |
+| Tiến trình Python thường trực cho hai Top Bar            |            2 |           0 |        0 |
+| Bộ nhớ riêng của chúng; agent tăng thêm                  |        37 MB | dưới 0,1 MB |        — |
+| Thanh menu của một ứng dụng                              | 1,7 / 2,8 ms | 0,4 / 1,0 ms |        — |
+| Menu có 100 mục                                          | 7,9 / 9,2 ms | 1,0 / 1,7 ms |        — |
+| Tìm trong 500 mục                                        | 14 / 17 ms   | 1,1 / 1,7 ms |        — |
+| Tệp mở gần đây                                           | 113 / 196 ms | 1,7 / 2,4 ms |        — |
+| Giờ thế giới                                             | 47 / 59 ms   | 0,8 / 1,4 ms |        — |
+| Thiết bị KDE Connect                                     | 54 / 109 ms  | 1,8 / 2,4 ms |        — |
+| Giao diện: đọc trạng thái                                | 55 / 106 ms  | 1,1 / 2,3 ms |        — |
+| Kính: tính giao diện cho mọi widget, không áp dụng       | 45 / 60 ms   | 4,5 / 5,3 ms |        — |
+| Script Python do ba widget khởi chạy trong 60 giây để yên | —           |           0 |        0 |
+| Một cú click vào mục menu đến ứng dụng                   |      một lần |     một lần |  một lần |
+| Bộ nhớ agent tăng sau 20.000 câu hỏi menu và 1.000 lần thanh menu xuất hiện rồi biến mất | — | 0 MB | 1 MB |
+
+Các dòng về menu so với tiến trình Python thường trực. Khi tiến trình đó chưa sẵn sàng, mỗi câu hỏi phải khởi chạy một Python riêng, mất từ 110 đến 160 ms.
+
+Chạy lại mà không thay đổi desktop (khoảng 5 phút, cần `cargo` và `bwrap`; `OLD_AGENT` là `macosglass-agent` build từ commit `d7742c8`):
+
+```bash
+cargo build --release --locked --manifest-path agent/Cargo.toml
+./tests/bench/test_r3.sh "$PWD/agent/target/release/macosglass-agent" "$OLD_AGENT"   # các dòng Top Bar và cú click
+python3 tests/agent/menu_bench.py agent/target/release/macosglass-agent                # các dòng về menu
+python3 tests/agent/menu_bench.py agent/target/release/macosglass-agent --soak 20000   # dòng bộ nhớ
+python3 tests/agent/r3_parity.py agent/target/release/macosglass-agent                 # câu trả lời giống Python, chỉ đọc
+python3 tests/agent/r3_parity.py agent/target/release/macosglass-agent --time          # các dòng còn lại
 ```
 
 ## Kiểm thử an toàn trong Sandbox (không đụng desktop thật)

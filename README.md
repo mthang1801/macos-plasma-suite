@@ -327,14 +327,16 @@ Common `install-suite.sh` options:
 
 ## System Services agent (optional)
 
-`macosglass-agent` is a small user service with four jobs:
+`macosglass-agent` is a small user service with six jobs:
 
 - It tells the Control Center when camera, microphone, screen capture, sleep blockers, location or Night Light change, so the Control Center does not have to keep running its Python probe.
 - It tells the Control Center when the volume, mute or output device changes, and carries out its sound actions.
 - It counts the trash for the Dock when something in it changes, and its program lists and starts the Dock's apps and folders.
+- It asks applications for their menus for the Top Bar, instead of one resident Python process for each screen.
+- Its program gets the weather, KDE Connect devices and world clocks for the Notification Center, and switches the theme and the glass for the Control Center.
 - It keeps the [notification history](#notification-history) that the Notification Center shows.
 
-Without the agent, or when it is stopped or not answering, the widgets use their Python helpers and the Center shows Plasma's own list. Nothing it reads leaves the machine.
+Without the agent, or when it is stopped or not answering, the widgets use their Python helpers and the Center shows Plasma's own list. Nothing it reads leaves the machine; only the weather widget, with or without the agent, asks wttr.in for the place you set.
 
 Building it needs Rust with `cargo`. `install-suite.sh` installs it when `cargo` is found.
 
@@ -397,7 +399,7 @@ Measured on 2026-12-22 with Plasma 6.7.6 on Fedora 43 (Ryzen AI 9 365, Radeon 88
 | Tahoe wallpaper                                    |        9 MB |          5 |
 | Kvantum, Plasma, Aurorae, KWin and color schemes   |        8 MB |       ~415 |
 | **Full suite with theme**                          | **~152 MB** | **~25,000** |
-| `macosglass-agent`, optional, not in the totals    |     10.8 MB |          1 |
+| `macosglass-agent`, optional, not in the totals    |     12.5 MB |          1 |
 
 - The icon theme is thousands of tiny files, so the full suite takes about **320 MB of real disk space** on Btrfs.
 - A shallow clone (`git clone --depth 1`) downloads about 87 MB and takes 187 MB on disk.
@@ -501,6 +503,39 @@ cargo build --release --locked --manifest-path agent/Cargo.toml
 python3 tests/agent/audio_parity.py agent/target/release/macosglass-agent              # same state as Python
 python3 tests/agent/audio_parity.py agent/target/release/macosglass-agent --time       # the volume row
 python3 tests/agent/audio_parity.py agent/target/release/macosglass-agent --soak 5000  # the memory row
+```
+
+### Menus, widgets and theme with the agent
+
+Measured on 2026-12-24 on the machine above. "Python" is what the widgets do without the agent. The times are median / slowest of 20 runs of the question or helper alone, without the drawing. The menus are those of a test application with 500 entries on a private bus; the other rows read the real desktop and changed nothing. The Top Bar row and the click come from an isolated session with two virtual screens and KWrite.
+
+| Step                                                     |       Python |       Agent | Limit |
+| -------------------------------------------------------- | -----------: | ----------: | ----: |
+| Resident Python processes for two Top Bars               |            2 |           0 |     0 |
+| Their private memory; growth of the agent instead        |        37 MB | under 0.1 MB |     — |
+| Menu bar of an application                               | 1.7 / 2.8 ms | 0.4 / 1.0 ms |     — |
+| Menu with 100 entries                                    | 7.9 / 9.2 ms | 1.0 / 1.7 ms |     — |
+| Search in 500 entries                                    | 14 / 17 ms   | 1.1 / 1.7 ms |     — |
+| Recent files                                             | 113 / 196 ms | 1.7 / 2.4 ms |     — |
+| World clocks                                             | 47 / 59 ms   | 0.8 / 1.4 ms |     — |
+| KDE Connect devices                                      | 54 / 109 ms  | 1.8 / 2.4 ms |     — |
+| Theme: read the state                                    | 55 / 106 ms  | 1.1 / 2.3 ms |     — |
+| Glass: work out the look of all widgets, without setting it | 45 / 60 ms | 4.5 / 5.3 ms |     — |
+| Python helpers started by the three widgets in 60 s, idle | —           |           0 |     0 |
+| One click on a menu entry arrives                        |         once |        once |  once |
+| Agent memory growth, 20,000 menu questions and 1,000 menu bars that come and go | — | 0 MB | 1 MB |
+
+The menu rows compare with the resident Python process. While that was not ready, each question started a Python of its own and took 110 to 160 ms.
+
+Repeat it without changing your desktop (about 5 minutes, needs `cargo` and `bwrap`; `OLD_AGENT` is a `macosglass-agent` built from commit `d7742c8`):
+
+```bash
+cargo build --release --locked --manifest-path agent/Cargo.toml
+./tests/bench/test_r3.sh "$PWD/agent/target/release/macosglass-agent" "$OLD_AGENT"   # Top Bar rows and the click
+python3 tests/agent/menu_bench.py agent/target/release/macosglass-agent                # the menu rows
+python3 tests/agent/menu_bench.py agent/target/release/macosglass-agent --soak 20000   # the memory row
+python3 tests/agent/r3_parity.py agent/target/release/macosglass-agent                 # same answers as Python, read-only
+python3 tests/agent/r3_parity.py agent/target/release/macosglass-agent --time          # the other rows
 ```
 
 ## Safe Sandbox Testing (Without Touching Your Live Desktop)
