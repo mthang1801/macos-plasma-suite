@@ -862,6 +862,8 @@ Item {
         if (followTail) {
             hasNewMessages = false
             jumpToEnd()
+            // The jump makes the rows at the end; only now can they be measured.
+            trimTail()
         }
     }
 

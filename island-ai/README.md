@@ -2477,7 +2477,7 @@ It exists only in the VM trial.
 
 ### Checks
 
-* 18,108 Qt Quick results pass, none fail, over Basic, Fusion and the KDE desktop
+* 19,008 Qt Quick results pass, none fail, over Basic, Fusion and the KDE desktop
   style at 100%, 150% and 200%.
 * The offline suite passes. Statement coverage of `internal/` is 89.8%.
 * The headless VM run passes 13 of 13 steps: two conversations, rename, archive
@@ -2518,23 +2518,25 @@ ISLAND_BENCH_DIR=/path/to/empty/folder go test ./internal/history -run '^$' -ben
 
 Each cycle opens the tab and the history with 200 stored conversations, scrolls
 through all of them, opens a row menu and another conversation of about 40 KiB,
-then closes. The limit is that of [P0.5N.5](#p05n5).
+then closes. The limit is that of [P0.5N.5](#p05n5). Measured on 25 December 2026
+with commit `d252b0d`. The only later change to the panel measures the room
+after the last answer once more.
 
 | Run, 40 cycles | Level | Growth, cycles 20–40 | Growth, last ten | Result |
 | --- | ---: | ---: | ---: | --- |
-| IslandMorphWindow 1 | +24.4 MiB | 38 KiB/cycle | 69 KiB/cycle | pass, level warning |
-| IslandMorphWindow 2 | +25.0 MiB | 5 KiB/cycle | 27 KiB/cycle | pass, level warning |
-| IslandMorphWindow 3 | +25.6 MiB | 16 KiB/cycle | −7 KiB/cycle | pass, level warning |
-| IslandPopup 1 | +25.2 MiB | −27 KiB/cycle | −4 KiB/cycle | pass, level warning |
-| IslandPopup 2 | +30.4 MiB | −4 KiB/cycle | −29 KiB/cycle | pass, level warning |
-| IslandPopup 3 | +28.8 MiB | −1 KiB/cycle | −81 KiB/cycle | pass, level warning |
+| IslandMorphWindow 1 | +23.4 MiB | 17 KiB/cycle | 37 KiB/cycle | pass, level warning |
+| IslandMorphWindow 2 | +24.9 MiB | −7 KiB/cycle | 43 KiB/cycle | pass, level warning |
+| IslandMorphWindow 3 | +25.2 MiB | 25 KiB/cycle | 46 KiB/cycle | pass, level warning |
+| IslandPopup 1 | +30.1 MiB | 27 KiB/cycle | 13 KiB/cycle | pass, level warning |
+| IslandPopup 2 | +27.0 MiB | 8 KiB/cycle | 12 KiB/cycle | pass, level warning |
+| IslandPopup 3 | +31.8 MiB | 13 KiB/cycle | −74 KiB/cycle | pass, level warning |
 
 * All 240 cycles showed the 200 rows, the menu and the conversation. No timer of
   the closed tab was running at the one sample taken in each cycle.
 * **The level is higher than in [P0.5N.6](#p05n6)**, when it was 21 to 26 MiB.
-  23 to 29 MiB of it come with the first cycle, which loads every part once.
+  21 to 28 MiB of it come with the first cycle, which loads every part once.
   All runs are above the 20 MiB at which the harness warns.
-* Growth over cycles 20–40 is at most 38 KiB per cycle; in P0.5N.6 it was 29 to
+* Growth over cycles 20–40 is at most 27 KiB per cycle; in P0.5N.6 it was 29 to
   46. The two cycles do different things, so this compares levels of growth and
   not the same work.
 * These cycles send no message and make no zip.

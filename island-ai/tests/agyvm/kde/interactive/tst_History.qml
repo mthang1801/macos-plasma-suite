@@ -1043,6 +1043,72 @@ Item {
             }
         }
 
+        // Two questions, a list and a code block; the last answer is the drawn one.
+        function longTalk() {
+            const row = (id, role, kind, text) => ({ ID: id, Conversation: 1, Role: role, Kind: kind, Text: text, Language: "" })
+            const talk = [row(1, "user", "text", "So sánh hai cách lưu lịch sử trò chuyện giúp mình"),
+                row(2, "assistant", "heading", "Hai cách lưu"),
+                row(2, "assistant", "text", "Cách thứ nhất ghi mỗi cuộc vào một tệp riêng, dễ xoá từng cuộc."),
+                row(2, "assistant", "list", "Tệp riêng: đơn giản, dễ sao lưu"),
+                row(2, "assistant", "list", "Cơ sở dữ liệu: tìm nhanh, khó hỏng khi tắt máy đột ngột"),
+                row(2, "assistant", "code", "db, err := sql.Open(\"sqlite\", path)\nif err != nil {\n    return err\n}"),
+                row(3, "user", "text", "Cách nào an toàn hơn khi mất điện?"),
+                row(4, "assistant", "text", "Cơ sở dữ liệu, vì mỗi lần ghi là một giao dịch trọn vẹn.")]
+            Object.assign(talk[7], { Message: 4, Ended: Date.now(), Millis: 8000, Status: "done", Rating: "" })
+            return talk
+        }
+
+        function showTalk(chat, access, blocks) {
+            const extra = Object.assign({ Title: "Hai cách lưu", CanRecord: true, Access: access }, sampleCatalog())
+            scene.pollReply = { isError: false, value: pollViewReply("ready", 1, "chat-view",
+                blocks.length + ":0", blocks, extra) }
+            chat.pollNow()
+            tryCompare(chat, "pending", false, 2000)
+            waitForPolish(popupLayout)
+            wait(100)
+        }
+
+        function lastAnswerTop(chat, name) {
+            const list = findByName(chat, "transcript", [], false)
+            const item = findByName(list.itemAtIndex(7), name, [], false)
+            return item.mapToItem(chat, 0, 0).y
+        }
+
+        function test_rows_that_arrive_in_a_short_view_keep_the_last_answer_whole_data() {
+            return drawnStates(["ended", "resume-failed"]).filter(d => d.tag.endsWith("-366"))
+        }
+        // The Island puts the rows and the strip up together, so the rows that are
+        // measured for the room after them do not exist yet.
+        function test_rows_that_arrive_in_a_short_view_keep_the_last_answer_whole(d) {
+            const drawn = Drawing.states[d.of + d.suffix]
+            const access = d.of === "ended" ? "ended" : "failed"
+            const chat = loadDrawn(d)
+            chat.transportEnabled = true
+            showTalk(chat, access, [])
+            showTalk(chat, access, longTalk())
+            fuzzyCompare(lastAnswerTop(chat, "assistantLabel"), drawn.gemini0.y, 1, "heading")
+            fuzzyCompare(lastAnswerTop(chat, "answerCopy"), drawn.copy0.y, 1, "actions")
+
+            const list = findByName(chat, "transcript", [], false)
+            const shortHeight = list.height
+            const endGap = () => list.footerItem.y + list.footerItem.height - list.contentY - list.height
+            showTalk(chat, "open", longTalk())
+            verify(list.height > shortHeight, "the view grows again")
+            fuzzyCompare(endGap(), 0, 0.5, "the end is still in view")
+            compare(list.footerItem.height, 8, "with the room after the last row")
+
+            // A reader who has scrolled up stays where they are.
+            list.contentY -= 150
+            waitForPolish(popupLayout)
+            wait(60)
+            const held = list.itemAtIndex(3) ? 3 : 5
+            const before = list.itemAtIndex(held).mapToItem(list, 0, 0).y
+            showTalk(chat, access, longTalk())
+            fuzzyCompare(list.itemAtIndex(held).mapToItem(list, 0, 0).y, before, 1, "after the strip comes")
+            showTalk(chat, "open", longTalk())
+            fuzzyCompare(list.itemAtIndex(held).mapToItem(list, 0, 0).y, before, 1, "after the strip goes")
+        }
+
         function test_strips_match_drawing_data() {
             return drawnStates(["opened", "ended", "resume-failed", "waiting", "elsewhere"])
         }
