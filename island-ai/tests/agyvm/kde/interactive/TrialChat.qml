@@ -158,6 +158,11 @@ Item {
     // The page is not read to its end: a change of View emptied it (opening a
     // conversation brings no page), or the last poll said there is more.
     property bool pageOwed: false
+    // A change overtook a poll: what that one was to read is still to be read.
+    property bool pollOwed: false
+    // The callSerial of the answer that gave the model list, or of when the list
+    // was given up: an older answer does not set it.
+    property int catalogSerial: 0
     readonly property string stopCommand: smoke ? "stop" : "cancel"
     readonly property int maxQueueSize: 8
     property var requestQueue: []
@@ -521,7 +526,20 @@ Item {
         return out
     }
 
+    // The broker sends a changed model list once, so an overtaken poll still counts for it.
+    function takeModelList(call, serial) {
+        if (serial <= catalogSerial || call.isError)
+            return
+        const s = parseReply(call.value, true)
+        if (!s || s.Models === undefined || s.Efforts === undefined)
+            return
+        catalogSerial = serial
+        modelList = cloneChoices(s.Models)
+        effortList = cloneChoices(s.Efforts)
+    }
+
     function clearModelCatalog() {
+        catalogSerial = callSerial
         modelList = []
         effortList = []
         modelNotice = ""
@@ -1654,6 +1672,12 @@ Item {
         return /^(attach:|mention:|find:|folder-add:|paste$|chat-rename:|chat-pin:|chat-archive:|chat-delete:|chat-delete-all(:|$)|rate:|export:)/.test(req)
     }
 
+    // A poll changes nothing, so what was confirmed need not wait for its answer,
+    // which a later callSerial makes void.
+    function onlyPollOut() {
+        return pending && requestQueue.length === 0 && inFlightRequest.indexOf("poll:") === 0
+    }
+
     function enqueue(request) {
         if (disposed || !transportActive)
             return false
@@ -1666,10 +1690,11 @@ Item {
         if (req === "logout") {
             if (inFlightRequest === "logout" || requestQueue.indexOf("logout") !== -1)
                 return false
+            catalogSerial = callSerial
             closeHistory(false)
             clearAllDrafts()
             exporter.forget()
-            if (!pending || isSlow(inFlightRequest)) {
+            if (!pending || isSlow(inFlightRequest) || onlyPollOut()) {
                 pending = false
                 clearQueue()
                 dispatch("logout")
@@ -1691,6 +1716,14 @@ Item {
         if (isTurnRequest(req) && (isTurnRequest(inFlightRequest) || turnQueued
                 || (turnUnsettled && !AiDraft.mayResend(turnToken(req)))))
             return false
+        // Not during a recording: the poll may be the one that shows it ended by
+        // itself, and the broker then forgets the clip that "rec-cancel" takes back.
+        if (isHistoryChange(req) && !recording && onlyPollOut()) {
+            pending = false
+            pollOwed = true
+            dispatch(req)
+            return true
+        }
         if (!pending && requestQueue.length === 0) {
             if (req === stopCommand)
                 stopQueued = true
@@ -1750,6 +1783,7 @@ Item {
     // What a broker that is gone, or about to be asked anew, still answers means nothing.
     function abandonCall() {
         callSerial += 1
+        catalogSerial = callSerial
         pending = false
         inFlightRequest = ""
         inFlightTurn = null
@@ -1820,6 +1854,7 @@ Item {
         // A page already partly read is left as it is, under the error.
         if (hasHydrated)
             pageOwed = false
+        pollOwed = false
         if (viewNo > 0)
             hasHydrated = false
         if (phase !== "closed") {
@@ -2061,6 +2096,8 @@ Item {
         if (req === "logout") {
             setQueue([])
         }
+        if (isPoll)
+            pollOwed = false
         if (req.indexOf("turn:") === 0) {
             try {
                 inFlightTurn = JSON.parse(req.slice(5))
@@ -2081,9 +2118,12 @@ Item {
         const serial = ++callSerial
         function received(call) {
             try {
-                // Sign-out does not wait for a slow call, whose answer then means nothing.
-                if (!chat || chat.disposed || serial !== chat.callSerial)
+                // What was overtaken means nothing any more, but for the model list.
+                if (!chat || chat.disposed || serial !== chat.callSerial) {
+                    if (isPoll && chat && !chat.disposed)
+                        chat.takeModelList(call, serial)
                     return
+                }
                 const sentTurn = chat.inFlightTurn
                 chat.inFlightTurn = null
                 chat.pending = false
@@ -2320,6 +2360,8 @@ Item {
                     }
                 }
                 chat.acceptPage(s, pageReplay)
+                if (s.Models !== undefined)
+                    chat.catalogSerial = serial
                 // An export reply leaves no page to read: the end of a live turn is owed one.
                 if (chat.isExport(req) && (prevPhase === "streaming" || prevPhase === "connecting")
                         && chat.phase !== "streaming" && chat.phase !== "connecting")
@@ -2468,7 +2510,7 @@ Item {
             } finally {
                 // An owed page is read however this request ends. Not after a poll, which would
                 // repeat itself, nor after a call that another has overtaken.
-                if (!isPoll && chat && !chat.disposed && serial === chat.callSerial && chat.pageOwed)
+                if (!isPoll && chat && !chat.disposed && serial === chat.callSerial && (chat.pageOwed || chat.pollOwed))
                     chat.schedulePoll(true)
                 if (call)
                     call.destroy()
