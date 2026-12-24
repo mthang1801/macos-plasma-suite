@@ -6,14 +6,18 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/godbus/dbus/v5"
@@ -104,6 +108,8 @@ type histStore interface {
 	SetArchived(chats []string, on bool) error
 	Delete(chats []string) error
 	DeleteAll() error
+	ExportMarkdown(ctx context.Context, chat, path string) error
+	ExportZip(ctx context.Context, chats []string, path string, progress func(done, total int)) error
 	LockProfile() error
 	Close() error
 }
@@ -253,6 +259,12 @@ func (t *trial) dispatchChat(request string) (bool, string, *dbus.Error) {
 		return true, reply, derr
 	case strings.HasPrefix(request, "rate:"):
 		reply, derr := t.rateAnswer(strings.TrimPrefix(request, "rate:"))
+		return true, reply, derr
+	case strings.HasPrefix(request, "export:"):
+		reply, derr := t.startExport(strings.TrimPrefix(request, "export:"))
+		return true, reply, derr
+	case request == "export-cancel", request == "export-close":
+		reply, derr := t.stopExport(request == "export-close")
 		return true, reply, derr
 	}
 	return false, "", nil
@@ -1199,19 +1211,33 @@ func (t *trial) failWrite(notice string) string {
 func (t *trial) closeHistory() (complete bool) {
 	t.workerEnded()
 	t.endLiveAnswer("") // one that was still being written
+	t.histMu.Lock()
+	defer t.histMu.Unlock()
 	t.mu.Lock()
-	signedOut := t.signedOut && t.records
+	ended, signedOut := t.closing, t.signedOut && t.records
+	t.mu.Unlock()
+	if ended {
+		return t.endComplete
+	}
+	// The lock goes to disk before the wait for an export, which can be long.
+	if signedOut {
+		t.lockStore()
+	}
+	t.endExport()
+	// A sign-out may have come during the wait. None is taken after this look.
+	t.mu.Lock()
+	t.closing = true
+	signedOut = t.signedOut && t.records
 	t.mu.Unlock()
 	complete = true
 	if signedOut {
-		if complete = t.lockHistory(); complete {
+		if complete = t.lockStore(); complete {
 			fmt.Println("ISLAND_TRIAL history=closed")
 		} else {
 			fmt.Println("ISLAND_TRIAL history=not-locked")
 		}
 	}
-	t.histMu.Lock()
-	defer t.histMu.Unlock()
+	t.endComplete = complete
 	t.mu.Lock()
 	store := t.hist
 	t.hist = nil
@@ -1230,6 +1256,21 @@ func (t *trial) lockHistory() bool {
 	t.histMu.Lock()
 	defer t.histMu.Unlock()
 	t.mu.Lock()
+	ended := t.closing
+	t.mu.Unlock()
+	if ended { // the end of the broker has locked it, or failed to
+		return t.endComplete
+	}
+	// Waited for only after the lock is written: a target disk that hangs must
+	// not hold it back.
+	defer t.endExport()
+	return t.lockStore()
+}
+
+// lockStore does the work of lockHistory. The caller holds histMu.
+func (t *trial) lockStore() bool {
+	t.mu.Lock()
+	t.cancelExportLocked()
 	records, store, lt := t.records, t.hist, t.live
 	t.mu.Unlock()
 	if !records {
@@ -1255,12 +1296,18 @@ func (t *trial) lockHistory() bool {
 	return err == nil || errors.Is(err, history.ErrLocked)
 }
 
-func (t *trial) signOut() string {
+// signOut is refused once the end of the broker could no longer finish it.
+func (t *trial) signOut() (string, *dbus.Error) {
 	t.mu.Lock()
+	if t.closing {
+		t.mu.Unlock()
+		return "", dbus.NewError("org.example.Ended", nil)
+	}
 	v := &t.view
 	t.refuseLocked(t.pending, reasonCancelled)
 	end := t.endSessionLocked("", false)
 	t.signedOut = true
+	t.cancelExportLocked()
 	*v = trialView{State: "closed", Used: v.Used, ShareAccepted: v.ShareAccepted}
 	t.hasCatalog, t.catalogDirty, t.pendingModel, t.pendingReset = false, false, false, false
 	dir, paths := t.takeStageCleanupLocked()
@@ -1268,6 +1315,7 @@ func (t *trial) signOut() string {
 	t.rev++
 	cancel, quit := t.cancel, t.quit
 	t.mu.Unlock()
+	t.step("signed-out")
 	end()
 	t.cancelVoice()
 	removeStageFiles(dir, paths)
@@ -1288,7 +1336,7 @@ func (t *trial) signOut() string {
 	if cancel != nil {
 		cancel()
 	}
-	return reply
+	return reply, nil
 }
 
 // ---- Listing and managing conversations ----
@@ -1322,6 +1370,7 @@ type historyReply struct {
 	Archived int
 	Total    int
 	Rev      int
+	Export   *exportView `json:",omitempty"`
 }
 
 func invalidAction() *dbus.Error { return dbus.NewError("org.example.InvalidAction", nil) }
@@ -1529,23 +1578,36 @@ func (t *trial) listHistory(raw string) (string, *dbus.Error) {
 		return "", invalidAction()
 	}
 	currentID, liveID, rev := t.chat, t.liveChatLocked(), t.rev
+	export := t.exportViewLocked()
 	var models []acp.Choice
 	if len(t.view.Models) > 0 {
 		models = slices.Clone(t.view.Models)
 	}
 	t.mu.Unlock()
 	now := t.clock()
-	data := marshalHistoryReply(buildHistoryReply(page, req.Archived, now, currentID, liveID, rev, models))
+	marshal := func() []byte {
+		res := buildHistoryReply(page, req.Archived, now, currentID, liveID, rev, models)
+		res.Export = export
+		return marshalHistoryReply(res)
+	}
+	data := marshal()
 	for len(data) > trialOutput && len(page.Rows) > 1 {
 		q.Limit = len(page.Rows) / 2
 		page, err = store.List(q)
 		if err != nil {
 			return "", historyErr(err)
 		}
-		data = marshalHistoryReply(buildHistoryReply(page, req.Archived, now, currentID, liveID, rev, models))
+		data = marshal()
 	}
 	if len(data) > trialOutput {
 		return "", dbus.NewError("org.example.HistoryError", nil)
+	}
+	// A sign-out may have come while the store was read again.
+	t.mu.Lock()
+	allowed = t.chatsAllowedLocked()
+	t.mu.Unlock()
+	if !allowed {
+		return "", invalidAction()
 	}
 	return string(data), nil
 }
@@ -2011,4 +2073,211 @@ func (t *trial) deleteChats(raw string, deleteAll bool) (string, *dbus.Error) {
 		return "", historyErr(err)
 	}
 	return reply, nil
+}
+
+// ---- Export ----
+
+const (
+	maxExportPathBytes = 4096
+	maxExportReqBytes  = maxIDListReqBytes + 6*maxExportPathBytes // the path may come escaped
+	// A write or fsync on a disk that no longer answers cannot be interrupted, so
+	// the end waits no longer than this. Such an export is cancelled: it opens no
+	// further conversation and, when the disk answers, does not rename.
+	exportStopWait = 5 * time.Second
+
+	exportRunning = "running"
+	exportDone    = "done"
+	exportFailed  = "failed"
+)
+
+type exportView struct {
+	State        string
+	Done, Total  int
+	Name, Folder string
+}
+
+// exportJob is the one export, running or not yet closed. view is under mu. The
+// counts are not, so that the store never waits to report them.
+type exportJob struct {
+	view        exportView // Done and Total are not kept here
+	done, total atomic.Int64
+	cancel      context.CancelFunc
+	ended       chan struct{} // closed when the store has returned
+}
+
+type exportReply struct {
+	trialView
+	Export *exportView `json:",omitempty"`
+}
+
+// exportViewLocked is nil after sign-out: the export is of the account that left.
+func (t *trial) exportViewLocked() *exportView {
+	job := t.export
+	if job == nil || t.signedOut {
+		return nil
+	}
+	v := job.view
+	v.Done = int(job.done.Load()) // before the total, which is written first
+	v.Total = int(job.total.Load())
+	return &v
+}
+
+// exportReplyLocked does not escape HTML, which would make the longest path too
+// long for a reply.
+func (t *trial) exportReplyLocked() string {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(exportReply{t.copyView(), t.exportViewLocked()})
+	return string(bytes.TrimSuffix(buf.Bytes(), []byte("\n")))
+}
+
+// validExportPath wants the path of a file. What is there is up to the store.
+func validExportPath(path string) bool {
+	if len(path) > maxExportPathBytes || !filepath.IsAbs(path) || !utf8.ValidString(path) ||
+		strings.IndexFunc(path, unicode.IsControl) >= 0 || strings.HasSuffix(path, "/") {
+		return false
+	}
+	name := filepath.Base(path)
+	return name != "." && name != ".."
+}
+
+// startExport answers at once. The store writes without a lock of the broker.
+func (t *trial) startExport(raw string) (string, *dbus.Error) {
+	var req struct {
+		IDs, All     json.RawMessage // raw, so that a null is not taken for an absent field
+		Format, Path string
+	}
+	if !decodeStrictObject(raw, maxExportReqBytes, &req) || !validExportPath(req.Path) {
+		return "", invalidAction()
+	}
+	var ids []string // nil is all
+	switch {
+	case req.IDs == nil && string(req.All) == "true":
+	case req.IDs != nil && req.All == nil:
+		var list []string
+		if json.Unmarshal(req.IDs, &list) != nil {
+			return "", invalidAction()
+		}
+		var ok bool
+		if ids, ok = validateIDList(list); !ok || len(ids) != len(list) {
+			return "", invalidAction()
+		}
+	default:
+		return "", invalidAction()
+	}
+	if req.Format != "zip" && (req.Format != "md" || len(ids) != 1) {
+		return "", invalidAction()
+	}
+
+	t.histMu.Lock()
+	defer t.histMu.Unlock()
+	t.mu.Lock()
+	allowed, store := t.chatsAllowedLocked(), t.hist
+	t.mu.Unlock()
+	if !allowed || store == nil {
+		return "", invalidAction()
+	}
+	total := len(ids)
+	if ids == nil {
+		page, err := store.List(history.Query{Limit: 1})
+		if err != nil {
+			return "", historyErr(err)
+		}
+		total = page.Total
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if !t.chatsAllowedLocked() {
+		return "", invalidAction()
+	}
+	if t.export != nil && t.export.view.State == exportRunning {
+		return "", chatBusy()
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	job := &exportJob{
+		view:   exportView{State: exportRunning, Name: filepath.Base(req.Path), Folder: filepath.Dir(req.Path)},
+		cancel: cancel,
+		ended:  make(chan struct{}),
+	}
+	job.total.Store(int64(total))
+	t.export = job
+	reply := t.exportReplyLocked()
+	go t.runExport(ctx, job, func() error {
+		if req.Format == "md" {
+			return store.ExportMarkdown(ctx, ids[0], req.Path)
+		}
+		return store.ExportZip(ctx, ids, req.Path, func(done, total int) {
+			job.total.Store(int64(total))
+			job.done.Store(int64(done))
+		})
+	})
+	return reply, nil
+}
+
+func (t *trial) runExport(ctx context.Context, job *exportJob, write func() error) {
+	err := write()
+	t.step("export-written")
+	t.mu.Lock()
+	stopped := ctx.Err() != nil // under mu, so that an accepted cancel is seen
+	job.cancel()
+	switch {
+	case err == nil: // the file is there, even if a stop came too late
+		job.done.Store(job.total.Load())
+		job.view.State = exportDone
+	case !stopped:
+		job.view.State = exportFailed
+	case t.export == job:
+		t.export = nil
+	}
+	t.mu.Unlock()
+	close(job.ended)
+	t.step("export-ended")
+}
+
+// stopExport is "export-cancel", or with forget "export-close".
+func (t *trial) stopExport(forget bool) (string, *dbus.Error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if !t.chatsAllowedLocked() {
+		return "", invalidAction()
+	}
+	switch {
+	case !forget:
+		t.cancelExportLocked()
+	case t.export != nil && t.export.view.State != exportRunning:
+		t.export = nil
+	}
+	return t.exportReplyLocked(), nil
+}
+
+func (t *trial) cancelExportLocked() {
+	if t.export != nil {
+		t.export.cancel()
+	}
+}
+
+// endExport stops the export and waits for the store to leave it. The caller
+// holds histMu, so that no other one starts, and not mu, which the export needs.
+func (t *trial) endExport() {
+	t.mu.Lock()
+	job, wait := t.export, t.exportGrace
+	t.cancelExportLocked()
+	t.mu.Unlock()
+	if job == nil {
+		return
+	}
+	if wait == 0 {
+		wait = exportStopWait
+	}
+	t.step("export-wait")
+	select {
+	case <-job.ended:
+	case <-time.After(wait):
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.export == job { // one that hangs is waited for once
+		t.export = nil
+	}
 }

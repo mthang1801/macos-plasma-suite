@@ -1,6 +1,7 @@
 package main
 
 import (
+	"archive/zip"
 	"bufio"
 	"bytes"
 	"context"
@@ -5103,5 +5104,1137 @@ func TestAnswerAndRateWhileAnswering(t *testing.T) {
 	}
 	if _, liveMsgs := r.stored(liveChat); msgRating(t, liveMsgs, earlierMsg) != "up" {
 		t.Fatalf("liveChat stored rating=%q, want up", msgRating(t, liveMsgs, earlierMsg))
+	}
+}
+
+// ---- Export ----
+
+type exportInfo struct {
+	State        string
+	Done, Total  int
+	Name, Folder string
+}
+
+type exportAnswer struct {
+	State  string
+	Rev    int
+	Export *exportInfo
+}
+
+// heldExport is one call of the store that returns when the test says so.
+type heldExport struct {
+	ctx      context.Context
+	format   string
+	chats    []string
+	path     string
+	progress func(done, total int)
+	result   chan error
+}
+
+type exportStore struct {
+	histStore
+	calls  chan *heldExport
+	quit   chan struct{}
+	locked chan struct{}
+
+	onClose func()              // set before the call it is for
+	onList  func(history.Query) // the same
+
+	mu    sync.Mutex
+	order []string
+}
+
+func (s *exportStore) List(q history.Query) (history.Page, error) {
+	if s.onList != nil {
+		s.onList(q)
+	}
+	return s.histStore.List(q)
+}
+
+func (s *exportStore) note(what string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.order = append(s.order, what)
+}
+
+func (s *exportStore) seen() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return strings.Join(s.order, " ")
+}
+
+// hold ignores ctx, as a write to a disk that does not answer would.
+func (s *exportStore) hold(c *heldExport) error {
+	c.result = make(chan error, 1)
+	s.calls <- c
+	select {
+	case err := <-c.result:
+		s.note("returned")
+		return err
+	case <-s.quit:
+		return context.Canceled
+	}
+}
+
+func (s *exportStore) ExportMarkdown(ctx context.Context, chat, path string) error {
+	return s.hold(&heldExport{ctx: ctx, format: "md", chats: []string{chat}, path: path})
+}
+
+func (s *exportStore) ExportZip(ctx context.Context, chats []string, path string, progress func(done, total int)) error {
+	return s.hold(&heldExport{ctx: ctx, format: "zip", chats: chats, path: path, progress: progress})
+}
+
+func (s *exportStore) LockProfile() error {
+	err := s.histStore.LockProfile()
+	s.note("locked")
+	select {
+	case s.locked <- struct{}{}:
+	default:
+	}
+	return err
+}
+
+func (s *exportStore) Close() error {
+	s.note("closed")
+	if s.onClose != nil {
+		s.onClose()
+	}
+	return s.histStore.Close()
+}
+
+type exportRig struct {
+	*histHarness
+	store   *exportStore
+	over    chan struct{} // one value for every export that has ended
+	waiting chan struct{} // one for every end that waits for an export
+}
+
+func exportSteps(tr *trial) (over, waiting chan struct{}) {
+	over, waiting = make(chan struct{}, 8), make(chan struct{}, 8)
+	tr.turnStep = func(at string) {
+		switch at {
+		case "export-ended":
+			over <- struct{}{}
+		case "export-wait":
+			waiting <- struct{}{}
+		}
+	}
+	return over, waiting
+}
+
+func newExportRig(t *testing.T, used int) *exportRig {
+	t.Helper()
+	return exportRigOn(t, newHistHarness(t, used, nil))
+}
+
+func exportRigOn(t *testing.T, x *histHarness) *exportRig {
+	t.Helper()
+	s := &exportStore{histStore: x.tr.hist, calls: make(chan *heldExport, 8), quit: make(chan struct{}), locked: make(chan struct{}, 8)}
+	x.tr.hist = s
+	t.Cleanup(func() { close(s.quit) })
+	over, waiting := exportSteps(x.tr)
+	return &exportRig{histHarness: x, store: s, over: over, waiting: waiting}
+}
+
+// within fails the test instead of hanging it.
+func within[T any](t *testing.T, what string, c <-chan T) T {
+	t.Helper()
+	select {
+	case v := <-c:
+		return v
+	case <-time.After(3 * time.Second):
+		t.Fatal("never " + what)
+		panic("unreachable")
+	}
+}
+
+func exportReq(fields map[string]any) string {
+	body, _ := json.Marshal(fields)
+	return "export:" + string(body)
+}
+
+func zipReq(path string, ids ...string) string {
+	return exportReq(map[string]any{"IDs": ids, "Format": "zip", "Path": path})
+}
+
+func mdReq(path, id string) string {
+	return exportReq(map[string]any{"IDs": []string{id}, "Format": "md", "Path": path})
+}
+
+func (u *chatUI) export(req string) (exportAnswer, string) {
+	u.t.Helper()
+	var out exportAnswer
+	raw, derr, err := u.dispatchTimed(req)
+	if err != nil {
+		u.t.Fatal(err)
+	}
+	if derr != nil {
+		if len(derr.Body) != 0 {
+			u.t.Fatalf("error with a body: %v", derr.Body)
+		}
+		return out, strings.TrimPrefix(derr.Name, "org.example.")
+	}
+	if err := json.Unmarshal([]byte(raw), &out); err != nil {
+		u.t.Fatalf("%.20s: %v", req, err)
+	}
+	return out, ""
+}
+
+func (u *chatUI) exported(req string) exportAnswer {
+	u.t.Helper()
+	out, errName := u.export(req)
+	if errName != "" {
+		u.t.Fatalf("%.60s: %s", req, errName)
+	}
+	return out
+}
+
+// shown is the export of a page and of the list, which must agree.
+func (u *chatUI) shown() *exportInfo {
+	u.t.Helper()
+	page := u.exported("poll:0:0").Export
+	list := u.exported("history:{}").Export
+	if (page == nil) != (list == nil) || page != nil && *page != *list {
+		u.t.Fatalf("page says %+v, list says %+v", page, list)
+	}
+	return page
+}
+
+func (u *chatUI) wantExport(want exportInfo) {
+	u.t.Helper()
+	if got := u.shown(); got == nil || *got != want {
+		u.t.Fatalf("export = %+v, want %+v", got, want)
+	}
+}
+
+func (u *chatUI) noExport() {
+	u.t.Helper()
+	if got := u.shown(); got != nil {
+		u.t.Fatalf("export = %+v, want none", got)
+	}
+}
+
+func (x *exportRig) begin(req string) *heldExport {
+	x.t.Helper()
+	x.exported(req)
+	return within(x.t, "written", x.store.calls)
+}
+
+func (x *exportRig) finish(c *heldExport, err error) {
+	x.t.Helper()
+	c.result <- err
+	within(x.t, "ended", x.over)
+}
+
+func (x *exportRig) kept(question string) string {
+	x.t.Helper()
+	return x.old(x.tr.worker, "s-"+question, question, "đáp "+question)
+}
+
+func TestExportRequestIsChecked(t *testing.T) {
+	x := newExportRig(t, 0)
+	one, two := x.kept("một"), x.kept("hai")
+	long := "/" + strings.Repeat("a", 4095)
+	many := make([]string, maxChatIDs+1)
+	for i := range many {
+		many[i] = fmt.Sprintf("%032x", i)
+	}
+	ok := func(change map[string]any) string {
+		fields := map[string]any{"IDs": []string{one}, "Format": "zip", "Path": "/home/u/a.zip"}
+		for k, v := range change {
+			if v == nil {
+				delete(fields, k)
+			} else {
+				fields[k] = v
+			}
+		}
+		return exportReq(fields)
+	}
+	for name, req := range map[string]string{
+		"nothing":         "export:",
+		"not an object":   `export:["md"]`,
+		"empty object":    "export:{}",
+		"unknown field":   ok(map[string]any{"Extra": 1}),
+		"trailing data":   ok(nil) + "{}",
+		"both":            ok(map[string]any{"All": true}),
+		"both, All false": ok(map[string]any{"All": false}),
+		"neither":         ok(map[string]any{"IDs": nil}),
+		"All false":       ok(map[string]any{"IDs": nil, "All": false}),
+		"no IDs":          ok(map[string]any{"IDs": []string{}}),
+		"repeated ID":     ok(map[string]any{"IDs": []string{one, two, one}}),
+		"bad ID":          ok(map[string]any{"IDs": []string{"../x"}}),
+		"too many IDs":    ok(map[string]any{"IDs": many}),
+		"md of all":       ok(map[string]any{"IDs": nil, "All": true, "Format": "md"}),
+		"md of two":       ok(map[string]any{"IDs": []string{one, two}, "Format": "md"}),
+		"no format":       ok(map[string]any{"Format": nil}),
+		"other format":    ok(map[string]any{"Format": "pdf"}),
+		"capital format":  ok(map[string]any{"Format": "ZIP"}),
+		"no path":         ok(map[string]any{"Path": nil}),
+		"relative path":   ok(map[string]any{"Path": "a.zip"}),
+		"a URL":           ok(map[string]any{"Path": "file:///home/u/a.zip"}),
+		"newline in path": ok(map[string]any{"Path": "/home/u/a\n.zip"}),
+		"NUL in path":     ok(map[string]any{"Path": "/home/u/a\x00.zip"}),
+		"DEL in path":     ok(map[string]any{"Path": "/home/u/a\x7f.zip"}),
+		"C1 in path":      ok(map[string]any{"Path": "/home/u/a\u0085.zip"}),
+		"long path":       ok(map[string]any{"Path": long + "a"}),
+		"trailing slash":  ok(map[string]any{"Path": "/home/u/dir/"}),
+		"the root":        ok(map[string]any{"Path": "/"}),
+		"a dot":           ok(map[string]any{"Path": "/home/u/."}),
+		"two dots":        ok(map[string]any{"Path": "/home/u/.."}),
+		"not UTF-8":       "export:{\"All\":true,\"Format\":\"zip\",\"Path\":\"/home/u/\xff.zip\"}",
+		"long request":    ok(nil) + strings.Repeat(" ", 1<<20),
+		"null IDs, All":   `export:{"IDs":null,"All":true,"Format":"zip","Path":"/home/u/a.zip"}`,
+		"IDs, null All":   `export:{"IDs":["` + one + `"],"All":null,"Format":"zip","Path":"/home/u/a.zip"}`,
+		"null IDs":        `export:{"IDs":null,"Format":"zip","Path":"/home/u/a.zip"}`,
+		"null All":        `export:{"All":null,"Format":"zip","Path":"/home/u/a.zip"}`,
+		"null then All":   `export:{"All":true,"IDs":null,"Format":"zip","Path":"/home/u/a.zip"}`,
+		"archive of null": `chat-archive:{"IDs":null,"On":true}`,
+		"delete of null":  `chat-delete:{"IDs":null}`,
+		"cancel with arg": "export-cancel:x",
+		"close with arg":  "export-close:x",
+	} {
+		if _, errName := x.export(req); errName != "InvalidAction" {
+			t.Errorf("%s: %q, want InvalidAction", name, errName)
+		}
+	}
+	if len(x.store.calls) != 0 {
+		t.Fatal("the store was asked to write")
+	}
+	x.noExport()
+	x.finish(x.begin(ok(map[string]any{"Path": long})), nil)
+}
+
+func TestExportAnswersAtOnceAndReportsProgress(t *testing.T) {
+	x := newExportRig(t, 0)
+	one, two := x.kept("một"), x.kept("hai")
+	rev := x.state().Rev
+
+	reply := x.exported(zipReq("/home/u/Tải xuống/chats.zip", two, one))
+	want := exportInfo{State: "running", Total: 2, Name: "chats.zip", Folder: "/home/u/Tải xuống"}
+	if reply.Export == nil || *reply.Export != want || reply.Rev != rev {
+		t.Fatalf("reply: %+v %+v", reply, reply.Export)
+	}
+	call := within(t, "written", x.store.calls)
+	if call.format != "zip" || !slices.Equal(call.chats, []string{two, one}) || call.path != "/home/u/Tải xuống/chats.zip" {
+		t.Fatalf("asked for %s %v %s", call.format, call.chats, call.path)
+	}
+	x.wantExport(want)
+	call.progress(1, 2)
+	want.Done = 1
+	x.wantExport(want)
+	if got := x.state().Rev; got != rev {
+		t.Fatalf("Rev %d -> %d", rev, got)
+	}
+
+	if _, errName := x.export(mdReq("/home/u/a.md", one)); errName != "ChatBusy" {
+		t.Fatalf("a second export: %q", errName)
+	}
+	x.exported("export-close")
+	x.wantExport(want)
+
+	x.finish(call, nil)
+	want.State, want.Done = "done", 2
+	x.wantExport(want)
+	x.exported("export-close")
+	x.noExport()
+	x.exported("export-close")
+	x.exported("export-cancel")
+	x.noExport()
+	if len(x.store.calls) != 0 {
+		t.Fatal("written more than once")
+	}
+}
+
+func TestExportOfOneConversationAsMarkdown(t *testing.T) {
+	x := newExportRig(t, 0)
+	one := x.kept("một")
+	call := x.begin(mdReq("/home/u/một.md", one))
+	if call.format != "md" || !slices.Equal(call.chats, []string{one}) || call.path != "/home/u/một.md" {
+		t.Fatalf("asked for %s %v %s", call.format, call.chats, call.path)
+	}
+	want := exportInfo{State: "running", Total: 1, Name: "một.md", Folder: "/home/u"}
+	x.wantExport(want)
+	x.finish(call, nil)
+	want.State, want.Done = "done", 1
+	x.wantExport(want)
+}
+
+func TestExportCountsAllConversations(t *testing.T) {
+	x := newExportRig(t, 0)
+	pinned, archived := x.kept("ghim"), x.kept("cất")
+	x.kept("thường")
+	if err := errors.Join(x.tr.hist.SetPinned(pinned, true), x.tr.hist.SetArchived([]string{archived}, true)); err != nil {
+		t.Fatal(err)
+	}
+	reply := x.exported(exportReq(map[string]any{"All": true, "Format": "zip", "Path": "/home/u/all.zip"}))
+	want := exportInfo{State: "running", Total: 3, Name: "all.zip", Folder: "/home/u"}
+	if reply.Export == nil || *reply.Export != want {
+		t.Fatalf("reply: %+v", reply.Export)
+	}
+	call := within(t, "written", x.store.calls)
+	if call.chats != nil {
+		t.Fatalf("all is asked for as %v", call.chats)
+	}
+	// One was deleted before the store looked.
+	call.progress(1, 2)
+	want.Done, want.Total = 1, 2
+	x.wantExport(want)
+	call.progress(2, 2)
+	x.finish(call, nil)
+	want.State, want.Done = "done", 2
+	x.wantExport(want)
+}
+
+func TestExportFailureIsShownAndReplaced(t *testing.T) {
+	x := newExportRig(t, 0)
+	one, two := x.kept("một"), x.kept("hai")
+	call := x.begin(zipReq("/home/u/a.zip", one, two))
+	call.progress(1, 2)
+	x.finish(call, errors.New("disk trouble"))
+	want := exportInfo{State: "failed", Done: 1, Total: 2, Name: "a.zip", Folder: "/home/u"}
+	x.wantExport(want)
+	x.exported("export-cancel")
+	x.wantExport(want)
+
+	// A new export takes the place of a failed one, and of a done one.
+	call = x.begin(mdReq("/media/b.md", one))
+	x.wantExport(exportInfo{State: "running", Total: 1, Name: "b.md", Folder: "/media"})
+	x.finish(call, nil)
+	call = x.begin(mdReq("/media/c.md", two))
+	x.wantExport(exportInfo{State: "running", Total: 1, Name: "c.md", Folder: "/media"})
+	x.finish(call, history.ErrNotFound)
+	x.wantExport(exportInfo{State: "failed", Total: 1, Name: "c.md", Folder: "/media"})
+	x.exported("export-close")
+	x.noExport()
+}
+
+func TestExportCancel(t *testing.T) {
+	want := exportInfo{State: "running", Total: 1, Name: "a.zip", Folder: "/home/u"}
+	stopped := func(t *testing.T) (*exportRig, *heldExport, string) {
+		x := newExportRig(t, 0)
+		one := x.kept("một")
+		call := x.begin(zipReq("/home/u/a.zip", one))
+		reply := x.exported("export-cancel")
+		within(t, "told to stop", call.ctx.Done())
+		// The file may still be there.
+		if reply.Export == nil || *reply.Export != want {
+			t.Fatalf("reply: %+v", reply.Export)
+		}
+		x.wantExport(want)
+		x.exported("export-cancel")
+		x.exported("export-close")
+		x.wantExport(want)
+		if _, errName := x.export(zipReq("/home/u/b.zip", one)); errName != "ChatBusy" {
+			t.Fatalf("a second export: %q", errName)
+		}
+		return x, call, one
+	}
+	t.Run("the file is gone", func(t *testing.T) {
+		x, call, one := stopped(t)
+		x.finish(call, context.Canceled)
+		x.noExport()
+		x.finish(x.begin(zipReq("/home/u/b.zip", one)), nil)
+	})
+	t.Run("the file was already renamed", func(t *testing.T) {
+		x, call, _ := stopped(t)
+		x.finish(call, nil)
+		x.wantExport(exportInfo{State: "done", Done: 1, Total: 1, Name: "a.zip", Folder: "/home/u"})
+	})
+}
+
+func TestExportHoldsNoLockWhileWriting(t *testing.T) {
+	x := newExportRig(t, 0)
+	one, two := x.kept("một"), x.kept("hai")
+	call := x.begin(zipReq("/home/u/a.zip", one, two))
+
+	x.must("chat-open:" + one)
+	x.read()
+	x.must(`chat-rename:{"ID":"` + one + `","Title":"tên mới"}`)
+	x.must(`chat-pin:{"ID":"` + one + `","On":true}`)
+	x.must(x.idsJSON("chat-archive:", []string{two}, map[string]any{"On": true}))
+	x.must("chat-new")
+	x.must("send:hỏi nữa")
+	x.expect("send", "")
+	x.event("delta", "đáp")
+	x.event("done", "")
+	x.mustList("", false, "")
+	x.must(x.idsJSON("chat-delete:", []string{one}, nil))
+	x.must("chat-delete-all")
+
+	x.wantExport(exportInfo{State: "running", Total: 2, Name: "a.zip", Folder: "/home/u"})
+	x.finish(call, nil)
+}
+
+func TestExportAllowedWheneverTheListIs(t *testing.T) {
+	try := func(t *testing.T, x *exportRig) {
+		t.Helper()
+		x.mustList("", false, "")
+		call := x.begin(exportReq(map[string]any{"All": true, "Format": "zip", "Path": "/home/u/a.zip"}))
+		x.exported("export-cancel")
+		x.finish(call, context.Canceled)
+		x.noExport()
+	}
+	t.Run("an answer is running", func(t *testing.T) {
+		x := newExportRig(t, 0)
+		x.must("send:hỏi")
+		x.expect("send", "")
+		try(t, x)
+	})
+	t.Run("the worker has ended", func(t *testing.T) {
+		x := newExportRig(t, 0)
+		x.kept("một")
+		x.tr.failSession("transport")
+		try(t, x)
+	})
+	t.Run("the turns are used up", func(t *testing.T) {
+		x := newExportRig(t, trialLimit-1)
+		x.must("send:hỏi")
+		x.expect("send", "")
+		x.event("done", "")
+		if got := x.state().State; got != "limit" {
+			t.Fatalf("state %q", got)
+		}
+		try(t, x)
+	})
+	t.Run("signed out", func(t *testing.T) {
+		x := newExportRig(t, 0)
+		x.must("logout")
+		for _, req := range []string{exportReq(map[string]any{"All": true, "Format": "zip", "Path": "/home/u/a.zip"}), "export-cancel", "export-close"} {
+			if _, errName := x.export(req); errName != "InvalidAction" {
+				t.Fatalf("%.14s: %q", req, errName)
+			}
+		}
+	})
+	t.Run("no history", func(t *testing.T) {
+		h := newComposeHarness(t, "ready", 0)
+		for _, req := range []string{exportReq(map[string]any{"All": true, "Format": "zip", "Path": "/home/u/a.zip"}), "export-cancel", "export-close"} {
+			if _, derr := h.call(t, req); derr == nil || derr.Name != "org.example.InvalidAction" {
+				t.Fatalf("%.14s: %v", req, derr)
+			}
+		}
+	})
+}
+
+func TestExportEndsWithSignOut(t *testing.T) {
+	for name, late := range map[string]error{"stopped": context.Canceled, "renamed just before": nil} {
+		t.Run(name, func(t *testing.T) {
+			x := newExportRig(t, 0)
+			call := x.begin(zipReq("/home/u/a.zip", x.kept("một")))
+			replied := make(chan string, 1)
+			go func() {
+				raw, _ := x.tr.Dispatch(":1.ui", "logout")
+				x.store.note("replied")
+				replied <- raw
+			}()
+			within(t, "told to stop", call.ctx.Done())
+			// The lock does not wait for the target disk.
+			within(t, "locked", x.store.locked)
+			if got := x.exported("poll:0:0"); got.Export != nil || got.State != "closed" {
+				t.Fatalf("shown after sign-out: %+v %+v", got, got.Export)
+			}
+			call.result <- late
+			if raw := within(t, "replied", replied); strings.Contains(raw, "Export") {
+				t.Fatal(raw)
+			}
+			if got := x.store.seen(); got != "locked returned replied" {
+				t.Fatalf("order: %s", got)
+			}
+			if got := x.exported("poll:0:0").Export; got != nil {
+				t.Fatalf("shown after sign-out: %+v", got)
+			}
+		})
+	}
+	t.Run("a finished one, and a lock that fails", func(t *testing.T) {
+		x := newExportRig(t, 0)
+		x.finish(x.begin(zipReq("/home/u/a.zip", x.kept("một"))), nil)
+		profiles, _ := filepath.Glob(filepath.Join(x.dir, "*", "chats"))
+		profile := filepath.Dir(profiles[0])
+		if err := os.Chmod(profile, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		defer os.Chmod(profile, 0o700)
+		if out := x.exported("logout"); out.State != "failed" || out.Export != nil {
+			t.Fatalf("logout: %+v %+v", out, out.Export)
+		}
+		if got := x.exported("poll:0:0").Export; got != nil {
+			t.Fatalf("shown after sign-out: %+v", got)
+		}
+	})
+}
+
+func TestExportEndsBeforeTheHistoryDoes(t *testing.T) {
+	for name, end := range map[string]struct {
+		do    func(*trial)
+		order string
+	}{
+		"lockHistory":  {func(tr *trial) { tr.lockHistory() }, "locked returned ended"},
+		"closeHistory": {func(tr *trial) { tr.closeHistory() }, "returned closed ended"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			x := newExportRig(t, 0)
+			call := x.begin(zipReq("/home/u/a.zip", x.kept("một")))
+			done := make(chan struct{})
+			go func() {
+				end.do(x.tr)
+				x.store.note("ended")
+				close(done)
+			}()
+			select {
+			case <-x.waiting:
+			case <-done:
+				t.Fatal("did not wait:", x.store.seen())
+			case <-time.After(3 * time.Second):
+				t.Fatal("never waited")
+			}
+			within(t, "told to stop", call.ctx.Done())
+			call.result <- context.Canceled
+			within(t, "ended", done)
+			if got := x.store.seen(); got != end.order {
+				t.Fatalf("order: %s, want %s", got, end.order)
+			}
+		})
+	}
+}
+
+// export returns the reply's export object of a real store once it has ended.
+func (u *chatUI) exportedFile(req string, over <-chan struct{}) exportInfo {
+	u.t.Helper()
+	u.exported(req)
+	within(u.t, "ended", over)
+	got := u.shown()
+	if got == nil {
+		u.t.Fatal("nothing to show")
+	}
+	return *got
+}
+
+func TestExportWritesTheRealFiles(t *testing.T) {
+	x := newHistHarness(t, 0, nil)
+	over, _ := exportSteps(x.tr)
+	one := x.old(x.tr.worker, "s-1", "câu một", "```go\nx := 1\n```")
+	x.old(x.tr.worker, "s-2", "câu hai", "đáp hai")
+	dir := t.TempDir()
+
+	md := filepath.Join(dir, "một.md")
+	if got := x.exportedFile(mdReq(md, one), over); got != (exportInfo{State: "done", Done: 1, Total: 1, Name: "một.md", Folder: dir}) {
+		t.Fatalf("md: %+v", got)
+	}
+	data, err := os.ReadFile(md)
+	if err != nil || !strings.HasPrefix(string(data), "# câu một\n") || !strings.Contains(string(data), "```go\nx := 1\n```") {
+		t.Fatalf("md: %v\n%s", err, data)
+	}
+
+	all := filepath.Join(dir, "all.zip")
+	got := x.exportedFile(exportReq(map[string]any{"All": true, "Format": "zip", "Path": all}), over)
+	if got != (exportInfo{State: "done", Done: 2, Total: 2, Name: "all.zip", Folder: dir}) {
+		t.Fatalf("zip: %+v", got)
+	}
+	archive, err := zip.OpenReader(all)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer archive.Close()
+	var bodies strings.Builder
+	for _, f := range archive.File {
+		r, err := f.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(r)
+		r.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		bodies.Write(body)
+	}
+	if len(archive.File) != 2 || !strings.Contains(bodies.String(), "# câu một") || !strings.Contains(bodies.String(), "đáp hai") {
+		t.Fatalf("zip of %d files:\n%s", len(archive.File), bodies.String())
+	}
+
+	// A link is refused and what it points at stays.
+	kept := mustWriteFile(t, dir, "kept", []byte("giữ"))
+	link := filepath.Join(dir, "link.md")
+	if err := os.Symlink(kept, link); err != nil {
+		t.Fatal(err)
+	}
+	for name, req := range map[string]string{
+		"a link":    mdReq(link, one),
+		"a folder":  mdReq(dir, one),
+		"no folder": mdReq(filepath.Join(dir, "none", "a.md"), one),
+		"no chat":   mdReq(filepath.Join(dir, "b.md"), strings.Repeat("0", 32)),
+	} {
+		if got := x.exportedFile(req, over); got.State != "failed" {
+			t.Fatalf("%s: %+v", name, got)
+		}
+	}
+	if data, err := os.ReadFile(kept); err != nil || string(data) != "giữ" {
+		t.Fatalf("behind the link: %q %v", data, err)
+	}
+	if files, _ := os.ReadDir(dir); len(files) != 4 {
+		t.Fatalf("left in the folder: %v", files)
+	}
+}
+
+func TestExportSaysNothingOfPathsOrIDs(t *testing.T) {
+	var secrets []string
+	output := captureVoiceOutput(t, func() {
+		x := newHistHarness(t, 0, nil)
+		over, _ := exportSteps(x.tr)
+		chat := x.old(x.tr.worker, "s-1", "tiêu đề kín", "đáp")
+		dir := t.TempDir()
+		secrets = []string{chat, dir, "tiêu đề kín", "tên-tệp"}
+		x.exportedFile(mdReq(filepath.Join(dir, "tên-tệp.md"), chat), over)
+		x.exportedFile(mdReq(filepath.Join(dir, "none", "tên-tệp.md"), chat), over)
+		if _, errName := x.export(mdReq("tên-tệp.md", chat)); errName != "InvalidAction" {
+			t.Errorf("relative path: %q", errName)
+		}
+		x.must("logout")
+		fmt.Println("captured")
+	})
+	if !strings.Contains(output, "captured") {
+		t.Fatal("nothing to check")
+	}
+	for _, secret := range secrets {
+		if strings.Contains(output, secret) {
+			t.Fatalf("%q in the output:\n%s", secret, output)
+		}
+	}
+}
+
+// A long folder beside a block of text that grows in JSON.
+func TestExportNeverMakesAPageFail(t *testing.T) {
+	x := newExportRig(t, 0)
+	x.must("send:hỏi")
+	x.expect("send", "")
+	x.event("delta", strings.Repeat("\x01", trialRowLimit))
+	x.event("done", "")
+	want := x.exportedIntoLongFolder(x.state().Chat)
+
+	// From the start, and as a panel that has the question already.
+	for _, cursor := range []string{"0:0", "1:0"} {
+		if page := x.follow(cursor); page.Export == nil || *page.Export != want {
+			t.Fatalf("from %s: the last page has no export", cursor)
+		}
+	}
+}
+
+// A target disk that no longer answers must not keep the broker or a sign-out.
+func TestExportThatHangsDoesNotHoldTheEnd(t *testing.T) {
+	for name, end := range map[string]struct {
+		do    func(*exportRig)
+		order string
+	}{
+		"sign-out":     {func(x *exportRig) { x.tr.Dispatch(":1.ui", "logout") }, "locked"},
+		"closeHistory": {func(x *exportRig) { x.tr.closeHistory() }, "closed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			x := newExportRig(t, 0)
+			grace := func(d time.Duration) {
+				x.tr.mu.Lock()
+				defer x.tr.mu.Unlock()
+				x.tr.exportGrace = d
+			}
+			grace(time.Millisecond)
+			call := x.begin(zipReq("/home/u/a.zip", x.kept("một")))
+			after := func(what string, do func(*exportRig)) {
+				t.Helper()
+				done := make(chan struct{})
+				go func() {
+					do(x)
+					close(done)
+				}()
+				within(t, what, done)
+			}
+			after("ended", end.do)
+			within(t, "told to stop", call.ctx.Done())
+			if got := x.store.seen(); got != end.order {
+				t.Fatalf("order: %s, want %s", got, end.order)
+			}
+			// It was waited for once: the next end does not wait again.
+			grace(time.Hour)
+			after("closed a second time", func(x *exportRig) { x.tr.closeHistory() })
+		})
+	}
+}
+
+// worstCatalog is the largest catalog the broker takes: every field as long as
+// allowed, in the rune that grows most on the wire.
+func worstCatalog(t *testing.T) (worst string) {
+	t.Helper()
+	long := func(start string) string { return start + strings.Repeat("a", maxModelValueBytes-len(start)) }
+	for _, r := range []string{"\u2028", "\u2029", "😀", `"`} {
+		name := "a" + strings.Repeat(r, maxModelNameRunes-1) // not blank
+		var models, efforts []acp.Choice
+		for i := range maxCatalogModels {
+			models = append(models, acp.Choice{Value: long(fmt.Sprintf("gemini-%02d-", i)), Name: name, Current: i == 0})
+		}
+		for i := range maxCatalogEfforts {
+			efforts = append(efforts, acp.Choice{Value: long(fmt.Sprintf("%d-", i)), Name: name, Current: i == 0})
+		}
+		raw, err := encodeCatalog(models, efforts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, ok := validateCatalog(raw); ok && len(raw) > len(worst) {
+			worst = raw
+		}
+	}
+	if worst == "" {
+		t.Fatal("no catalog is taken")
+	}
+	return worst
+}
+
+func TestExportCatalogNameHasNoLineSeparator(t *testing.T) {
+	for _, name := range []string{"Gemini\u2028Pro", "Gemini\u2029Pro"} {
+		raw, err := encodeCatalog([]acp.Choice{{Value: "gemini-x", Name: name, Current: true}}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, ok := validateCatalog(raw); ok {
+			t.Errorf("%q is taken", name)
+		}
+	}
+}
+
+// catalogRig is an exportRig whose session offers a catalog.
+func catalogRig(t *testing.T, catalog string) *exportRig {
+	t.Helper()
+	h := newComposeHarness(t, "login", 0)
+	dir := filepath.Join(t.TempDir(), "history")
+	h.tr.openHistory(dir, time.Now)
+	t.Cleanup(func() { h.tr.closeHistory() })
+	x := &histHarness{chatUI: &chatUI{t: t, tr: h.tr, dir: dir}, h: h, out: bufio.NewReader(h.pr)}
+	x.event("catalog", catalog)
+	models, _, _ := validateCatalog(catalog)
+	x.event("ready", currentChoice(models))
+	x.expect("open", "")
+	x.event("opened", "sess-first")
+	return exportRigOn(t, x)
+}
+
+// stageFive attaches five images whose names grow as much as a name can.
+func (u *chatUI) stageFive(grows string) {
+	u.t.Helper()
+	dir := u.t.TempDir()
+	var files []string
+	for i := range maxTurnItems {
+		name := strings.Repeat(grows, maxNameBytes-5) + fmt.Sprint(i) + ".png"
+		files = append(files, mustWriteFile(u.t, dir, name, testPNG(u.t, 8, 8)))
+	}
+	if got := u.attach(files...); len(got.Items) != maxTurnItems || len(got.Items[0].Name) != maxNameBytes {
+		u.t.Fatalf("staged: %+v", got.Items)
+	}
+}
+
+type exportPage struct {
+	Next   string
+	More   bool
+	Items  []stagedItem
+	Models []acp.Choice
+	Export *exportInfo
+	size   int
+}
+
+// follow polls from cursor as the panel does, until a page without More.
+func (u *chatUI) follow(cursor string) exportPage {
+	u.t.Helper()
+	for range 64 {
+		raw, derr, err := u.dispatchTimed("poll:" + cursor)
+		if err != nil || derr != nil {
+			u.t.Fatalf("page %s: %v %v", cursor, derr, err)
+		}
+		page := exportPage{size: len(raw)}
+		if err := json.Unmarshal([]byte(raw), &page); err != nil {
+			u.t.Fatal(err)
+		}
+		if !page.More {
+			return page
+		}
+		if page.Next == cursor {
+			u.t.Fatalf("page %s says More with the same cursor, export %t, %d bytes", cursor, page.Export != nil, len(raw))
+		}
+		cursor = page.Next
+	}
+	u.t.Fatalf("no end from %s", cursor)
+	return exportPage{}
+}
+
+// The folder that grows most in a page.
+var longFolder = "/" + strings.Repeat(`"`, 4085)
+
+func (x *exportRig) exportedIntoLongFolder(chat string) exportInfo {
+	x.t.Helper()
+	x.finish(x.begin(mdReq(longFolder+"/a.md", chat)), nil)
+	return exportInfo{State: "done", Done: 1, Total: 1, Name: "a.md", Folder: longFolder}
+}
+
+func TestExportReachesThePanelOnAFullEmptyPage(t *testing.T) {
+	x := catalogRig(t, worstCatalog(t))
+	kept := x.kept("một")
+	x.stageFive(`"`)
+	want := x.exportedIntoLongFolder(kept)
+
+	page := x.follow("0:0")
+	if page.Export == nil || *page.Export != want || len(page.Items) != maxTurnItems || len(page.Models) != maxCatalogModels {
+		t.Fatalf("export %t, %d items, %d models", page.Export != nil, len(page.Items), len(page.Models))
+	}
+	t.Logf("the empty page is %d of %d bytes, catalog %d", page.size, trialOutput, len(worstCatalog(t)))
+}
+
+func TestExportReachesThePanelFromEveryCursor(t *testing.T) {
+	catalog := worstCatalog(t)
+	x := catalogRig(t, catalog)
+	ask := func(chat, token, question string) {
+		t.Helper()
+		body, _ := json.Marshal(map[string]any{"Text": question, "Items": []string{}, "Confirm": false, "Token": token, "Chat": chat})
+		x.must("turn:" + string(body))
+		x.expect("send", "")
+	}
+	ask("", strings.Repeat("t", maxToken), strings.Repeat("😀", 80))
+	x.event("delta", strings.Repeat("\x01", trialRowLimit))
+	x.event("done", "")
+	chat := x.state().Chat
+	x.stageFive(`"`)
+	want := x.exportedIntoLongFolder(chat)
+	arrives := func(cursor string) {
+		t.Helper()
+		if page := x.follow(cursor); page.Export == nil || *page.Export != want {
+			t.Fatalf("from %s: the export never came", cursor)
+		}
+	}
+
+	_, blocks, _ := x.read()
+	if len(blocks) < 2 {
+		t.Fatal("blocks:", len(blocks))
+	}
+	for n := range len(blocks) + 1 {
+		// A new list makes the next page carry it once more.
+		x.event("catalog", catalog)
+		arrives(formatCursor(n, 0))
+	}
+
+	// While an answer is arriving, with a list that no page has carried yet.
+	for _, item := range x.state().Items {
+		x.must("detach:" + item.ID)
+	}
+	x.event("catalog", catalog)
+	ask(chat, "t2", "nữa")
+	x.event("delta", strings.Repeat("\x01", 2*trialInput))
+	arrives(formatCursor(len(blocks)+1, 0))
+	arrives("0:0")
+}
+
+func TestExportRepliesStayWithinTheLimit(t *testing.T) {
+	x := newExportRig(t, 0)
+	kept := x.kept("một")
+	x.stageFive("<")
+	path := "/" + strings.Repeat("<", 4095)
+	call := x.begin(mdReq(path, kept))
+	// dispatchTimed fails on a reply above the limit.
+	x.exported("export-close")
+	x.exported("export-cancel")
+	x.finish(call, nil)
+	if got := x.exported("export-cancel").Export; got == nil || got.Name != path[1:] {
+		t.Fatal("no export in the reply")
+	}
+	x.shown()
+}
+
+// holdAt stops whoever reaches the step until release is called.
+func holdAt(x *exportRig, step string) (reached chan struct{}, release func()) {
+	reached, gate := make(chan struct{}, 8), make(chan struct{})
+	next := x.tr.turnStep
+	x.tr.turnStep = func(at string) {
+		if at == step {
+			reached <- struct{}{}
+			<-gate
+		}
+		next(at)
+	}
+	release = sync.OnceFunc(func() { close(gate) })
+	x.t.Cleanup(release)
+	return reached, release
+}
+
+type dispatched struct {
+	reply exportAnswer
+	err   string
+}
+
+// later dispatches a request that the test expects to wait.
+func (u *chatUI) later(request string) chan dispatched {
+	done := make(chan dispatched, 1)
+	go func() {
+		var out dispatched
+		raw, derr := u.tr.Dispatch(":1.ui", request)
+		if derr != nil {
+			out.err = strings.TrimPrefix(derr.Name, "org.example.")
+		} else if err := json.Unmarshal([]byte(raw), &out.reply); err != nil {
+			out.err = err.Error()
+		}
+		done <- out
+	}()
+	return done
+}
+
+// nextLogin is how many conversations the next login would be shown.
+func nextLogin(t *testing.T, dir string) int {
+	t.Helper()
+	next, err := history.Open(dir, time.Now)
+	if err != nil {
+		t.Fatal("the next login:", err)
+	}
+	defer next.Close()
+	page, err := next.List(history.Query{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return len(page.Rows)
+}
+
+// A sign-out that comes while the end waits for an export must not be lost.
+func TestExportSignOutDuringTheEndIsNotLost(t *testing.T) {
+	for name, writable := range map[string]bool{"locked": true, "the lock cannot be written": false} {
+		t.Run(name, func(t *testing.T) {
+			x := newExportRig(t, 0)
+			x.tr.exportGrace = time.Millisecond
+			// It never returns, so the end waits for all of the grace.
+			x.begin(zipReq("/home/u/a.zip", x.kept("bí mật")))
+			ending, resume := holdAt(x, "export-wait")
+			accepted, goOn := holdAt(x, "signed-out")
+			closed := make(chan bool, 1)
+			go func() { closed <- x.tr.closeHistory() }()
+			within(t, "waiting", ending)
+			logout := x.later("logout")
+			within(t, "accepted", accepted)
+			if !writable {
+				profiles, _ := filepath.Glob(filepath.Join(x.dir, "*", "chats"))
+				profile := filepath.Dir(profiles[0])
+				if err := os.Chmod(profile, 0o500); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { os.Chmod(profile, 0o700) })
+			}
+			resume()
+			// The sign-out is still held: what is on disk now is what the end left.
+			if complete := within(t, "closed", closed); complete != writable {
+				t.Fatalf("the end says complete=%t, store: %s", complete, x.store.seen())
+			}
+			if got := x.store.seen(); got != "locked closed" {
+				t.Fatalf("order: %s", got)
+			}
+			want := "closed"
+			if !writable {
+				want = "failed"
+			} else if shown := nextLogin(t, x.dir); shown != 0 {
+				t.Fatalf("%d conversations shown to the next login", shown)
+			}
+			goOn()
+			if got := within(t, "replied", logout); got.err != "" || got.reply.State != want || got.reply.Export != nil {
+				t.Fatalf("logout: %q %+v", got.err, got.reply)
+			}
+			if got := x.store.seen(); got != "locked closed" {
+				t.Fatalf("the history was touched again: %s", got)
+			}
+			if writable {
+				nextLogin(t, x.dir) // nothing holds the profile
+			}
+		})
+	}
+}
+
+// Once the end has given the history up, a sign-out is refused.
+func TestExportSignOutAfterTheEndIsRefused(t *testing.T) {
+	x := newExportRig(t, 0)
+	x.kept("một")
+	releasing, gate := make(chan struct{}), make(chan struct{})
+	x.store.onClose = func() {
+		close(releasing)
+		<-gate
+	}
+	release := sync.OnceFunc(func() { close(gate) })
+	t.Cleanup(release)
+	closed := make(chan bool, 1)
+	go func() { closed <- x.tr.closeHistory() }()
+	within(t, "releasing", releasing)
+	for _, request := range []string{"logout", "stop"} {
+		if got := within(t, "refused", x.later(request)); got.err != "Ended" {
+			t.Fatalf("%s: %q %+v", request, got.err, got.reply)
+		}
+	}
+	release()
+	if !within(t, "closed", closed) {
+		t.Fatal("not complete")
+	}
+	if got := within(t, "refused", x.later("logout")); got.err != "Ended" {
+		t.Fatalf("logout after the end: %q %+v", got.err, got.reply)
+	}
+	if shown := nextLogin(t, x.dir); shown != 1 {
+		t.Fatalf("%d conversations: a refused sign-out changes nothing", shown)
+	}
+}
+
+// The list reads the store again when its rows do not fit, and a sign-out may
+// come meanwhile.
+func TestExportListIsNotSentAfterSignOut(t *testing.T) {
+	x := newExportRig(t, 0)
+	var first string
+	for i := range 50 {
+		chat, _, err := x.tr.hist.BeginTurn("", strings.Repeat("😀", 32), "medium", fmt.Sprintf("%02d", i)+strings.Repeat("😀", 78), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		first = chat
+	}
+	x.exportedIntoLongFolder(first)
+	listing, gate := make(chan struct{}), make(chan struct{})
+	x.store.onList = func(q history.Query) {
+		if q.Limit > 0 {
+			close(listing)
+			<-gate
+		}
+	}
+	release := sync.OnceFunc(func() { close(gate) })
+	t.Cleanup(release)
+	accepted, goOn := holdAt(x, "signed-out")
+	list := x.later("history:{}")
+	within(t, "read again", listing)
+	logout := x.later("logout")
+	within(t, "accepted", accepted)
+	goOn()
+	release()
+	if got := within(t, "listed", list); got.err != "InvalidAction" {
+		t.Fatalf("the list after sign-out: %q, export %t", got.err, got.reply.Export != nil)
+	}
+	within(t, "signed out", logout)
+}
+
+// "export-cancel" that is accepted while the store is failing counts.
+func TestExportCancelledAsItEnds(t *testing.T) {
+	for name, end := range map[string]struct {
+		err  error
+		want *exportInfo
+	}{
+		"it failed":          {errors.New("disk trouble"), nil},
+		"it was renamed yet": {nil, &exportInfo{State: "done", Done: 1, Total: 1, Name: "a.zip", Folder: "/home/u"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			x := newExportRig(t, 0)
+			call := x.begin(zipReq("/home/u/a.zip", x.kept("một")))
+			written, goOn := holdAt(x, "export-written")
+			call.result <- end.err
+			within(t, "written", written)
+			if got := x.exported("export-cancel").Export; got == nil || got.State != "running" {
+				t.Fatalf("reply: %+v", got)
+			}
+			goOn()
+			within(t, "ended", x.over)
+			if end.want == nil {
+				x.noExport()
+				return
+			}
+			x.wantExport(*end.want)
+		})
 	}
 }

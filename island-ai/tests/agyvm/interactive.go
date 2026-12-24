@@ -124,6 +124,10 @@ type trial struct {
 	readSeq      uint64
 	reads        map[uint64]string  // active read token -> conversation ID ("" is new chat)
 	quit         context.CancelFunc // ends the broker
+	export       *exportJob
+	closing      bool          // the end has had its last look at sign-out
+	endComplete  bool          // what closeHistory reported; under histMu
+	exportGrace  time.Duration // set by tests
 }
 
 func (t *trial) savedModelPref() (string, string) {
@@ -244,7 +248,7 @@ func (t *trial) Dispatch(sender dbus.Sender, request string) (string, *dbus.Erro
 		return string(data), nil
 	case request == "logout" || request == "stop":
 		t.mu.Unlock()
-		return t.signOut(), nil
+		return t.signOut()
 	case strings.HasPrefix(request, "send:"):
 		text := strings.TrimPrefix(request, "send:")
 		t.leaveOldChatLocked()

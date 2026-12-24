@@ -91,7 +91,8 @@ func isValidDisplayName(s string) bool {
 		return false
 	}
 	for _, r := range s {
-		if unicode.IsControl(r) || isBidiRune(r) {
+		// Line separators take six bytes each in a page, which must hold a whole catalog.
+		if unicode.IsControl(r) || isBidiRune(r) || unicode.In(r, unicode.Zl, unicode.Zp) {
 			return false
 		}
 	}

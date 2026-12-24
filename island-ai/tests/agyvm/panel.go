@@ -49,6 +49,7 @@ type trialPage struct {
 	More   bool
 	Blocks []trialBlock
 	Delta  string
+	Export *exportView `json:",omitempty"`
 }
 
 type trialPanel struct {
@@ -158,7 +159,7 @@ func (t *trial) page(n, k int) ([]byte, bool) {
 		textBytes += len(p.blocks[nextN].Text)
 	}
 	includeCatalog := t.hasCatalog && ((n == 0 && k == 0) || t.catalogDirty)
-	res := trialPage{trialViewWire: t.copyViewWireLocked(includeCatalog)}
+	res := trialPage{trialViewWire: t.copyViewWireLocked(includeCatalog), Export: t.exportViewLocked()}
 	if nextN > n {
 		res.Blocks = p.blocks[n:nextN]
 	}
@@ -193,6 +194,12 @@ func (t *trial) page(n, k int) ([]byte, bool) {
 		res.Delta = res.Delta[:keep]
 		nextK = k + len(res.Delta)
 		res.Next, res.More = formatCursor(nextN, nextK), true
+		data, err = marshalPage(res)
+	}
+	// The longest folder may not fit beside text: a later page has it. A page
+	// without text moves no cursor, so it has to fit as it is.
+	if err == nil && len(data) > trialOutput && res.Export != nil && (len(res.Blocks) > 0 || len(res.Delta) > 0) {
+		res.Export, res.More = nil, true
 		data, err = marshalPage(res)
 	}
 	if err == nil && len(data) <= trialOutput && includeCatalog {
