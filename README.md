@@ -300,7 +300,7 @@ If you installed the suite with `./scripts/install-suite.sh --restart`, `macos-c
 ./scripts/setup-macos-theme.sh --mode dark --style auto
 ```
 
-Live Dark ↔ Light theme switching from CLI (preserves Dock pins and panels):
+Live Dark ↔ Light theme switching from CLI (preserves Dock pins, panels and a wallpaper of your own):
 
 ```bash
 ./scripts/switch-theme.sh toggle   # or: dark | light | status

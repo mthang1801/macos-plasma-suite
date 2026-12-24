@@ -156,8 +156,7 @@ impl Switch<'_> {
             }
             if !options.no_glass_sync {
                 let output = desktop.evaluate(TINT_SCRIPT).await.unwrap_or_default();
-                let updated = after_mark(&output, "__AUTO_TINT__|");
-                widgets = updated.and_then(|n| n.trim().parse().ok()).unwrap_or(0);
+                widgets = count(&output, "__AUTO_TINT__|");
             }
         }
         let did = json!({"wallpaperApplied": wallpaper, "widgetsSynced": widgets});
@@ -322,6 +321,7 @@ impl Switch<'_> {
         links.into_iter().flatten().collect()
     }
 
+    /// Whether a desktop showed the wallpaper of the themes.
     async fn set_wallpaper(&self, desktop: &Desktop) -> bool {
         let shell = [
             "org.kde.plasmashell",
@@ -332,14 +332,17 @@ impl Switch<'_> {
         if desktop.call(shell, &()).await.is_err() {
             return false;
         }
-        let image = self.get("wallpaper");
-        if tool("plasma-apply-wallpaperimage", image).await {
-            return true;
-        }
-        let address = Value::from(format!("file://{image}")).to_string();
-        let script = WALLPAPER_SCRIPT.replace("@URL@", &address);
-        desktop.evaluate(&script).await.is_ok()
+        let address = format!("file://{}", self.get("wallpaper"));
+        let script = WALLPAPER_SCRIPT.replace("@URL@", &Value::from(address).to_string());
+        let output = desktop.evaluate(&script).await.unwrap_or_default();
+        count(&output, "__WALLPAPER__|") > 0
     }
+}
+
+/// The number that a script printed after `mark`.
+fn count(output: &str, mark: &str) -> u32 {
+    let number = after_mark(output, mark).and_then(|n| n.trim().parse().ok());
+    number.unwrap_or(0)
 }
 
 fn beside(place: &Path, suffix: &str) -> PathBuf {

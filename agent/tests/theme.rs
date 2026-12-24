@@ -69,7 +69,11 @@ impl Shell {
             script = format!("{start}const PROFILE = {profile};\n{end}");
         }
         self.0.note(&script);
-        if script.contains("__AUTO_TINT__") {
+        if script.contains("__WALLPAPER__") {
+            // Of one desktop, or of none for the light one.
+            let shown = u8::from(script.contains("images_dark"));
+            Ok(format!("__WALLPAPER__|{shown}\n"))
+        } else if script.contains("__AUTO_TINT__") {
             Ok("something else\n__AUTO_TINT__|6\n".to_string())
         } else if script.contains("\"level\":13,") {
             Err(zbus::fdo::Error::Failed("no layout".to_string()))
@@ -390,9 +394,7 @@ fn whole(home: &Home) {
 fn switches_as_python_does() {
     let desk = both(whole, &["dark"]);
     let log = desk.log();
-    let first: Vec<&str> = log.lines().take(5).collect();
-    let wallpaper =
-        "@/home/.local/share/wallpapers/Plasma-Tahoe/contents/images_dark/3840x2160.jpg";
+    let first: Vec<&str> = log.lines().take(4).collect();
     assert_eq!(
         first,
         [
@@ -400,9 +402,14 @@ fn switches_as_python_does() {
             "plasma-apply-desktoptheme MacSequoia-Dark",
             "plasma-apply-cursortheme MacTahoe-dark",
             "KWin reconfigure",
-            &format!("plasma-apply-wallpaperimage {wallpaper}"),
         ]
     );
+    // By a script that spares other pictures; that program changes them all.
+    let wallpaper =
+        "file://@/home/.local/share/wallpapers/Plasma-Tahoe/contents/images_dark/3840x2160.jpg";
+    assert!(log.contains(&format!("\"{wallpaper}\"")));
+    assert!(log.contains("__WALLPAPER__"));
+    assert!(!log.contains("plasma-apply-wallpaperimage"));
     assert!(log.contains("__AUTO_TINT__"));
     // As KDE reads it.
     if Path::new("/usr/bin/kreadconfig6").exists() {
@@ -436,6 +443,7 @@ fn switches_as_python_does() {
     // And back.
     let light = desk.agent(&["toggle"]);
     assert_eq!(light.answer["mode"], "light");
+    assert_eq!(light.answer["wallpaperApplied"], false);
     assert!(
         desk.config("kdeglobals")
             .contains("ColorScheme=MacSequoiaLight")
@@ -467,21 +475,9 @@ fn switches_with_little_installed() {
         install(home);
         settle(home);
     };
-    let failing = |home: &Home| {
-        whole(home);
-        home.program(TOOLS[3], &format!("{TOOL}exit 1\n"));
-    };
     std::thread::scope(|scope| {
         scope.spawn(|| both(bare, &["dark"]));
-        // The wallpaper by a script then.
-        scope.spawn(|| {
-            let desk = both(no_tools, &["light"]);
-            assert!(
-                desk.log()
-                    .contains("writeConfig(\"Image\", \"file://@/home")
-            );
-        });
-        scope.spawn(|| both(failing, &["dark"]));
+        scope.spawn(|| both(no_tools, &["light"]));
     });
 }
 

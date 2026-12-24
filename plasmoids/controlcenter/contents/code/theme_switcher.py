@@ -240,10 +240,50 @@ def run_quiet_cli(cmd: list[str], timeout: float = 5.0) -> bool:
         return False
 
 
-def sync_glass_auto_tint() -> int:
+def evaluate(js: str, mark: str) -> int:
+    """Runs a script in plasmashell: the number it printed after the mark."""
     qdbus_bin = find_qdbus()
     if not qdbus_bin:
         return 0
+    try:
+        proc = subprocess.run(
+            [qdbus_bin, "org.kde.plasmashell", "/PlasmaShell", "org.kde.PlasmaShell.evaluateScript", js],
+            capture_output=True,
+            text=True,
+            timeout=5.0,
+            check=False,
+        )
+        for line in proc.stdout.splitlines():
+            if line.startswith(mark):
+                return int(line.split("|", 1)[1])
+    except Exception:
+        pass
+    return 0
+
+
+# The same as agent/src/theme/wallpaper.js.
+WALLPAPER_JS = r"""
+// Only a desktop that shows one of the pair gets the other: a picture of the user's own stays.
+const all = desktops();
+let changed = 0;
+for (let i = 0; i < all.length; ++i) {
+    const desktop = all[i];
+    if (String(desktop.wallpaperPlugin) !== "org.kde.image") continue;
+    desktop.currentConfigGroup = ["Wallpaper", "org.kde.image", "General"];
+    if (!/\/wallpapers\/Plasma-Tahoe(\/|$)/.test(String(desktop.readConfig("Image")))) continue;
+    desktop.writeConfig("Image", @URL@);
+    try { desktop.reloadConfig(); } catch (e) {}
+    changed += 1;
+}
+print("__WALLPAPER__|" + changed);
+"""
+
+
+def switch_wallpaper(url: str) -> int:
+    return evaluate(WALLPAPER_JS.replace("@URL@", json.dumps(url)), "__WALLPAPER__|")
+
+
+def sync_glass_auto_tint() -> int:
     js = """
 const TARGETS = {
     "com.macosglass.topbar": true,
@@ -271,20 +311,7 @@ const ds = desktops();
 for (let d = 0; d < ds.length; ++d) applyList(ds[d].widgets());
 print("__AUTO_TINT__|" + updated);
 """
-    try:
-        proc = subprocess.run(
-            [qdbus_bin, "org.kde.plasmashell", "/PlasmaShell", "org.kde.PlasmaShell.evaluateScript", js],
-            capture_output=True,
-            text=True,
-            timeout=5.0,
-            check=False,
-        )
-        for line in proc.stdout.splitlines():
-            if line.startswith("__AUTO_TINT__|"):
-                return int(line.split("|", 1)[1])
-    except Exception:
-        pass
-    return 0
+    return evaluate(js, "__AUTO_TINT__|")
 
 
 def apply_mode(
@@ -408,27 +435,12 @@ def apply_mode(
     if qdbus_bin:
         run_quiet_cli([qdbus_bin, "org.kde.KWin", "/KWin", "reconfigure"])
 
-    # 6. Switch Plasma-Tahoe Light/Dark wallpaper if available
+    # 6. Switch Plasma-Tahoe Light/Dark wallpaper where a desktop shows it
     wallpaper_applied = False
     if (not keep_wallpaper) and assets["wallpaper"] and qdbus_bin:
         ping = run_quiet_cli([qdbus_bin, "org.kde.plasmashell", "/PlasmaShell", "org.freedesktop.DBus.Peer.Ping"])
         if ping:
-            if shutil.which("plasma-apply-wallpaperimage"):
-                wallpaper_applied = run_quiet_cli(["plasma-apply-wallpaperimage", assets["wallpaper"]])
-            if not wallpaper_applied:
-                w_url = "file://" + assets["wallpaper"]
-                w_js = f"""
-const ds = desktops();
-for (let i = 0; i < ds.length; ++i) {{
-    ds[i].wallpaperPlugin = "org.kde.image";
-    ds[i].currentConfigGroup = ["Wallpaper", "org.kde.image", "General"];
-    ds[i].writeConfig("Image", {json.dumps(w_url)});
-    try {{ ds[i].reloadConfig(); }} catch (e) {{}}
-}}
-"""
-                wallpaper_applied = run_quiet_cli(
-                    [qdbus_bin, "org.kde.plasmashell", "/PlasmaShell", "org.kde.PlasmaShell.evaluateScript", w_js]
-                )
+            wallpaper_applied = switch_wallpaper("file://" + assets["wallpaper"]) > 0
 
     # 7. Sync suite widgets to glassTintMode=0 (Auto: Follow Theme) so all 6 flip cleanly
     widgets_synced = 0

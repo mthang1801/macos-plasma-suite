@@ -36,6 +36,13 @@ done
 
 cp -a "$SCRIPT_DIR"/*.qml "$DEST/"
 
+# A script for plasmashell, as a function of what it uses there.
+{
+    echo "function run(desktops, print, url) {"
+    sed 's/@URL@/url/' "$REPO_ROOT/agent/src/theme/wallpaper.js"
+    echo "}"
+} > "$DEST/WallpaperScript.js"
+
 # The tests toggle mute: the staged bridge must never reach the real audio server.
 cp --remove-destination "$SCRIPT_DIR/stub_audio_bridge.py" \
     "$DEST/plasmoids/controlcenter/contents/code/audio_bridge.py"

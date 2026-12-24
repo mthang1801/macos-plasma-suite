@@ -293,7 +293,7 @@ Script [`scripts/install-suite.sh`](scripts/install-suite.sh) tự động backu
 ./scripts/setup-macos-theme.sh --mode dark --style auto
 ```
 
-Chuyển nhanh Dark ↔ Light bằng dòng lệnh (giữ nguyên Dock và bố cục panel):
+Chuyển nhanh Dark ↔ Light bằng dòng lệnh (giữ nguyên Dock, bố cục panel và hình nền riêng của bạn):
 
 ```bash
 ./scripts/switch-theme.sh toggle   # hoặc: dark | light | status
