@@ -44,6 +44,44 @@ pub fn run(arguments: &[String]) -> Option<(Value, bool)> {
     Some((json!({"ok": true, "offsets": offsets}), true))
 }
 
+/// A time as `20261224-190052`, where this user is.
+#[must_use]
+pub fn local_stamp(seconds: u64) -> String {
+    let seconds = i64::try_from(seconds).unwrap_or(0);
+    // A name, a path, or a rule as `<+07>-7`. Empty means UTC, as whatever cannot be read.
+    let set = std::env::var("TZ").ok();
+    let minutes = match set.as_deref().map(|zone| zone.trim_start_matches(':')) {
+        None => offset(Path::new("/etc"), "localtime", seconds),
+        Some(zone) if zone.starts_with('/') => {
+            offset(Path::new("/"), zone.trim_start_matches('/'), seconds)
+        }
+        Some(zone) => {
+            let mut directories = DIRECTORIES.iter().map(Path::new);
+            directories
+                .find_map(|directory| offset(directory, zone, seconds))
+                .or_else(|| minutes(&rule(zone)?, seconds))
+        }
+    };
+    let time = Timestamp::from_second(seconds + minutes.unwrap_or(0) * 60).unwrap_or_default();
+    let time = TimeZone::UTC.to_datetime(time);
+    format!(
+        "{:04}{:02}{:02}-{:02}{:02}{:02}",
+        time.year(),
+        time.month(),
+        time.day(),
+        time.hour(),
+        time.minute(),
+        time.second()
+    )
+}
+
+/// `CET-1CEST` does not say when summer is; then the C library takes the days
+/// of the USA.
+fn rule(text: &str) -> Option<TimeZone> {
+    let with_days = || TimeZone::posix(&format!("{text},M3.2.0,M11.1.0"));
+    TimeZone::posix(text).or_else(|_| with_days()).ok()
+}
+
 /// The minutes at `time`, in seconds since 1970. `None`: there is no such zone.
 #[must_use]
 pub fn offset(directory: &Path, zone: &str, time: i64) -> Option<i64> {
@@ -54,7 +92,10 @@ pub fn offset(directory: &Path, zone: &str, time: i64) -> Option<i64> {
     let mut data = Vec::new();
     let file = File::open(directory.join(zone)).ok()?;
     file.take(MAX_SIZE).read_to_end(&mut data).ok()?;
-    let zone = TimeZone::tzif(zone, &data).ok()?;
+    minutes(&TimeZone::tzif(zone, &data).ok()?, time)
+}
+
+fn minutes(zone: &TimeZone, time: i64) -> Option<i64> {
     let offset = zone.to_offset(Timestamp::from_second(time).ok()?);
     let minutes = f64::from(offset.seconds()) / 60.0;
     #[allow(clippy::cast_possible_truncation, reason = "less than two days")]

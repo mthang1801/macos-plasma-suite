@@ -13,4 +13,5 @@ pub mod supervisor;
 pub mod theme;
 pub mod tool;
 pub mod tools;
+pub mod vision;
 pub mod widgets;

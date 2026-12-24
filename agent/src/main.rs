@@ -25,6 +25,7 @@ use macosglass_agent::services::pipewire::PipeWireConfig;
 use macosglass_agent::services::{self, Config};
 use macosglass_agent::theme;
 use macosglass_agent::tools;
+use macosglass_agent::vision;
 use macosglass_agent::widgets;
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::{mpsc, oneshot, watch};
@@ -80,6 +81,19 @@ What the Control Center runs, likewise:
   glass apply LEVEL [TINT] [--dry-run]
                             the glass of all widgets: 0 to 100, and -1 to keep
                             the tint, 0 as the theme, 1 clear, 2 dark, 3 light
+
+What Visual Intelligence runs, likewise:
+  vision capture [--mode monitor|fullscreen|window|region|clipboard]
+                            a picture of the screen, with spectacle
+  vision analyze --image FILE [--crop-norm X,Y,W,H] [--lang LANGUAGES]
+                            the text, codes and addresses in a PNG picture
+  vision ask --request-file FILE
+                            ask an AI about it; needs curl. The file has the
+                            question and the key, and is deleted
+  vision copy-text --request-file FILE
+  vision copy-image --image FILE
+  vision save-image --image FILE
+  vision langs              the languages that can be read
 
 For tests:
   --bus-name NAME    the D-Bus name to own (org.macosglass.Agent)
@@ -354,6 +368,7 @@ fn subcommand() -> Option<ExitCode> {
         "zones" => widgets::zones::run(rest),
         "theme" => theme::switch::run(rest),
         "glass" => theme::glass::run(rest),
+        "vision" => vision::run(rest),
         _ => return None,
     };
     let Some((answer, well)) = answer else {

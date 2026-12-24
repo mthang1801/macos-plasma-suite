@@ -184,6 +184,23 @@ impl Home {
         self.run("/usr/bin/python3", &all)
     }
 
+    /// Some Python of a test.
+    pub fn python_code(&self, code: &str, arguments: &[&str]) -> Did {
+        let mut all = vec!["-B", "-c", code];
+        all.extend(arguments);
+        self.run("/usr/bin/python3", &all)
+    }
+
+    /// The file with a request of Visual Intelligence, as the widget writes
+    /// it. `HALF` becomes half an emoji.
+    pub fn request(&self, fields: &Value) -> String {
+        let text = fields.to_string().replace("HALF", "\\ud83d");
+        let text: String = text.bytes().map(|byte| format!("%{byte:02X}")).collect();
+        let name = "run/macos-visual-intelligence/request-1.ini";
+        self.file(name, &format!("[General]\nrequest={text}\n"));
+        self.path(name).to_str().expect("path").to_string()
+    }
+
     pub fn agent(&self, arguments: &[&str]) -> Did {
         self.run(env!("CARGO_BIN_EXE_macosglass-agent"), arguments)
     }

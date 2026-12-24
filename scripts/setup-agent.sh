@@ -18,8 +18,9 @@ Usage: $0 [options]
 Build and manage macosglass-agent, an optional user service. It tells the Control Center about
 camera, microphone, screen capture, sleep blockers, location, Night Light and sound changes, counts
 the trash and starts apps and folders for the Dock, reads the menus of applications for the Top Bar,
-switches the theme, and keeps the notification history that the Notification Center shows. It gets the
-weather from wttr.in for the Notification Center, as the widget does without it.
+switches the theme, reads text and QR codes for Visual Intelligence, and keeps the notification
+history that the Notification Center shows. As the widgets do without it, it gets the weather from
+wttr.in and sends what you ask an AI, with the text or picture, to the AI you chose.
 
 Notifications are kept for 7 days (default; a setting of the Notification Center changes it, 0 turns
 the history off), at most 5,000, as they came and unencrypted, in:
