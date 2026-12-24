@@ -4,12 +4,13 @@ use std::collections::{HashMap, HashSet};
 use std::env;
 use std::ffi::OsStr;
 use std::fs;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use super::run::{home, start, tidy, which, xdg_dir};
+use super::run::{home, normal, start, tidy, which, xdg_dir};
+use crate::desktop::split;
 
 /// Each with the `Categories` that lead to it, the first match counts.
 const CATEGORIES: &[(&str, &[&str])] = &[
@@ -136,22 +137,6 @@ pub fn run(arguments: &[String]) -> Option<(Value, bool)> {
         }
         _ => None,
     }
-}
-
-/// The key that makes two spellings of a directory one, as `os.path.normpath`.
-fn normal(path: &Path) -> PathBuf {
-    let mut normal = PathBuf::new();
-    for part in path.components() {
-        let up = matches!(normal.components().next_back(), Some(Component::Normal(_)));
-        match part {
-            Component::ParentDir if up => {
-                normal.pop();
-            }
-            Component::ParentDir if normal.is_absolute() => {}
-            part => normal.push(part),
-        }
-    }
-    normal
 }
 
 /// Where applications are, the user's own first.
@@ -381,44 +366,6 @@ fn resolve(target: &str) -> (String, Option<PathBuf>) {
         }
     }
     (candidates.into_iter().next().unwrap_or_default(), None)
-}
-
-/// As `shlex.split`. `None`: a quote or a backslash is left open.
-fn split(line: &str) -> Option<Vec<String>> {
-    let mut words = Vec::new();
-    let mut word: Option<String> = None;
-    let mut characters = line.chars();
-    while let Some(character) = characters.next() {
-        match character {
-            ' ' | '\t' | '\r' | '\n' => words.extend(word.take()),
-            '\\' => word.get_or_insert_default().push(characters.next()?),
-            '\'' => {
-                let word = word.get_or_insert_default();
-                loop {
-                    match characters.next()? {
-                        '\'' => break,
-                        other => word.push(other),
-                    }
-                }
-            }
-            '"' => {
-                let word = word.get_or_insert_default();
-                loop {
-                    match characters.next()? {
-                        '"' => break,
-                        '\\' => match characters.next()? {
-                            escaped @ ('"' | '\\') => word.push(escaped),
-                            other => word.extend(['\\', other]),
-                        },
-                        other => word.push(other),
-                    }
-                }
-            }
-            other => word.get_or_insert_default().push(other),
-        }
-    }
-    words.extend(word);
-    Some(words)
 }
 
 /// The words of an `Exec` line without its field codes.

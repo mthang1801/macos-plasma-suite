@@ -10,6 +10,7 @@
 )]
 
 pub mod helpers;
+pub mod menu;
 pub mod session;
 
 use std::fs;

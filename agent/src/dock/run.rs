@@ -4,7 +4,7 @@ use std::env;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 
 /// The directory of an XDG variable, else `fallback` in the home.
@@ -26,6 +26,23 @@ pub fn home() -> PathBuf {
 #[must_use]
 pub fn tidy(path: &Path) -> PathBuf {
     path.components().collect()
+}
+
+/// As `os.path.normpath`: also without `..`, whatever is a link.
+#[must_use]
+pub fn normal(path: &Path) -> PathBuf {
+    let mut normal = PathBuf::new();
+    for part in path.components() {
+        let up = matches!(normal.components().next_back(), Some(Component::Normal(_)));
+        match part {
+            Component::ParentDir if up => {
+                normal.pop();
+            }
+            Component::ParentDir if normal.is_absolute() => {}
+            part => normal.push(part),
+        }
+    }
+    normal
 }
 
 /// A file that can be run.

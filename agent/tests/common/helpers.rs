@@ -1,4 +1,4 @@
-//! The Dock's Python helpers and the subcommands that replace them, run in the
+//! The Python helpers and the subcommands that replace them, run in the
 //! same home, one after the other.
 
 use std::collections::BTreeMap;
@@ -73,6 +73,13 @@ impl Home {
         let env = BTreeMap::from([
             ("HOME", format!("{root}/home")),
             ("PATH", format!("{root}/bin")),
+            // Without an address a program takes the bus of whoever runs the
+            // tests, and opens folders in their Dolphin.
+            (
+                "DBUS_SESSION_BUS_ADDRESS",
+                format!("unix:path={root}/no-bus"),
+            ),
+            ("XDG_RUNTIME_DIR", format!("{root}/run")),
             (
                 "XDG_DATA_DIRS",
                 format!("{root}/usr/share: {root}/opt/share :"),
@@ -130,7 +137,8 @@ impl Home {
         // What was started runs on its own. When nothing should have been, a
         // short wait is enough to see it.
         let opened = answer.get("openedInExisting") == Some(&false.into());
-        let promised = answer["ok"] == true && (answer["action"] == "launch" || opened);
+        let begun = opened || !answer["launched"].is_null() || !answer["opened"].is_null();
+        let promised = answer["ok"] == true && (answer["action"] == "launch" || begun);
         for _ in 0..if promised { 200 } else { 10 } {
             if started.exists() {
                 break;
@@ -146,10 +154,32 @@ impl Home {
     }
 
     pub fn python(&self, script: &str, arguments: &[&str]) -> Did {
+        self.python_of("dock", script, arguments)
+    }
+
+    /// A helper of that widget.
+    pub fn python_of(&self, widget: &str, script: &str, arguments: &[&str]) -> Did {
         let code = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../plasmoids/dock/contents/code")
+            .join("../plasmoids")
+            .join(widget)
+            .join("contents/code")
             .join(script);
         let mut all = vec!["-B", code.to_str().expect("path")];
+        all.extend(arguments);
+        self.run("/usr/bin/python3", &all)
+    }
+
+    /// The weather of `widgets_helper.py`, see `tests/fake/weather.py`.
+    pub fn python_weather(&self, arguments: &[&str]) -> Did {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let fake = root.join("tests/fake/weather.py");
+        let code = root.join("../plasmoids/notifications/contents/code/widgets_helper.py");
+        let mut all = vec![
+            "-B",
+            fake.to_str().expect("path"),
+            code.to_str().expect("path"),
+        ];
+        all.push("weather");
         all.extend(arguments);
         self.run("/usr/bin/python3", &all)
     }

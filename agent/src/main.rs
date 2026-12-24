@@ -18,12 +18,17 @@ use macosglass_agent::bus::{BUS_NAME, EXIT_NAME_TAKEN, Publisher};
 use macosglass_agent::dock::{self, bus::DockPublisher};
 use macosglass_agent::history::worker::Call;
 use macosglass_agent::history::{self, HistoryConfig, HistoryPublisher};
+use macosglass_agent::menu;
 use macosglass_agent::services::camera::CameraConfig;
 use macosglass_agent::services::notify::Notifier;
 use macosglass_agent::services::pipewire::PipeWireConfig;
 use macosglass_agent::services::{self, Config};
+use macosglass_agent::theme;
+use macosglass_agent::tools;
+use macosglass_agent::widgets;
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::{mpsc, oneshot, watch};
+use tokio::task::JoinSet;
 use tokio::time::timeout;
 use zbus::Connection;
 use zbus::connection::Builder;
@@ -53,6 +58,28 @@ What the Dock runs, each with one line of JSON as its answer:
   dock empty                empty the trash
   dock open-folder NAME     downloads, home or documents
   dock default-launchers    what a new Dock shows
+
+What the Top Bar runs, likewise:
+  menu recent [LIMIT]       the files that were used last (10, at most 25)
+  menu actions APPLICATION  the actions of a desktop file: a path or an id
+  menu launch FILE ACTION   start one of them
+  menu open PATH            open a file or a folder
+
+What the widgets of the Notification Center run, likewise:
+  weather PLACE C|F [--force]
+                            the weather of wttr.in, kept for 20 minutes; it
+                            needs curl
+  devices                   what KDE Connect is connected to
+  zones LIST                minutes from UTC: Zone or Name=Zone, with commas
+
+What the Control Center runs, likewise:
+  theme status|dark|light|toggle [--keep-wallpaper] [--no-glass-sync]
+        [--style keep|darkly|kvantum|breeze]
+        [--cursor keep|auto|mactahoe|whitesur] [--dry-run]
+                            light and dark for all of the desktop
+  glass apply LEVEL [TINT] [--dry-run]
+                            the glass of all widgets: 0 to 100, and -1 to keep
+                            the tint, 0 as the theme, 1 clear, 2 dark, 3 light
 
 For tests:
   --bus-name NAME    the D-Bus name to own (org.macosglass.Agent)
@@ -168,6 +195,7 @@ struct Owned {
     audio: AudioPublisher,
     audio_calls: mpsc::Receiver<AudioCall>,
     dock: DockPublisher,
+    menu: JoinSet<()>,
 }
 
 /// Where this program is, for the subcommands of the Dock; empty if that cannot
@@ -192,6 +220,8 @@ async fn own_name(name: &str) -> Result<Option<Owned>, String> {
     let (history, history_calls) = history::bus::serve(&session).await.map_err(text)?;
     let (audio, audio_calls) = audio::bus::serve(&session).await.map_err(text)?;
     let dock = dock::bus::serve(&session, own_path()).await.map_err(text)?;
+    let menu = menu::bus::serve(&session).await.map_err(text)?;
+    tools::serve(&session, own_path()).await.map_err(text)?;
     match session
         .request_name_with_flags(name, RequestNameFlags::DoNotQueue.into())
         .await
@@ -205,6 +235,7 @@ async fn own_name(name: &str) -> Result<Option<Owned>, String> {
             audio,
             audio_calls,
             dock,
+            menu,
         })),
         Err(zbus::Error::NameTaken) => Ok(None),
         Err(e) => Err(e.to_string()),
@@ -241,6 +272,7 @@ async fn serve(options: Options) -> Result<ExitCode, String> {
         audio,
         audio_calls,
         dock,
+        mut menu,
     } = owned;
     let notifier = Notifier::from_env();
     notifier.send("READY=1");
@@ -292,6 +324,7 @@ async fn serve(options: Options) -> Result<ExitCode, String> {
     history.stop().await;
     audio.shutdown().await;
     dock.shutdown().await;
+    menu.shutdown().await;
     tasks.shutdown().await;
     Ok(ExitCode::SUCCESS)
 }
@@ -304,7 +337,7 @@ fn print(text: &str) -> ExitCode {
     }
 }
 
-/// `apps …` and `dock …`: one answer on the standard output, and no service.
+/// `apps …`, `dock …`, `menu …` and the like: one answer on the standard output, and no service.
 /// `None`: the arguments are those of the service.
 fn subcommand() -> Option<ExitCode> {
     let arguments: Vec<String> = env::args_os()
@@ -315,6 +348,12 @@ fn subcommand() -> Option<ExitCode> {
     let answer = match name.as_str() {
         "apps" => dock::apps::run(rest),
         "dock" => dock::folders::run(rest),
+        "menu" => menu::files::run(rest),
+        "weather" => widgets::weather::run(rest),
+        "devices" => widgets::devices::run(rest),
+        "zones" => widgets::zones::run(rest),
+        "theme" => theme::switch::run(rest),
+        "glass" => theme::glass::run(rest),
         _ => return None,
     };
     let Some((answer, well)) = answer else {
