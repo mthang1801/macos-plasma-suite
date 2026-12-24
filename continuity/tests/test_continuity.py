@@ -93,6 +93,45 @@ class AncsProtocolTests(unittest.TestCase):
         self.assertEqual(parsed.message, "Mã OTP xác thực của bạn là 593842 nhé!")
         self.assertEqual(parsed.negative_action_label, "Xoá")
 
+    def _parse_texts(self, title: bytes, subtitle: bytes, message: bytes) -> ancs_protocol.ParsedAncsAttributes:
+        assembler = ancs_protocol.AncsDataAssembler()
+        expected = ancs_protocol.expected_attribute_ids(0)
+        assembler.begin_request(5, expected)
+        fields = {
+            ancs_protocol.ATTR_TITLE: title,
+            ancs_protocol.ATTR_SUBTITLE: subtitle,
+            ancs_protocol.ATTR_MESSAGE: message,
+        }
+        payload = bytearray(struct.pack("<BI", 0x00, 5))
+        for attr_id in expected:
+            val = fields.get(attr_id, b"")
+            payload.extend(struct.pack("<BH", attr_id, len(val)))
+            payload.extend(val)
+        parsed = assembler.feed(bytes(payload))
+        assert parsed is not None
+        return parsed
+
+    def test_a_field_the_phone_cut_ends_in_an_ellipsis(self) -> None:
+        # The phone stops at the bytes asked for, or up to 3 earlier, inside a character.
+        for length, cut in [(508, False), (509, True), (510, True), (511, True), (512, True)]:
+            with self.subTest(message=length):
+                parsed = self._parse_texts(b"t", b"s", b"m" * length)
+                self.assertEqual(parsed.message, "m" * length + ("\u2026" if cut else ""))
+        for length, cut in [(124, False), (125, True), (128, True)]:
+            with self.subTest(title=length):
+                parsed = self._parse_texts(b"t" * length, b"s" * length, b"m")
+                end = "\u2026" if cut else ""
+                self.assertEqual((parsed.title, parsed.subtitle), ("t" * length + end, "s" * length + end))
+        self.assertEqual(self._parse_texts(b"t", b"s", b"m" * 200).message, "m" * 200)
+
+    def test_a_character_cut_in_two_gives_way_to_the_ellipsis(self) -> None:
+        euro = "\u20ac".encode("utf-8")
+        parsed = self._parse_texts(b"t", b"", b"m" * 510 + euro[:2])
+        self.assertEqual(parsed.message, "m" * 510 + "\u2026")
+        # Once is enough.
+        said = "m" * 507 + "\u2026"
+        self.assertEqual(self._parse_texts(b"t", b"", said.encode("utf-8")).message, said)
+
     def test_otp_extraction_and_false_positive_filtering(self) -> None:
         self.assertEqual(
             ancs_protocol.extract_otp_code("VCB Digibank", "Mã OTP xác thực giao dịch là 593842"),
@@ -189,6 +228,22 @@ class AncsForwardingTests(unittest.IsolatedAsyncioTestCase):
                 args = send.await_args.args
                 self.assertEqual(args[1:3], ("-a", "iPhone · Messages"))
                 self.assertEqual(args[-2:], ("Messages: Alice", expected))
+
+    async def test_the_icon_reaches_a_listener_too(self) -> None:
+        # Plasma does not pass a sender's app_icon on to a listener such as the notification history,
+        # only the image-path hint.
+        client = ancs_client.AncsClient(device_name="Test", enable_ble=False)
+        client._notify_send = "notify-send"
+        event = ancs_protocol.AncsEvent(0, 0, 4, 1, 42)
+        attrs = ancs_protocol.ParsedAncsAttributes(42, "com.apple.MobileSMS", "Alice", "", "Hi", "")
+        _, icon = ancs_protocol.resolve_ios_app(attrs.app_identifier, event.category_id)
+        with patch.object(asyncio, "create_subprocess_exec", return_value=AsyncMock()) as send:
+            await client._forward_desktop_notification(event, attrs)
+        args = send.await_args.args
+        options = args[1:args.index("--")]
+        self.assertEqual(options[options.index("-i") + 1], icon)
+        self.assertIn("-h", options)
+        self.assertEqual(options[options.index("-h") + 1], f"string:image-path:{icon}")
 
 
 class QrEncoderTests(unittest.TestCase):

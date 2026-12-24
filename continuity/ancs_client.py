@@ -906,6 +906,9 @@ class AncsClient:
                 f"iPhone · {app_name}",
                 "-i",
                 icon,
+                # Plasma passes a listener, like the notification history, this hint but not the icon.
+                "-h",
+                f"string:image-path:{icon}",
                 "--",
                 summary,
                 escape(body, quote=False),

@@ -206,6 +206,10 @@ def expected_attribute_ids(flags: int) -> list[int]:
     return attrs
 
 
+# The bytes asked for of each text. The phone cuts there, or up to 3 earlier inside a character.
+_TEXT_LIMITS = {ATTR_TITLE: 128, ATTR_SUBTITLE: 128, ATTR_MESSAGE: 512}
+
+
 def build_get_attributes_command(uid: int, flags: int) -> bytes:
     """Build ANCS GetNotificationAttributes request packet.
 
@@ -214,9 +218,8 @@ def build_get_attributes_command(uid: int, flags: int) -> bytes:
     """
     buf = bytearray(struct.pack("<BI", CMD_GET_NOTIFICATION_ATTRIBUTES, uid))
     buf.append(ATTR_APP_IDENTIFIER)
-    buf.extend(struct.pack("<BH", ATTR_TITLE, 128))
-    buf.extend(struct.pack("<BH", ATTR_SUBTITLE, 128))
-    buf.extend(struct.pack("<BH", ATTR_MESSAGE, 512))
+    for attr_id, limit in _TEXT_LIMITS.items():
+        buf.extend(struct.pack("<BH", attr_id, limit))
     buf.append(ATTR_DATE)
     if flags & FLAG_POSITIVE_ACTION:
         buf.append(ATTR_POSITIVE_ACTION_LABEL)
@@ -342,7 +345,11 @@ class AncsDataAssembler:
                 return None
             raw_val = bytes(self._buf[pos : pos + length])
             pos += length
-            values[resp_attr] = raw_val.decode("utf-8", errors="replace").strip("\x00")
+            value = raw_val.decode("utf-8", errors="replace").strip("\x00")
+            # Told only by the length, before anything is changed: what is cut says so.
+            if resp_attr in _TEXT_LIMITS and length >= _TEXT_LIMITS[resp_attr] - 3:
+                value = value.rstrip("\ufffd").removesuffix("\u2026") + "\u2026"
+            values[resp_attr] = value
 
         del self._buf[:pos]
         self._expected_uid = None
