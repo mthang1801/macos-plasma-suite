@@ -1283,6 +1283,30 @@ Item {
         return typeof req === "string" && req.indexOf("history:") === 0
     }
 
+    function isHistoryAction(req) {
+        return typeof req === "string" && /^(chat-rename:|chat-pin:|chat-archive:|chat-delete:|chat-delete-all$)/.test(req)
+    }
+
+    function enqueueHistoryAction(verb) {
+        if (disposed || !transportActive || !historyAllowed)
+            return false
+        const ok = enqueue(verb)
+        if (!ok && historyOpen && historyLoader.item)
+            historyLoader.item.actionFailed(verb, "org.example.InvalidAction")
+        return ok
+    }
+
+    function deletedIdFrom(req) {
+        if (typeof req !== "string" || req.indexOf("chat-delete:") !== 0)
+            return ""
+        try {
+            const p = JSON.parse(req.slice("chat-delete:".length))
+            return p && Array.isArray(p.IDs) && p.IDs.length === 1 ? String(p.IDs[0] || "") : ""
+        } catch (e) {
+            return ""
+        }
+    }
+
     function openChat(id) {
         if (disposed || !transportActive || !chatsAllowed)
             return false
@@ -1314,7 +1338,8 @@ Item {
         if (!keepHistory)
             closeHistory(false)
         panel.clearAll()
-        closeMenus(null)
+        // A history page that stays keeps its menu and the focus in it.
+        closeMenus(keepHistory && historyLoader.item ? historyLoader.item.rowMenuItem : null)
         closeShareNotice(false)
         clearDockNotice()
         modelFailedDismissed = false
@@ -1377,7 +1402,7 @@ Item {
             return false
         }
         if (phase === "failed") {
-            const kept = requestQueue.filter(r => isHistoryNav(r) || r === "logout")
+            const kept = requestQueue.filter(r => isHistoryNav(r) || isHistoryAction(r) || r === "logout")
             if (kept.length === 0) {
                 clearQueue()
                 return false
@@ -1870,6 +1895,15 @@ Item {
                         chat.schedulePoll()
                         return
                     }
+                    if (chat.isHistoryAction(req)) {
+                        // Never repeat a mutating request; ChatBusy leaves the row as it was, and lost replies reload.
+                        if (chat.historyOpen && historyLoader.item)
+                            historyLoader.item.actionFailed(req, errName)
+                        if (chat.drainQueue())
+                            return
+                        chat.schedulePoll()
+                        return
+                    }
                     if (errName === "org.example.InvalidAction") {
                         if (req === chat.stopCommand)
                             chat.stopQueued = false
@@ -1918,6 +1952,11 @@ Item {
                 }
                 if (chat.note === chat.protocolErrorNote)
                     chat.note = ""
+                const isDeleteChat = req.indexOf("chat-delete:") === 0
+                const deletedChatId = isDeleteChat ? chat.deletedIdFrom(req) : ""
+                if (isDeleteChat && deletedChatId !== "")
+                    AiDraft.drop(deletedChatId)
+                const prevRev = chat.chatRev
                 let pageReplay = replay
                 let closedHistory = false
                 const isLogoutOrClosed = req === "logout" || s.State === "closed"
@@ -1927,8 +1966,7 @@ Item {
                     if (draftRes.loadComposer)
                         chat.loadDraft(draftRes.composerKey)
                 } else {
-                    const keepHistory = isFirstReply && hasView
-                        && chat.viewNo === s.View && chat.viewedChat === String(s.Chat || "")
+                    const keepHistory = isDeleteChat && chat.historyOpen && hasView
                     if (draftRes.viewChanged) {
                         closedHistory = !keepHistory && chat.historyOpen
                         chat.handleViewChanged(s, keepHistory)
@@ -1966,8 +2004,12 @@ Item {
                 if (isPoll)
                     chat.hasHydrated = true
                 chat.acceptPage(s, pageReplay)
+                const nextRev = (!isLogoutOrClosed && hasView)
+                    ? (s.Rev !== undefined ? Number(s.Rev) : 0) : chat.chatRev
+                if (chat.isHistoryAction(req) && chat.historyOpen && historyLoader.item)
+                    historyLoader.item.actionSucceeded(req, prevRev, nextRev)
                 if (!isLogoutOrClosed && hasView)
-                    chat.chatRev = s.Rev !== undefined ? Number(s.Rev) : 0
+                    chat.chatRev = nextRev
                 if (shouldScroll)
                     panel.scrollToLatest()
                 if (closedHistory)
@@ -2060,7 +2102,7 @@ Item {
                 if (chat.phase === "failed") {
                     chat.closeShareNotice(false)
                     chat.dragActive = false
-                    const kept = chat.requestQueue.filter(r => chat.isHistoryNav(r) || r === "logout")
+                    const kept = chat.requestQueue.filter(r => chat.isHistoryNav(r) || chat.isHistoryAction(r) || r === "logout")
                     chat.setQueue(kept)
                     chat.stopQueued = false
                     if (kept.length > 0) {
@@ -2115,7 +2157,8 @@ Item {
             iface: "org.example.IslandTrial",
             member: "Dispatch",
             signature: "(s)",
-            arguments: [req]
+            // No is the history page's own number; the broker does not get it.
+            arguments: [isHistoryAction(req) ? req.replace(/,"No":\d+\}$/, "}") : req]
         }
     }
 
@@ -3671,7 +3714,15 @@ Item {
                 viewedChat: chat.viewedChat
                 panel: chat
                 historyMenuAnchor: headerRow.historyMoreButton
+                waitingStripSpec: chat.waitingStripSpec
+                selectManyEnabled: false
+                downloadEnabled: false
+                deleteAllEnabled: false
                 onRequest: (serial, verb) => chat.requestHistory(serial, verb)
+                onRenameRequested: (id, title, no) => chat.enqueueHistoryAction("chat-rename:" + JSON.stringify({ ID: id, Title: title, No: no }))
+                onPinRequested: (id, on, no) => chat.enqueueHistoryAction("chat-pin:" + JSON.stringify({ ID: id, On: Boolean(on), No: no }))
+                onArchiveRequested: (id, on, no) => chat.enqueueHistoryAction("chat-archive:" + JSON.stringify({ IDs: [id], On: Boolean(on), No: no }))
+                onDeleteRequested: (id, no) => chat.enqueueHistoryAction("chat-delete:" + JSON.stringify({ IDs: [id], No: no }))
                 onOpen: id => {
                     if (chat.switchQueued || chat.isHistoryNav(chat.inFlightRequest))
                         return

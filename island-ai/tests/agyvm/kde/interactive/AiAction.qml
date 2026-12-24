@@ -7,6 +7,7 @@ T.Button {
 
     required property AiTheme theme
     property bool primary: false
+    property bool destructive: false
     property color ink: theme.text
     property real sidePadding: 12
     property int textSize: theme.labelSize
@@ -25,10 +26,11 @@ T.Button {
 
     background: Rectangle {
         radius: action.theme.button
-        color: action.primary ? action.theme.accent
+        color: action.destructive ? action.theme.error
+            : action.primary ? action.theme.accent
             : (action.hovered || action.down) ? action.theme.hover : "transparent"
         border.width: action.activeFocus ? action.theme.focus : 0
-        border.color: action.primary ? action.theme.text : action.theme.accent
+        border.color: (action.primary || action.destructive) ? action.theme.text : action.theme.accent
     }
     contentItem: Text {
         id: label
@@ -39,7 +41,7 @@ T.Button {
         font.weight: Font.Medium
         lineHeightMode: Text.FixedHeight
         lineHeight: action.textLine
-        color: action.primary ? action.theme.accentText : action.ink
+        color: (action.primary || action.destructive) ? action.theme.accentText : action.ink
         horizontalAlignment: Text.AlignHCenter
         verticalAlignment: Text.AlignVCenter
     }

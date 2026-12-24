@@ -83,8 +83,10 @@ AiPopup {
             keyboard = true
             step(-1)
         } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
-            if (!event.isAutoRepeat)
+            if (!event.isAutoRepeat) {
+                keyboard = true
                 activate(current)
+            }
         } else {
             return
         }

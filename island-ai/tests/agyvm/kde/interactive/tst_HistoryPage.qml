@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls as C
+import QtQuick.Templates as T
 import QtTest
 import "drawing.js" as Drawing
 
@@ -32,6 +33,14 @@ Item {
             y: 14
             width: 28
             height: 28
+        }
+
+        // Stand-in for something of the tab's header that takes the focus.
+        T.Button {
+            id: headerButton
+            objectName: "headerStandIn"
+            width: 1
+            height: 1
         }
 
         Loader {
@@ -70,8 +79,15 @@ Item {
         property var requests: []
         property var seenSerials: ({})
         property int destroyedCount: 0
+        property var otherWindow: null
 
         function cleanup() {
+            if (otherWindow) {
+                otherWindow.destroy()
+                otherWindow = null
+                scene.Window.window.requestActivate()
+                tryVerify(() => scene.Window.window.activeFocusItem !== null, 1000)
+            }
             mouseMove(scene, 0, 0)
             loader.setSource("")
             requests = []
@@ -537,6 +553,8 @@ Item {
             check(searchIcon, "searchIcon")
             checkGlyph(searchIcon, "search", drawn.searchIcon.fg, state + " searchIcon")
             check(searchInput, "searchText")
+            if (searchInput.text === "")
+                check(findByName(page, "aiHistorySearchHint"), "searchText")
             if (drawn.searchClear) {
                 const clearBtn = findByName(page, "aiHistorySearchClear")
                 check(clearBtn, "searchClear")
@@ -1047,10 +1065,11 @@ Item {
             const page = loadPage(false, "366", { rev: 1, viewedChat: hexId(1), liveChat: hexId(2) })
             const listView = findByName(page, "aiHistoryList")
             const events = []
-            page.pinRequested.connect((id, on) => events.push(["pin", id, on]))
-            page.renameRequested.connect((id, title) => events.push(["rename", id, title]))
-            page.archiveRequested.connect((id, on) => events.push(["archive", id, on]))
-            page.deleteRequested.connect(id => events.push(["delete", id]))
+            let no = 0
+            page.pinRequested.connect((id, on, n) => { no = n; events.push(["pin", id, on]) })
+            page.renameRequested.connect((id, title, n) => { no = n; events.push(["rename", id, title]) })
+            page.archiveRequested.connect((id, on, n) => { no = n; events.push(["archive", id, on]) })
+            page.deleteRequested.connect((id, n) => { no = n; events.push(["delete", id]) })
             page.downloadRequested.connect(id => events.push(["download", id]))
 
             page.refresh()
@@ -1086,7 +1105,7 @@ Item {
                 verify(page.rowMenuOpen)
             }
 
-            // Pin, rename, archive, download, delete must carry row 1's ID, title, and pinned state.
+            // Pin, rename (inline), archive, download, delete (inline confirm) must carry row 1's ID, title, and pinned state.
             const checks = [
                 ["Ghim", ["pin", hexId(1), true]],
                 ["Đổi tên", ["rename", hexId(1), "Hàng một"]],
@@ -1098,8 +1117,29 @@ Item {
                 events.length = 0
                 openRow(0)
                 clickEntry(c[0])
+                if (c[0] === "Đổi tên") {
+                    compare(page.editingRowId, hexId(1), "Đổi tên must open inline rename")
+                    compare(events.length, 0, "Đổi tên must not emit before confirming")
+                    page.commitRename()
+                } else if (c[0] === "Xóa…") {
+                    compare(page.confirmRowId, hexId(1), "Xóa… must open inline confirmation")
+                    compare(events.length, 0, "Xóa… must not emit before confirming")
+                    page.confirmDelete()
+                }
                 compare(events.length, 1, c[0] + ": expected 1 signal")
                 compare(JSON.stringify(events[0]), JSON.stringify(c[1]), c[0] + ": wrong payload")
+                // Acknowledge each mutating action so the one-action-per-row lock clears.
+                if (c[0] === "Ghim")
+                    page.actionSucceeded('chat-pin:{"ID":"' + hexId(1) + '","On":true,"No":' + no + '}', 1, 2)
+                else if (c[0] === "Đổi tên")
+                    page.actionSucceeded('chat-rename:{"ID":"' + hexId(1) + '","Title":"Hàng một","No":' + no + '}', 1, 2)
+                else if (c[0] === "Lưu trữ") {
+                    page.actionSucceeded('chat-archive:{"IDs":["' + hexId(1) + '"],"On":true,"No":' + no + '}', 1, 2)
+                    page.clearUndo()
+                } else if (c[0] === "Xóa…")
+                    page.actionSucceeded('chat-delete:{"IDs":["' + hexId(1) + '"],"No":' + no + '}', 1, 2)
+                page.cancelRename()
+                page.cancelDelete()
             }
 
             // Opening menu for row 2 while row 1's menu is open closes and reopens cleanly.
@@ -1114,7 +1154,10 @@ Item {
             compare(findMenuRows(page.rowMenuItem)[0].text, "Bỏ ghim")
             events.length = 0
             clickEntry("Đổi tên")
+            compare(page.editingRowId, hexId(2))
+            page.commitRename()
             compare(JSON.stringify(events[0]), JSON.stringify(["rename", hexId(2), "Hàng hai"]))
+            page.cancelRename()
 
             // Row update while menu is open refreshes menuRowTitle/Pinned/Live.
             openRow(0)
@@ -1135,7 +1178,10 @@ Item {
             compare(findMenuRows(page.rowMenuItem)[0].text, "Bỏ ghim")
             events.length = 0
             clickEntry("Đổi tên")
+            compare(page.editingRowId, hexId(1))
+            page.commitRename()
             compare(JSON.stringify(events[0]), JSON.stringify(["rename", hexId(1), "Tên mới"]))
+            page.cancelRename()
 
             // liveChat toggled while menu is open switches entry set.
             openRow(0)
@@ -1339,6 +1385,7 @@ Item {
             waitForPolish(drawnPanel)
             verify(!page.rowMenuOpen, "rowMenu stayed open when page hidden")
             compare(page.rowCount, 0, "rows were not cleared when hidden")
+            wait(1)
             page.visible = true
             tryVerify(() => tc.requests.length === 1, 500)
             sendReply(page, tc.requests[0], { Rows: rows, Next: "", Archived: 0, Total: 20, Rev: 1 }, "")
@@ -1352,6 +1399,7 @@ Item {
             waitForPolish(drawnPanel)
             verify(!page.historyMenuOpen, "historyMenu stayed open when canQuery became false")
             compare(page.rowCount, 0, "rows were not cleared on sign-out")
+            wait(1)
             page.phase = "ready"
             tryVerify(() => tc.requests.length === 1, 500)
             sendReply(page, tc.requests[0], { Rows: rows, Next: "", Archived: 0, Total: 20, Rev: 1 }, "")
@@ -1618,6 +1666,7 @@ Item {
             compare(tc.requests.length, 0, "rev bump while signed out emitted request")
 
             // Re-sign-in loads first page from the start without errorStrip.
+            wait(1)
             page.phase = "ready"
             tryVerify(() => tc.requests.length === 1, 500, "re-sign-in did not reload")
             verify(!findByName(page, "aiHistoryError").visible, "re-sign-in stuck on errorStrip")
@@ -1634,6 +1683,7 @@ Item {
             waitForPolish(drawnPanel)
             compare(page.rowCount, 0, "rows kept on sign-out at same rev")
             tc.requests = []
+            wait(1)
             page.phase = "ready"
             tryVerify(() => tc.requests.length === 1, 500, "re-sign-in at same rev did not reload")
             sendReply(page, tc.requests[0], { Rows: makeManyRows(5, "Khác ", 4000), Next: "", Archived: 0, Total: 5, Rev: 3 }, "")
@@ -2125,6 +2175,7 @@ Item {
             // Hide + show resets state; serials keep rising without reuse.
             page.visible = false
             waitForPolish(drawnPanel)
+            wait(1)
             page.visible = true
             tryVerify(() => tc.requests.length === 3, 500)
             const r3 = tc.requests[2]
@@ -2257,6 +2308,7 @@ Item {
             compare(page.menuRowTitle, "", "a title of the signed-out profile is still held")
 
             tc.requests = []
+            wait(1)
             page.phase = "ready"
             tryVerify(() => tc.requests.length === 1, 500)
             page.openHistoryMenu(moreAnchor)
@@ -2687,6 +2739,7 @@ Item {
                         storeRev += 1
                         page.rev = storeRev
                     } else {
+                        wait(1)
                         page.phase = "ready"
                     }
                 },
@@ -2810,11 +2863,1006 @@ Item {
                 if (lostOpen) {
                     page.visible = false
                     checkInvariants(false)
+                    wait(1)
                     page.visible = true
                     settleBroker()
                     checkInvariants(true)
                 }
             }
+        }
+
+        // ---- who has the focus ----
+
+        function listData(page, rows) {
+            return { Rows: rows, Next: "", Archived: 1, Total: rows.length + 1, Rev: page.rev }
+        }
+
+        function plainRows(count) {
+            const out = []
+            for (let i = 1; i <= count; ++i)
+                out.push(makeRow(hexId(i), "Cuộc " + i, "Hydrogen", "10:00", "today", false, ""))
+            return out
+        }
+
+        // A page with its list on screen and the search field focused; what it
+        // asks the tab to do is written down.
+        function openPage(count, extra) {
+            const page = loadPage(false, "366", Object.assign({ viewedChat: "" }, extra || {}))
+            page.refresh()
+            sendReply(page, requests.shift(), listData(page, plainRows(count)), "")
+            waitForPolish(drawnPanel)
+            page.focusSearch()
+            return page
+        }
+
+        // Requests are written down as the tab sends them on.
+        function watchPage(page) {
+            const log = { deleted: [], opened: [], sent: [] }
+            const send = (verb, data) => log.sent.push(verb + ':' + JSON.stringify(data))
+            page.deleteRequested.connect((id, no) => {
+                log.deleted.push(id)
+                send('chat-delete', { IDs: [id], No: no })
+            })
+            page.pinRequested.connect((id, on, no) => send('chat-pin', { ID: id, On: on, No: no }))
+            page.renameRequested.connect((id, title, no) => send('chat-rename', { ID: id, Title: title, No: no }))
+            page.archiveRequested.connect((id, on, no) => send('chat-archive', { IDs: [id], On: on, No: no }))
+            page.open.connect(id => log.opened.push(id))
+            return log
+        }
+
+        function reload(page, rows) {
+            requests = []
+            page.rev += 1
+            compare(requests.length, 1, "a new rev must ask for the list once")
+            sendReply(page, requests.shift(), listData(page, rows), "")
+            waitForPolish(drawnPanel)
+            wait(0)
+        }
+
+        function listOf(page) {
+            return findByName(page, "aiHistoryList")
+        }
+
+        function rowOf(page, n) {
+            const slot = listOf(page).itemAtIndex(page.findRowIndex(hexId(n)))
+            return slot ? slot.rowItem : null
+        }
+
+        function focused() {
+            return scene.Window.window.activeFocusItem
+        }
+
+        function describe(item) {
+            if (!item)
+                return "nothing"
+            let row = item
+            while (row && row.objectName !== "aiHistoryRow")
+                row = row.parent
+            return (item.objectName || String(item).split("(")[0]) + (row ? "@" + row.title : "")
+                    + (item.visible ? "" : " hidden") + (item.enabled ? "" : " disabled")
+        }
+
+        // Somewhere a key press means something.
+        function isUsable(page, item) {
+            if (!item || !item.visible || !item.enabled)
+                return false
+            const list = listOf(page)
+            if (item === list || item === list.contentItem || item.rowItem !== undefined
+                    || item === scene.Window.window.contentItem)
+                return false
+            for (let p = page; p; p = p.parent)
+                if (p === item)
+                    return false
+            return true
+        }
+
+        function stripButton(page, name) {
+            const strip = findByName(page, name)
+            const all = findAllByName(strip, "aiStripAction")
+            return all.length ? all[0] : null
+        }
+
+        function test_another_row_takes_the_focus_and_a_reload_leaves_it_there() {
+            const page = openPage(5)
+            const log = watchPage(page)
+            page.beginDelete(hexId(2))
+            keyClick(Qt.Key_Tab)
+            compare(describe(focused()), "aiHistoryConfirmDelete@Cuộc 2")
+
+            rowOf(page, 1).forceActiveFocus(Qt.TabFocusReason)
+            reload(page, [makeRow(hexId(9), "Mới", "Hydrogen", "11:00", "today", false, "")].concat(plainRows(5)))
+            compare(describe(focused()), "aiHistoryRow@Cuộc 1")
+            keyClick(Qt.Key_Return)
+            compare(JSON.stringify(log.deleted), "[]", "Return on another row must not delete")
+            compare(JSON.stringify(log.opened), JSON.stringify([hexId(1)]))
+            compare(page.confirmRowId, "")
+        }
+
+        function test_no_row_change_moves_the_focus_into_the_row_in_work_data() {
+            const rows = []
+            for (const from of ["search", "header"])
+                for (const change of ["insertAbove", "insertBelow", "workToTop", "workToEnd", "otherAcross",
+                                      "removeAbove", "removeBelow", "removeWork", "removeAll"])
+                    rows.push({ tag: from + "-" + change, from: from, change: change })
+            return rows
+        }
+
+        function test_no_row_change_moves_the_focus_into_the_row_in_work(d) {
+            const page = openPage(5)
+            page.beginRename(hexId(3))
+            const input = findByName(rowOf(page, 3), "aiHistoryRenameInput")
+            input.text = "Đang gõ"
+            const outside = d.from === "search" ? findByName(page, "aiHistorySearchInput") : headerButton
+            outside.forceActiveFocus(Qt.TabFocusReason)
+            compare(page.editingRowId, hexId(3), "the search field and the header keep a rename")
+
+            const extra = makeRow(hexId(9), "Mới", "Hydrogen", "11:00", "today", false, "")
+            let r = plainRows(5)
+            if (d.change === "insertAbove")
+                r.unshift(extra)
+            else if (d.change === "insertBelow")
+                r.push(extra)
+            else if (d.change === "workToTop")
+                r.unshift(r.splice(2, 1)[0])
+            else if (d.change === "workToEnd")
+                r.push(r.splice(2, 1)[0])
+            else if (d.change === "otherAcross")
+                r.unshift(r.splice(4, 1)[0])
+            else if (d.change === "removeAbove")
+                r.splice(0, 2)
+            else if (d.change === "removeBelow")
+                r.splice(3, 2)
+            else if (d.change === "removeWork")
+                r.splice(2, 1)
+            else
+                r = []
+            reload(page, r)
+
+            verify(outside.activeFocus, "focus left " + d.from + ": " + describe(focused()))
+            const gone = d.change === "removeWork" || d.change === "removeAll"
+            compare(page.editingRowId, gone ? "" : hexId(3))
+            if (!gone)
+                compare(findByName(rowOf(page, 3), "aiHistoryRenameInput").text, "Đang gõ")
+        }
+
+        function test_up_and_down_stay_in_the_rename_field() {
+            const page = openPage(5)
+            page.beginRename(hexId(3))
+            const input = findByName(rowOf(page, 3), "aiHistoryRenameInput")
+            for (const key of [Qt.Key_Down, Qt.Key_Up, Qt.Key_Up]) {
+                keyClick(key)
+                verify(input.activeFocus, "focus left the rename field: " + describe(focused()))
+            }
+            compare(listOf(page).currentIndex, 2)
+            keyClick(Qt.Key_Tab)
+            keyClick(Qt.Key_Down)
+            compare(describe(focused()), "aiHistoryRenameSave@Cuộc 3")
+        }
+
+        function test_leaving_the_row_ends_its_work_data() {
+            const rows = []
+            for (const kind of ["rename", "confirm"])
+                for (const to of ["search", "header", "window", "otherRow", "otherMore", "otherMenu", "undo", "topStrip"])
+                    rows.push({ tag: kind + "-" + to, kind: kind, to: to })
+            return rows
+        }
+
+        function test_leaving_the_row_ends_its_work(d) {
+            const page = openPage(3, d.to === "topStrip"
+                                  ? { waitingStripSpec: { kind: "info", text: "Đang trả lời", actions: [{ text: "Dừng" }] } } : {})
+            const log = watchPage(page)
+            if (d.to === "undo")
+                page.showUndo(hexId(99), "Đã cất")
+            if (d.kind === "rename") {
+                page.beginRename(hexId(2))
+                findByName(rowOf(page, 2), "aiHistoryRenameInput").text = "Tên gõ dở"
+            } else {
+                page.beginDelete(hexId(2))
+            }
+            waitForPolish(drawnPanel)
+            if (d.to === "search") {
+                findByName(page, "aiHistorySearchInput").forceActiveFocus(Qt.TabFocusReason)
+            } else if (d.to === "header") {
+                headerButton.forceActiveFocus(Qt.TabFocusReason)
+            } else if (d.to === "window") {
+                otherWindow = Qt.createQmlObject("import QtQuick; Window { width: 40; height: 40 }", scene)
+                otherWindow.show()
+                otherWindow.requestActivate()
+                tryVerify(() => focused() === null, 1000)
+            } else if (d.to === "otherRow") {
+                rowOf(page, 1).forceActiveFocus(Qt.TabFocusReason)
+            } else if (d.to === "otherMore") {
+                rowOf(page, 1).forceActiveFocus(Qt.TabFocusReason)
+                keyClick(Qt.Key_Tab)
+                compare(describe(focused()), "aiHistoryRowMore@Cuộc 1")
+            } else if (d.to === "otherMenu") {
+                const row = rowOf(page, 1)
+                mouseClick(row, 40, row.height / 2, Qt.RightButton)
+                tryCompare(page, "rowMenuOpen", true)
+            } else {
+                stripButton(page, d.to === "undo" ? "aiHistoryUndoStrip" : "aiHistoryTopStrip")
+                        .forceActiveFocus(Qt.TabFocusReason)
+            }
+            wait(0)
+            const kept = d.kind === "rename" && (d.to === "search" || d.to === "header" || d.to === "window")
+            compare(d.kind === "rename" ? page.editingRowId : page.confirmRowId, kept ? hexId(2) : "")
+            compare(log.sent.length, 0, "ending the work must not do anything")
+            if (otherWindow) {
+                otherWindow.destroy()
+                otherWindow = null
+                scene.Window.window.requestActivate()
+                tryVerify(() => focused() !== null, 1000)
+                wait(0)
+                verify(isUsable(page, focused()), "back in the window: " + describe(focused()))
+            }
+        }
+
+        function test_a_reply_takes_the_focus_from_nothing_that_is_still_there_data() {
+            const rows = []
+            for (const act of ["rename", "pin", "archive", "delete", "undo"])
+                for (const where of ["search", "row", "header"])
+                    for (const ok of [true, false])
+                        rows.push({ tag: act + "-" + where + (ok ? "-done" : "-refused"), act: act, where: where, ok: ok })
+            return rows
+        }
+
+        function test_a_reply_takes_the_focus_from_nothing_that_is_still_there(d) {
+            const page = openPage(5)
+            const log = watchPage(page)
+            if (d.act === "rename") {
+                page.beginRename(hexId(3))
+                findByName(rowOf(page, 3), "aiHistoryRenameInput").text = "Tên mới"
+                keyClick(Qt.Key_Return)
+            } else if (d.act === "pin") {
+                page.requestPin(hexId(3), true)
+            } else if (d.act === "archive") {
+                page.requestArchive(hexId(3), true)
+            } else if (d.act === "delete") {
+                page.beginDelete(hexId(3))
+                keyClick(Qt.Key_Tab)
+                keyClick(Qt.Key_Return)
+            } else {
+                page.showUndo(hexId(99), "Đã cất")
+                stripButton(page, "aiHistoryUndoStrip").forceActiveFocus(Qt.TabFocusReason)
+                keyClick(Qt.Key_Return)
+            }
+            compare(log.sent.length, 1)
+            const there = d.where === "search" ? findByName(page, "aiHistorySearchInput")
+                        : d.where === "header" ? headerButton : rowOf(page, 1)
+            there.forceActiveFocus(Qt.TabFocusReason)
+            if (d.where === "search") {
+                there.text = "Cu"
+                page.searchComposing = true
+            }
+            const req = log.sent[0]
+            let after = plainRows(5)
+            if (d.ok) {
+                if (d.act === "archive" || d.act === "delete")
+                    after.splice(2, 1)
+                page.actionSucceeded(req, page.rev, page.rev + 1)
+            } else {
+                page.actionFailed(req, "org.example.ChatBusy")
+            }
+            verify(there.activeFocus, "the reply moved the focus to " + describe(focused()))
+            requests = requests.slice(-1)
+            if (d.ok)
+                page.rev += 1
+            sendReply(page, requests[requests.length - 1], listData(page, after), "")
+            waitForPolish(drawnPanel)
+            wait(0)
+            verify(there.activeFocus, "the reload moved the focus to " + describe(focused()))
+        }
+
+        function test_a_hidden_button_never_keeps_the_focus_data() {
+            return [{ tag: "menu-of-another-row" }, { tag: "undo-expires" }, { tag: "top-strip-goes" }]
+        }
+
+        function test_a_hidden_button_never_keeps_the_focus(d) {
+            const page = openPage(3, { waitingStripSpec: { kind: "info", text: "Đang trả lời", actions: [{ text: "Dừng" }] } })
+            const log = watchPage(page)
+            if (d.tag === "undo-expires")
+                page.showUndo(hexId(99), "Đã cất")
+            page.beginRename(hexId(1))
+            waitForPolish(drawnPanel)
+            if (d.tag === "menu-of-another-row") {
+                const row = rowOf(page, 2)
+                hoverRow(row)
+                mouseClick(row.moreButton)
+                tryCompare(page, "rowMenuOpen", true)
+                const pin = findMenuRows(page.rowMenuItem)[0]
+                mouseClick(pin)
+                compare(log.sent.length, 1)
+                mouseMove(scene, 0, 0)
+            } else if (d.tag === "undo-expires") {
+                stripButton(page, "aiHistoryUndoStrip").forceActiveFocus(Qt.TabFocusReason)
+                findByName(page, "aiHistoryUndoStrip")
+                page.clearUndo()
+            } else {
+                stripButton(page, "aiHistoryTopStrip").forceActiveFocus(Qt.TabFocusReason)
+                page.waitingStripSpec = null
+            }
+            wait(1)
+            verify(isUsable(page, focused()), "focus is on " + describe(focused()))
+        }
+
+        function test_a_late_rename_reply_leaves_a_new_rename_alone() {
+            const page = openPage(3)
+            const log = watchPage(page)
+            page.beginRename(hexId(1))
+            keyClick(Qt.Key_Return)
+            page.visible = false
+            wait(1)
+            page.visible = true
+            sendReply(page, requests.pop(), listData(page, plainRows(3)), "")
+            waitForPolish(drawnPanel)
+            page.beginRename(hexId(1))
+            const input = findByName(rowOf(page, 1), "aiHistoryRenameInput")
+            input.text = "Tên thứ hai"
+            rowOf(page, 1).composing = true
+            page.actionSucceeded(log.sent[0], 1, 2)
+            compare(page.editingRowId, hexId(1))
+            compare(input.text, "Tên thứ hai")
+            verify(input.activeFocus, "focus is on " + describe(focused()))
+        }
+
+        function test_a_refusal_of_another_list_is_not_shown() {
+            const page = openPage(3)
+            const log = watchPage(page)
+            page.requestPin(hexId(1), true)
+            page.setArchived(true)
+            page.actionFailed(log.sent[0], "org.example.ChatBusy")
+            compare(page.actionErrorText, "")
+        }
+
+        function test_a_reload_does_not_scroll_back_to_the_focused_row() {
+            const page = openPage(30)
+            const list = listOf(page)
+            rowOf(page, 3).forceActiveFocus(Qt.MouseFocusReason)
+            list.contentY = list.originY + rowOf(page, 3).parent.y + 26
+            waitForPolish(drawnPanel)
+            const at = list.contentY - list.originY
+            reload(page, plainRows(30))
+            compare(list.contentY - list.originY, at)
+            compare(describe(focused()), "aiHistoryRow@Cuộc 3")
+        }
+
+        function test_scrolling_the_focused_row_away_does_not_scroll_back() {
+            const page = openPage(30)
+            const list = listOf(page)
+            rowOf(page, 3).forceActiveFocus(Qt.TabFocusReason)
+            const end = list.originY + list.contentHeight - list.height
+            list.contentY = end
+            list.forceLayout()
+            waitForPolish(drawnPanel)
+            wait(0)
+            compare(list.contentY, list.originY + list.contentHeight - list.height)
+            verify(isUsable(page, focused()), "focus is on " + describe(focused()))
+        }
+
+        function test_a_page_shown_again_has_the_focus_at_once_data() {
+            return ["row", "more", "rename", "confirm", "rowMenu", "headerMenu", "undo", "search"]
+                    .map(tag => ({ tag: tag }))
+        }
+
+        function test_a_page_shown_again_has_the_focus_at_once(d) {
+            const page = openPage(3)
+            if (d.tag === "row") {
+                rowOf(page, 2).forceActiveFocus(Qt.TabFocusReason)
+            } else if (d.tag === "more") {
+                rowOf(page, 2).forceActiveFocus(Qt.TabFocusReason)
+                keyClick(Qt.Key_Tab)
+                compare(describe(focused()), "aiHistoryRowMore@Cuộc 2")
+            } else if (d.tag === "rename") {
+                page.beginRename(hexId(2))
+            } else if (d.tag === "confirm") {
+                page.beginDelete(hexId(2))
+            } else if (d.tag === "rowMenu") {
+                const row = rowOf(page, 2)
+                mouseClick(row, 40, row.height / 2, Qt.RightButton)
+                tryCompare(page, "rowMenuOpen", true)
+            } else if (d.tag === "headerMenu") {
+                page.openHistoryMenu(moreAnchor)
+                tryCompare(page, "historyMenuOpen", true)
+            } else if (d.tag === "undo") {
+                page.showUndo(hexId(99), "Đã cất")
+                stripButton(page, "aiHistoryUndoStrip").forceActiveFocus(Qt.TabFocusReason)
+            }
+            page.visible = false
+            wait(1)
+            page.visible = true
+            verify(isUsable(page, focused()), "focus is on " + describe(focused()))
+            wait(1)
+            verify(isUsable(page, focused()), "a turn later: " + describe(focused()))
+        }
+
+        function test_a_row_in_work_out_of_sight_data() {
+            return [{ tag: "confirm-scroll" }, { tag: "confirm-reload" }, { tag: "rename-scroll" },
+                    { tag: "rename-reload" }]
+        }
+
+        function test_a_row_in_work_out_of_sight(d) {
+            const page = openPage(60)
+            const log = watchPage(page)
+            const list = listOf(page)
+            const confirming = d.tag.startsWith("confirm")
+            let input = null
+            if (confirming) {
+                page.beginDelete(hexId(2))
+                keyClick(Qt.Key_Tab)
+                compare(describe(focused()), "aiHistoryConfirmDelete@Cuộc 2")
+            } else {
+                page.beginRename(hexId(2))
+                input = findByName(rowOf(page, 2), "aiHistoryRenameInput")
+                input.text = "Đang gõ"
+                rowOf(page, 2).composing = true
+            }
+            if (d.tag.endsWith("scroll")) {
+                list.contentY = list.originY + list.contentHeight - list.height
+                list.forceLayout()
+                waitForPolish(drawnPanel)
+            } else {
+                const above = []
+                for (let i = 61; i <= 100; ++i)
+                    above.push(makeRow(hexId(i), "Mới " + i, "Hydrogen", "11:00", "today", false, ""))
+                list.contentY = list.originY
+                reload(page, above.concat(plainRows(60)))
+            }
+            wait(1)
+            verify(list.itemAtIndex(page.findRowIndex(hexId(2))) === null, "the row must be out of the cache")
+            if (confirming) {
+                compare(page.confirmRowId, hexId(2))
+                compare(describe(focused()), "aiHistoryConfirmCancel@Cuộc 2")
+                keyClick(Qt.Key_Return)
+                compare(log.deleted.length, 0)
+                compare(page.confirmRowId, "")
+            } else {
+                compare(page.handleEscape(), false, "Esc belongs to the composed word")
+                compare(page.editingRowId, hexId(2))
+                compare(page.renameDraft, "Đang gõ")
+                verify(input.activeFocus, "focus is on " + describe(focused()))
+            }
+        }
+
+        function test_a_confirmation_ends_when_the_focus_cannot_stay() {
+            const page = openPage(3)
+            const log = watchPage(page)
+            page.beginDelete(hexId(2))
+            keyClick(Qt.Key_Tab)
+            rowOf(page, 2).visible = false
+            wait(1)
+            verify(isUsable(page, focused()), "focus is on " + describe(focused()))
+            compare(page.confirmRowId, "", "a confirmation is open while the focus is elsewhere")
+        }
+
+        function test_the_undo_strip_ends_when_the_undo_is_accepted_data() {
+            return [{ tag: "done", ok: true }, { tag: "refused", ok: false }]
+        }
+
+        function test_the_undo_strip_ends_when_the_undo_is_accepted(d) {
+            const page = openPage(3)
+            const log = watchPage(page)
+            page.showUndo(hexId(99), "Đã cất")
+            const button = stripButton(page, "aiHistoryUndoStrip")
+            button.forceActiveFocus(Qt.TabFocusReason)
+            keyClick(Qt.Key_Return)
+            compare(log.sent.length, 1)
+            // No list answers in this test: a lost reload must not leave the strip.
+            if (d.ok)
+                page.actionSucceeded(log.sent[0], page.rev, page.rev + 1)
+            else
+                page.actionFailed(log.sent[0], "org.example.ChatBusy")
+            wait(1)
+            compare(page.undoItem === null, d.ok)
+            verify(isUsable(page, focused()), "focus is on " + describe(focused()))
+        }
+
+        function test_a_row_button_is_enabled_only_while_visible() {
+            const page = openPage(3)
+            const row = rowOf(page, 2)
+            const same = what => compare(row.moreButton.enabled, row.moreButton.visible, what)
+            same("at rest")
+            hoverRow(row)
+            verify(row.moreButton.visible)
+            same("hovered")
+            mouseMove(scene, 0, 0)
+            tryCompare(row.moreButton, "visible", false)
+            same("left")
+            rowOf(page, 2).forceActiveFocus(Qt.TabFocusReason)
+            same("focused by key")
+        }
+
+        function test_the_error_state_ends_the_work() {
+            const page = openPage(3)
+            page.beginRename(hexId(2))
+            findByName(page, "aiHistorySearchInput").forceActiveFocus(Qt.TabFocusReason)
+            requests = []
+            page.rev += 1
+            sendReply(page, requests.shift(), null, "org.example.HistoryError")
+            compare(page.editingRowId, "")
+            verify(findByName(page, "aiHistorySearchInput").activeFocus)
+        }
+
+        function pressAll() {
+            keyClick(Qt.Key_Return)
+            keyClick(Qt.Key_Enter)
+            keyClick(Qt.Key_Space)
+        }
+
+        function test_delete_is_sent_only_from_a_visible_focused_button() {
+            const page = openPage(30)
+            const log = watchPage(page)
+            const list = listOf(page)
+            const search = findByName(page, "aiHistorySearchInput")
+            const confirm = () => {
+                list.positionViewAtBeginning()
+                list.forceLayout()
+                page.beginDelete(hexId(2))
+                compare(describe(focused()), "aiHistoryConfirmCancel@Cuộc 2")
+            }
+            const toDelete = () => {
+                confirm()
+                keyClick(Qt.Key_Tab)
+                compare(describe(focused()), "aiHistoryConfirmDelete@Cuộc 2")
+            }
+            const scrollAway = () => {
+                list.contentY = list.originY + list.contentHeight - list.height
+                list.forceLayout()
+                waitForPolish(drawnPanel)
+                wait(0)
+            }
+            const none = what => compare(log.deleted.length, 0, what + " deleted")
+
+            for (const key of [Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space]) {
+                confirm()
+                keyClick(key)
+                none("Hủy")
+                compare(page.confirmRowId, "")
+                pressAll()
+                none("the row after Hủy")
+                page.closeMenus()
+            }
+            for (const place of [search, headerButton, rowOf(page, 1), rowOf(page, 3)]) {
+                confirm()
+                place.forceActiveFocus(Qt.TabFocusReason)
+                pressAll()
+                none(describe(place))
+                // What Space typed must not become a search of its own later on.
+                search.text = ""
+                page.closeMenus()
+            }
+
+            toDelete()
+            scrollAway()
+            pressAll()
+            none("a button scrolled out of view")
+            page.cancelDelete()
+
+            toDelete()
+            keyPress(Qt.Key_Space)
+            scrollAway()
+            keyRelease(Qt.Key_Space)
+            none("a press ended out of view")
+            page.cancelDelete()
+
+            confirm()
+            keyClick(Qt.Key_Tab)
+            scrollAway()
+            keyPress(Qt.Key_Space)
+            list.positionViewAtBeginning()
+            list.forceLayout()
+            waitForPolish(drawnPanel)
+            keyRelease(Qt.Key_Space)
+            none("a press begun out of view")
+            page.cancelDelete()
+
+            toDelete()
+            const above = []
+            for (let i = 31; i <= 45; ++i)
+                above.push(makeRow(hexId(i), "Mới " + i, "Hydrogen", "11:00", "today", false, ""))
+            list.contentY = list.originY
+            reload(page, above.concat(plainRows(30)))
+            const button = findByName(rowOf(page, 2), "aiHistoryConfirmDelete")
+            if (button && button.mapToItem(list, 0, 0).y + button.height > list.height)
+                pressAll()
+            none("a button a reload moved out of view")
+            page.cancelDelete()
+            reload(page, plainRows(30))
+
+            // Return chooses the menu entry; the key that follows meets Hủy.
+            list.positionViewAtBeginning()
+            list.forceLayout()
+            rowOf(page, 2).forceActiveFocus(Qt.TabFocusReason)
+            keyClick(Qt.Key_Menu)
+            tryCompare(page, "rowMenuOpen", true)
+            for (let i = 0; i < 4; ++i)
+                keyClick(Qt.Key_Down)
+            keyPress(Qt.Key_Space)
+            keyRelease(Qt.Key_Space)
+            compare(describe(focused()), "aiHistoryConfirmCancel@Cuộc 2")
+            none("the menu")
+            page.cancelDelete()
+
+            toDelete()
+            keyClick(Qt.Key_Return)
+            compare(log.deleted.length, 1)
+            pressAll()
+            compare(log.deleted.length, 1, "a delete on its way is not sent again")
+            page.actionFailed(log.sent[0], "org.example.ChatBusy")
+            compare(page.confirmRowId, "")
+            compare(describe(focused()), "aiHistoryRow@Cuộc 2")
+            pressAll()
+            compare(log.deleted.length, 1, "a key after a refusal")
+        }
+
+        function test_the_search_field_shows_its_hint() {
+            const page = openPage(3)
+            const input = findByName(page, "aiHistorySearchInput")
+            const hint = findByName(page, "aiHistorySearchHint")
+            verify(hint !== null, "the hint must be an item of its own")
+            verify(hint.visible && hint.width > 0 && hint.height > 0 && hint.opacity > 0)
+            compare(hint.text, "Tìm theo tiêu đề…")
+            page.searchComposing = true
+            compare(hint.visible, false, "a composed word hides the hint")
+            page.searchComposing = false
+            compare(hint.visible, true)
+            input.text = "a"
+            compare(hint.visible, false, "text hides the hint")
+            input.text = ""
+            compare(hint.visible, true)
+        }
+
+        // ---- random users of the row actions ----
+
+        function test_random_row_actions_data() {
+            return Array.from({ length: 16 }, (v, i) => ({ tag: "seed-" + (i + 1), seed: i + 1 }))
+        }
+
+        function test_random_row_actions(d) {
+            let state = d.seed >>> 0
+            const rand = () => {
+                state = (state + 0x6D2B79F5) >>> 0
+                let t = Math.imul(state ^ (state >>> 15), 1 | state)
+                t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+                return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+            }
+            const pick = list => list[Math.floor(rand() * list.length)]
+            let step = 0
+            const trace = []
+            const check = (cond, msg) => {
+                if (!cond)
+                    fail("seed=" + d.seed + " step=" + step + " [" + trace.slice(-6).join(", ") + "]: " + msg)
+            }
+
+            let seq = 0
+            const item = () => ({ id: hexId(++seq), title: "Cuộc " + seq, pinned: false, archived: false })
+            let store = []
+            for (let i = 4 + Math.floor(rand() * 40); i > 0; --i)
+                store.push(item())
+            const listed = archived => store.filter(it => it.archived === archived)
+                    .sort((a, b) => Number(b.pinned && !archived) - Number(a.pinned && !archived))
+            const answerList = fail => {
+                const req = requests.pop()
+                requests = []
+                if (!req)
+                    return
+                const q = parseHistoryVerb(req)
+                const rows = listed(q.Archived).filter(it => it.title.indexOf(q.Search) >= 0)
+                        .map(it => makeRow(it.id, it.title, "Hydrogen", "10:00", it.pinned ? "pinned" : "today", it.pinned, ""))
+                sendReply(page, req, fail ? null : { Rows: rows, Next: "", Archived: listed(true).length, Total: store.length, Rev: page.rev },
+                          fail ? "org.example.HistoryError" : "")
+            }
+
+            // The page is closed and opened again while requests stay on their way.
+            let page = null, log = null, list = null, search = null, opened = 0
+            const pending = []
+            let answered = 0
+            // The confirmation a key or click of this step is aimed at.
+            let armed = ""
+            const open = () => {
+                loader.setSource("")
+                wait(1)
+                page = loadPage(false, "366", { viewedChat: "" })
+                log = watchPage(page)
+                list = listOf(page)
+                search = findByName(page, "aiHistorySearchInput")
+                ++opened
+                page.deleteRequested.connect(id => check(id === armed, "delete of " + id + " that nobody pressed"))
+                page.refresh()
+                answerList(false)
+                waitForPolish(drawnPanel)
+                page.focusSearch()
+            }
+
+            const rowUnder = it => {
+                while (it && it.objectName !== "aiHistoryRow")
+                    it = it.parent
+                return it
+            }
+            const wholly = it => {
+                const y = it.mapToItem(list, 0, 0).y
+                return y >= -0.5 && y + it.height <= list.height + 0.5
+            }
+            const aim = it => {
+                armed = it && it.objectName === "aiHistoryConfirmDelete" && it.visible && it.enabled && wholly(it)
+                        ? rowUnder(it).chatId : ""
+            }
+            const key = k => {
+                aim(focused())
+                keyClick(k)
+            }
+            const click = (it, button) => {
+                if (!it || !it.visible || !it.enabled || it.width <= 0)
+                    return
+                const at = it.mapToItem(drawnPanel, it.width / 2, it.height / 2)
+                if (at.x < 0 || at.y < 0 || at.x >= drawnPanel.width || at.y >= drawnPanel.height)
+                    return
+                aim(it)
+                mouseClick(it, it.objectName === "aiHistoryRow" ? 40 : it.width / 2, it.height / 2, button || Qt.LeftButton)
+            }
+            const rowItems = () => {
+                const out = []
+                for (let i = 0; i < page.rowCount; ++i) {
+                    const slot = list.itemAtIndex(i)
+                    if (slot && wholly(slot.rowItem))
+                        out.push(slot.rowItem)
+                }
+                return out
+            }
+            const controls = () => {
+                const out = []
+                const walk = it => {
+                    if (!it || !it.visible)
+                        return
+                    if (it.enabled && it.activeFocusOnTab)
+                        out.push(it)
+                    for (const kid of it.children)
+                        walk(kid)
+                }
+                walk(page)
+                return out
+            }
+
+            // A reply leaves the focus alone while what has it stays.
+            const deliver = how => {
+                // A menu that has just closed still has its button to hide.
+                wait(1)
+                const before = focused()
+                let went = false
+                const note = () => { if (!before.visible || !before.enabled) went = true }
+                if (before) {
+                    before.visibleChanged.connect(note)
+                    before.enabledChanged.connect(note)
+                }
+                how()
+                waitForPolish(drawnPanel)
+                wait(1)
+                let stays = false
+                try {
+                    before.visibleChanged.disconnect(note)
+                    before.enabledChanged.disconnect(note)
+                    stays = !went && isUsable(page, before)
+                } catch (e) {
+                    // It went with its row.
+                }
+                if (stays)
+                    check(focused() === before, "a reply moved the focus from " + describe(before) + " to " + describe(focused()))
+            }
+            // What a reply to an action may touch.
+            const snapshot = () => ({
+                rename: page.editingRowId, draft: page.renameDraft, confirm: page.confirmRowId,
+                undo: page.undoItem ? page.undoItem.id : "", error: page.actionErrorText,
+                rowMenu: page.rowMenuOpen ? page.menuRowId : "", headerMenu: String(page.historyMenuOpen),
+                locked: store.concat(gone).map(it => it.id).filter(id => page.hasOpenAction(id)).sort().join()
+            })
+            const gone = []
+            const answerAction = () => deliver(() => {
+                const sent = pending.shift()
+                if (!sent)
+                    return
+                ++answered
+                const at = sent.req.indexOf(":")
+                const kind = sent.req.slice(0, at), data = JSON.parse(sent.req.slice(at + 1))
+                const id = data.ID !== undefined ? data.ID : data.IDs[0]
+                const outcome = rand()
+                const ok = outcome >= 0.2
+                const refusal = outcome < 0.1 ? "org.example.ChatBusy" : "org.freedesktop.DBus.Error.NoReply"
+                if (ok) {
+                    const it = store.find(x => x.id === id)
+                    if (it && kind === "chat-delete") {
+                        store = store.filter(x => x.id !== id)
+                        gone.push(it)
+                    } else if (it && kind === "chat-pin") {
+                        it.pinned = data.On
+                    } else if (it && kind === "chat-archive") {
+                        it.archived = data.On
+                    } else if (it) {
+                        it.title = data.Title
+                    }
+                }
+                const before = snapshot()
+                if (ok)
+                    page.actionSucceeded(sent.req, page.rev, page.rev + 1)
+                else
+                    page.actionFailed(sent.req, refusal)
+                const after = snapshot()
+                const may = {}
+                if (sent.opened === opened) {
+                    may.locked = before.locked.split(",").filter(x => x !== id).join()
+                    if (ok && kind === "chat-rename" && before.rename === id)
+                        may.rename = may.draft = ""
+                    if (kind === "chat-delete" && before.confirm === id)
+                        may.confirm = ""
+                    if (ok && kind === "chat-archive")
+                        may.undo = data.On ? id : ""
+                    if (ok && kind === "chat-delete" && before.undo === id)
+                        may.undo = ""
+                    if (!ok && refusal === "org.example.ChatBusy")
+                        may.error = "Dừng câu trả lời trước."
+                }
+                // A strip that appears takes room: a menu goes when its row no longer fits.
+                if (before.rowMenu !== "" && after.rowMenu === "") {
+                    const slot = list.itemAtIndex(page.findRowIndex(before.rowMenu))
+                    if (!slot || !wholly(slot.rowItem))
+                        may.rowMenu = ""
+                }
+                for (const field in before)
+                    check(after[field] === before[field] || after[field] === may[field],
+                          "the reply to " + sent.req + (sent.opened === opened ? "" : " of a closed page")
+                          + " changed " + field + " from '" + before[field] + "' to '" + after[field] + "'")
+                if (ok)
+                    page.rev += 1
+            })
+            const collect = () => {
+                while (log.sent.length)
+                    pending.push({ req: log.sent.shift(), opened: opened })
+            }
+
+            const actions = {
+                tab: () => key(rand() < 0.3 ? Qt.Key_Backtab : Qt.Key_Tab),
+                enter: () => key(pick([Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space])),
+                escape: () => key(Qt.Key_Escape),
+                arrow: () => key(pick([Qt.Key_Up, Qt.Key_Down])),
+                menu: () => {
+                    key(Qt.Key_Menu)
+                    for (let i = Math.floor(rand() * 5); page.rowMenuOpen && i > 0; --i)
+                        key(Qt.Key_Down)
+                    if (page.rowMenuOpen && rand() < 0.85)
+                        key(Qt.Key_Return)
+                },
+                rightClick: () => {
+                    const rows = rowItems()
+                    if (!rows.length)
+                        return
+                    click(pick(rows), Qt.RightButton)
+                    if (page.rowMenuOpen && rand() < 0.8) {
+                        const entries = findMenuRows(page.rowMenuItem).filter(r => r.enabled)
+                        aim(null)
+                        mouseClick(pick(entries))
+                    }
+                },
+                click: () => click(pick(controls())),
+                type: () => {
+                    const it = focused()
+                    if (it === search) {
+                        search.text = pick(["", "", "Cuộc", "1", "khongco"])
+                        page.applySearch(search.text)
+                    } else if (it && it.objectName === "aiHistoryRenameInput") {
+                        it.text = pick(["", "Tên " + (++seq), it.text + "a"])
+                    }
+                },
+                compose: () => {
+                    const row = rowUnder(focused())
+                    if (focused() === search)
+                        page.searchComposing = !page.searchComposing
+                    else if (row && row.renaming)
+                        row.composing = !row.composing
+                },
+                scroll: () => {
+                    if (page.rowCount > 0)
+                        list.contentY = list.originY + rand() * Math.max(0, list.contentHeight - list.height)
+                },
+                change: () => deliver(() => {
+                    const what = rand()
+                    const i = Math.floor(rand() * store.length)
+                    if (what < 0.35 || store.length === 0)
+                        store.splice(i, 0, item())
+                    else if (what < 0.65)
+                        store.splice(i, 1)
+                    else
+                        store.splice(Math.floor(rand() * store.length), 0, store.splice(i, 1)[0])
+                    page.rev += 1
+                }),
+                answerList: () => deliver(() => answerList(rand() < 0.08)),
+                answerAction: answerAction,
+                // Starts a rename or a confirmation, or goes on with the one in work.
+                work: () => {
+                    if (page.editingRowId === "" && page.confirmRowId === "") {
+                        const rows = rowItems()
+                        if (!rows.length)
+                            return
+                        if (rand() < 0.5)
+                            page.beginRename(pick(rows).chatId)
+                        else
+                            page.beginDelete(pick(rows).chatId)
+                    } else {
+                        if (rand() < 0.6)
+                            key(Qt.Key_Tab)
+                        key(pick([Qt.Key_Return, Qt.Key_Space]))
+                    }
+                },
+                header: () => headerButton.forceActiveFocus(Qt.TabFocusReason),
+                archive: () => {
+                    headerButton.forceActiveFocus(Qt.TabFocusReason)
+                    page.setArchived(!page.archived)
+                },
+                expire: () => {
+                    if (page.undoItem !== null)
+                        page.clearUndo()
+                },
+                hide: () => {
+                    collect()
+                    page.visible = false
+                    wait(1)
+                    page.visible = true
+                    check(isUsable(page, focused()), "shown again with the focus on " + describe(focused()))
+                },
+                reopen: () => {
+                    collect()
+                    open()
+                },
+                // The row in work goes far out of sight.
+                away: () => {
+                    if (page.editingRowId === "" && page.confirmRowId === "")
+                        return
+                    list.contentY = list.originY + (rand() < 0.5 ? 0 : Math.max(0, list.contentHeight - list.height))
+                    list.forceLayout()
+                },
+                // The shown conversation is deleted by a late call.
+                shownGone: () => deliver(() => {
+                    const i = Math.floor(rand() * store.length)
+                    if (i >= store.length)
+                        return
+                    page.viewedChat = store[i].id
+                    gone.push(store.splice(i, 1)[0])
+                    page.viewedChat = ""
+                    page.rev += 1
+                })
+            }
+            const names = ["tab", "tab", "tab", "enter", "enter", "enter", "escape", "arrow", "menu", "menu",
+                           "rightClick", "rightClick", "click", "click", "click", "type", "type", "compose", "scroll",
+                           "change", "change", "answerList", "answerList", "answerList", "answerAction", "answerAction",
+                           "answerAction", "work", "work", "work", "away", "away", "shownGone", "reopen", "header",
+                           "archive", "expire", "hide"]
+
+            open()
+            for (step = 1; step <= 40; ++step) {
+                const name = names[Math.floor(rand() * (rand() < 0.93 ? names.length - 1 : names.length))]
+                trace.push(name)
+                armed = ""
+                actions[name]()
+                collect()
+                if (rand() < 0.5)
+                    deliver(() => answerList(false))
+                waitForPolish(drawnPanel)
+                wait(1)
+
+                let inWork = 0
+                for (let i = 0; i < page.rowCount; ++i) {
+                    const slot = list.itemAtIndex(i)
+                    if (slot && (slot.rowItem.renaming || slot.rowItem.confirming))
+                        ++inWork
+                }
+                check(inWork <= 1 && !(page.editingRowId !== "" && page.confirmRowId !== ""),
+                      "more than one row in work")
+                if (page.visible) {
+                    check(focused() === headerButton || isUsable(page, focused()),
+                          "focus is on " + describe(focused()))
+                    const at = rowUnder(focused())
+                    check(page.confirmRowId === "" || (at !== null && at.chatId === page.confirmRowId),
+                          "a confirmation is open while the focus is on " + describe(focused()))
+                }
+            }
+            page.closeMenus()
         }
     }
 }

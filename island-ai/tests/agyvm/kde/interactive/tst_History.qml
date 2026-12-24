@@ -4252,11 +4252,120 @@ Item {
             tryCompare(composer, "activeFocus", true, 500)
         }
 
+        function historyFullDataset(liveIndex) {
+            const s = Drawing.states["history-light-600"]
+            const older = Drawing.states["history-older-light-600"]
+            const groupOf = i => {
+                if (i === 0) return "pinned"
+                if (i === 1) return "today"
+                if (i >= 2 && i <= 4) return "yesterday"
+                if (i === 5) return "week"
+                if (i >= 6 && i <= 7) return "month"
+                return "2026-11"
+            }
+            const titles = {
+                0: s.rowTitle0.text,
+                1: s.rowTitle1.text,
+                2: s.rowTitle2.text,
+                3: s.rowTitle3.text,
+                4: s.rowTitle4.text,
+                5: older.rowTitle5.text,
+                6: older.rowTitle6.text,
+                7: older.rowTitle7.text,
+                8: older.rowTitle8.text,
+                9: older.rowTitle9.text
+            }
+            const times = {
+                0: "20:48", 1: "14:32", 2: "17:05", 3: "13:45", 4: "08:25",
+                5: "09:20", 6: "16:30", 7: "11:21", 8: "11:12", 9: "10:04"
+            }
+            const rows = []
+            for (let i = 0; i < 21; ++i) {
+                const n = i === 0 ? 2 : (i === 1 ? 1 : (i + 1))
+                rows.push(historyRowObj(n, titles[i] || ("Cuộc trò chuyện " + (i + 1)), groupOf(i), {
+                    time: times[i] || "09:00",
+                    pinned: i === 0,
+                    state: i === liveIndex ? "live" : (i === 1 ? "current" : "")
+                }))
+            }
+            return rows
+        }
+
+        function visibleHistoryRows(page, root) {
+            const out = []
+            const seen = []
+            const walk = node => {
+                if (!node || seen.indexOf(node) !== -1) return
+                seen.push(node)
+                if (node.objectName === "aiHistoryRow" && node.visible) out.push(node)
+                if (node.contentItem) walk(node.contentItem)
+                for (let i = 0; node.data && i < node.data.length; ++i) walk(node.data[i])
+                for (let i = 0; node.children && i < node.children.length; ++i) walk(node.children[i])
+            }
+            walk(page)
+            out.sort((a, b) => a.mapToItem(root, 0, 0).y - b.mapToItem(root, 0, 0).y)
+            return out
+        }
+
+        function findGlyphInItem(node) {
+            if (!node) return null
+            if (node.paths !== undefined) return node
+            for (let i = 0; node.children && i < node.children.length; ++i) {
+                const found = findGlyphInItem(node.children[i])
+                if (found) return found
+            }
+            if (node.contentItem && node.contentItem !== node)
+                return findGlyphInItem(node.contentItem)
+            return null
+        }
+
+        function findMenuRowItems(menu) {
+            const out = []
+            const walk = node => {
+                if (!node) return
+                if (node instanceof T.ItemDelegate && node.visible && node.text !== ""
+                        && node.Accessible.role === Accessible.MenuItem)
+                    out.push(node)
+                for (let i = 0; node.children && i < node.children.length; ++i)
+                    walk(node.children[i])
+            }
+            if (menu && menu.contentItem)
+                walk(menu.contentItem)
+            return out
+        }
+
+        function findMenuRuleItems(menu) {
+            const out = []
+            const walk = node => {
+                if (!node) return
+                if (node instanceof Rectangle && node.visible && node.height === 1 && node.width > 10)
+                    out.push(node)
+                for (let i = 0; node.children && i < node.children.length; ++i)
+                    walk(node.children[i])
+            }
+            if (menu && menu.contentItem)
+                walk(menu.contentItem)
+            return out
+        }
+
+        function findTextInItem(node, wanted) {
+            if (!node) return null
+            if (node.text !== undefined && node.font !== undefined && node.visible && node.text === wanted)
+                return node
+            for (let i = 0; node.children && i < node.children.length; ++i) {
+                const found = findTextInItem(node.children[i], wanted)
+                if (found) return found
+            }
+            return null
+        }
+
         function test_history_matches_drawing_data() {
             return drawnStates([
                 "history", "history-older", "history-search", "no-results",
                 "history-empty", "loading", "history-error", "history-menu",
-                "archive", "archive-menu", "elsewhere"
+                "archive", "archive-menu", "elsewhere",
+                "row-menu", "pinned-menu", "running-menu",
+                "rename", "rename-empty", "archived", "delete-one"
             ])
         }
 
@@ -4266,26 +4375,34 @@ Item {
             const chat = loadDrawn(d)
             const byName = name => findByName(chat, name, [], false)
             chat.transportEnabled = true
+            const isActionState = ["row-menu", "pinned-menu", "running-menu", "rename", "rename-empty", "archived", "delete-one"].indexOf(d.of) !== -1
             let extra = Object.assign({ Title: "Lịch sử", Rev: 1 }, sampleCatalog())
             let replyState = "ready"
             if (d.of === "elsewhere") {
                 replyState = "streaming"
                 extra.Live = hexId(99)
                 extra.Access = "open"
+            } else if (d.of === "running-menu") {
+                replyState = "streaming"
+                extra.Live = hexId(3)
+                extra.Access = "open"
             }
-            scene.queuedReplies = [{ isError: false, value: pollViewReply(replyState, 2, hexId(1), "0:0", null, extra) }]
+            const viewedId = d.of === "running-menu" ? hexId(3) : hexId(1)
+            scene.queuedReplies = [{ isError: false, value: pollViewReply(replyState, 2, viewedId, "0:0", null, extra) }]
             chat.pollNow()
             tryCompare(chat, "pending", false, 2000)
-            if (d.of === "elsewhere") {
+            if (d.of === "elsewhere" || d.of === "running-menu") {
                 const pt = findTimers(chat, [], []).find(t => t.objectName === "aiPollTimer")
                 if (pt)
                     pt.stop()
             }
 
-            const sampleRows = [
-                historyRowObj(2, "Lịch đi Đà Lạt cuối tuần", "pinned", { time: "20:48", pinned: true }),
-                historyRowObj(1, "Lọc tên trùng trong Python", "today", { time: "14:32", state: "current" })
-            ]
+            const sampleRows = isActionState || d.of === "elsewhere"
+                ? historyFullDataset(d.of === "running-menu" ? 2 : -1)
+                : [
+                    historyRowObj(2, "Lịch đi Đà Lạt cuối tuần", "pinned", { time: "20:48", pinned: true }),
+                    historyRowObj(1, "Lọc tên trùng trong Python", "today", { time: "14:32", state: "current" })
+                ]
             if (d.of === "loading") {
                 scene.holdReplies = true
                 scene.queuedReplies = [{ isError: false, value: historyListJson(sampleRows, { rev: 1 }) }]
@@ -4294,7 +4411,7 @@ Item {
             } else if (d.of === "history-empty") {
                 scene.queuedReplies = [{ isError: false, value: historyListJson([], { rev: 1 }) }]
             } else {
-                scene.queuedReplies = [{ isError: false, value: historyListJson(sampleRows, { rev: 1, archived: 1 }) }]
+                scene.queuedReplies = [{ isError: false, value: historyListJson(sampleRows, { rev: 1, archived: 1, total: sampleRows.length }) }]
             }
 
             const histBtn = byName("aiHeaderHistory")
@@ -4317,6 +4434,74 @@ Item {
                 mouseClick(more)
                 tryCompare(page, "historyMenuOpen", true, 1000)
             }
+
+            let targetRow = null
+            if (isActionState) {
+                waitForPolish(popupLayout)
+                const rows = visibleHistoryRows(page, drawnPanel)
+                verify(rows.length >= 3, state + ": expected at least 3 visible rows")
+                if (d.of === "row-menu" || d.of === "running-menu") {
+                    targetRow = rows[2]
+                    mouseMove(targetRow, 40, targetRow.height / 2)
+                    waitForPolish(targetRow)
+                    mouseClick(targetRow.moreButton)
+                    tryCompare(page, "rowMenuOpen", true, 1000)
+                } else if (d.of === "pinned-menu") {
+                    targetRow = rows[0]
+                    mouseMove(targetRow, 40, targetRow.height / 2)
+                    waitForPolish(targetRow)
+                    mouseClick(targetRow.moreButton)
+                    tryCompare(page, "rowMenuOpen", true, 1000)
+                } else if (d.of === "rename" || d.of === "rename-empty") {
+                    targetRow = rows[2]
+                    mouseMove(targetRow, 40, targetRow.height / 2)
+                    waitForPolish(targetRow)
+                    mouseClick(targetRow.moreButton)
+                    tryCompare(page, "rowMenuOpen", true, 1000)
+                    const mRows = findMenuRowItems(page.rowMenuItem)
+                    const ren = mRows.find(r => r.text === "Đổi tên")
+                    verify(ren !== null && ren !== undefined, state + ": missing Đổi tên entry")
+                    ren.clicked()
+                    tryVerify(() => findByName(targetRow, "aiHistoryRenameInput", [], false) !== null, 1000, state + ": rename input missing")
+                    if (d.of === "rename-empty") {
+                        const inp = findByName(targetRow, "aiHistoryRenameInput", [], false)
+                        inp.text = ""
+                    }
+                } else if (d.of === "delete-one") {
+                    targetRow = rows[2]
+                    mouseMove(targetRow, 40, targetRow.height / 2)
+                    waitForPolish(targetRow)
+                    mouseClick(targetRow.moreButton)
+                    tryCompare(page, "rowMenuOpen", true, 1000)
+                    const mRows = findMenuRowItems(page.rowMenuItem)
+                    const del = mRows.find(r => r.text === "Xóa…")
+                    verify(del !== null && del !== undefined, state + ": missing Xóa… entry")
+                    del.clicked()
+                    tryVerify(() => findByName(targetRow, "aiHistoryConfirmText", [], false) !== null, 1000, state + ": delete confirmation missing")
+                } else if (d.of === "archived") {
+                    targetRow = rows[2]
+                    const afterArch = sampleRows.filter((r, i) => i !== 2)
+                    scene.queuedReplies = [
+                        { isError: false, value: viewReply("ready", 2, hexId(1), { Title: "Lịch sử", Rev: 2 }) },
+                        { isError: false, value: historyListJson(afterArch, { rev: 2, archived: 2, total: afterArch.length }) },
+                        // The poll that follows gets no answer: an empty one would change the page.
+                        { fn: () => { scene.holdReplies = true; return { isError: false, value: "" } } }
+                    ]
+                    mouseMove(targetRow, 40, targetRow.height / 2)
+                    waitForPolish(targetRow)
+                    mouseClick(targetRow.moreButton)
+                    tryCompare(page, "rowMenuOpen", true, 1000)
+                    const mRows = findMenuRowItems(page.rowMenuItem)
+                    const arch = mRows.find(r => r.text === "Lưu trữ")
+                    verify(arch !== null && arch !== undefined, state + ": missing Lưu trữ entry")
+                    arch.clicked()
+                    mouseMove(drawnPanel, 2, 2)
+                    tryVerify(() => findByName(page, "aiHistoryUndoStrip", [], false) !== null
+                        && findByName(page, "aiHistoryUndoStrip", [], false).visible, 2000, state + ": undo strip missing")
+                    tryVerify(() => !page.busy && page.rowCount === afterArch.length, 2000)
+                }
+            }
+
             waitForPolish(popupLayout)
             wait(30)
 
@@ -4341,19 +4526,13 @@ Item {
                 compare(byName("aiHeaderMore"), null, state + ": aiHeaderMore must be hidden in archive")
             }
             if (d.of === "elsewhere") {
-                verify(chat.waitingStripSpec !== undefined && chat.waitingStripSpec !== null, "waitingStripSpec must exist for elsewhere")
-                const strip = createTemporaryObject(stripComponent, drawnPanel, {
-                    x: drawn.strip.x,
-                    y: drawn.strip.y,
-                    width: drawn.strip.w,
-                    theme: chat.theme,
-                    kind: chat.waitingStripSpec.kind,
-                    text: chat.waitingStripSpec.text,
-                    actions: chat.waitingStripSpec.actions
-                })
-                verify(strip !== null)
-                waitForPolish(strip)
-                wait(20)
+                const body = findByName(page, "aiHistoryBody", [], false)
+                const strip = findByName(page, "aiHistoryTopStrip", [], false)
+                verify(strip !== null && strip.visible, state + ": live elsewhere strip must be rendered inside AiHistory")
+                const rows = visibleHistoryRows(page, drawnPanel)
+                check(rows[0].background, "row0")
+                check(rows[2].background, "row2")
+                check(findByName(rows[1], "aiHistoryRowMark", [], false), "rowMark1")
                 check(strip, "strip")
                 check(findByName(strip, "aiStripText", [], false), "stripText")
                 const acts = []
@@ -4366,10 +4545,167 @@ Item {
                 compare(acts.length, 2, "elsewhere strip must have Quay lại and Dừng")
                 check(acts[0], "stripAction0")
                 check(acts[1], "stripAction1")
-                strip.destroy()
+                check(body, "body")
+                check(findByName(body, "aiScrollThumb", [], false), "thumb")
             }
-            if (d.of === "history-menu")
+            if (d.of === "row-menu" || d.of === "pinned-menu" || d.of === "running-menu") {
+                const menu = page.rowMenuItem
+                verify(menu !== null && menu.opened, state + ": row menu not open")
+                const rows = visibleHistoryRows(page, drawnPanel)
+                check(rows[0].background, "row0")
+                check(rows[2].background, "row2")
+                check(findByName(rows[0], "aiHistoryRowPin", [], false), "rowPin0")
+                check(findByName(rows[0], "aiHistoryRowTitle", [], false), "rowTitle0")
+                check(findByName(rows[1], "aiHistoryRowTitle", [], false), "rowTitle1")
+                check(findByName(rows[2], "aiHistoryRowTitle", [], false), "rowTitle2")
+                check(findByName(rows[3], "aiHistoryRowTitle", [], false), "rowTitle3")
+                check(findByName(rows[0], "aiHistoryRowMeta", [], false), "rowMeta0")
+                check(findByName(rows[1], "aiHistoryRowMeta", [], false), "rowMeta1")
+                check(findByName(rows[3], "aiHistoryRowMeta", [], false), "rowMeta3")
+                check(findByName(page, "aiHistoryBody", [], false), "body")
+                check(findByName(page, "aiScrollThumb", [], false), "thumb")
+                check(findByName(page, "aiHistorySearch", [], false), "search")
+                check(findByName(page, "aiHistorySearchIcon", [], false), "searchIcon")
+                check(findByName(page, "aiHistorySearchInput", [], false), "searchText")
+                check(menu, "rowMenu")
+                const mRows = findMenuRowItems(menu)
+                compare(mRows.length, 5, state + ": expected 5 row menu items")
+                const isRunning = d.of === "running-menu"
+                const menuNames = [
+                    d.of === "pinned-menu" ? "unpin" : "pin",
+                    "pencil", "archive", "download", "trash"
+                ]
+                // Downloads are disabled until Tasks 11 & 12 (no TODO in UI).
+                compare(mRows[3].enabled, false, state + ": Tải xuống… must be disabled until Task 11")
+                compare(menu.current, 0)
+                compare(drawing.differences(mRows[0], state, "menuRow0"),
+                        state + " menuRow0: background expected none, got " + String(chat.theme.hover))
+                menu.current = -1
+                for (let i = 0; i < 5; ++i) {
+                    const g = findGlyphInItem(mRows[i])
+                    if (i === 3) {
+                        const rowDiff = drawing.differences(mRows[i], state, "menuRow" + i)
+                        compare(rowDiff, state + " menuRow3: colour expected " + drawn.menuRow3.fg + ", got " + String(chat.theme.disabled))
+                        verify(g !== null && g.name === menuNames[i], state + ": menuIcon3 glyph")
+                        const iconDiff = drawing.differences(g, state, "menuIcon3")
+                        compare(iconDiff, state + " menuIcon3: colour expected " + drawn.menuIcon3.fg + ", got " + String(chat.theme.disabled))
+                    } else {
+                        check(mRows[i], "menuRow" + i)
+                        verify(g !== null && g.name === menuNames[i], state + ": menuIcon" + i + " glyph")
+                        check(g, "menuIcon" + i)
+                    }
+                }
+                const rules = findMenuRuleItems(menu)
+                compare(rules.length, 1, state + ": expected 1 rule")
+                check(rules[0], "menuRule")
+                if (isRunning) {
+                    const noteItem = findTextInItem(menu.contentItem, "Dừng câu trả lời trước.")
+                    verify(noteItem !== null, state + ": missing running note")
+                    check(noteItem, "menuNote")
+                    const liveItem = findByName(rows[2], "aiHistoryRowLive", [], false)
+                    check(liveItem, "rowLive2")
+                    check(findByName(rows[2], "aiHistoryRowMark", [], false), "rowMark2")
+                    const liveMetaRow = liveItem ? liveItem.parent : null
+                    const liveMetaText = liveMetaRow && liveMetaRow.children.length > 0 ? liveMetaRow.children[0] : null
+                    check(liveMetaText, "rowMetaText2")
+                } else {
+                    check(findByName(rows[1], "aiHistoryRowMark", [], false), "rowMark1")
+                    check(findByName(rows[2], "aiHistoryRowMeta", [], false), "rowMeta2")
+                }
+                const moreBtn = targetRow.moreButton
+                const morePos = moreBtn.mapToItem(drawnPanel, 0, 0)
+                if (menu.above)
+                    fuzzyCompare((morePos.y) - (menu.y + menu.height), 4, 0.5, state + " rowMenu gap above")
+                else
+                    fuzzyCompare(menu.y - (morePos.y + moreBtn.height), 4, 0.5, state + " rowMenu gap below")
+                check(moreBtn, d.of === "pinned-menu" ? "rowMore0" : "rowMore2")
                 page.closeMenus()
+            }
+            if (d.of === "rename" || d.of === "rename-empty") {
+                const rows = visibleHistoryRows(page, drawnPanel)
+                check(rows[0].background, "row0")
+                check(targetRow.background, "row2")
+                check(findByName(rows[1], "aiHistoryRowMark", [], false), "rowMark1")
+                check(findByName(page, "aiHistoryBody", [], false), "body")
+                check(findByName(page, "aiScrollThumb", [], false), "thumb")
+                const inp = findByName(targetRow, "aiHistoryRenameInput", [], false)
+                const saveBtn = findByName(targetRow, "aiHistoryRenameSave", [], false)
+                const cancelBtn = findByName(targetRow, "aiHistoryRenameCancel", [], false)
+                verify(inp !== null && saveBtn !== null && cancelBtn !== null)
+                check(inp, "renameField")
+                check(saveBtn, "renameSave")
+                check(cancelBtn, "renameCancel")
+                compare(String(findGlyphInItem(saveBtn).color), drawn.renameSave.fg, state + ": renameSave icon colour")
+                compare(String(findGlyphInItem(cancelBtn).color), drawn.renameCancel.fg, state + ": renameCancel icon colour")
+                compare(saveBtn.Accessible.name, "Lưu tên")
+                compare(cancelBtn.Accessible.name, "Hủy đổi tên")
+                if (d.of === "rename") {
+                    compare(saveBtn.enabled, true)
+                    compare(inp.text, drawn.renameText.text, state + ": renameText text")
+                    compare(inp.selectedText, drawn.renameText.text, state + ": rename text must be selected")
+                    compare(inp.font.pixelSize, drawn.renameText.size, state + ": renameText font size")
+                    compare(inp.font.weight, drawn.renameText.weight, state + ": renameText font weight")
+                    compare(String(inp.color), drawn.renameText.fg, state + ": renameText fg")
+                    compare(String(inp.selectedTextColor), drawn.renameText.fg, state + ": renameText selected fg")
+                    compare(String(inp.selectionColor), drawn.renameText.bg, state + ": renameText selection bg")
+                } else {
+                    compare(saveBtn.enabled, false, state + ": empty rename save must be disabled")
+                    const hint = findByName(targetRow, "aiHistoryRenameHint", [], false)
+                    verify(hint !== null && hint.visible, state + ": renameHint must be visible")
+                    // HTML .renaming .hint draws a fake caret with border-left: 2px + padding-left: 4px (6 px).
+                    const hintDiff = drawing.differences(hint, state, "renameHint")
+                    const rBox = hint.mapToItem(drawnPanel, 0, 0, hint.width, hint.height)
+                    compare(Math.round(rBox.x), drawn.renameHint.x, state + ": renameHint x")
+                    compare(Math.round(rBox.y), drawn.renameHint.y, state + ": renameHint y")
+                    compare(Math.round(rBox.height), drawn.renameHint.h, state + ": renameHint height")
+                    verify(Math.abs(rBox.width - (drawn.renameHint.w - 6)) <= 3, state + ": renameHint width without CSS fake caret: " + rBox.width)
+                    compare(hintDiff, state + " renameHint: box expected " + drawing.place(drawn.renameHint.x, drawn.renameHint.y, drawn.renameHint.w, drawn.renameHint.h)
+                            + ", got " + drawing.place(rBox.x, rBox.y, rBox.width, rBox.height))
+                }
+            }
+            if (d.of === "delete-one") {
+                const rows = visibleHistoryRows(page, drawnPanel)
+                check(rows[0].background, "row0")
+                check(targetRow.background, "row2")
+                check(findByName(rows[1], "aiHistoryRowMark", [], false), "rowMark1")
+                check(findByName(page, "aiHistoryBody", [], false), "body")
+                check(findByName(page, "aiScrollThumb", [], false), "thumb")
+                const txt = findByName(targetRow, "aiHistoryConfirmText", [], false)
+                const cancelBtn = findByName(targetRow, "aiHistoryConfirmCancel", [], false)
+                const delBtn = findByName(targetRow, "aiHistoryConfirmDelete", [], false)
+                verify(txt !== null && cancelBtn !== null && delBtn !== null)
+                compare(cancelBtn.activeFocus, true, state + ": focus must go to safe button Hủy")
+                check(txt, "confirmText")
+                check(cancelBtn, "confirmAction0")
+                check(delBtn, "confirmAction1")
+            }
+            if (d.of === "archived") {
+                const lv = findByName(page, "aiHistoryList", [], false)
+                lv.forceLayout()
+                lv.contentY = lv.originY
+                waitForPolish(popupLayout)
+                // By index: a delegate on its way out is still among the children.
+                const rows = [0, 1, 2].map(i => lv.itemAtIndex(i).rowItem)
+                check(rows[0].background, "row0")
+                check(rows[2].background, "row2")
+                check(findByName(rows[1], "aiHistoryRowMark", [], false), "rowMark1")
+                const strip = findByName(page, "aiHistoryUndoStrip", [], false)
+                const body = findByName(page, "aiHistoryBody", [], false)
+                check(strip, "shelf")
+                check(findByName(strip, "aiStripIcon", [], false), "shelfIcon")
+                check(findByName(strip, "aiStripText", [], false), "shelfText")
+                check(findByName(strip, "aiStripAction", [], false), "shelfAction0")
+                check(body, "body")
+                check(findByName(body, "aiScrollThumb", [], false), "thumb")
+            }
+            if (d.of === "history-menu") {
+                const mRows = findMenuRowItems(page.historyMenuItem)
+                compare(mRows.length, 4)
+                compare(mRows[0].enabled, false, state + ": Chọn nhiều… disabled until Task 11")
+                compare(mRows[2].enabled, false, state + ": Tải tất cả (.zip)… disabled until Task 11")
+                compare(mRows[3].enabled, false, state + ": Xóa toàn bộ lịch sử… disabled until Task 12")
+                page.closeMenus()
+            }
             if (d.of === "loading") {
                 scene.holdReplies = false
                 scene.flushHeldReplies()
@@ -4634,27 +4970,66 @@ Item {
         function test_history_100_open_close_leave_no_objects() {
             const chat = loadChat(false)
             chat.transportEnabled = true
-            scene.queuedReplies = [{ isError: false, value: pollViewReply("ready", 1, hexId(1), "0:0", null, { Rev: 1 }) }]
+            let brokerRev = 1
+            let brokerRows = []
+            const held = []
+            const baseBus = chat.sessionBus
+            chat.sessionBus = {
+                asyncCall: function(msg, resolve) {
+                    const req = String(msg.arguments[0])
+                    if (req.indexOf("history:") === 0) {
+                        const r = replyObj.createObject(scene, { isError: false, value: historyListJson(brokerRows, { rev: brokerRev, total: brokerRows.length }), error: ({ name: "" }) })
+                        if (scene.holdReplies) held.push({ resolve: () => resolve(r) })
+                        else Qt.callLater(() => resolve(r))
+                        return
+                    }
+                    if (req.indexOf("chat-archive:") === 0) {
+                        brokerRev += 1
+                        brokerRows = []
+                        const r = replyObj.createObject(scene, { isError: false, value: viewReply("ready", 1, hexId(99), { Rev: brokerRev }), error: ({ name: "" }) })
+                        Qt.callLater(() => resolve(r))
+                        return
+                    }
+                    const r = replyObj.createObject(scene, { isError: false, value: pollViewReply("ready", 1, hexId(99), "0:0", null, { Rev: brokerRev }), error: ({ name: "" }) })
+                    Qt.callLater(() => resolve(r))
+                }
+            }
             chat.pollNow()
             tryCompare(chat, "pending", false, 2000)
             let destroyed = 0
+            let undoTimersSeen = 0
             for (let i = 0; i < 100; ++i) {
                 scene.holdReplies = (i % 3 === 0)
-                scene.queuedReplies = [{ isError: false, value: historyListJson([historyRowObj(1, "Item " + i, "today")], { rev: 1 }) }]
+                const mode = i % 5
+                brokerRows = [historyRowObj(1, "Item " + i, "today")]
                 chat.openHistory()
                 verify(collectHistoryLoader(chat).active && collectHistoryLoader(chat).item !== null)
                 const page = collectHistoryLoader(chat).item
                 page.Component.destruction.connect(() => { destroyed += 1 })
                 if (!scene.holdReplies) {
-                    wait(0)
-                    if (i % 5 === 0)
+                    tryVerify(() => !page.busy && page.rowCount === 1, 2000)
+                    if (mode === 0) {
                         page.openHistoryMenu(findByName(chat, "aiHeaderMore", [], false))
+                    } else {
+                        const r0 = visibleHistoryRows(page, chat)[0]
+                        if (mode === 1) page.openRowMenu(r0.moreButton, hexId(1), "Item " + i, false, false)
+                        else if (mode === 2) page.beginRename(hexId(1))
+                        else if (mode === 3) page.beginDelete(hexId(1))
+                        else if (mode === 4) {
+                            page.requestArchive(hexId(1), true)
+                            tryVerify(() => !chat.pending && page.undoItem !== null, 2000)
+                            const ut = findByName(page, "aiHistoryUndoTimer", [], true)
+                            if (ut && ut.running) undoTimersSeen += 1
+                        }
+                    }
                 }
                 chat.closeHistory(false)
                 verify(!collectHistoryLoader(chat).active && collectHistoryLoader(chat).item === null)
                 scene.holdReplies = false
-                scene.flushHeldReplies()
+                while (held.length > 0) held.shift().resolve()
             }
+            verify(undoTimersSeen > 0, "100-cycle test must actually start undoTimer before closing")
+            chat.sessionBus = baseBus
             gc()
             wait(20)
             compare(destroyed, 100, "all 100 AiHistory instances must be destroyed")
@@ -5527,6 +5902,1628 @@ Item {
             chat.preedit = ""
             tryVerify(() => !chat.pending, 2000)
             compare(turnsSent(), [d.want], "ending composing before clearing preedit must send once with the word once")
+        }
+
+        function test_row_menu_opens_by_hover_button_right_click_and_menu_key() {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            const rows = historyFullDataset(-1).slice(0, 4)
+            scene.queuedReplies = [{ isError: false, value: pollViewReply("ready", 1, hexId(1), "0:0", null, { Rev: 1 }) }]
+            chat.pollNow()
+            tryCompare(chat, "pending", false, 2000)
+
+            scene.queuedReplies = [{ isError: false, value: historyListJson(rows, { rev: 1, total: rows.length }) }]
+            mouseClick(findByName(chat, "aiHeaderHistory", [], false))
+            tryVerify(() => collectHistoryPage(chat) !== null && collectHistoryPage(chat).rowCount === 4, 2000)
+            const page = collectHistoryPage(chat)
+            waitForPolish(popupLayout)
+            const rItems = visibleHistoryRows(page, chat)
+            verify(rItems.length === 4)
+
+            // 1. Hover reveals the ⋯ button, click opens menu 4 px below it.
+            mouseMove(rItems[2], 40, rItems[2].height / 2)
+            waitForPolish(rItems[2])
+            verify(rItems[2].moreButton.visible, "hover must show ⋯ button")
+            mouseClick(rItems[2].moreButton)
+            tryCompare(page, "rowMenuOpen", true, 1000)
+            compare(page.menuRowId, hexId(3))
+            const btnPos = rItems[2].moreButton.mapToItem(chat, 0, 0)
+            const menu = page.rowMenuItem
+            if (menu.above)
+                fuzzyCompare(btnPos.y - (menu.y + menu.height), 4, 0.5, "gap above")
+            else
+                fuzzyCompare(menu.y - (btnPos.y + rItems[2].moreButton.height), 4, 0.5, "gap below")
+            // Opening header menu closes row menu (Ruling T).
+            mouseClick(findByName(chat, "aiHeaderMore", [], false))
+            tryVerify(() => page.historyMenuOpen && !page.rowMenuOpen, 1000, "only one menu may stay open")
+            page.closeMenus()
+
+            // 2. Right-click opens row menu even on an unhovered row.
+            mouseMove(chat, 2, 2)
+            mouseClick(rItems[1], 40, rItems[1].height / 2, Qt.RightButton)
+            tryCompare(page, "rowMenuOpen", true, 1000)
+            compare(page.menuRowId, hexId(1))
+            keyClick(Qt.Key_Escape)
+            tryCompare(page, "rowMenuOpen", false, 1000)
+
+            // 3. Menu key opens row menu on the focused row.
+            rItems[0].forceActiveFocus(Qt.TabFocusReason)
+            waitForPolish(rItems[0])
+            keyClick(Qt.Key_Menu)
+            tryCompare(page, "rowMenuOpen", true, 1000)
+            compare(page.menuRowId, hexId(2))
+            compare(findMenuRowItems(menu)[0].text, "Bỏ ghim")
+            keyClick(Qt.Key_Escape)
+            tryCompare(page, "rowMenuOpen", false, 1000)
+            tryCompare(rItems[0].moreButton, "activeFocus", true, 500)
+        }
+
+        function test_rename_enter_saves_esc_restores_empty_disabled() {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            const rows = [
+                historyRowObj(2, "Lịch đi Đà Lạt", "pinned", { time: "20:48", pinned: true }),
+                historyRowObj(1, "Lọc tên trùng", "today", { time: "14:32", state: "current" }),
+                historyRowObj(3, "Viết thư mời họp nhóm", "yesterday", { time: "17:05" }),
+                historyRowObj(4, "Lên lịch phỏng vấn", "yesterday", { time: "13:45" })
+            ]
+            scene.queuedReplies = [{ isError: false, value: pollViewReply("ready", 1, hexId(1), "0:0", null, { Rev: 1 }) }]
+            chat.pollNow()
+            tryCompare(chat, "pending", false, 2000)
+
+            scene.queuedReplies = [
+                { isError: false, value: historyListJson(rows, { rev: 1, total: 5, next: "p2" }) },
+                { isError: false, value: historyListJson([historyRowObj(5, "Hàng 5", "2026-11")], { rev: 1, total: 5 }) }
+            ]
+            mouseClick(findByName(chat, "aiHeaderHistory", [], false))
+            tryVerify(() => collectHistoryPage(chat) !== null && collectHistoryPage(chat).rowCount === 5 && !collectHistoryPage(chat).busy, 2000)
+            const page = collectHistoryPage(chat)
+
+            const openRename = rowIdx => {
+                const rItems = visibleHistoryRows(page, chat)
+                mouseClick(rItems[rowIdx], 40, rItems[rowIdx].height / 2, Qt.RightButton)
+                tryCompare(page, "rowMenuOpen", true, 1000)
+                const ren = findMenuRowItems(page.rowMenuItem).find(r => r.text === "Đổi tên")
+                verify(ren !== undefined)
+                ren.clicked()
+                tryVerify(() => findByName(rItems[rowIdx], "aiHistoryRenameInput", [], false) !== null, 1000)
+                return rItems[rowIdx]
+            }
+
+            // Esc restores original title without sending chat-rename:.
+            scene.sentRequests = []
+            let row2 = openRename(2)
+            let inp = findByName(row2, "aiHistoryRenameInput", [], false)
+            let saveBtn = findByName(row2, "aiHistoryRenameSave", [], false)
+            compare(inp.selectedText, "Viết thư mời họp nhóm")
+            inp.text = "Tên nháp"
+            keyClick(Qt.Key_Escape)
+            tryCompare(page, "editingRowId", "", 1000)
+            verify(!scene.sentRequests.some(r => r.indexOf("chat-rename:") === 0), "Esc must not send chat-rename:")
+            compare(page.shown.rows[2].title, "Viết thư mời họp nhóm")
+
+            // Empty or whitespace disables save and ignores Enter.
+            scene.sentRequests = []
+            row2 = openRename(2)
+            inp = findByName(row2, "aiHistoryRenameInput", [], false)
+            saveBtn = findByName(row2, "aiHistoryRenameSave", [], false)
+            inp.text = ""
+            compare(saveBtn.enabled, false, "empty rename must disable Save")
+            keyClick(Qt.Key_Return)
+            verify(!scene.sentRequests.some(r => r.indexOf("chat-rename:") === 0), "Enter on empty must not send")
+            inp.text = "   \t  "
+            compare(saveBtn.enabled, false, "whitespace rename must disable Save")
+            keyClick(Qt.Key_Return)
+            verify(!scene.sentRequests.some(r => r.indexOf("chat-rename:") === 0), "Enter on whitespace must not send")
+
+            // Rename text survives a new Rev reload and an update to another row without jumping.
+            inp.text = "Đang gõ dở"
+            inp.cursorPosition = 5
+            const updatedOther = rows.map((r, i) => i === 0 ? historyRowObj(2, "Đã đổi hàng khác", "pinned", { time: "20:48", pinned: true }) : r)
+            scene.queuedReplies = [{ isError: false, value: historyListJson(updatedOther, { rev: 2, total: 4 }) }]
+            chat.chatRev = 2
+            tryVerify(() => !page.busy && page.shown.rows[0].title === "Đã đổi hàng khác", 2000)
+            compare(page.editingRowId, hexId(3), "rename must survive Rev reload")
+            compare(inp.text, "Đang gõ dở", "rename text must not jump")
+            compare(inp.cursorPosition, 5, "rename cursor must not jump")
+
+            // Enter sends chat-rename: through queue; row keeps old title until reply + reload.
+            scene.sentRequests = []
+            scene.holdReplies = true
+            const renamedRows = updatedOther.map((r, i) => i === 2 ? historyRowObj(3, "Đang gõ dở", "yesterday", { time: "17:05" }) : r)
+            scene.queuedReplies = [
+                { isError: false, value: viewReply("ready", 1, hexId(1), { Title: "Lọc tên trùng", Rev: 3 }) },
+                { isError: false, value: historyListJson(renamedRows, { rev: 3, total: 4 }) }
+            ]
+            keyClick(Qt.Key_Return)
+            tryVerify(() => scene.sentRequests.some(r => r.indexOf("chat-rename:") === 0), 1000, "Enter must send chat-rename:")
+            const req = scene.sentRequests.find(r => r.indexOf("chat-rename:") === 0)
+            compare(JSON.parse(req.slice("chat-rename:".length)), { ID: hexId(3), Title: "Đang gõ dở" })
+            compare(page.shown.rows[2].title, "Viết thư mời họp nhóm", "shown must not change before reply")
+            compare(page.editingRowId, hexId(3), "rename stays open until broker replies")
+            scene.holdReplies = false
+            scene.flushHeldReplies()
+            tryVerify(() => !chat.pending && !page.busy && page.shown.rows[2].title === "Đang gõ dở", 2000)
+            compare(page.editingRowId, "", "rename closes after reply")
+        }
+
+        function test_ime_enter_does_not_commit() {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            const rows = [
+                historyRowObj(1, "Tiêu đề cũ", "today", { time: "14:32", state: "current" })
+            ]
+            scene.queuedReplies = [{ isError: false, value: pollViewReply("ready", 1, hexId(1), "0:0", null, { Rev: 1 }) }]
+            chat.pollNow()
+            tryCompare(chat, "pending", false, 2000)
+            scene.queuedReplies = [{ isError: false, value: historyListJson(rows, { rev: 1, total: 1 }) }]
+            mouseClick(findByName(chat, "aiHeaderHistory", [], false))
+            tryVerify(() => collectHistoryPage(chat) !== null && collectHistoryPage(chat).rowCount === 1, 2000)
+            const page = collectHistoryPage(chat)
+            const rItems = visibleHistoryRows(page, chat)
+            mouseClick(rItems[0], 40, rItems[0].height / 2, Qt.RightButton)
+            tryCompare(page, "rowMenuOpen", true, 1000)
+            findMenuRowItems(page.rowMenuItem).find(r => r.text === "Đổi tên").clicked()
+            tryVerify(() => findByName(rItems[0], "aiHistoryRenameInput", [], false) !== null, 1000)
+
+            const inp = findByName(rItems[0], "aiHistoryRenameInput", [], false)
+            inp.text = "Tiêu đề mới"
+            rItems[0].composing = true
+            scene.sentRequests = []
+            let acceptedByField = 0
+            inp.accepted.connect(() => { acceptedByField += 1 })
+            const escSeen = []
+            page.Keys.escapePressed.connect(e => escSeen.push(e.accepted))
+            keyClick(Qt.Key_Return)
+            keyClick(Qt.Key_Enter)
+            keyClick(Qt.Key_Escape)
+            wait(20)
+            verify(!scene.sentRequests.some(r => r.indexOf("chat-rename:") === 0), "Enter while composing must not save")
+            compare(page.editingRowId, hexId(1), "rename must stay open on IME Enter and Esc")
+            compare(chat.historyOpen, true, "Esc while composing must not close history page")
+            compare(acceptedByField, 2, "TextField must receive Return and Enter while composing")
+            compare(JSON.stringify(escSeen), JSON.stringify([false]), "row and page must leave Esc unaccepted while composing")
+
+            // Ending composition allows Enter to commit.
+            rItems[0].composing = false
+            scene.queuedReplies = [
+                { isError: false, value: viewReply("ready", 1, hexId(1), { Title: "Tiêu đề mới", Rev: 2 }) },
+                { isError: false, value: historyListJson([historyRowObj(1, "Tiêu đề mới", "today", { time: "14:32", state: "current" })], { rev: 2, total: 1 }) }
+            ]
+            keyClick(Qt.Key_Return)
+            tryVerify(() => !chat.pending && !page.busy && page.shown.rows[0].title === "Tiêu đề mới", 2000)
+            compare(page.editingRowId, "")
+
+            // Esc in search while composing does not clear search or close page.
+            const searchInp = findByName(page, "aiHistorySearchInput", [], false)
+            searchInp.forceActiveFocus(Qt.TabFocusReason)
+            searchInp.text = "tiêu"
+            page.searchComposing = true
+            keyClick(Qt.Key_Escape)
+            wait(20)
+            compare(searchInp.text, "tiêu", "Esc while search composing must not clear search")
+            compare(chat.historyOpen, true, "Esc while search composing must not close page")
+        }
+
+        function test_undo_strip_lasts_6s_and_waits_while_hovered() {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            const rows = [
+                historyRowObj(1, "Cuộc A", "today", { time: "14:32", state: "current" }),
+                historyRowObj(2, "Cuộc B", "yesterday", { time: "17:05" })
+            ]
+            let brokerRev = 1
+            let brokerRows = rows.slice()
+            let brokerArchived = 0
+            const baseBus = chat.sessionBus
+            chat.sessionBus = {
+                asyncCall: function(msg, resolve, reject) {
+                    const req = String(msg.arguments[0])
+                    scene.sentRequests.push(req)
+                    let value = ""
+                    if (req.indexOf("poll:") === 0) {
+                        value = pollViewReply("streaming", 1, hexId(1), "0:0", null, { Live: hexId(99), Rev: brokerRev })
+                    } else if (req.indexOf("history:") === 0) {
+                        value = historyListJson(brokerRows, { rev: brokerRev, archived: brokerArchived, total: brokerRows.length })
+                    } else if (req.indexOf("chat-archive:") === 0) {
+                        brokerRev += 1
+                        brokerArchived = 1
+                        brokerRows = [rows[0]]
+                        value = viewReply("streaming", 1, hexId(1), { Live: hexId(99), Rev: brokerRev })
+                    }
+                    const reply = replyObj.createObject(scene, { isError: false, value: value, error: ({ name: "" }) })
+                    Qt.callLater(() => resolve(reply))
+                }
+            }
+            chat.pollNow()
+            tryCompare(chat, "pending", false, 2000)
+
+            mouseClick(findByName(chat, "aiHeaderHistory", [], false))
+            tryVerify(() => collectHistoryPage(chat) !== null && collectHistoryPage(chat).rowCount === 2, 2000)
+            const page = collectHistoryPage(chat)
+            // Elsewhere strip shows first.
+            const strip0 = findByName(page, "aiHistoryTopStrip", [], false)
+            verify(strip0 !== null && strip0.visible)
+            compare(strip0.text, "Gemini đang trả lời ở cuộc khác")
+
+            // Archive row B; undo strip appears below the list while elsewhere stays at the top.
+            const rItems = visibleHistoryRows(page, chat)
+            mouseClick(rItems[1], 40, rItems[1].height / 2, Qt.RightButton)
+            tryCompare(page, "rowMenuOpen", true, 1000)
+            findMenuRowItems(page.rowMenuItem).find(r => r.text === "Lưu trữ").clicked()
+            mouseMove(chat, 2, 2)
+            tryVerify(() => page.undoItem !== null && !page.busy && page.rowCount === 1, 2000)
+            const topStrip = findByName(page, "aiHistoryTopStrip", [], false)
+            const strip = findByName(page, "aiHistoryUndoStrip", [], false)
+            verify(topStrip !== null && topStrip.visible, "elsewhere strip must stay visible at top")
+            compare(topStrip.text, "Gemini đang trả lời ở cuộc khác")
+            verify(strip !== null && strip.visible, "undo strip must show below list")
+            compare(strip.text, "Đã lưu trữ “Cuộc B”")
+            const body = findByName(page, "aiHistoryBody", [], false)
+            verify(body.mapToItem(chat, 0, body.height).y <= strip.mapToItem(chat, 0, 0).y, "undo strip must sit below list")
+
+            // Hover pauses the 6 s timer; leaving resumes it.
+            const undoTimer = findTimers(page, [], []).find(t => t.objectName === "aiHistoryUndoTimer")
+            verify(undoTimer !== null, "aiHistoryUndoTimer missing")
+            compare(undoTimer.running, true)
+            wait(120)
+            mouseMove(strip, strip.width / 2, strip.height / 2)
+            tryCompare(undoTimer, "running", false, 500)
+            wait(250)
+            verify(page.undoItem !== null, "undo strip must stay while hovered")
+            const pausedLeft = page.undoRemainingMs
+            verify(pausedLeft > 5000 && pausedLeft < 6000, "remaining time must reflect elapsed time before hover: " + pausedLeft)
+            mouseMove(chat, 2, 2)
+            tryCompare(undoTimer, "running", true, 500)
+            // Shorten remaining for deterministic expiry check after proving 6000 ms default.
+            compare(page.undoDurationMs, 6000)
+            undoTimer.interval = 80
+            undoTimer.restart()
+            tryCompare(page, "undoItem", null, 500)
+            // Elsewhere strip stays at top after undo expires.
+            verify(topStrip.visible)
+            compare(topStrip.text, "Gemini đang trả lời ở cuộc khác")
+            chat.sessionBus = baseBus
+        }
+
+        function test_undo_restores_place_and_pin() {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            AiDraft.set(hexId(2), "Nháp của cuộc ghim", 5)
+            const rows = [
+                historyRowObj(2, "Ghim một", "pinned", { time: "20:48", pinned: true }),
+                historyRowObj(1, "Đang mở", "today", { time: "14:32", state: "current" }),
+                historyRowObj(3, "Hôm qua", "yesterday", { time: "17:05" })
+            ]
+            let brokerRev = 1
+            let brokerView = 1
+            let brokerChat = hexId(1)
+            let brokerRows = rows.slice()
+            let brokerArchived = 0
+            let nextError = ""
+            const baseBus = chat.sessionBus
+            chat.sessionBus = {
+                asyncCall: function(msg, resolve, reject) {
+                    const req = String(msg.arguments[0])
+                    scene.sentRequests.push(req)
+                    if (nextError && (req.indexOf("chat-archive:") === 0 || req.indexOf("chat-pin:") === 0 || req.indexOf("chat-delete:") === 0)) {
+                        const err = nextError
+                        nextError = ""
+                        const reply = replyObj.createObject(scene, { isError: true, value: "", error: ({ name: err }) })
+                        Qt.callLater(() => reject(reply))
+                        return
+                    }
+                    let value = ""
+                    if (req.indexOf("poll:") === 0) {
+                        value = pollViewReply("ready", brokerView, brokerChat, "0:0", null, { Rev: brokerRev })
+                    } else if (req.indexOf("history:") === 0) {
+                        value = historyListJson(brokerRows, { rev: brokerRev, archived: brokerArchived, total: brokerRows.length })
+                    } else if (req.indexOf("chat-archive:") === 0) {
+                        const p = JSON.parse(req.slice("chat-archive:".length))
+                        brokerRev += 1
+                        if (p.On) {
+                            brokerArchived = 1
+                            brokerRows = [rows[1], rows[2]]
+                        } else {
+                            brokerArchived = 0
+                            brokerRows = rows.slice()
+                        }
+                        value = viewReply("ready", brokerView, brokerChat, { Rev: brokerRev })
+                    } else if (req.indexOf("chat-delete:") === 0) {
+                        brokerRev += 1
+                        brokerView = 2
+                        brokerChat = ""
+                        brokerRows = [rows[0], rows[2]]
+                        value = viewReply("ready", brokerView, brokerChat, { Rev: brokerRev })
+                    }
+                    const reply = replyObj.createObject(scene, { isError: false, value: value, error: ({ name: "" }) })
+                    Qt.callLater(() => resolve(reply))
+                }
+            }
+            chat.pollNow()
+            tryCompare(chat, "pending", false, 2000)
+
+            mouseClick(findByName(chat, "aiHeaderHistory", [], false))
+            tryVerify(() => collectHistoryPage(chat) !== null && collectHistoryPage(chat).rowCount === 3, 2000)
+            const page = collectHistoryPage(chat)
+
+            // Archive pinned row 0; draft stays intact.
+            scene.sentRequests = []
+            let rItems = visibleHistoryRows(page, chat)
+            mouseClick(rItems[0], 40, rItems[0].height / 2, Qt.RightButton)
+            tryCompare(page, "rowMenuOpen", true, 1000)
+            findMenuRowItems(page.rowMenuItem).find(r => r.text === "Lưu trữ").clicked()
+            tryVerify(() => !chat.pending && !page.busy && page.rowCount === 2, 2000)
+            verify(scene.sentRequests.indexOf('chat-archive:{"IDs":["' + hexId(2) + '"],"On":true}') !== -1)
+            compare(AiDraft.get(hexId(2)).text, "Nháp của cuộc ghim", "archiving must keep QML draft")
+
+            // Click Hoàn tác: restores row 0 at index 0 with pinned=true and group="pinned".
+            scene.sentRequests = []
+            const undoBtn = findByName(findByName(page, "aiHistoryUndoStrip", [], false), "aiStripAction", [], false)
+            verify(undoBtn !== null && undoBtn.text === "Hoàn tác")
+            mouseClick(undoBtn)
+            tryVerify(() => !chat.pending && !page.busy && page.rowCount === 3 && page.undoItem === null, 2000)
+            verify(scene.sentRequests.indexOf('chat-archive:{"IDs":["' + hexId(2) + '"],"On":false}') !== -1)
+            compare(page.shown.rows[0].id, hexId(2))
+            compare(page.shown.rows[0].pinned, true)
+            compare(page.shown.rows[0].group, "pinned")
+
+            // ChatBusy leaves row untouched, drops no draft, and shows approved error words below the list.
+            nextError = "org.example.ChatBusy"
+            rItems = visibleHistoryRows(page, chat)
+            mouseClick(rItems[0], 40, rItems[0].height / 2, Qt.RightButton)
+            tryCompare(page, "rowMenuOpen", true, 1000)
+            findMenuRowItems(page.rowMenuItem).find(r => r.text === "Lưu trữ").clicked()
+            tryVerify(() => !chat.pending && !page.busy && page.rowCount === 3, 2000)
+            compare(page.undoItem, null, "ChatBusy must not show undo strip")
+            compare(AiDraft.get(hexId(2)).text, "Nháp của cuộc ghim")
+            const errStrip = findByName(page, "aiHistoryActionError", [], false)
+            verify(errStrip !== null && errStrip.visible, "ChatBusy must show bottom action error strip")
+            compare(errStrip.text, "Dừng câu trả lời trước.")
+
+            // Lost reply clears error from previous action, reloads list, shows no error strip, and does not repeat.
+            scene.sentRequests = []
+            nextError = "org.freedesktop.DBus.Error.NoReply"
+            rItems = visibleHistoryRows(page, chat)
+            mouseClick(rItems[0], 40, rItems[0].height / 2, Qt.RightButton)
+            tryCompare(page, "rowMenuOpen", true, 1000)
+            findMenuRowItems(page.rowMenuItem).find(r => r.text === "Ghim" || r.text === "Bỏ ghim").clicked()
+            tryVerify(() => !chat.pending && !page.busy && scene.sentRequests.some(r => r.indexOf("history:") === 0), 2000)
+            compare(scene.sentRequests.filter(r => r.indexOf("chat-pin:") === 0).length, 1, "lost reply must not repeat action")
+            compare(errStrip.visible, false, "next action must clear previous action error strip")
+
+            // Deleting the currently viewed chat drops its draft, keeps history open, and focuses next row.
+            AiDraft.set(hexId(1), "Nháp đang mở", 3)
+            scene.sentRequests = []
+            rItems = visibleHistoryRows(page, chat)
+            mouseClick(rItems[1], 40, rItems[1].height / 2, Qt.RightButton)
+            tryCompare(page, "rowMenuOpen", true, 1000)
+            findMenuRowItems(page.rowMenuItem).find(r => r.text === "Xóa…").clicked()
+            tryVerify(() => findByName(rItems[1], "aiHistoryConfirmCancel", [], false) !== null, 1000)
+            compare(findByName(rItems[1], "aiHistoryConfirmCancel", [], false).activeFocus, true)
+            mouseClick(findByName(rItems[1], "aiHistoryConfirmDelete", [], false))
+            tryVerify(() => !chat.pending && !page.busy && page.rowCount === 2, 2000)
+            compare(chat.historyOpen, true, "deleting viewed chat must keep history open")
+            compare(AiDraft.get(hexId(1)).text, "", "deleting chat must drop its QML draft")
+            const afterRows = visibleHistoryRows(page, chat)
+            tryCompare(afterRows[1], "activeFocus", true, 500)
+            chat.sessionBus = baseBus
+        }
+
+        function test_keyboard_reaches_every_action() {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            const rows = [
+                historyRowObj(1, "Cuộc 1", "today", { time: "14:32", state: "current" }),
+                historyRowObj(2, "Cuộc 2", "yesterday", { time: "17:05" })
+            ]
+            scene.queuedReplies = [{ isError: false, value: pollViewReply("ready", 1, hexId(1), "0:0", null, { Rev: 1 }) }]
+            chat.pollNow()
+            tryCompare(chat, "pending", false, 2000)
+            scene.queuedReplies = [{ isError: false, value: historyListJson(rows, { rev: 1, total: 2 }) }]
+            mouseClick(findByName(chat, "aiHeaderHistory", [], false))
+            tryVerify(() => collectHistoryPage(chat) !== null && collectHistoryPage(chat).rowCount === 2, 2000)
+            const page = collectHistoryPage(chat)
+            const searchInp = findByName(page, "aiHistorySearchInput", [], false)
+            tryCompare(searchInp, "activeFocus", true, 500)
+
+            // Tab from search reaches row 0; Down arrow moves to row 1; Up moves back to row 0.
+            keyClick(Qt.Key_Tab)
+            let rItems = visibleHistoryRows(page, chat)
+            tryCompare(rItems[0], "activeFocus", true, 500)
+            keyClick(Qt.Key_Down)
+            tryCompare(rItems[1], "activeFocus", true, 500)
+            keyClick(Qt.Key_Up)
+            tryCompare(rItems[0], "activeFocus", true, 500)
+
+            // Tab reaches ⋯ button; Return opens row menu; Down walks menu; Esc returns to ⋯.
+            keyClick(Qt.Key_Tab)
+            tryCompare(rItems[0].moreButton, "activeFocus", true, 500)
+            keyClick(Qt.Key_Return)
+            tryCompare(page, "rowMenuOpen", true, 1000)
+            keyClick(Qt.Key_Down)
+            compare(page.rowMenuItem.current, 1)
+            keyClick(Qt.Key_Escape)
+            tryCompare(page, "rowMenuOpen", false, 1000)
+            tryCompare(rItems[0].moreButton, "activeFocus", true, 500)
+
+            // Menu -> Rename -> Tab reaches Save and Cancel -> Esc returns to row.
+            keyClick(Qt.Key_Return)
+            tryCompare(page, "rowMenuOpen", true, 1000)
+            keyClick(Qt.Key_Down)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => findByName(rItems[0], "aiHistoryRenameInput", [], false) !== null, 1000)
+            const rInp = findByName(rItems[0], "aiHistoryRenameInput", [], false)
+            const rSave = findByName(rItems[0], "aiHistoryRenameSave", [], false)
+            const rCancel = findByName(rItems[0], "aiHistoryRenameCancel", [], false)
+            tryCompare(rInp, "activeFocus", true, 500)
+            keyClick(Qt.Key_Tab)
+            tryCompare(rSave, "activeFocus", true, 500)
+            keyClick(Qt.Key_Tab)
+            tryCompare(rCancel, "activeFocus", true, 500)
+            keyClick(Qt.Key_Escape)
+            tryCompare(page, "editingRowId", "", 1000)
+            tryCompare(rItems[0], "activeFocus", true, 500)
+
+            // Delete confirm: focus lands on safe button Hủy; Tab reaches Xóa; Esc returns to row.
+            keyClick(Qt.Key_Menu)
+            tryCompare(page, "rowMenuOpen", true, 1000)
+            findMenuRowItems(page.rowMenuItem).find(r => r.text === "Xóa…").clicked()
+            tryVerify(() => findByName(rItems[0], "aiHistoryConfirmCancel", [], false) !== null, 1000)
+            const cCancel = findByName(rItems[0], "aiHistoryConfirmCancel", [], false)
+            const cDel = findByName(rItems[0], "aiHistoryConfirmDelete", [], false)
+            tryCompare(cCancel, "activeFocus", true, 500)
+            keyClick(Qt.Key_Tab)
+            tryCompare(cDel, "activeFocus", true, 500)
+            keyClick(Qt.Key_Escape)
+            tryCompare(page, "confirmRowId", "", 1000)
+            tryCompare(rItems[0], "activeFocus", true, 500)
+
+            // Esc closes innermost thing: search text first, then page.
+            searchInp.forceActiveFocus(Qt.TabFocusReason)
+            searchInp.text = "Cuộc"
+            keyClick(Qt.Key_Escape)
+            compare(searchInp.text, "")
+            compare(chat.historyOpen, true)
+            keyClick(Qt.Key_Escape)
+            tryCompare(chat, "historyOpen", false, 1000)
+        }
+
+        function test_rename_recreated_delegate_keeps_draft_cursor_and_selection() {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            const rows = []
+            for (let i = 1; i <= 30; ++i)
+                rows.push(historyRowObj(i, "Cuộc " + i, "today", { time: "14:00" }))
+            scene.queuedReplies = [{ isError: false, value: pollViewReply("ready", 1, hexId(1), "0:0", null, { Rev: 1 }) }]
+            chat.pollNow()
+            tryCompare(chat, "pending", false, 2000)
+            scene.queuedReplies = [{ isError: false, value: historyListJson(rows, { rev: 1, total: 30 }) }]
+            mouseClick(findByName(chat, "aiHeaderHistory", [], false))
+            tryVerify(() => collectHistoryPage(chat) !== null && collectHistoryPage(chat).rowCount === 30, 2000)
+            const page = collectHistoryPage(chat)
+            const lv = findByName(page, "aiHistoryList", [], false)
+
+            const r0 = visibleHistoryRows(page, chat)[0]
+            mouseClick(r0, 40, r0.height / 2, Qt.RightButton)
+            tryCompare(page, "rowMenuOpen", true, 1000)
+            findMenuRowItems(page.rowMenuItem).find(r => r.text === "Đổi tên").clicked()
+            tryVerify(() => findByName(r0, "aiHistoryRenameInput", [], false) !== null, 1000)
+            let inp = findByName(r0, "aiHistoryRenameInput", [], false)
+            inp.text = "Đang sửa dở nhé"
+            inp.select(5, 11)
+            waitForPolish(page)
+
+            // Scroll far down (after moving focus off the row) so delegate 0 is destroyed, then back up.
+            const oldSlot0 = lv.itemAtIndex(0)
+            const oldRow0 = oldSlot0.rowItem
+            let oldDestroyed = false
+            oldSlot0.Component.onDestruction.connect(() => { oldDestroyed = true })
+            findByName(page, "aiHistorySearchInput", [], false).forceActiveFocus(Qt.TabFocusReason)
+            lv.currentIndex = -1
+            lv.contentY = lv.originY + lv.contentHeight - lv.height
+            lv.forceLayout()
+            waitForPolish(page)
+            wait(50)
+            tryVerify(() => oldDestroyed || lv.itemAtIndex(0) === null, 1000, "row 0 delegate must leave view")
+            lv.positionViewAtIndex(0, ListView.Beginning)
+            lv.forceLayout()
+            waitForPolish(page)
+            tryVerify(() => lv.itemAtIndex(0) !== null, 1000)
+            const newRow0 = lv.itemAtIndex(0).rowItem
+            verify(oldDestroyed || newRow0 !== oldRow0, "row 0 delegate must have been recreated (oldDestroyed=" + oldDestroyed + ")")
+            inp = findByName(newRow0, "aiHistoryRenameInput", [], false)
+            compare(inp.text, "Đang sửa dở nhé", "recreated delegate must keep exact draft text, not 'false'")
+            compare(inp.selectionStart, 5, "recreated delegate must keep selectionStart")
+            compare(inp.selectionEnd, 11, "recreated delegate must keep selectionEnd")
+            compare(inp.cursorPosition, 11, "recreated delegate must keep cursorPosition")
+
+            // Empty draft also survives recreation without turning into 'false'.
+            inp.text = ""
+            waitForPolish(page)
+            let oldDestroyed2 = false
+            const oldSlot0b = lv.itemAtIndex(0)
+            oldSlot0b.Component.onDestruction.connect(() => { oldDestroyed2 = true })
+            findByName(page, "aiHistorySearchInput", [], false).forceActiveFocus(Qt.TabFocusReason)
+            lv.currentIndex = -1
+            lv.contentY = lv.originY + lv.contentHeight - lv.height
+            lv.forceLayout()
+            waitForPolish(page)
+            wait(50)
+            tryVerify(() => oldDestroyed2, 1000)
+            lv.positionViewAtIndex(0, ListView.Beginning)
+            lv.forceLayout()
+            tryVerify(() => lv.itemAtIndex(0) !== null, 1000)
+            inp = findByName(lv.itemAtIndex(0).rowItem, "aiHistoryRenameInput", [], false)
+            compare(inp.text, "", "empty draft must stay empty after recreation")
+            compare(findByName(lv.itemAtIndex(0).rowItem, "aiHistoryRenameSave", [], false).enabled, false)
+        }
+
+        function test_rename_counts_emoji_characters_not_utf16() {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            const rows = [historyRowObj(1, "Cũ", "today", { time: "14:00", state: "current" })]
+            scene.queuedReplies = [{ isError: false, value: pollViewReply("ready", 1, hexId(1), "0:0", null, { Rev: 1 }) }]
+            chat.pollNow()
+            tryCompare(chat, "pending", false, 2000)
+            scene.queuedReplies = [{ isError: false, value: historyListJson(rows, { rev: 1, total: 1 }) }]
+            mouseClick(findByName(chat, "aiHeaderHistory", [], false))
+            tryVerify(() => collectHistoryPage(chat) !== null && collectHistoryPage(chat).rowCount === 1, 2000)
+            const page = collectHistoryPage(chat)
+            const r0 = visibleHistoryRows(page, chat)[0]
+            mouseClick(r0, 40, r0.height / 2, Qt.RightButton)
+            tryCompare(page, "rowMenuOpen", true, 1000)
+            findMenuRowItems(page.rowMenuItem).find(r => r.text === "Đổi tên").clicked()
+            tryVerify(() => findByName(r0, "aiHistoryRenameInput", [], false) !== null, 1000)
+
+            const inp = findByName(r0, "aiHistoryRenameInput", [], false)
+            const saveBtn = findByName(r0, "aiHistoryRenameSave", [], false)
+            const emoji80 = "😀".repeat(80)
+            const emoji81 = "😀".repeat(81)
+
+            // 81 emoji cannot be saved.
+            inp.text = emoji81
+            compare(saveBtn.enabled, false, "81 emoji must disable Save")
+            scene.sentRequests = []
+            keyClick(Qt.Key_Return)
+            wait(20)
+            verify(!scene.sentRequests.some(r => r.indexOf("chat-rename:") === 0), "81 emoji must not send")
+
+            // 80 emoji (160 UTF-16 units) must fit completely and save.
+            inp.text = emoji80
+            compare(inp.text.length, 160, "80 emoji must not be truncated at 80 UTF-16 units")
+            compare(saveBtn.enabled, true, "80 emoji must enable Save")
+            scene.sentRequests = []
+            scene.queuedReplies = [
+                { isError: false, value: viewReply("ready", 1, hexId(1), { Title: emoji80, Rev: 2 }) },
+                { isError: false, value: historyListJson([historyRowObj(1, emoji80, "today", { time: "14:00", state: "current" })], { rev: 2, total: 1 }) }
+            ]
+            keyClick(Qt.Key_Return)
+            tryVerify(() => scene.sentRequests.some(r => r.indexOf("chat-rename:") === 0), 1000)
+            const req = scene.sentRequests.find(r => r.indexOf("chat-rename:") === 0)
+            compare(JSON.parse(req.slice("chat-rename:".length)).Title, emoji80)
+            tryVerify(() => !chat.pending && !page.busy && page.shown.rows[0].title === emoji80, 2000)
+        }
+
+        function test_action_errors_and_bottom_strips_never_overlap() {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            const rows = []
+            for (let i = 1; i <= 55; ++i)
+                rows.push(historyRowObj(i, "Cuộc " + i, "today", { time: "14:00", state: i === 1 ? "current" : "" }))
+            let brokerRev = 1
+            let brokerRows = rows.slice(0, 51)
+            let nextErr = ""
+            let nextFailList = false
+            const baseBus = chat.sessionBus
+            chat.sessionBus = {
+                asyncCall: function(msg, resolve, reject) {
+                    const req = String(msg.arguments[0])
+                    scene.sentRequests.push(req)
+                    if (req.indexOf("history:") === 0) {
+                        const p = JSON.parse(req.slice("history:".length))
+                        if (nextFailList && p.Cursor === "p2") {
+                            const reply = replyObj.createObject(scene, { isError: true, value: "", error: ({ name: "org.example.HistoryError" }) })
+                            Qt.callLater(() => reject(reply))
+                            return
+                        }
+                        const outRows = p.Cursor === "p2" ? rows.slice(51) : brokerRows.slice(0, 50)
+                        const reply = replyObj.createObject(scene, { isError: false, value: historyListJson(outRows, { rev: brokerRev, total: 55, next: p.Cursor === "p2" ? "" : "p2" }), error: ({ name: "" }) })
+                        Qt.callLater(() => resolve(reply))
+                        return
+                    }
+                    if (nextErr && /^(chat-rename:|chat-pin:|chat-archive:|chat-delete:)/.test(req)) {
+                        const e = nextErr
+                        nextErr = ""
+                        const reply = replyObj.createObject(scene, { isError: true, value: "", error: ({ name: e }) })
+                        Qt.callLater(() => reject(reply))
+                        return
+                    }
+                    let value = pollViewReply("ready", 1, hexId(1), "0:0", null, { Rev: brokerRev })
+                    if (req.indexOf("chat-archive:") === 0) {
+                        brokerRev += 1
+                        brokerRows = rows.slice(0, 51).filter(r => r.ID !== hexId(2))
+                        value = viewReply("ready", 1, hexId(1), { Rev: brokerRev })
+                    }
+                    const reply = replyObj.createObject(scene, { isError: false, value: value, error: ({ name: "" }) })
+                    Qt.callLater(() => resolve(reply))
+                }
+            }
+            chat.pollNow()
+            tryCompare(chat, "pending", false, 2000)
+            mouseClick(findByName(chat, "aiHeaderHistory", [], false))
+            tryVerify(() => collectHistoryPage(chat) !== null && collectHistoryPage(chat).rowCount === 50, 2000)
+            const page = collectHistoryPage(chat)
+            const lv = findByName(page, "aiHistoryList", [], false)
+
+            // Trigger nextError strip at bottom.
+            nextFailList = true
+            lv.positionViewAtIndex(49, ListView.End)
+            lv.forceLayout()
+            tryVerify(() => page.nextError, 2000)
+
+            // Trigger NoRoom error strip below the list; verify words.
+            nextErr = "org.example.NoRoom"
+            page.requestPin(hexId(1), true)
+            tryVerify(() => !chat.pending && !page.busy && page.actionErrorText !== "", 2000)
+            compare(page.actionErrorText, "Lịch sử đã đầy 50 MiB.")
+
+            // Trigger other refusal -> "Không lưu được lịch sử."
+            nextErr = "org.example.HistoryError"
+            page.requestPin(hexId(1), true)
+            tryVerify(() => !chat.pending && !page.busy && page.actionErrorText === "Không lưu được lịch sử.", 2000)
+
+            // Archive row 2 -> clears error strip and shows undoStrip.
+            page.requestArchive(hexId(2), true)
+            tryVerify(() => !chat.pending && !page.busy && page.undoItem !== null && page.actionErrorText === "", 2000)
+            // Trigger nextError while undoStrip is visible (and an action error too) -> all sit below list, none overlaps.
+            nextFailList = true
+            lv.positionViewAtIndex(lv.count - 1, ListView.End)
+            lv.forceLayout()
+            tryVerify(() => page.nextError, 2000)
+            // Pin fails with ChatBusy, then next page fails too; verify all 3 bottom strips stack without overlap.
+            nextErr = "org.example.ChatBusy"
+            nextFailList = true
+            page.requestPin(hexId(1), true)
+            tryVerify(() => !chat.pending && !page.busy && page.actionErrorText === "Dừng câu trả lời trước.", 2000)
+            tryVerify(() => page.nextError, 2000)
+            waitForPolish(page)
+            const body = findByName(page, "aiHistoryBody", [], false)
+            const nextStrip = findByName(page, "aiHistoryNextError", [], false)
+            const errStrip = findByName(page, "aiHistoryActionError", [], true)
+            const undoStrip = findByName(page, "aiHistoryUndoStrip", [], true)
+            verify(nextStrip && nextStrip.visible && errStrip && errStrip.visible && undoStrip && undoStrip.visible)
+            verify(body.mapToItem(chat, 0, body.height).y <= nextStrip.mapToItem(chat, 0, 0).y, "list must end above nextError")
+            verify(nextStrip.mapToItem(chat, 0, nextStrip.height).y <= errStrip.mapToItem(chat, 0, 0).y, "nextError must not overlap actionError")
+            verify(errStrip.mapToItem(chat, 0, errStrip.height).y <= undoStrip.mapToItem(chat, 0, 0).y, "actionError must not overlap undoStrip")
+            chat.sessionBus = baseBus
+        }
+
+        function test_critic_double_enter_two_actions_live_end_and_failed_phase() {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            const rows = [
+                historyRowObj(1, "Cuộc 1", "today", { time: "14:00", state: "live" }),
+                historyRowObj(2, "Cuộc 2", "today", { time: "14:01" })
+            ]
+            const held = []
+            let brokerRev = 1
+            let brokerRows = rows.slice()
+            let brokerLive = hexId(1)
+            let brokerState = "failed"
+            const baseBus = chat.sessionBus
+            chat.sessionBus = {
+                asyncCall: function(msg, resolve, reject) {
+                    const req = String(msg.arguments[0])
+                    scene.sentRequests.push(req)
+                    if (req.indexOf("history:") === 0) {
+                        const r = replyObj.createObject(scene, { isError: false, value: historyListJson(brokerRows, { rev: brokerRev, total: brokerRows.length }), error: ({ name: "" }) })
+                        Qt.callLater(() => resolve(r))
+                        return
+                    }
+                    if (/^(chat-rename:|chat-pin:|chat-archive:|chat-delete:)/.test(req)) {
+                        held.push({ req: req, resolve: resolve })
+                        return
+                    }
+                    const r = replyObj.createObject(scene, { isError: false, value: pollViewReply(brokerState, 1, hexId(1), "0:0", null, { Live: brokerLive, Rev: brokerRev }), error: ({ name: "" }) })
+                    Qt.callLater(() => resolve(r))
+                }
+            }
+            chat.pollNow()
+            tryCompare(chat, "pending", false, 2000)
+            mouseClick(findByName(chat, "aiHeaderHistory", [], false))
+            tryVerify(() => collectHistoryPage(chat) !== null && collectHistoryPage(chat).rowCount === 2, 2000)
+            const page = collectHistoryPage(chat)
+
+            // 1. Live conversation ends while its row menu is open.
+            let rItems = visibleHistoryRows(page, chat)
+            mouseClick(rItems[0], 40, rItems[0].height / 2, Qt.RightButton)
+            tryCompare(page, "rowMenuOpen", true, 1000)
+            verify(findTextInItem(page.rowMenuItem.contentItem, "Dừng câu trả lời trước.") !== null)
+            chat.liveChat = ""
+            waitForPolish(popupLayout)
+            verify(findTextInItem(page.rowMenuItem.contentItem, "Dừng câu trả lời trước.") === null, "note must vanish when live ends")
+            const mRows = findMenuRowItems(page.rowMenuItem)
+            compare(mRows[2].enabled, true, "Lưu trữ must become enabled when live ends")
+            compare(mRows[4].enabled, true, "Xóa… must become enabled when live ends")
+            page.closeMenus()
+
+            // 2. Enter twice while rename is in flight sends only one chat-rename:.
+            scene.sentRequests = []
+            rItems = visibleHistoryRows(page, chat)
+            mouseClick(rItems[1], 40, rItems[1].height / 2, Qt.RightButton)
+            tryCompare(page, "rowMenuOpen", true, 1000)
+            findMenuRowItems(page.rowMenuItem).find(r => r.text === "Đổi tên").clicked()
+            tryVerify(() => findByName(rItems[1], "aiHistoryRenameInput", [], false) !== null, 1000)
+            findByName(rItems[1], "aiHistoryRenameInput", [], false).text = "Tên mới"
+            keyClick(Qt.Key_Return)
+            keyClick(Qt.Key_Return)
+            // Also try archiving the same row while rename is in flight.
+            page.requestArchive(hexId(2), true)
+            wait(20)
+            compare(scene.sentRequests.filter(r => r.indexOf("chat-rename:") === 0).length, 1, "Enter twice must send only one rename")
+            compare(scene.sentRequests.filter(r => r.indexOf("chat-archive:") === 0).length, 0, "second action on same row must be blocked")
+
+            // 3. Action queued during phase==="failed" is NOT dropped by drainQueue().
+            page.requestPin(hexId(1), true)
+            compare(held.length, 1)
+            brokerRev += 1
+            brokerRows = [rows[0], historyRowObj(2, "Tên mới", "today", { time: "14:01" })]
+            const first = held.shift()
+            first.resolve(replyObj.createObject(scene, { isError: false, value: viewReply("failed", 1, hexId(1), { Rev: brokerRev }), error: ({ name: "" }) }))
+            tryVerify(() => held.length === 1, 1000, "queued pin during failed phase must survive drainQueue")
+            compare(held[0].req.indexOf("chat-pin:") === 0, true)
+            const second = held.shift()
+            second.resolve(replyObj.createObject(scene, { isError: false, value: viewReply("failed", 1, hexId(1), { Rev: brokerRev }), error: ({ name: "" }) }))
+            tryVerify(() => !chat.pending && !page.busy, 2000)
+
+            // 4. Undo is gone after closing and reopening the page, and no timer keeps running.
+            page.showUndo(hexId(2), "Cuộc 2")
+            verify(page.undoItem !== null)
+            chat.closeHistory(true)
+            tryCompare(chat, "historyOpen", false, 1000)
+            scene.queuedReplies = [{ isError: false, value: historyListJson(brokerRows, { rev: brokerRev, total: 2 }) }]
+            mouseClick(findByName(chat, "aiHeaderHistory", [], false))
+            tryVerify(() => collectHistoryPage(chat) !== null && collectHistoryPage(chat).rowCount === 2, 2000)
+            compare(collectHistoryPage(chat).undoItem, null, "reopened page must not show stale undo strip")
+            chat.sessionBus = baseBus
+        }
+
+        function test_critic_vanish_sizes_titles_late_replies_counts_and_a11y() {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            const wide80 = "字".repeat(80)
+            const rtlTitle = "مرحبا بالعالم تجربة نص طويل من اليمين إلى اليسار"
+            const longWord = "W".repeat(80)
+            const rows = [
+                historyRowObj(1, wide80, "today", { time: "14:00", state: "current" }),
+                historyRowObj(2, rtlTitle, "today", { time: "14:01" }),
+                historyRowObj(3, longWord, "today", { time: "14:02" })
+            ]
+            let brokerRev = 1
+            let brokerRows = rows.slice()
+            let brokerArchived = false
+            const heldActions = []
+            const baseBus = chat.sessionBus
+            chat.sessionBus = {
+                asyncCall: function(msg, resolve, reject) {
+                    const req = String(msg.arguments[0])
+                    if (req.indexOf("history:") === 0) {
+                        const r = replyObj.createObject(scene, { isError: false, value: historyListJson(brokerRows, { rev: brokerRev, total: brokerRows.length, archived: brokerArchived ? 1 : 0 }), error: ({ name: "" }) })
+                        Qt.callLater(() => resolve(r))
+                        return
+                    }
+                    if (/^(chat-rename:|chat-pin:|chat-archive:|chat-delete:)/.test(req)) {
+                        heldActions.push({ req: req, resolve: resolve })
+                        return
+                    }
+                    const r = replyObj.createObject(scene, { isError: false, value: pollViewReply("streaming", 1, hexId(1), "0:0", null, { Live: hexId(99), Rev: brokerRev }), error: ({ name: "" }) })
+                    Qt.callLater(() => resolve(r))
+                }
+            }
+            chat.pollNow()
+            tryCompare(chat, "pending", false, 2000)
+            mouseClick(findByName(chat, "aiHeaderHistory", [], false))
+            tryVerify(() => collectHistoryPage(chat) !== null && collectHistoryPage(chat).rowCount === 3, 2000)
+            const page = collectHistoryPage(chat)
+            waitForPolish(page)
+
+            // 1. Accessible names of every icon button.
+            compare(findByName(chat, "aiHeaderBack", [], false).Accessible.name, "Quay lại")
+            compare(findByName(chat, "aiHeaderMore", [], false).Accessible.name, "Tùy chọn lịch sử")
+            const searchInp = findByName(page, "aiHistorySearchInput", [], false)
+            searchInp.text = "x"
+            waitForPolish(page)
+            compare(findByName(page, "aiHistorySearchClear", [], false).Accessible.name, "Xóa tìm kiếm")
+            searchInp.text = ""
+            waitForPolish(page)
+
+            // 2. 80 wide CJK chars, RTL, and unbroken word at 366 px stay inside row width.
+            const rItems = visibleHistoryRows(page, chat)
+            for (let i = 0; i < 3; ++i) {
+                const tItem = findByName(rItems[i], "aiHistoryRowTitle", [], false)
+                verify(tItem !== null && tItem.x + tItem.width <= rItems[i].width, "row " + i + " title overflowed")
+            }
+            page.showUndo(hexId(1), wide80)
+            waitForPolish(page)
+            const undoStrip = findByName(page, "aiHistoryUndoStrip", [], false)
+            const undoTxt = findByName(undoStrip, "aiStripText", [], false)
+            const undoAct = findByName(undoStrip, "aiStripAction", [], false)
+            verify(undoTxt.x + undoTxt.width <= undoAct.parent.x, "undo text overlapped Hoàn tác")
+            page.clearUndo()
+
+            // 3. Smallest size (366x200) and large size (600x800) with both top and bottom strips.
+            for (const sz of [{ w: 366, h: 200 }, { w: 600, h: 800 }]) {
+                host.width = sz.w
+                host.height = sz.h
+                page.showUndo(hexId(2), rtlTitle)
+                waitForPolish(chat)
+                const body = findByName(page, "aiHistoryBody", [], false)
+                const topS = findByName(page, "aiHistoryTopStrip", [], false)
+                const botS = findByName(page, "aiHistoryUndoStrip", [], false)
+                verify(body.height >= 0 && body.width > 0, "bad body size at " + sz.w + "x" + sz.h)
+                verify(topS.mapToItem(chat, 0, topS.height).y <= body.mapToItem(chat, 0, 0).y, "top strip overlapped body at " + sz.w + "x" + sz.h)
+                verify(body.mapToItem(chat, 0, body.height).y <= botS.mapToItem(chat, 0, 0).y, "body overlapped undo at " + sz.w + "x" + sz.h)
+                page.clearUndo()
+            }
+            host.width = 366
+            host.height = 350
+            waitForPolish(chat)
+
+            // 4. Row disappears while menu, rename, or confirmation is open -> closes & keeps visible focus.
+            mouseClick(rItems[2], 40, rItems[2].height / 2, Qt.RightButton)
+            tryCompare(page, "rowMenuOpen", true, 1000)
+            brokerRows = rows.slice(0, 2)
+            brokerRev += 1
+            chat.chatRev = brokerRev
+            tryVerify(() => !page.busy && page.rowCount === 2, 2000)
+            compare(page.rowMenuOpen, false, "menu must close when row vanishes")
+
+            let curRows = visibleHistoryRows(page, chat)
+            mouseClick(curRows[1], 40, curRows[1].height / 2, Qt.RightButton)
+            tryCompare(page, "rowMenuOpen", true, 1000)
+            findMenuRowItems(page.rowMenuItem).find(r => r.text === "Đổi tên").clicked()
+            tryVerify(() => page.editingRowId === hexId(2), 1000)
+            brokerRows = rows.slice(0, 1)
+            brokerRev += 1
+            chat.chatRev = brokerRev
+            tryVerify(() => !page.busy && page.rowCount === 1, 2000)
+            compare(page.editingRowId, "", "rename must close when row vanishes")
+            compare(visibleHistoryRows(page, chat)[0].activeFocus, true, "focus must move to previous row when renamed row vanishes")
+            compare(visibleHistoryRows(page, chat)[0].visualFocus, true, "focus ring must be visible when renamed row vanishes")
+
+            curRows = visibleHistoryRows(page, chat)
+            mouseClick(curRows[0], 40, curRows[0].height / 2, Qt.RightButton)
+            tryCompare(page, "rowMenuOpen", true, 1000)
+            findMenuRowItems(page.rowMenuItem).find(r => r.text === "Xóa…").clicked()
+            tryVerify(() => page.confirmRowId === hexId(1), 1000)
+            brokerRows = []
+            brokerRev += 1
+            chat.chatRev = brokerRev
+            tryVerify(() => !page.busy && page.rowCount === 0, 2000)
+            compare(page.confirmRowId, "", "confirm must close when row vanishes")
+            compare(searchInp.activeFocus, true, "focus must return to searchInput when confirmed row vanishes")
+
+            // 5. Action reply arriving after switching into Archive does not show undo strip in Archive.
+            brokerRows = rows.slice()
+            brokerRev += 1
+            chat.chatRev = brokerRev
+            tryVerify(() => !page.busy && page.rowCount === 3, 2000)
+            page.requestArchive(hexId(2), true)
+            compare(heldActions.length, 1)
+            brokerArchived = true
+            page.setArchived(true)
+            tryVerify(() => !page.busy && page.shown.archived, 2000)
+            brokerRev += 1
+            heldActions.shift().resolve(replyObj.createObject(scene, { isError: false, value: viewReply("streaming", 1, hexId(1), { Live: hexId(99), Rev: brokerRev }), error: ({ name: "" }) }))
+            tryVerify(() => !chat.pending && !page.busy, 2000)
+            compare(page.undoItem, null, "archive reply arriving inside Archive must not show undo strip")
+            compare(findByName(chat, "aiHeaderBack", [], false).Accessible.name, "Quay lại lịch sử")
+
+            // 6. Delete reply arriving after page closed still drops QML draft cleanly.
+            AiDraft.set(hexId(3), "Nháp sẽ xóa", 4)
+            page.beginDelete(hexId(3))
+            page.confirmDelete()
+            compare(heldActions.length, 1)
+            chat.closeHistory(true)
+            tryCompare(chat, "historyOpen", false, 1000)
+            brokerRev += 1
+            heldActions.shift().resolve(replyObj.createObject(scene, { isError: false, value: viewReply("streaming", 1, hexId(1), { Live: hexId(99), Rev: brokerRev }), error: ({ name: "" }) }))
+            tryCompare(chat, "pending", false, 2000)
+            compare(AiDraft.get(hexId(3)).text, "", "delete reply after close must still drop draft")
+
+            // 7. Counts: 0, 1, 50, 51, 150.
+            brokerArchived = false
+            for (const cnt of [0, 1, 50, 51, 150]) {
+                const full = []
+                for (let i = 1; i <= cnt; ++i)
+                    full.push(historyRowObj(i, "Cuộc " + i, "today", { time: "10:00" }))
+                chat.sessionBus = {
+                    asyncCall: function(msg, resolve) {
+                        const req = String(msg.arguments[0])
+                        if (req.indexOf("history:") === 0) {
+                            const p = JSON.parse(req.slice("history:".length))
+                            const start = p.Cursor === "" ? 0 : Number(p.Cursor)
+                            const slice = full.slice(start, start + 50)
+                            const next = start + 50 < cnt ? String(start + 50) : ""
+                            const r = replyObj.createObject(scene, { isError: false, value: historyListJson(slice, { rev: brokerRev, total: cnt, next: next }), error: ({ name: "" }) })
+                            Qt.callLater(() => resolve(r))
+                            return
+                        }
+                        const r = replyObj.createObject(scene, { isError: false, value: pollViewReply("ready", 1, hexId(1), "0:0", null, { Rev: brokerRev }), error: ({ name: "" }) })
+                        Qt.callLater(() => resolve(r))
+                    }
+                }
+                chat.openHistory()
+                tryVerify(() => collectHistoryPage(chat) !== null && !collectHistoryPage(chat).busy, 2000)
+                const p = collectHistoryPage(chat)
+                const lv = findByName(p, "aiHistoryList", [], false)
+                while (p.shown.next !== "" && !p.shown.stalled) {
+                    lv.positionViewAtIndex(lv.count - 1, ListView.End)
+                    lv.forceLayout()
+                    tryVerify(() => p.busy, 1000)
+                    tryVerify(() => !p.busy, 2000)
+                }
+                compare(p.rowCount, cnt, "count mismatch for " + cnt)
+                chat.closeHistory(false)
+                tryCompare(chat, "historyOpen", false, 1000)
+            }
+            chat.sessionBus = baseBus
+        }
+
+        function test_keyboard_action_focus_strip_and_rows_data() {
+            const actions = ["rename", "pin", "unpin", "archive", "unarchive", "undo", "delete"]
+            const outcomes = ["accepted", "refused", "lost"]
+            const out = []
+            for (const act of actions) {
+                for (const outcome of outcomes)
+                    out.push({ tag: act + "-" + outcome, act: act, outcome: outcome })
+            }
+            return out
+        }
+
+        function test_keyboard_action_focus_strip_and_rows(d) {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            const isUnpin = d.act === "unpin"
+            const isArchiveView = d.act === "unarchive"
+            const baseRows = []
+            if (isUnpin) {
+                baseRows.push(historyRowObj(1, "Cuộc ghim", "pinned", { time: "20:00", pinned: true }))
+                for (let i = 2; i <= 16; ++i)
+                    baseRows.push(historyRowObj(i, "Cuộc " + i, i <= 12 ? "today" : "week", { time: "14:" + (i < 10 ? "0" : "") + i }))
+            } else {
+                baseRows.push(historyRowObj(1, "Cuộc 1", isArchiveView ? "today" : "pinned", { time: "20:00", pinned: !isArchiveView }))
+                baseRows.push(historyRowObj(2, "Cuộc 2", "today", { time: "14:32" }))
+                baseRows.push(historyRowObj(3, "Cuộc 3", "yesterday", { time: "17:05" }))
+            }
+
+            let brokerRev = 1
+            let brokerRows = baseRows.slice()
+            let brokerArchived = isArchiveView ? 3 : 0
+            let failNext = d.outcome === "refused" ? "org.example.ChatBusy"
+                : d.outcome === "lost" ? "org.freedesktop.DBus.Error.NoReply" : ""
+            const baseBus = chat.sessionBus
+            chat.sessionBus = {
+                asyncCall: function(msg, resolve, reject) {
+                    const req = String(msg.arguments[0])
+                    scene.sentRequests.push(req)
+                    if (req.indexOf("history:") === 0) {
+                        const r = replyObj.createObject(scene, {
+                            isError: false,
+                            value: historyListJson(brokerRows, { rev: brokerRev, archived: brokerArchived, total: brokerRows.length }),
+                            error: ({ name: "" })
+                        })
+                        Qt.callLater(() => resolve(r))
+                        return
+                    }
+                    if (/^(chat-rename:|chat-pin:|chat-archive:|chat-delete:)/.test(req)) {
+                        if (failNext !== "") {
+                            const e = failNext
+                            failNext = ""
+                            const r = replyObj.createObject(scene, { isError: true, value: "", error: ({ name: e }) })
+                            Qt.callLater(() => reject(r))
+                            return
+                        }
+                        brokerRev += 1
+                        if (req.indexOf("chat-rename:") === 0) {
+                            const p = JSON.parse(req.slice("chat-rename:".length))
+                            brokerRows = brokerRows.map(x => x.ID === p.ID ? Object.assign({}, x, { Title: p.Title }) : x)
+                        } else if (req.indexOf("chat-pin:") === 0) {
+                            const p = JSON.parse(req.slice("chat-pin:".length))
+                            if (p.On) {
+                                const hit = brokerRows.find(x => x.ID === p.ID)
+                                const rest = brokerRows.filter(x => x.ID !== p.ID)
+                                brokerRows = [Object.assign({}, hit, { Pinned: true, Group: "pinned" })].concat(rest)
+                            } else {
+                                const hit = brokerRows.find(x => x.ID === p.ID)
+                                const rest = brokerRows.filter(x => x.ID !== p.ID)
+                                const upd = Object.assign({}, hit, { Pinned: false, Group: "week" })
+                                brokerRows = rest.slice(0, 12).concat([upd], rest.slice(12))
+                            }
+                        } else if (req.indexOf("chat-archive:") === 0) {
+                            const p = JSON.parse(req.slice("chat-archive:".length))
+                            if ((p.On && !isArchiveView) || (!p.On && isArchiveView)) {
+                                brokerRows = brokerRows.filter(x => x.ID !== p.IDs[0])
+                                brokerArchived += p.On ? 1 : -1
+                            } else if (!p.On && !isArchiveView) {
+                                brokerRows = baseRows.slice()
+                                brokerArchived = 0
+                            }
+                        } else if (req.indexOf("chat-delete:") === 0) {
+                            const p = JSON.parse(req.slice("chat-delete:".length))
+                            brokerRows = brokerRows.filter(x => x.ID !== p.IDs[0])
+                        }
+                        const r = replyObj.createObject(scene, {
+                            isError: false,
+                            value: viewReply("ready", 1, hexId(99), { Rev: brokerRev }),
+                            error: ({ name: "" })
+                        })
+                        Qt.callLater(() => resolve(r))
+                        return
+                    }
+                    const r = replyObj.createObject(scene, {
+                        isError: false,
+                        value: pollViewReply("ready", 1, hexId(99), "0:0", null, { Rev: brokerRev }),
+                        error: ({ name: "" })
+                    })
+                    Qt.callLater(() => resolve(r))
+                }
+            }
+            chat.pollNow()
+            tryCompare(chat, "pending", false, 2000)
+            mouseClick(findByName(chat, "aiHeaderHistory", [], false))
+            tryVerify(() => collectHistoryPage(chat) !== null && collectHistoryPage(chat).rowCount === baseRows.length, 2000)
+            const page = collectHistoryPage(chat)
+            const lv = findByName(page, "aiHistoryList", [], false)
+
+            if (isArchiveView) {
+                page.setArchived(true)
+                tryVerify(() => !page.busy && page.shown.archived && page.rowCount === 3, 2000)
+            }
+
+            if (d.act === "undo") {
+                // First archive row 1 (Cuộc 2) so undoStrip appears, then activate Hoàn tác by keyboard.
+                const saveFail = failNext
+                failNext = ""
+                brokerRev += 1
+                page.requestArchive(hexId(2), true)
+                tryVerify(() => !chat.pending && !page.busy && page.undoItem !== null && page.rowCount === 2, 2000)
+                failNext = saveFail
+                const undoBtn = findByName(findByName(page, "aiHistoryUndoStrip", [], false), "aiStripAction", [], false)
+                undoBtn.forceActiveFocus(Qt.TabFocusReason)
+                tryCompare(undoBtn, "visualFocus", true, 500)
+                keyClick(Qt.Key_Return)
+            } else {
+                const searchInp = findByName(page, "aiHistorySearchInput", [], false)
+                searchInp.forceActiveFocus(Qt.TabFocusReason)
+                keyClick(Qt.Key_Tab)
+                if (!isUnpin)
+                    keyClick(Qt.Key_Down)
+                waitForPolish(page)
+                keyClick(Qt.Key_Menu)
+                tryCompare(page, "rowMenuOpen", true, 1000)
+                if (d.act === "pin" || d.act === "unpin") {
+                    keyClick(Qt.Key_Return)
+                } else if (d.act === "rename") {
+                    keyClick(Qt.Key_Down)
+                    keyClick(Qt.Key_Return)
+                    tryVerify(() => page.editingRowId === hexId(2), 1000)
+                    const inp = findByName(lv.itemAtIndex(1).rowItem, "aiHistoryRenameInput", [], false)
+                    inp.text = "Tên mới"
+                    keyClick(Qt.Key_Return)
+                } else if (d.act === "archive") {
+                    keyClick(Qt.Key_Down)
+                    keyClick(Qt.Key_Down)
+                    keyClick(Qt.Key_Return)
+                } else if (d.act === "unarchive") {
+                    keyClick(Qt.Key_Down)
+                    keyClick(Qt.Key_Return)
+                } else if (d.act === "delete") {
+                    keyClick(Qt.Key_Down)
+                    keyClick(Qt.Key_Down)
+                    keyClick(Qt.Key_Down)
+                    keyClick(Qt.Key_Return)
+                    tryVerify(() => page.confirmRowId === hexId(2), 1000)
+                    keyClick(Qt.Key_Tab)
+                    keyClick(Qt.Key_Return)
+                }
+            }
+
+            tryVerify(() => !chat.pending && !page.busy, 2000)
+            wait(20)
+            waitForPolish(page)
+
+            const errStrip = findByName(page, "aiHistoryActionError", [], true)
+            const undoStrip = findByName(page, "aiHistoryUndoStrip", [], true)
+            const activeItem = chat.Window.window.activeFocusItem
+            verify(activeItem !== null, d.tag + ": activeFocusItem must not be null")
+
+            // Strip assertions.
+            if (d.outcome === "refused") {
+                verify(errStrip.visible, d.tag + ": error strip must be visible")
+                compare(errStrip.text, "Dừng câu trả lời trước.", d.tag + ": error strip text")
+                compare(undoStrip.visible, d.act === "undo", d.tag + ": undo strip visibility")
+            } else if (d.outcome === "lost") {
+                compare(errStrip.visible, false, d.tag + ": lost reply must show no error strip")
+                compare(undoStrip.visible, d.act === "undo", d.tag + ": undo strip visibility")
+            } else {
+                compare(errStrip.visible, false, d.tag + ": accepted action must show no error strip")
+                compare(undoStrip.visible, d.act === "archive", d.tag + ": undo strip only on accepted archive")
+                if (d.act === "archive")
+                    compare(findByName(undoStrip, "aiStripText", [], false).text, "Đã lưu trữ “Cuộc 2”")
+            }
+
+            // Row and focus assertions.
+            // An accepted undo ends the strip at once, before the row is listed again:
+            // the focus goes to the next row and stays there.
+            const wantRowId = (d.outcome === "accepted" && (d.act === "archive" || d.act === "unarchive" || d.act === "delete" || d.act === "undo"))
+                ? hexId(3) : (isUnpin ? hexId(1) : hexId(2))
+            if (d.act === "rename" && d.outcome !== "accepted") {
+                compare(page.editingRowId, hexId(2), d.tag + ": rename stays open on " + d.outcome)
+                const del = lv.itemAtIndex(1)
+                const inp = findByName(del.rowItem, "aiHistoryRenameInput", [], false)
+                compare(inp.activeFocus, true, d.tag + ": focus stays on renameInput")
+                compare(del.rowItem.background.border.width, chat.theme.focus, d.tag + ": rename ring visible")
+                compare(page.shown.rows[1].title, "Cuộc 2", d.tag + ": row title unchanged")
+            } else if (d.act === "undo" && d.outcome !== "accepted") {
+                const undoBtn = findByName(undoStrip, "aiStripAction", [], false)
+                compare(undoBtn.activeFocus, true, d.tag + ": Hoàn tác keeps focus")
+                compare(undoBtn.visualFocus, true, d.tag + ": Hoàn tác keeps visible ring")
+                compare(page.rowCount, 2, d.tag + ": row stays archived")
+            } else {
+                const idx = page.findRowIndex(wantRowId)
+                verify(idx >= 0, d.tag + ": expected target row in list: " + wantRowId)
+                const del = lv.itemAtIndex(idx)
+                verify(del !== null && del.rowItem !== null, d.tag + ": focused row delegate must exist")
+                compare(del.rowItem.activeFocus, true, d.tag + ": focus must be on row " + wantRowId)
+                compare(del.rowItem.visualFocus, true, d.tag + ": focus ring must be visible on row " + wantRowId)
+                if (d.act === "rename")
+                    compare(page.shown.rows[idx].title, "Tên mới")
+                if (d.act === "pin")
+                    compare(page.shown.rows[idx].pinned, d.outcome === "accepted")
+                if (d.act === "unpin")
+                    compare(page.shown.rows[idx].pinned, d.outcome !== "accepted")
+                if (d.act === "archive" || d.act === "unarchive" || d.act === "delete")
+                    compare(page.rowCount, d.outcome === "accepted" ? 2 : 3)
+                if (d.act === "undo")
+                    compare(page.rowCount, 3)
+            }
+            chat.sessionBus = baseBus
+        }
+
+        function test_late_reply_and_archive_switch_clear_state() {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            const rows = [
+                historyRowObj(1, "Cuộc A", "today", { time: "14:00", state: "current" }),
+                historyRowObj(2, "Cuộc B", "today", { time: "14:01" })
+            ]
+            const held = []
+            let brokerRev = 1
+            let brokerRows = rows.slice()
+            let brokerArchived = false
+            const baseBus = chat.sessionBus
+            chat.sessionBus = {
+                asyncCall: function(msg, resolve) {
+                    const req = String(msg.arguments[0])
+                    if (req.indexOf("history:") === 0) {
+                        const r = replyObj.createObject(scene, {
+                            isError: false,
+                            value: historyListJson(brokerArchived ? [rows[1]] : brokerRows, { rev: brokerRev, archived: brokerArchived ? 1 : 0, total: brokerRows.length }),
+                            error: ({ name: "" })
+                        })
+                        Qt.callLater(() => resolve(r))
+                        return
+                    }
+                    if (/^(chat-archive:|chat-pin:|chat-rename:|chat-delete:)/.test(req)) {
+                        held.push({ req: req, resolve: resolve })
+                        return
+                    }
+                    const r = replyObj.createObject(scene, {
+                        isError: false,
+                        value: pollViewReply("ready", 1, hexId(1), "0:0", null, { Rev: brokerRev }),
+                        error: ({ name: "" })
+                    })
+                    Qt.callLater(() => resolve(r))
+                }
+            }
+            chat.pollNow()
+            tryCompare(chat, "pending", false, 2000)
+
+            // 1. Archive, close and reopen before reply arrives: late reply must NOT show blank undo strip.
+            mouseClick(findByName(chat, "aiHeaderHistory", [], false))
+            tryVerify(() => collectHistoryPage(chat) !== null && collectHistoryPage(chat).rowCount === 2, 2000)
+            let page = collectHistoryPage(chat)
+            page.requestArchive(hexId(2), true)
+            compare(held.length, 1)
+            chat.closeHistory(true)
+            tryCompare(chat, "historyOpen", false, 1000)
+            mouseClick(findByName(chat, "aiHeaderHistory", [], false))
+            tryVerify(() => collectHistoryPage(chat) !== null && collectHistoryPage(chat).rowCount === 2, 2000)
+            page = collectHistoryPage(chat)
+            brokerRev += 1
+            brokerRows = [rows[0]]
+            held.shift().resolve(replyObj.createObject(scene, { isError: false, value: viewReply("ready", 1, hexId(1), { Rev: brokerRev }), error: ({ name: "" }) }))
+            tryVerify(() => !chat.pending && !page.busy && page.rowCount === 1, 2000)
+            compare(page.undoItem, null, "late reply without open action must not show blank undo strip")
+
+            // 2. Archive, call setArchived(true) before reply arrives (while shown.archived is still false): no undo inside Archive.
+            brokerRows = rows.slice()
+            brokerRev += 1
+            chat.chatRev = brokerRev
+            tryVerify(() => !page.busy && page.rowCount === 2, 2000)
+            page.requestArchive(hexId(2), true)
+            compare(held.length, 1)
+            brokerArchived = true
+            page.setArchived(true)
+            // Deliver archive reply before the Archive history: list finishes.
+            brokerRev += 1
+            held.shift().resolve(replyObj.createObject(scene, { isError: false, value: viewReply("ready", 1, hexId(1), { Rev: brokerRev }), error: ({ name: "" }) }))
+            compare(page.undoItem, null, "archive reply after setArchived(true) must not open undo strip even before list loads")
+            tryVerify(() => !chat.pending && !page.busy && page.shown.archived, 2000)
+            compare(page.undoItem, null, "undo strip must stay absent inside Archive")
+
+            // 3. Entering and leaving Archive clears undo, error, rename and confirmation.
+            brokerArchived = false
+            page.setArchived(false)
+            tryVerify(() => !page.busy && !page.shown.archived && page.rowCount === 2, 2000)
+            page.showUndo(hexId(2), "Cuộc B")
+            page.actionErrorText = "Dừng câu trả lời trước."
+            page.beginRename(hexId(1))
+            brokerArchived = true
+            page.setArchived(true)
+            compare(page.undoItem, null, "entering Archive clears undo")
+            compare(page.actionErrorText, "", "entering Archive clears error")
+            compare(page.editingRowId, "", "entering Archive clears rename")
+            tryVerify(() => !page.busy && page.shown.archived, 2000)
+            page.beginDelete(hexId(2))
+            compare(page.confirmRowId, hexId(2))
+            page.actionErrorText = "Không lưu được lịch sử."
+            page.showUndo(hexId(1), "Cuộc A")
+            brokerArchived = false
+            page.setArchived(false)
+            compare(page.undoItem, null, "leaving Archive clears undo")
+            compare(page.actionErrorText, "", "leaving Archive clears error")
+            compare(page.confirmRowId, "", "leaving Archive clears confirm")
+            tryVerify(() => !page.busy && !page.shown.archived, 2000)
+            chat.sessionBus = baseBus
+        }
+
+        function test_hiding_strips_moves_focus_to_search() {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            const rows = [
+                historyRowObj(1, "Cuộc A", "today", { time: "14:00", state: "current" }),
+                historyRowObj(2, "Cuộc B", "today", { time: "14:01" })
+            ]
+            scene.queuedReplies = [{ isError: false, value: pollViewReply("streaming", 1, hexId(1), "0:0", null, { Live: hexId(99), Rev: 1 }) }]
+            chat.pollNow()
+            tryCompare(chat, "pending", false, 2000)
+            const pt = findTimers(chat, [], []).find(t => t.objectName === "aiPollTimer")
+            if (pt) pt.stop()
+            scene.queuedReplies = [{ isError: false, value: historyListJson(rows, { rev: 1, total: 2 }) }]
+            mouseClick(findByName(chat, "aiHeaderHistory", [], false))
+            tryVerify(() => collectHistoryPage(chat) !== null && collectHistoryPage(chat).rowCount === 2, 2000)
+            const page = collectHistoryPage(chat)
+            const searchInp = findByName(page, "aiHistorySearchInput", [], false)
+
+            // 1. undoTimer expires while Hoàn tác holds keyboard focus (archived row is no longer in list).
+            page.showUndo(hexId(99), "Cuộc đã lưu trữ")
+            waitForPolish(page)
+            const undoBtn = findByName(findByName(page, "aiHistoryUndoStrip", [], false), "aiStripAction", [], false)
+            undoBtn.forceActiveFocus(Qt.TabFocusReason)
+            tryCompare(undoBtn, "activeFocus", true, 500)
+            const undoTimer = findByName(page, "aiHistoryUndoTimer", [], true)
+            undoTimer.triggered()
+            waitForPolish(page)
+            compare(page.undoItem, null)
+            compare(undoBtn.activeFocus, false, "hidden Hoàn tác must not keep activeFocus")
+            compare(searchInp.activeFocus, true, "focus must move to searchInput when undoTimer expires")
+
+            // 2. waitingStripSpec becomes null while Dừng holds keyboard focus.
+            const topStrip = findByName(page, "aiHistoryTopStrip", [], false)
+            verify(topStrip.visible)
+            const acts = []
+            for (let i = 0; i < topStrip.children.length; ++i) {
+                const c = topStrip.children[i]
+                for (let j = 0; c.children && j < c.children.length; ++j)
+                    if (c.children[j].objectName === "aiStripAction")
+                        acts.push(c.children[j])
+            }
+            const stopBtn = acts.find(a => a.text === "Dừng")
+            verify(stopBtn !== null)
+            stopBtn.forceActiveFocus(Qt.TabFocusReason)
+            tryCompare(stopBtn, "activeFocus", true, 500)
+            chat.liveChat = ""
+            chat.phase = "ready"
+            waitForPolish(page)
+            compare(topStrip.visible, false)
+            compare(searchInp.activeFocus, true, "focus must move to searchInput when topStrip hides")
+        }
+
+        // A broker that lists what it is given and answers actions when told to.
+        function heldBroker(chat, rows) {
+            const broker = { held: [], rows: rows, rev: 1, view: 1 }
+            const answer = (resolve, reject, value, error) => {
+                const r = replyObj.createObject(scene, { isError: error !== "", value: value, error: ({ name: error }) })
+                Qt.callLater(() => error !== "" ? reject(r) : resolve(r))
+            }
+            chat.sessionBus = {
+                asyncCall: function(msg, resolve, reject) {
+                    const req = String(msg.arguments[0])
+                    if (req.indexOf("history:") === 0)
+                        answer(resolve, reject, historyListJson(broker.rows, { rev: broker.rev, total: broker.rows.length }), "")
+                    else if (/^(chat-archive:|chat-pin:|chat-rename:|chat-delete:)/.test(req))
+                        broker.held.push({ req: req, resolve: resolve, reject: reject })
+                    else
+                        answer(resolve, reject, pollViewReply("ready", broker.view, broker.view === 1 ? hexId(1) : hexId(9),
+                                                              "0:0", null, { Rev: broker.rev }), "")
+                }
+            }
+            broker.done = () => {
+                const h = broker.held.shift()
+                broker.rev += 1
+                answer(h.resolve, h.reject, viewReply("ready", broker.view, broker.view === 1 ? hexId(1) : hexId(9),
+                                                      { Rev: broker.rev }), "")
+            }
+            broker.fail = name => {
+                const h = broker.held.shift()
+                answer(h.resolve, h.reject, "", name)
+            }
+            chat.pollNow()
+            tryCompare(chat, "pending", false, 2000)
+            return broker
+        }
+
+        function openedHistory(chat, count) {
+            mouseClick(findByName(chat, "aiHeaderHistory", [], false))
+            tryVerify(() => collectHistoryPage(chat) !== null && collectHistoryPage(chat).rowCount === count, 2000)
+            return collectHistoryPage(chat)
+        }
+
+        function test_a_reply_belongs_to_the_action_with_its_number_data() {
+            return [{ tag: "done" }, { tag: "refused" }, { tag: "lost" }]
+        }
+
+        // Every pair of two actions on one conversation: the first is still on its way
+        // when the page is closed, opened again and the second is asked for.
+        function test_a_reply_belongs_to_the_action_with_its_number(d) {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            const target = hexId(2)
+            const broker = heldBroker(chat, [historyRowObj(1, "Cuộc A", "today", { time: "14:00" }),
+                                             historyRowObj(2, "Cuộc B", "today", { time: "14:01" })])
+            const acts = {
+                rename: page => {
+                    page.beginRename(target)
+                    findByName(page, "aiHistoryRenameInput", [], false).text = "Tên mới"
+                    page.commitRename()
+                },
+                pin: page => page.requestPin(target, true),
+                archive: page => page.requestArchive(target, true),
+                delete: page => {
+                    page.beginDelete(target)
+                    page.confirmDelete()
+                },
+                undo: page => {
+                    page.showUndo(target, "Cuộc B")
+                    page.triggerUndo()
+                }
+            }
+            const names = Object.keys(acts)
+            const found = []
+            let pair = 0
+            for (const first of names) {
+                for (const second of names) {
+                    if (first === second)
+                        continue
+                    const refuse = (pair++ + (d.tag === "refused" ? 1 : 0)) % 2 === 1
+                    const what = first + " then " + second + (refuse ? " (refused)" : "") + ": "
+                    const expect = (got, want, field) => {
+                        if (got !== want)
+                            found.push(what + field + " is " + got + ", not " + want)
+                    }
+                    let page = openedHistory(chat, 2)
+                    acts[first](page)
+                    compare(broker.held.length, 1)
+                    chat.closeHistory(true)
+                    tryCompare(chat, "historyOpen", false, 1000)
+                    page = openedHistory(chat, 2)
+                    acts[second](page)
+
+                    if (d.tag === "done")
+                        broker.done()
+                    else
+                        broker.fail(d.tag === "refused" ? "org.example.ChatBusy" : "org.freedesktop.DBus.Error.NoReply")
+                    tryVerify(() => broker.held.length === 1, 2000, what + "the second request was not sent")
+                    verify(broker.held[0].req.indexOf('"No"') === -1, "the broker got " + broker.held[0].req)
+                    tryVerify(() => !page.busy, 2000)
+                    expect(page.hasOpenAction(target), true, "the second action still open")
+                    expect(page.actionErrorText, "", "error text")
+                    expect(page.undoItem ? page.undoItem.id : "", second === "undo" ? target : "", "undo strip")
+                    expect(page.editingRowId, second === "rename" ? target : "", "rename")
+                    expect(page.confirmRowId, second === "delete" ? target : "", "confirmation")
+
+                    if (refuse)
+                        broker.fail("org.example.ChatBusy")
+                    else
+                        broker.done()
+                    tryVerify(() => !chat.pending && !page.busy, 2000)
+                    expect(page.hasOpenAction(target), false, "the second action open after its reply")
+                    expect(page.actionErrorText, refuse ? "Dừng câu trả lời trước." : "", "error text after its reply")
+                    expect(page.confirmRowId, "", "confirmation after its reply")
+                    expect(page.editingRowId, second === "rename" && refuse ? target : "", "rename after its reply")
+                    const strip = second === "archive" && !refuse || second === "undo" && refuse ? target : ""
+                    expect(page.undoItem ? page.undoItem.id : "", strip, "undo strip after its reply")
+                    chat.closeHistory(true)
+                    tryCompare(chat, "historyOpen", false, 1000)
+                }
+            }
+            verify(found.length === 0, found.join("\n"))
+        }
+
+        function test_a_late_delete_of_the_shown_conversation_moves_nothing_data() {
+            return [{ tag: "rowMenu" }, { tag: "headerMenu" }, { tag: "row" }, { tag: "search" }, { tag: "rename" }]
+        }
+
+        function test_a_late_delete_of_the_shown_conversation_moves_nothing(d) {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            // The shown conversation is the lower row, so nothing above it moves when it goes.
+            const rows = [historyRowObj(2, "Cuộc B", "today", { time: "14:01" }),
+                          historyRowObj(1, "Cuộc A", "today", { time: "14:00" })]
+            const broker = heldBroker(chat, rows)
+            compare(chat.viewedChat, hexId(1))
+            const page = openedHistory(chat, 2)
+            page.beginDelete(hexId(1))
+            page.confirmDelete()
+            compare(broker.held.length, 1)
+
+            const list = findByName(page, "aiHistoryList", [], false)
+            const row = list.itemAtIndex(0).rowItem
+            if (d.tag === "rowMenu") {
+                mouseClick(row, 40, row.height / 2, Qt.RightButton)
+                tryCompare(page, "rowMenuOpen", true)
+            } else if (d.tag === "headerMenu") {
+                mouseClick(findByName(chat, "aiHeaderMore", [], false))
+                tryCompare(page, "historyMenuOpen", true)
+            } else if (d.tag === "row") {
+                row.forceActiveFocus(Qt.TabFocusReason)
+            } else if (d.tag === "search") {
+                findByName(page, "aiHistorySearchInput", [], false).forceActiveFocus(Qt.TabFocusReason)
+            } else {
+                page.beginRename(hexId(2))
+            }
+            wait(20)
+            const had = chat.Window.window.activeFocusItem
+            verify(had !== null)
+
+            broker.view = 2
+            broker.rows = [rows[0]]
+            broker.done()
+            tryVerify(() => chat.viewedChat === hexId(9) && page.rowCount === 1 && !chat.pending, 2000)
+            wait(20)
+            compare(page.rowMenuOpen, d.tag === "rowMenu")
+            compare(page.historyMenuOpen, d.tag === "headerMenu")
+            compare(page.editingRowId, d.tag === "rename" ? hexId(2) : "")
+            verify(chat.Window.window.activeFocusItem === had, "focus moved to "
+                   + chat.Window.window.activeFocusItem)
+        }
+
+        function test_rename_and_confirm_stay_alive_on_scroll_and_reload() {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            let brokerRev = 1
+            let brokerRows = []
+            for (let i = 1; i <= 30; ++i)
+                brokerRows.push(historyRowObj(i, "Cuộc " + i, "today", { time: "14:00" }))
+            const baseBus = chat.sessionBus
+            chat.sessionBus = {
+                asyncCall: function(msg, resolve) {
+                    const req = String(msg.arguments[0])
+                    if (req.indexOf("history:") === 0) {
+                        const r = replyObj.createObject(scene, {
+                            isError: false,
+                            value: historyListJson(brokerRows, { rev: brokerRev, total: brokerRows.length }),
+                            error: ({ name: "" })
+                        })
+                        Qt.callLater(() => resolve(r))
+                        return
+                    }
+                    const r = replyObj.createObject(scene, {
+                        isError: false,
+                        value: pollViewReply("ready", 1, hexId(99), "0:0", null, { Rev: brokerRev }),
+                        error: ({ name: "" })
+                    })
+                    Qt.callLater(() => resolve(r))
+                }
+            }
+            chat.pollNow()
+            tryCompare(chat, "pending", false, 2000)
+            mouseClick(findByName(chat, "aiHeaderHistory", [], false))
+            tryVerify(() => collectHistoryPage(chat) !== null && collectHistoryPage(chat).rowCount === 30, 2000)
+            const page = collectHistoryPage(chat)
+            const lv = findByName(page, "aiHistoryList", [], false)
+            const searchInp = findByName(page, "aiHistorySearchInput", [], false)
+
+            // 1. Rename row 2 (index 2, NOT row 0): keep focus, text, cursor, selection and composing across scroll AND reload.
+            const oldSlot2 = lv.itemAtIndex(2)
+            const oldRow2 = oldSlot2.rowItem
+            let destroyed2 = false
+            oldSlot2.Component.onDestruction.connect(() => { destroyed2 = true })
+            page.beginRename(hexId(3))
+            waitForPolish(page)
+            compare(lv.currentIndex, 2, "renaming row 2 must be ListView.currentIndex")
+            let inp = findByName(oldRow2, "aiHistoryRenameInput", [], false)
+            inp.text = "Đang soạn dở"
+            inp.select(10, 5) // backward selection: cursor at 5
+            compare(inp.selectionStart, 5, "initial selectionStart")
+            compare(inp.selectionEnd, 10, "initial selectionEnd")
+            oldRow2.composing = true
+            let focusDrops = 0
+            inp.activeFocusChanged.connect(() => { if (!inp.activeFocus) focusDrops += 1 })
+            tryCompare(inp, "activeFocus", true, 500)
+
+            // Scroll to bottom past cacheBuffer.
+            lv.contentY = lv.originY + lv.contentHeight - lv.height
+            lv.forceLayout()
+            waitForPolish(page)
+            wait(50)
+            compare(destroyed2, false, "renaming row 2 delegate must stay alive while scrolled away")
+            compare(inp.activeFocus, true, "renameInput must keep activeFocus while scrolled away")
+            compare(inp.selectionEnd, 10, "selectionEnd after scroll down")
+            compare(oldRow2.composing, true, "rename composing state must stay alive while scrolled away")
+
+            // Reload inserting a new row at index 0 (row 2 shifts to index 3).
+            brokerRows = [historyRowObj(99, "Mới trên cùng", "today", { time: "15:00" })].concat(brokerRows)
+            brokerRev += 1
+            chat.chatRev = brokerRev
+            tryVerify(() => !page.busy && page.rowCount === 31, 2000)
+            compare(destroyed2, false, "renaming row delegate must stay alive across reload")
+            compare(focusDrops, 0, "renameInput must never drop focus during scroll or reload")
+            compare(inp.selectionEnd, 10, "selectionEnd after reload")
+            compare(lv.currentIndex, 3, "currentIndex must follow shifted row to index 3")
+
+            // Scroll back up to index 3.
+            lv.positionViewAtIndex(3, ListView.Beginning)
+            lv.forceLayout()
+            waitForPolish(page)
+            compare(lv.itemAtIndex(3).rowItem, oldRow2, "same rowItem must be reused")
+            compare(inp.text, "Đang soạn dở")
+            compare(inp.selectionStart, 5)
+            compare(inp.selectionEnd, 10)
+            compare(inp.cursorPosition, 5)
+            compare(inp.activeFocus, true, "renameInput must keep activeFocus after scroll + reload")
+            compare(oldRow2.composing, true)
+            oldRow2.composing = false
+            page.cancelRename()
+            compare(lv.currentIndex, -1, "currentIndex resets when rename ends")
+
+            // 2. Confirm row 2 stays alive on scroll while it has the focus; the search field ends it.
+            lv.positionViewAtIndex(2, ListView.Contain)
+            lv.forceLayout()
+            const confSlot = lv.itemAtIndex(2)
+            verify(confSlot !== null)
+            let confDestroyed = false
+            confSlot.Component.onDestruction.connect(() => { confDestroyed = true })
+            page.beginDelete(brokerRows[2].ID)
+            waitForPolish(page)
+            compare(lv.currentIndex, 2, "confirming row must be ListView.currentIndex")
+            lv.contentY = lv.originY + lv.contentHeight - lv.height
+            lv.forceLayout()
+            waitForPolish(page)
+            wait(50)
+            compare(confDestroyed, false, "confirming row delegate must stay alive while scrolled away")
+            lv.positionViewAtIndex(2, ListView.Beginning)
+            lv.forceLayout()
+            waitForPolish(page)
+            compare(page.confirmRowId, brokerRows[2].ID)
+            searchInp.forceActiveFocus(Qt.TabFocusReason)
+            tryCompare(searchInp, "activeFocus", true, 500)
+            compare(page.confirmRowId, "", "the search field ends a confirmation")
+            compare(lv.currentIndex, -1, "currentIndex resets when confirm ends")
+            chat.sessionBus = baseBus
         }
     }
 }

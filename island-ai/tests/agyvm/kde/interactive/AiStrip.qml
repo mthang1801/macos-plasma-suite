@@ -8,12 +8,17 @@ Rectangle {
 
     required property AiTheme theme
     property string kind: "info"
+    property string iconName: ""
     property string text
     property string textObjectName: "aiStripText"
     // [{ text, primary, danger, run }]
     property var actions: []
     readonly property var actionList: actions && actions.length ? actions : []
     readonly property int actionCount: actionList.length
+
+    function actionAt(index) {
+        return actionButtons.itemAt(index)
+    }
 
     function containsItem(item) {
         for (let p = item; p; p = p.parent) {
@@ -23,30 +28,31 @@ Rectangle {
         return false
     }
 
-    readonly property bool oneRow: kind === "info"
+    readonly property bool isShelf: kind === "shelf"
+    readonly property bool oneRow: kind === "info" || isShelf
     readonly property color ink: kind === "error" ? theme.error : kind === "warning" ? theme.warning : theme.text
 
-    color: kind === "error" ? theme.errTint : kind === "warning" ? theme.warnTint : theme.bubble
+    color: isShelf ? theme.raised : kind === "error" ? theme.errTint : kind === "warning" ? theme.warnTint : theme.bubble
     radius: theme.radius
-    implicitHeight: oneRow ? theme.control + 8
+    implicitHeight: isShelf ? theme.shelf : oneRow ? theme.control + 8
         : 24 + words.height + (actionList.length > 0 ? 4 + theme.control : 0)
 
     // State is never shown by colour alone.
     AiGlyph {
         objectName: "aiStripIcon"
-        visible: !strip.oneRow
-        x: 12
-        y: 16
+        visible: !strip.oneRow || strip.isShelf
+        x: strip.isShelf ? 8 : 12
+        y: strip.isShelf ? Math.round((strip.height - height) / 2) : 16
         width: strip.theme.icon
-        name: strip.kind === "error" ? "error" : "warning"
+        name: strip.isShelf ? (strip.iconName || "archive") : strip.kind === "error" ? "error" : "warning"
         color: strip.ink
     }
 
     Text {
         id: words
         objectName: strip.textObjectName
-        readonly property real room: Math.max(0, (strip.oneRow ? buttons.x - 4 : strip.width - 12) - x)
-        x: strip.oneRow ? 8 : 36
+        readonly property real room: Math.max(0, (strip.oneRow ? buttons.x - (strip.isShelf ? 8 : 4) : strip.width - 12) - x)
+        x: strip.isShelf ? 32 : strip.oneRow ? 8 : 36
         y: strip.oneRow ? Math.round((strip.height - height) / 2) : 12
         width: Math.min(Math.ceil(implicitWidth), room)
         text: strip.text
@@ -54,20 +60,21 @@ Rectangle {
         wrapMode: strip.oneRow ? Text.NoWrap : Text.Wrap
         elide: strip.oneRow ? Text.ElideRight : Text.ElideNone
         font.family: strip.theme.sansFamily
-        font.pixelSize: strip.oneRow ? strip.theme.metaSize : strip.theme.labelSize
+        font.pixelSize: strip.oneRow && !strip.isShelf ? strip.theme.metaSize : strip.theme.labelSize
         font.weight: Font.Medium
         lineHeightMode: Text.FixedHeight
-        lineHeight: strip.oneRow ? strip.theme.metaLine : strip.theme.labelLine
+        lineHeight: strip.oneRow && !strip.isShelf ? strip.theme.metaLine : strip.theme.labelLine
         color: strip.ink
     }
 
     Row {
         id: buttons
-        x: strip.width - width - (strip.oneRow ? 8 : 12)
-        y: strip.oneRow ? 4 : words.y + words.height + 4
+        x: strip.width - width - (strip.isShelf ? 4 : strip.oneRow ? 8 : 12)
+        y: strip.oneRow ? Math.round((strip.height - height) / 2) : words.y + words.height + 4
         spacing: strip.oneRow ? 4 : 8
 
         Repeater {
+            id: actionButtons
             // By length, so that a rebound list keeps the buttons and their focus.
             model: strip.actionList.length
 
@@ -79,9 +86,9 @@ Rectangle {
                 text: entry.text || ""
                 primary: entry.primary === true
                 ink: entry.danger === true ? strip.theme.error : strip.oneRow ? strip.theme.accent : strip.ink
-                sidePadding: strip.oneRow ? 4 : 12
-                textSize: strip.oneRow ? strip.theme.metaSize : strip.theme.labelSize
-                textLine: strip.oneRow ? strip.theme.metaLine : strip.theme.labelLine
+                sidePadding: strip.isShelf ? 8 : strip.oneRow ? 4 : 12
+                textSize: strip.oneRow && !strip.isShelf ? strip.theme.metaSize : strip.theme.labelSize
+                textLine: strip.oneRow && !strip.isShelf ? strip.theme.metaLine : strip.theme.labelLine
                 onClicked: if (entry.run) entry.run()
             }
         }

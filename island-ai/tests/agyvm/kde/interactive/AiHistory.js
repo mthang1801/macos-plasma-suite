@@ -1,4 +1,5 @@
 .pragma library
+.import QtQuick 2.15 as Quick
 
 var serialSeq = 0
 
@@ -54,6 +55,68 @@ function cleanSearch(raw, maxBytes) {
         bytes += step
     }
     return out
+}
+
+// Trims and checks 1..maxRunes code points, rejecting control/bidi/line breaks to match store.Rename.
+function cleanTitle(raw, maxRunes) {
+    const s = String(raw || "")
+    let out = ""
+    for (let i = 0; i < s.length; ++i) {
+        let code = s.charCodeAt(i)
+        let ch = s.charAt(i)
+        if (code >= 0xD800 && code <= 0xDBFF && i + 1 < s.length) {
+            const lo = s.charCodeAt(i + 1)
+            if (lo >= 0xDC00 && lo <= 0xDFFF) {
+                code = 0x10000 + ((code - 0xD800) << 10) + (lo - 0xDC00)
+                ch += s.charAt(i + 1)
+                i += 1
+            } else {
+                continue
+            }
+        } else if (code >= 0xDC00 && code <= 0xDFFF) {
+            continue
+        }
+        if (code === 0x09) {
+            out += " "
+            continue
+        }
+        if (code < 0x20 || code === 0x7F || (code >= 0x80 && code <= 0x9F))
+            continue
+        if (code === 0x2028 || code === 0x2029 || (code >= 0x202A && code <= 0x202E)
+                || (code >= 0x2066 && code <= 0x2069) || code === 0x200E || code === 0x200F || code === 0x061C)
+            continue
+        out += ch
+    }
+    // Match Go strings.TrimSpace (does not trim U+FEFF unlike JS String.trim).
+    out = out.replace(/^[ \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]+|[ \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]+$/g, "")
+    if (out.length === 0)
+        return { text: "", valid: false }
+    let count = 0
+    for (let i = 0; i < out.length; ++i) {
+        const c = out.charCodeAt(i)
+        if (c >= 0xD800 && c <= 0xDBFF && i + 1 < out.length)
+            i += 1
+        count += 1
+    }
+    return { text: out, valid: count >= 1 && count <= maxRunes }
+}
+
+// The page's own number at the end of an action request.
+function actionNo(req) {
+    const m = /,"No":(\d+)\}$/.exec(String(req || ""))
+    return m ? Number(m[1]) : 0
+}
+
+// Broker refusals use approved texts only; lost replies show no strip.
+function actionErrorText(errName) {
+    const e = String(errName || "")
+    if (e === "org.example.ChatBusy")
+        return "Dừng câu trả lời trước."
+    if (e === "org.example.NoRoom")
+        return "Lịch sử đã đầy 50 MiB."
+    if (e.indexOf("org.example.") === 0)
+        return "Không lưu được lịch sử."
+    return ""
 }
 
 function groupLabel(group) {
@@ -352,4 +415,71 @@ function applyReply(load, shown, serial, data, error, maxBytes) {
         mode: "apply-refresh",
         added: []
     }
+}
+
+function isWithin(item, frame) {
+    for (let p = item; p; p = p.parent)
+        if (p === frame)
+            return true
+    return false
+}
+
+// Where the rows of the list are in its view.
+function wholeInList(list, item) {
+    const top = item.mapToItem(list, 0, 0).y
+    return top >= -0.5 && top + item.height <= list.height + 0.5
+}
+
+function rowInSight(list, index) {
+    const del = list.itemAtIndex(index)
+    if (!del)
+        return false
+    const top = del.rowItem.mapToItem(list, 0, 0).y
+    return top + del.rowItem.height > 0 && top < list.height
+}
+
+function nearestInView(list, index) {
+    let best = -1
+    for (let i = 0; i < list.count; ++i) {
+        const del = list.itemAtIndex(i)
+        if (del && wholeInList(list, del.rowItem) && (best < 0 || Math.abs(i - index) < Math.abs(best - index)))
+            best = i
+    }
+    return best
+}
+
+function capturePlace(list, menuRowId) {
+    const atTop = list.contentY <= list.originY + 1, anchors = []
+    let menuPos = null
+    for (let i = 0; i < list.count; ++i) {
+        const del = list.itemAtIndex(i)
+        if (!del || !del.rowItem)
+            continue
+        const top = del.rowItem.mapToItem(list, 0, 0).y
+        if (top + del.rowItem.height > 0 && top < list.height) {
+            anchors.push({ id: del.rowItem.chatId, index: i, offset: top })
+            if (menuRowId !== "" && del.rowItem.chatId === menuRowId)
+                menuPos = top
+        }
+    }
+    return { atTop: atTop, anchors: anchors, menuPos: menuPos }
+}
+
+// Holds a row that was in view; goes to the top when there is none.
+function restorePlace(list, rows, place) {
+    list.forceLayout()
+    const chosen = chooseAnchor(rows, place)
+    if (chosen) {
+        list.positionViewAtIndex(chosen.index, Quick.ListView.Beginning)
+        list.forceLayout()
+        const del = list.itemAtIndex(chosen.index)
+        if (del) {
+            const y = del.y + del.rowItem.mapToItem(del, 0, 0).y - chosen.offset
+            list.contentY = Math.max(list.originY, Math.min(list.originY + Math.max(0, list.contentHeight - list.height), y))
+            return
+        }
+    }
+    list.positionViewAtBeginning()
+    list.forceLayout()
+    list.contentY = list.originY
 }
