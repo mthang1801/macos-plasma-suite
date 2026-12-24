@@ -2546,5 +2546,8 @@ after the last answer once more.
 * In the VM trial a broker that is killed leaves its folder `/tmp/egress` behind,
   and the next one does not start until the VM is started again. The stored
   conversations are not affected. A restart of Plasma does not end the broker.
-* Whether Gemini remembers the earlier messages of a reopened conversation has
-  not been tried with a real account.
+* Reopening a conversation was tried with a real account on 25 December 2026, in
+  four turns: a word was sent, a second conversation was held, and the first was
+  opened again. Gemini knew the word, and knew it again after the model was
+  changed. This was within one run of the VM. Reopening after a restart of the
+  CLI was tried with the scripted agent only.
