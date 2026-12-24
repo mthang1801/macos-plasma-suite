@@ -1,5 +1,6 @@
 import QtQuick
 import QtTest
+import org.kde.notificationmanager as NotificationManager
 import org.kde.plasma.plasma5support as Plasma5Support
 
 // NotificationRows.qml with a JS array as its source, and NotificationsController.qml with Plasma's
@@ -19,6 +20,7 @@ TestCase {
     // Output files of the senders that wait for an action, by notification id.
     property var answers: new Map()
     property bool desktopFileWritten: false
+    readonly property string chatKey: 'g:["","Chat",""]'
 
     function i18n(text, a) { return String(text).replace("%1", a); }
     function i18np(singular, plural, count) { return String(count === 1 ? singular : plural).replace("%1", count); }
@@ -272,6 +274,20 @@ TestCase {
         compare(difference(view.rows, source), "");
     }
 
+    // A sync reads the newest state: a wait that runs has nothing left to bring.
+    function test_a_sync_takes_the_waiting_one_with_it() {
+        const view = openRows([entry(1)]);
+        reads = 0;
+        view.schedule();
+        view.sync();
+        wait(3 * view.interval);
+        compare(reads, 1, "read again for nothing");
+        source = [entry(2)];
+        view.schedule();
+        tryVerify(function() { return view.rows.get(0).key === String(entry(2).key); }, 1000, "the later change is missing");
+        compare(reads, 2);
+    }
+
     function test_burst_is_throttled() {
         const view = openRows([entry(1)]);
         compare(view.interval, 100);
@@ -510,7 +526,44 @@ TestCase {
         compare(order.join(), "before 3,after 5");
     }
 
+    // The history's rows that did not change come as the same objects: they are not completed again.
+    function test_the_same_entry_is_not_completed_again() {
+        const kept = entries(5);
+        const view = createRows({ read: function() { return testCase.source.slice(); } });
+        source = kept;
+        view.active = true;
+        const first = view.shown.slice();
+        const log = watch(view.rows);
+        view.sync();
+        compare(view.shown.filter(function(row, i) { return row === first[i]; }).length, 5);
+        compare(log.changed.join(), "");
+
+        source = [kept[0], entry(2, { summary: "new summary" }), kept[2]];
+        view.sync();
+        compare(difference(view.rows, source), "");
+        compare(view.shown.filter(function(row) { return first.indexOf(row) >= 0; }).length, 2);
+        compare(view.rowOfEntry.size, 3, "rows remembered for entries that are gone");
+
+        // An entry that comes back is the row that is shown, with its details.
+        view.setDetails("n:3", true);
+        source = [kept[2]];
+        view.sync();
+        compare(view.rows.get(0).detailsExpanded, true);
+        compare(view.rowOfEntry.size, 1);
+        view.active = false;
+        compare(view.rowOfEntry.size, 0, "rows remembered while closed");
+    }
+
     // ---- NotificationsController ----
+
+    // These tests run without an agent: the controller then shows Plasma's grouped model, as before
+    // there was a history.
+    function test_without_the_agent_the_grouped_model_serves() {
+        createController();
+        compare(ctrl.usesHistory, false);
+        compare(ctrl.notificationsModel.groupMode, NotificationManager.Notifications.GroupApplicationsFlat);
+        compare(ctrl.notificationsModel.groupLimit, 1);
+    }
 
     function test_read_rows() {
         createController();
@@ -606,7 +659,7 @@ TestCase {
         compare(view.rows.count, 2);
         const header = view.rows.get(0);
         compare(header.isGroup, true);
-        compare(header.key, "g:Chat|");
+        compare(header.key, chatKey);
         compare(header.summary, "");
         compare(header.body, "");
         compare(header.hasDefaultAction, false);
@@ -617,12 +670,12 @@ TestCase {
         tryVerify(function() { return ctrl.readRows()[1].summary === "c3"; }, 5000);
         view.sync();
         compare(view.rows.count, 2);
-        compare(view.rows.get(0).key, "g:Chat|");
+        compare(view.rows.get(0).key, chatKey);
         compare(view.rows.get(0).notificationId, newest, "the group takes the id of its newest message");
         verify(firstId !== newest);
         compare(view.rows.get(0).groupCount, 3);
-        compare(log.removedKeys.indexOf("g:Chat|"), -1, "the group row was removed");
-        compare(log.insertedKeys.indexOf("g:Chat|"), -1, "the group row was inserted again");
+        compare(log.removedKeys.indexOf(chatKey), -1, "the group row was removed");
+        compare(log.insertedKeys.indexOf(chatKey), -1, "the group row was inserted again");
     }
 
     function test_group_key_uses_desktop_entry() {
@@ -637,7 +690,39 @@ TestCase {
         tryCount(2);
         const list = ctrl.readRows();
         compare(list[0].desktopEntry, "rows.test");
-        compare(list[0].key, "g:rows.test|host");
+        compare(list[0].key, 'g:["rows.test","Some Name","host"]');
+    }
+
+    // Plasma keeps two applications of one desktop entry apart. Their keys must not be told apart by
+    // their places, which change with every message.
+    function test_group_key_does_not_depend_on_its_place() {
+        if (!desktopFileWritten) {
+            skip("HOME is not a sandbox");
+        }
+        createController();
+        requireFunction("readRows");
+        const options = { hints: { "desktop-entry": "rows.test" } };
+        send("One", "a", options);
+        send("One", "b", options);
+        send("Two", "c", options);
+        send("Two", "d", options);
+        tryCount(4);
+        const headers = function() {
+            const found = {};
+            ctrl.readRows().forEach(function(row) {
+                if (row.isGroup) {
+                    found[row.appName] = row.key;
+                }
+            });
+            return found;
+        };
+        const before = headers();
+        compare(Object.keys(before).sort().join(), "One,Two", "not two groups");
+        verify(before.One !== before.Two);
+        send("One", "e", options);
+        tryVerify(function() { return ctrl.readRows()[1].summary === "e"; }, 3000, "One did not move up");
+        compare(headers().One, before.One, "One's header changed its key");
+        compare(headers().Two, before.Two, "Two's header changed its key");
     }
 
     // Two groups whose application and origin names build the same key text.
@@ -706,14 +791,14 @@ TestCase {
         const g1 = send("G", "g1", { actions: [["default", "Open"], ["reply", "Reply"]] });
         const g2 = send("G", "g2", { actions: [["default", "Open"], ["reply", "Reply"]] });
         tryCount(3);
-        compare(ctrl.invokeAction("g:G|", null, null), false);
-        compare(ctrl.invokeAction("g:G|", "reply", null), false);
+        compare(ctrl.invokeAction('g:["","G",""]', null, null), false);
+        compare(ctrl.invokeAction('g:["","G",""]', "reply", null), false);
         wait(150);
         compare(ctrl.notificationsModel.count, 3);
         compare(answer(g1) + answer(g2), "", "a group row invoked an action");
 
         // Closing a group row closes the group, as before.
-        ctrl.closeRow("g:G|");
+        ctrl.closeRow('g:["","G",""]');
         tryCount(1);
         compare(ctrl.rowForKey("n:" + d), 0);
     }
@@ -727,14 +812,14 @@ TestCase {
         send("Chat", "c3");
         send("Other", "o1");
         tryCount(3);
-        ctrl.toggleGroup("g:Chat|");
+        ctrl.toggleGroup(chatKey);
         tryCount(5);
         let list = ctrl.readRows();
         compare(list.map(function(e) { return e.summary; }).join(), "o1,,c3,c2,c1");
         compare(list[1].groupExpanded, true);
         compare(list[1].groupCount, 3);
         compare(list.map(function(e) { return e.isInGroup; }).join(), "false,false,true,true,true");
-        ctrl.toggleGroup("g:Chat|");
+        ctrl.toggleGroup(chatKey);
         tryCount(3);
         compare(ctrl.readRows()[1].groupExpanded, false);
     }

@@ -41,6 +41,7 @@ Glass.GlassSurface {
                     text: (weatherData && weatherData.location && String(weatherData.location).length > 0)
                         ? String(weatherData.location)
                         : i18n("Weather")
+                    textFormat: Text.PlainText
                     font.pixelSize: 12
                     font.weight: Font.DemiBold
                     color: Glass.GlassTokens.textPrimary
@@ -62,6 +63,7 @@ Glass.GlassSurface {
                 text: (weatherData && weatherData.condition)
                     ? String(weatherData.condition)
                     : i18n("Unavailable")
+                textFormat: Text.PlainText
                 font.pixelSize: 11
                 color: Glass.GlassTokens.textSecondary
                 elide: Text.ElideRight

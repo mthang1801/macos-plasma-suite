@@ -147,6 +147,7 @@ PlasmoidItem {
     NotificationsController {
         id: notificationController
         sandboxMode: root.sandboxMode
+        panelOpen: drawerWindow.visible || root.expanded || !root.inPanel
         showWeatherWidget: Plasmoid.configuration.showWeatherWidget
         showDevicesWidget: Plasmoid.configuration.showDevicesWidget
         showWorldClocksWidget: Plasmoid.configuration.showWorldClocksWidget
