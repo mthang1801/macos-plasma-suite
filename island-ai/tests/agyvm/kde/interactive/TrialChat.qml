@@ -6,6 +6,7 @@ import QtQuick.Shapes
 import QtQuick.Templates as T
 
 import org.kde.kirigami as Kirigami
+import org.kde.kquickcontrolsaddons as KAddons
 import org.kde.plasma.workspace.dbus as DBus
 import "AiDraft.js" as AiDraft
 
@@ -51,13 +52,21 @@ Item {
     property string refusedReason: ""
     property bool historyOpen: false
     property int historyCallToken: 0
+    property int copyCallToken: 0
+    // The answer whose copy the page is still waiting to hear about.
+    property int copyMessage: 0
+    // The longest text the history store reads back.
+    readonly property int maxCopyBytes: 96 << 10
     readonly property bool dockActive: isShown && !historyOpen && !shareNoticeOpen
     readonly property alias historyPage: historyLoader.item
     readonly property bool chatsAllowed: phase !== "offline" && phase !== "login" && phase !== "closed"
     readonly property bool historyAllowed: transportActive && brokerConnected && chatsAllowed && note !== protocolErrorNote
         && inFlightRequest !== "logout" && requestQueue.indexOf("logout") === -1
     onHistoryAllowedChanged: {
-        if (!historyAllowed && historyOpen)
+        if (historyAllowed)
+            return
+        dropCopy()
+        if (historyOpen)
             closeHistory(false)
     }
     readonly property bool showingChatTitle: viewedChat.length > 0 && chatTitle.length > 0
@@ -105,6 +114,9 @@ Item {
     }
     property bool morePending: false
     property bool hasHydrated: false
+    // The page is not read to its end: a change of View emptied it (opening a
+    // conversation brings no page), or the last poll said there is more.
+    property bool pageOwed: false
     readonly property string stopCommand: smoke ? "stop" : "cancel"
     readonly property int maxQueueSize: 8
     property var requestQueue: []
@@ -489,6 +501,7 @@ Item {
         if (disposed || !historyAllowed || !dockActive)
             return
         sendWanted = ""
+        dropCopy()
         dragActive = false
         fileDialogLoader.active = false
         folderDialogLoader.active = false
@@ -570,6 +583,99 @@ Item {
         }
         sessionBus.asyncCall(serviceCall(req), received, received)
         return true
+    }
+
+    // Reads the stored answer part by part, beside the queue: nothing waits for it.
+    function copyAnswer(message) {
+        dropCopy()
+        if (disposed || !historyAllowed || !isShown || viewedChat.length === 0) {
+            panel.copyDone(message, false)
+            return
+        }
+        copyMessage = message
+        copyPart({ token: copyCallToken, chat: viewedChat, message: message, offset: 0, text: "" })
+    }
+
+    function dropCopy() {
+        copyCallToken += 1
+        const message = copyMessage
+        copyMessage = 0
+        if (message > 0 && !disposed)
+            panel.copyDone(message, false)
+    }
+
+    function copyPart(job) {
+        let settled = false
+        function received(call) {
+            try {
+                if (settled || !chat || chat.disposed || job.token !== chat.copyCallToken)
+                    return
+                settled = true
+                const part = call.isError ? null : chat.parseAnswerPart(call.value, job.offset)
+                if (part) {
+                    job.text += part.Text
+                    job.offset = part.Offset
+                    if (part.More) {
+                        chat.copyPart(job)
+                        return
+                    }
+                }
+                chat.copyMessage = 0
+                // Only answers with text have the button, so an empty one is wrong too.
+                panel.copyDone(job.message, part !== null && job.text.length > 0 && chat.writeClipboard(job.text))
+            } finally {
+                if (call)
+                    call.destroy()
+            }
+        }
+        const ask = { Chat: job.chat, Message: job.message, Offset: job.offset }
+        sessionBus.asyncCall(serviceCall("answer:" + JSON.stringify(ask)), received, received)
+    }
+
+    // null unless the part follows on from offset, which counts UTF-8 bytes.
+    function parseAnswerPart(raw, offset) {
+        let s
+        let bytes
+        try {
+            s = JSON.parse(String(raw))
+            if (!s || typeof s.Text !== "string" || typeof s.More !== "boolean")
+                return null
+            // Throws on half a surrogate pair.
+            bytes = encodeURIComponent(s.Text).replace(/%../g, "x").length
+        } catch (e) {
+            return null
+        }
+        if (s.Offset !== offset + bytes || s.Offset > maxCopyBytes || (s.More && bytes === 0))
+            return null
+        return s
+    }
+
+    function writeClipboard(text) {
+        clipboardLoader.active = true
+        const board = clipboardLoader.item
+        if (board)
+            board.content = text
+        clipboardLoader.active = false
+        return board !== null
+    }
+
+    function rateAnswer(message, value) {
+        if (disposed || !historyAllowed || viewedChat.length === 0
+                || !enqueue("rate:" + JSON.stringify({ Chat: viewedChat, Message: message, Value: value })))
+            panel.rateDone(message, false)
+    }
+
+    // Tells the page how a rating ended. Message numbers repeat in every conversation.
+    function finishRate(req, ok) {
+        if (disposed || !isRate(req))
+            return
+        const asked = JSON.parse(req.slice(5))
+        if (asked.Chat !== viewedChat)
+            return
+        if (ok)
+            panel.rateDone(asked.Message, true, asked.Value)
+        else
+            panel.rateDone(asked.Message, false)
     }
 
     function closeModelMenu(restoreFocus) {
@@ -1296,6 +1402,15 @@ Item {
         return ok
     }
 
+    function isRate(req) {
+        return typeof req === "string" && req.indexOf("rate:") === 0
+    }
+
+    // What changes the stored history: queued, kept and dropped alike.
+    function isHistoryChange(req) {
+        return isHistoryAction(req) || isRate(req)
+    }
+
     function deletedIdFrom(req) {
         if (typeof req !== "string" || req.indexOf("chat-delete:") !== 0)
             return ""
@@ -1337,6 +1452,7 @@ Item {
     function handleViewChanged(s, keepHistory) {
         if (!keepHistory)
             closeHistory(false)
+        dropCopy()
         panel.clearAll()
         // A history page that stays keeps its menu and the focus in it.
         closeMenus(keepHistory && historyLoader.item ? historyLoader.item.rowMenuItem : null)
@@ -1354,6 +1470,7 @@ Item {
             itemsModel.clear()
         cursor = "0:0"
         hasHydrated = false
+        pageOwed = true
         morePending = false
         refusedReason = ""
         resetReviewMode()
@@ -1385,6 +1502,8 @@ Item {
     }
 
     function clearQueue() {
+        for (const req of requestQueue)
+            finishRate(req, false)
         setQueue([])
         stopQueued = false
         // What was only queued will never be answered.
@@ -1402,7 +1521,7 @@ Item {
             return false
         }
         if (phase === "failed") {
-            const kept = requestQueue.filter(r => isHistoryNav(r) || isHistoryAction(r) || r === "logout")
+            const kept = requestQueue.filter(r => isHistoryNav(r) || isHistoryChange(r) || r === "logout")
             if (kept.length === 0) {
                 clearQueue()
                 return false
@@ -1417,7 +1536,7 @@ Item {
 
     // These read files, search or change history, for seconds at worst. Stop and sign-out do not wait for them.
     function isSlow(req) {
-        return /^(attach:|mention:|find:|folder-add:|paste$|chat-rename:|chat-pin:|chat-archive:|chat-delete:|chat-delete-all$)/.test(req)
+        return /^(attach:|mention:|find:|folder-add:|paste$|chat-rename:|chat-pin:|chat-archive:|chat-delete:|chat-delete-all$|rate:)/.test(req)
     }
 
     function enqueue(request) {
@@ -1446,7 +1565,8 @@ Item {
         }
         if (req === stopCommand && (stopQueued || inFlightRequest === stopCommand || requestQueue.indexOf(stopCommand) !== -1))
             return false
-        if (req === stopCommand && isSlow(inFlightRequest)) {
+        // Nor behind one that waits its turn.
+        if (req === stopCommand && (isSlow(inFlightRequest) || requestQueue.some(isSlow))) {
             stopQueued = true
             // The next poll shows the result, and a lost service.
             sessionBus.asyncCall(serviceCall(req), AiDraft.release, AiDraft.release)
@@ -1565,6 +1685,9 @@ Item {
         // The next good reply settles the turn, whatever its View. A reply with a
         // View then clears the page, so it has to be read from the start.
         brokerConnected = false
+        // A page already partly read is left as it is, under the error.
+        if (hasHydrated)
+            pageOwed = false
         if (viewNo > 0)
             hasHydrated = false
         if (phase !== "closed")
@@ -1830,6 +1953,7 @@ Item {
                 if (endedByUser)
                     chat.recEndRequested = false
                 if (!chat.transportActive) {
+                    chat.finishRate(req, false)
                     chat.clearQueue()
                     return
                 }
@@ -1895,6 +2019,14 @@ Item {
                         chat.schedulePoll()
                         return
                     }
+                    if (chat.isRate(req)) {
+                        chat.finishRate(req, false)
+                        if (chat.drainQueue())
+                            return
+                        // The broker reads the store again after a failure, and may show something else.
+                        chat.schedulePoll(true)
+                        return
+                    }
                     if (chat.isHistoryAction(req)) {
                         // Never repeat a mutating request; ChatBusy leaves the row as it was, and lost replies reload.
                         if (chat.historyOpen && historyLoader.item)
@@ -1937,6 +2069,7 @@ Item {
                 }
                 const s = chat.parseReply(call.value, isPoll)
                 if (!s) {
+                    chat.finishRate(req, false)
                     chat.protocolError()
                     return
                 }
@@ -1944,6 +2077,7 @@ Item {
                 const isFirstReply = !chat.brokerConnected
                 const draftRes = AiDraft.applyReply(s, req, isFirstReply, chat.composing)
                 if (draftRes.ignored) {
+                    chat.finishRate(req, false)
                     if (chat.drainQueue())
                         return
                     if (!isPoll || req !== "verified")
@@ -2001,9 +2135,12 @@ Item {
                     else if (req.indexOf("attach:") === 0 || req.indexOf("mention:") === 0 || req === "paste")
                         chat.clearDockNotice()
                 }
-                if (isPoll)
+                if (isPoll) {
                     chat.hasHydrated = true
+                    chat.pageOwed = Boolean(s.More)
+                }
                 chat.acceptPage(s, pageReplay)
+                chat.finishRate(req, true)
                 const nextRev = (!isLogoutOrClosed && hasView)
                     ? (s.Rev !== undefined ? Number(s.Rev) : 0) : chat.chatRev
                 if (chat.isHistoryAction(req) && chat.historyOpen && historyLoader.item)
@@ -2102,17 +2239,14 @@ Item {
                 if (chat.phase === "failed") {
                     chat.closeShareNotice(false)
                     chat.dragActive = false
-                    const kept = chat.requestQueue.filter(r => chat.isHistoryNav(r) || chat.isHistoryAction(r) || r === "logout")
+                    const kept = chat.requestQueue.filter(r => chat.isHistoryNav(r) || chat.isHistoryChange(r) || r === "logout")
                     chat.setQueue(kept)
                     chat.stopQueued = false
                     if (kept.length > 0) {
                         chat.drainQueue()
                         return
                     }
-                    // Opening a stored conversation while failed still needs polls to load its pages.
-                    if (chat.isHistoryNav(req))
-                        chat.schedulePoll(true)
-                    else if (isPoll && chat.morePending && chat.note !== chat.protocolErrorNote)
+                    if (isPoll && chat.morePending && chat.note !== chat.protocolErrorNote)
                         chat.schedulePoll()
                     return
                 }
@@ -2143,6 +2277,10 @@ Item {
                 }
                 chat.schedulePoll()
             } finally {
+                // An owed page is read however this request ends. Not after a poll, which would
+                // repeat itself, nor after a call that another has overtaken.
+                if (!isPoll && chat && !chat.disposed && serial === chat.callSerial && chat.pageOwed)
+                    chat.schedulePoll(true)
                 if (call)
                     call.destroy()
             }
@@ -2318,6 +2456,7 @@ Item {
         if (!isShown && (reviewModeBox.popup.visible || reviewModeBox.popup.opened))
             reviewModeBox.popup.close()
         if (!isShown) {
+            dropCopy()
             historyCallToken += 1
             if (historyLoader.item)
                 historyLoader.item.closeMenus()
@@ -2344,6 +2483,16 @@ Item {
             pollTimer.stop()
         }
         wasShown = isShown
+    }
+
+    // There for one write only: a Clipboard that stays follows every change of the system's.
+    Loader {
+        id: clipboardLoader
+        objectName: "aiClipboard"
+        active: false
+        sourceComponent: Component {
+            KAddons.Clipboard {}
+        }
     }
 
     ListModel {
@@ -2705,6 +2854,8 @@ Item {
             theme: aiTheme
             notice: chat.autoDemo ? "Auto chỉ minh họa · Công cụ bị khóa" : "Chạy trong môi trường cách ly, không dùng công cụ."
             errorNotice: chat.note
+            onCopyRequested: message => chat.copyAnswer(message)
+            onRateRequested: (message, value) => chat.rateAnswer(message, value)
             placeholderTitle: chat.phase === "ready" ? "Bạn muốn hỏi gì?" : ""
             placeholderText: chat.phase === "ready"
                 ? "Nhập câu hỏi hoặc thêm tệp bên dưới."

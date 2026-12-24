@@ -74,9 +74,18 @@ Shape {
         scale: Qt.size(glyph.width / 24, glyph.width / 24)
         strokeColor: glyph.color
         strokeWidth: glyph.weight * glyph.width / 24
-        fillColor: glyph.filled ? glyph.color : "transparent"
+        fillColor: "transparent"
         capStyle: ShapePath.RoundCap
         joinStyle: ShapePath.RoundJoin
         PathSvg { path: glyph.paths[glyph.name] }
+    }
+
+    // On its own: with fill and stroke in one path, Shape.CurveRenderer keeps
+    // the old stroke colour when the fill goes away.
+    ShapePath {
+        scale: Qt.size(glyph.width / 24, glyph.width / 24)
+        strokeWidth: -1
+        fillColor: glyph.color
+        PathSvg { path: glyph.filled ? glyph.paths[glyph.name] : "" }
     }
 }

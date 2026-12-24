@@ -3,6 +3,7 @@ import QtQuick.Controls as C
 import QtQuick.Layouts
 import QtQuick.Templates as T
 import QtTest
+import org.kde.kquickcontrolsaddons as KAddons
 import "AiDraft.js" as AiDraft
 import "drawing.js" as Drawing
 
@@ -13,6 +14,8 @@ Item {
 
     property var sentRequests: []
     property var queuedReplies: []
+    // When set, answers every poll and leaves the queue to the other calls.
+    property var pollReply: null
     property bool holdReplies: false
     property var heldCallbacks: []
     property int destroyedReplies: 0
@@ -38,7 +41,7 @@ Item {
         asyncCall: function(msg, resolve, reject) {
             const req = String(msg.arguments[0])
             scene.sentRequests.push(req)
-            const queued = scene.queuedReplies.shift()
+            const queued = scene.pollReply && req.indexOf("poll:") === 0 ? scene.pollReply : scene.queuedReplies.shift()
             const next = queued && typeof queued.fn === "function" ? queued.fn(req) : queued
             const reply = replyObj.createObject(scene, {
                 isError: Boolean(next && next.isError),
@@ -75,6 +78,7 @@ Item {
     Item { id: drawnPanel }
     DrawingCheck { id: drawing; test: historyTest; panel: drawnPanel }
     Component { id: stripComponent; AiStrip {} }
+    Component { id: boardComponent; KAddons.Clipboard {} }
 
     TestCase {
         id: historyTest
@@ -94,6 +98,7 @@ Item {
             scene.heldCallbacks = []
             scene.sentRequests = []
             scene.queuedReplies = []
+            scene.pollReply = null
             scene.destroyedReplies = 0
             host.visible = true
             host.width = 550
@@ -919,7 +924,8 @@ Item {
                 extra.Access = "open"
             }
 
-            scene.queuedReplies = [{ isError: false, value: pollViewReply(replyState, 2, "chat-view", "1:0", blocks, extra) }]
+            // A streaming conversation is polled again after 40 ms: an unanswered poll would end it in an error.
+            scene.pollReply = { isError: false, value: pollViewReply(replyState, 2, "chat-view", "1:0", blocks, extra) }
             chat.pollNow()
             tryCompare(chat, "pending", false, 2000)
 
@@ -1734,10 +1740,10 @@ Item {
         function test_stop_while_opening_stays_queued() {
             const chat = loadChat(false)
             chat.transportEnabled = true
-            scene.queuedReplies = [{
+            scene.pollReply = {
                 isError: false,
                 value: turnReply("opening", { poll: true, view: 2, chat: "chat-b", live: "chat-a", token: "tok-open", extra: { Title: "Cuộc B" } })
-            }]
+            }
             chat.pollNow()
             tryCompare(chat, "pending", false, 2000)
             waitForPolish(popupLayout)
@@ -1762,10 +1768,10 @@ Item {
             compare(scene.sentRequests.filter(r => r.indexOf("poll:") !== 0), ["cancel"], "second Stop while opening must not send another cancel")
 
             // Once broker answers ready + refused/cancelled, stopQueued resets and strip goes.
-            scene.queuedReplies = [{
+            scene.pollReply = {
                 isError: false,
                 value: turnReply("refused-cancelled", { poll: true, view: 2, chat: "chat-b", token: "tok-open", extra: { Title: "Cuộc B" } })
-            }]
+            }
             chat.pollNow()
             tryCompare(chat, "pending", false, 2000)
             compare(chat.stopQueued, false)
@@ -1935,7 +1941,7 @@ Item {
             loader.setSource("")
             wait(20)
             scene.sentRequests = []
-            scene.queuedReplies = [{ isError: false, value: pollViewReply("login", 1, "", "0:0", null) }]
+            scene.pollReply = { isError: false, value: pollViewReply("login", 1, "", "0:0", null) }
             chat = loadChat(true)
             composer = findComposer(chat, [])
             tryVerify(() => !chat.pending && scene.sentRequests.length >= 1, 2000)
@@ -1947,6 +1953,7 @@ Item {
             compare(AiDraft.get("chat-a").text, "Nháp A")
 
             // Reloaded tab: broker restarts with equal View (5 === 5) and different Chat ("").
+            scene.pollReply = null
             scene.queuedReplies = [{ isError: false, value: pollViewReply("ready", 5, "chat-a", "1:0", longBlocks("EQ", 1)) }]
             chat.pollNow()
             tryCompare(chat, "pending", false, 2000)
@@ -5373,7 +5380,8 @@ Item {
                 { isError: false, value: pollViewReply("ready", 2, idB, "0:0", null, { Access: "ended", Rev: 2 }) }
             ]
             page2.open(idB)
-            tryVerify(() => !collectHistoryLoader(chat).active && chat.viewedChat === idB, 2000)
+            // Its first poll must be answered before the next replies are queued.
+            tryVerify(() => !collectHistoryLoader(chat).active && chat.viewedChat === idB && chat.hasHydrated, 2000)
             const transcriptFocus = findByName(transcriptPanel, "transcriptFocus", [], false)
             const transcriptOutline = findByName(transcriptPanel, "transcriptFocusOutline", [], true)
             verify(transcriptFocus !== null && transcriptOutline !== null)
@@ -6088,7 +6096,9 @@ Item {
             rItems[0].composing = false
             scene.queuedReplies = [
                 { isError: false, value: viewReply("ready", 1, hexId(1), { Title: "Tiêu đề mới", Rev: 2 }) },
-                { isError: false, value: historyListJson([historyRowObj(1, "Tiêu đề mới", "today", { time: "14:32", state: "current" })], { rev: 2, total: 1 }) }
+                { isError: false, value: historyListJson([historyRowObj(1, "Tiêu đề mới", "today", { time: "14:32", state: "current" })], { rev: 2, total: 1 }) },
+                // The poll that follows: unanswered, it would close the page under the checks below.
+                { isError: false, value: pollViewReply("ready", 1, hexId(1), "0:0", null, { Title: "Tiêu đề mới", Rev: 2 }) }
             ]
             keyClick(Qt.Key_Return)
             tryVerify(() => !chat.pending && !page.busy && page.shown.rows[0].title === "Tiêu đề mới", 2000)
@@ -7524,6 +7534,1028 @@ Item {
             compare(page.confirmRowId, "", "the search field ends a confirmation")
             compare(lv.currentIndex, -1, "currentIndex resets when confirm ends")
             chat.sessionBus = baseBus
+        }
+
+        // ---- Copy and rating under an answer ----
+
+        function setClipboard(text) {
+            const board = boardComponent.createObject(scene)
+            board.content = text
+            board.destroy()
+        }
+
+        function clipboard() {
+            const board = boardComponent.createObject(scene)
+            const text = String(board.content)
+            board.destroy()
+            return text
+        }
+
+        // Exact comparison that names the first difference, also an invisible one.
+        function sameText(actual, expected, what) {
+            compare(Array.from(actual, c => c.codePointAt(0)).join(" "),
+                    Array.from(expected, c => c.codePointAt(0)).join(" "), what)
+        }
+
+        // Stands in for the broker: stored answers by conversation, any request can be held.
+        function answerBroker(chat) {
+            const b = {
+                view: 1, chat: hexId(1), state: "ready", pollState: "",
+                parts: {}, sent: [], held: [], rows: [],
+                hold: req => false,
+                override: req => undefined,
+                blocks: function() {
+                    const out = []
+                    const ids = b.rows.length ? b.rows : [2]
+                    for (const id of ids) {
+                        out.push({ ID: id - 1, Conversation: 1, Role: "user", Kind: "text", Text: "Hỏi " + id })
+                        out.push({ ID: id, Conversation: 1, Role: "assistant", Kind: "text", Text: "Đáp " + id,
+                                   Message: id, Ended: Date.now(), Millis: 2000, Status: "done", Rating: "" })
+                    }
+                    return out
+                },
+                // The reply to one answer: request, cut as b.parts says.
+                part: function(q) {
+                    const list = b.parts[q.Chat + ":" + q.Message] || ["Chữ của " + q.Message]
+                    let offset = 0
+                    for (let i = 0; i < list.length; ++i) {
+                        if (offset === q.Offset)
+                            return { Text: list[i], Offset: offset + utf8Length(list[i]), More: i + 1 < list.length }
+                        offset += utf8Length(list[i])
+                    }
+                    return null
+                },
+                answer: function(req) {
+                    const special = b.override(req)
+                    if (special !== undefined)
+                        return special
+                    if (req.indexOf("poll:") === 0) {
+                        const rows = b.blocks()
+                        return { value: pollViewReply(b.pollState || b.state, b.view, b.chat, rows.length + ":0", rows) }
+                    }
+                    if (req.indexOf("chat-open:") === 0) {
+                        b.view += 1
+                        b.chat = req.slice(10)
+                        return { value: viewReply(b.state, b.view, b.chat) }
+                    }
+                    if (req.indexOf("answer:") === 0)
+                        return { value: JSON.stringify(b.part(JSON.parse(req.slice(7)))) }
+                    if (req.indexOf("turn:") === 0) {
+                        b.state = "streaming"
+                        return { value: viewReply(b.state, b.view, b.chat,
+                            { Live: b.chat, Turn: { Token: JSON.parse(req.slice(5)).Token, State: "sent" } }) }
+                    }
+                    if (req === "logout")
+                        return { value: viewReply("closed", b.view + 1, "") }
+                    if (req.indexOf("history:") === 0)
+                        return { value: historyListJson([], { rev: 1 }) }
+                    return { value: viewReply(b.state, b.view, b.chat) }
+                },
+                of: verb => b.sent.filter(r => r.indexOf(verb) === 0),
+                body: (verb, i) => JSON.parse(b.of(verb)[i].slice(verb.length)),
+                waiting: verb => b.held.filter(h => h.req.indexOf(verb) === 0).length,
+                release: function(verb) {
+                    const i = b.held.findIndex(h => h.req.indexOf(verb) === 0)
+                    verify(i !== -1, "no held " + verb)
+                    b.held.splice(i, 1)[0].deliver()
+                },
+                releaseNewest: function(verb) {
+                    let i = b.held.length - 1
+                    while (i >= 0 && b.held[i].req.indexOf(verb) !== 0)
+                        --i
+                    verify(i !== -1, "no held " + verb)
+                    b.held.splice(i, 1)[0].deliver()
+                }
+            }
+            chat.sessionBus = {
+                asyncCall: function(msg, resolve, reject) {
+                    const req = String(msg.arguments[0])
+                    b.sent.push(req)
+                    const deliver = function() {
+                        const next = b.answer(req)
+                        const reply = replyObj.createObject(scene, {
+                            isError: Boolean(next.error),
+                            value: next.value !== undefined ? next.value : "",
+                            error: { name: next.error || "" }
+                        })
+                        if (reply.isError)
+                            reject(reply)
+                        else
+                            resolve(reply)
+                    }
+                    if (b.hold(req))
+                        b.held.push({ req: req, deliver: deliver })
+                    else
+                        Qt.callLater(deliver)
+                }
+            }
+            return b
+        }
+
+        function utf8Length(text) {
+            let n = 0
+            for (const c of text) {
+                const p = c.codePointAt(0)
+                n += p < 0x80 ? 1 : p < 0x800 ? 2 : p < 0x10000 ? 3 : 4
+            }
+            return n
+        }
+
+        function answerChat(rows) {
+            const chat = loadChat(false)
+            const broker = answerBroker(chat)
+            if (rows)
+                broker.rows = rows
+            chat.transportEnabled = true
+            chat.availableHeight = 450
+            chat.pollNow()
+            tryCompare(chat, "viewedChat", broker.chat, 2000)
+            const last = broker.rows.length ? broker.rows.length - 1 : 0
+            tryVerify(() => answerButton(chat, "answerCopy", last) !== null, 2000)
+            waitForPolish(popupLayout)
+            wait(20)
+            setClipboard("untouched")
+            broker.sent = []
+            return { chat: chat, broker: broker }
+        }
+
+        // The buttons under the answers, in reading order.
+        function answerButton(chat, name, index) {
+            const found = []
+            const seen = []
+            const walk = node => {
+                if (!node || seen.indexOf(node) !== -1 || node.visible === false)
+                    return
+                seen.push(node)
+                if (node.objectName === name)
+                    found.push(node)
+                if (node.contentItem)
+                    walk(node.contentItem)
+                for (let i = 0; node.children && i < node.children.length; ++i)
+                    walk(node.children[i])
+            }
+            walk(findAgentPanel(chat, []))
+            found.sort((a, b) => a.mapToItem(chat, 0, 0).y - b.mapToItem(chat, 0, 0).y)
+            return found[index || 0] || null
+        }
+
+        function press(chat, name, index) {
+            const btn = answerButton(chat, name, index)
+            verify(btn !== null, name + " " + (index || 0))
+            btn.clicked()
+        }
+
+        function marked(chat, index) {
+            const btn = answerButton(chat, "answerCopy", index)
+            return btn !== null && btn.Accessible.name === "Đã sao chép câu trả lời"
+        }
+
+        function thumb(chat, name, index) {
+            const btn = answerButton(chat, name, index)
+            return btn !== null && btn.Accessible.checked
+        }
+
+        // Lets every reply that was not held arrive.
+        function settle(chat) {
+            tryVerify(() => !chat.pending && chat.queuedCount === 0, 2000)
+            wait(30)
+        }
+
+        function test_answer_copy_button_copies_the_original_text() {
+            const t = answerChat()
+            const text = "  Tiếng Việt: ạ ề ữ 😀👨‍👩‍👧 10\u00a0km\r\nhàng hai\t<b>&amp;</b>\u2028hết\r\n\n  "
+            t.broker.parts[t.broker.chat + ":2"] = [text]
+            mouseClick(answerButton(t.chat, "answerCopy"))
+            tryVerify(() => marked(t.chat), 2000, "no check mark")
+            sameText(clipboard(), text, "clipboard")
+            compare(t.broker.of("answer:").length, 1)
+            compare(t.broker.body("answer:", 0), { Chat: hexId(1), Message: 2, Offset: 0 })
+        }
+
+        function test_answer_copy_joins_three_parts_and_writes_once() {
+            const t = answerChat()
+            const parts = ["Xin\u00a0chào\r\n", "😀 Tiếng Việt\r\n", "`code` <b>\u2028 hết "]
+            t.broker.parts[t.broker.chat + ":2"] = parts
+            t.broker.hold = req => req.indexOf("answer:") === 0
+            press(t.chat, "answerCopy")
+            for (let i = 0; i < 3; ++i) {
+                compare(t.broker.of("answer:").length, i + 1, "one part at a time")
+                compare(clipboard(), "untouched", "nothing before the last part")
+                compare(marked(t.chat), false)
+                t.broker.release("answer:")
+            }
+            tryVerify(() => marked(t.chat), 2000)
+            sameText(clipboard(), parts.join(""), "clipboard")
+            compare(t.broker.of("answer:").map(r => JSON.parse(r.slice(7)).Offset), [0, 12, 33])
+        }
+
+        function test_answer_copy_new_press_replaces_the_one_in_progress() {
+            const t = answerChat([2, 4])
+            t.broker.parts[t.broker.chat + ":2"] = ["cũ một ", "cũ hai"]
+            t.broker.parts[t.broker.chat + ":4"] = ["mới một ", "mới hai"]
+            t.broker.hold = req => req.indexOf("answer:") === 0
+            press(t.chat, "answerCopy", 0)
+            press(t.chat, "answerCopy", 1)
+            compare(t.broker.of("answer:").length, 2, "the second copy does not wait for the first")
+            t.broker.release("answer:")
+            compare(t.broker.of("answer:").length, 2, "a replaced copy asks for nothing more")
+            t.broker.release("answer:")
+            compare(t.broker.of("answer:").length, 3)
+            t.broker.release("answer:")
+            tryVerify(() => marked(t.chat, 1), 2000)
+            compare(marked(t.chat, 0), false)
+            compare(clipboard(), "mới một mới hai")
+
+            // The same button twice: only the last one counts.
+            setClipboard("untouched")
+            t.broker.sent = []
+            press(t.chat, "answerCopy", 0)
+            press(t.chat, "answerCopy", 0)
+            compare(t.broker.of("answer:").length, 2)
+            t.broker.release("answer:")
+            compare(t.broker.of("answer:").length, 2)
+            t.broker.release("answer:")
+            t.broker.release("answer:")
+            tryVerify(() => marked(t.chat, 0), 2000)
+            compare(clipboard(), "cũ một cũ hai")
+            compare(t.broker.waiting("answer:"), 0)
+        }
+
+        function test_answer_copy_broken_refused_and_lost_replies_data() {
+            const good = { Text: "chữ", Offset: 5, More: false }
+            const raw = v => ({ value: v })
+            const bad = o => raw(JSON.stringify(Object.assign({}, good, o)))
+            return [
+                { tag: "not-json", reply: raw("{") },
+                { tag: "null", reply: raw("null") },
+                { tag: "array", reply: raw("[]") },
+                { tag: "no-text", reply: bad({ Text: undefined }) },
+                { tag: "text-number", reply: bad({ Text: 5 }) },
+                { tag: "no-offset", reply: bad({ Offset: undefined }) },
+                { tag: "offset-string", reply: bad({ Offset: "5" }) },
+                { tag: "no-more", reply: bad({ More: undefined }) },
+                { tag: "more-string", reply: bad({ More: "false" }) },
+                { tag: "offset-counts-characters", reply: bad({ Offset: 3 }) },
+                { tag: "offset-too-far", reply: bad({ Offset: 6 }) },
+                { tag: "more-without-progress", reply: bad({ Text: "", Offset: 0, More: true }) },
+                { tag: "half-a-surrogate", reply: raw('{"Text":"\\ud800","Offset":3,"More":false}') },
+                { tag: "empty-answer", reply: bad({ Text: "", Offset: 0 }) },
+                { tag: "refused", reply: { error: "org.example.InvalidAction" } },
+                { tag: "history-error", reply: { error: "org.example.HistoryError" } },
+                { tag: "lost", reply: { error: "org.freedesktop.DBus.Error.NoReply" } },
+                { tag: "second-part-refused", first: true, reply: { error: "org.example.InvalidAction" } },
+                { tag: "second-part-repeats-first", first: true, reply: raw(JSON.stringify({ Text: "đầu", Offset: 6, More: false })) }
+            ]
+        }
+
+        function test_answer_copy_broken_refused_and_lost_replies(d) {
+            const t = answerChat()
+            let calls = 0
+            t.broker.override = req => {
+                if (req.indexOf("answer:") !== 0)
+                    return undefined
+                calls += 1
+                if (d.first && calls === 1)
+                    return { value: JSON.stringify({ Text: "đầu", Offset: 6, More: true }) }
+                return d.reply
+            }
+            const destroyed = scene.destroyedReplies
+            press(t.chat, "answerCopy")
+            tryCompare(scene, "destroyedReplies", destroyed + (d.first ? 2 : 1), 2000)
+            wait(30)
+            compare(t.broker.of("answer:").length, d.first ? 2 : 1, "nothing is asked again")
+            compare(clipboard(), "untouched")
+            compare(marked(t.chat), false)
+            compare(t.chat.phase, "ready")
+            compare(t.chat.note, "", "a failed copy says nothing")
+
+            t.broker.override = req => undefined
+            press(t.chat, "answerCopy")
+            tryVerify(() => marked(t.chat), 2000, "the next copy works")
+            compare(clipboard(), "Chữ của 2")
+        }
+
+        function test_answer_copy_stops_past_the_longest_stored_text() {
+            const t = answerChat()
+            const piece = "a".repeat(16384)
+            const key = t.broker.chat + ":2"
+            // 96 KiB is the longest text the store reads back.
+            t.broker.parts[key] = [piece, piece, piece, piece, piece, piece]
+            press(t.chat, "answerCopy")
+            tryVerify(() => marked(t.chat), 3000)
+            compare(clipboard().length, 98304)
+
+            setClipboard("untouched")
+            t.broker.parts[key] = [piece, piece, piece, piece, piece, piece, "a", "a"]
+            t.broker.sent = []
+            const destroyed = scene.destroyedReplies
+            press(t.chat, "answerCopy")
+            tryCompare(scene, "destroyedReplies", destroyed + 7, 3000)
+            wait(30)
+            compare(t.broker.of("answer:").length, 7)
+            compare(clipboard(), "untouched")
+        }
+
+        function interrupt(t, how) {
+            if (how === "other-conversation") {
+                verify(t.chat.openChat(hexId(2)))
+                tryCompare(t.chat, "viewedChat", hexId(2), 2000)
+                tryCompare(t.chat, "hasHydrated", true, 2000)
+                tryVerify(() => answerButton(t.chat, "answerCopy") !== null, 2000)
+            } else if (how === "tab-hidden") {
+                host.visible = false
+                host.visible = true
+                settle(t.chat)
+            } else if (how === "history-page") {
+                t.chat.openHistory()
+                compare(t.chat.historyOpen, true)
+                t.chat.closeHistory(false)
+                settle(t.chat)
+            } else if (how === "sign-out") {
+                verify(t.chat.enqueue("logout"))
+                tryCompare(t.chat, "phase", "closed", 2000)
+            } else if (how === "offline") {
+                t.chat.disconnected()
+            } else if (how === "tab-closed") {
+                loader.setSource("")
+                wait(30)
+            }
+        }
+
+        function test_answer_copy_late_replies_data() {
+            const rows = []
+            for (const how of ["other-conversation", "tab-hidden", "history-page", "sign-out", "offline", "tab-closed"])
+                for (const after of [0, 1])
+                    rows.push({ tag: how + "-after-" + after + "-parts", how: how, after: after })
+            return rows
+        }
+
+        function test_answer_copy_late_replies(d) {
+            const t = answerChat()
+            t.broker.parts[hexId(1) + ":2"] = ["một ", "hai"]
+            t.broker.hold = req => req.indexOf("answer:") === 0
+            press(t.chat, "answerCopy")
+            for (let i = 0; i < d.after; ++i)
+                t.broker.release("answer:")
+            interrupt(t, d.how)
+            // Earlier replies are released first, so only the late one is counted below.
+            wait(30)
+            const destroyed = scene.destroyedReplies
+            t.broker.release("answer:")
+            tryCompare(scene, "destroyedReplies", destroyed + 1, 2000, "the late reply is released")
+            wait(30)
+            compare(t.broker.of("answer:").length, d.after + 1, "nothing more is asked")
+            compare(clipboard(), "untouched")
+            if (d.how === "other-conversation" || d.how === "tab-hidden" || d.how === "history-page")
+                compare(marked(t.chat), false)
+        }
+
+        function test_answer_requests_stay_at_home_when_broker_may_not_be_asked_data() {
+            return [
+                { tag: "signed-out", set: c => c.phase = "login" },
+                { tag: "closed", set: c => c.phase = "closed" },
+                { tag: "offline", set: c => c.phase = "offline" },
+                { tag: "broker-gone", set: c => c.brokerConnected = false },
+                { tag: "protocol-error", set: c => c.note = c.protocolErrorNote },
+                { tag: "sign-out-under-way", set: c => c.inFlightRequest = "logout" }
+            ]
+        }
+
+        function test_answer_requests_stay_at_home_when_broker_may_not_be_asked(d) {
+            const t = answerChat()
+            const before = { phase: t.chat.phase, brokerConnected: t.chat.brokerConnected, note: t.chat.note }
+            d.set(t.chat)
+            const panel = findAgentPanel(t.chat, [])
+            panel.copyRequested(2)
+            press(t.chat, "answerUseful")
+            wait(30)
+            compare(t.broker.of("answer:").length, 0)
+            compare(t.broker.of("rate:").length, 0)
+            compare(clipboard(), "untouched")
+
+            // The thumbs must not be left waiting.
+            t.chat.inFlightRequest = ""
+            t.chat.phase = before.phase
+            t.chat.brokerConnected = before.brokerConnected
+            t.chat.note = before.note
+            press(t.chat, "answerUseful")
+            tryVerify(() => thumb(t.chat, "answerUseful"), 2000)
+            compare(t.broker.of("rate:").length, 1)
+        }
+
+        function test_answer_copy_does_not_delay_a_question() {
+            const t = answerChat()
+            t.broker.parts[hexId(1) + ":2"] = ["dài ", "lắm"]
+            t.broker.hold = req => req.indexOf("answer:") === 0
+            press(t.chat, "answerCopy")
+            compare(t.chat.pending, false, "a copy takes no call of the tab")
+            compare(t.chat.sendBlockedByPending, false)
+            findComposer(t.chat, []).text = "Câu hỏi mới"
+            t.chat.submit()
+            compare(t.broker.of("turn:").length, 1, "the question goes at once")
+            compare(t.broker.waiting("answer:"), 1)
+            tryCompare(t.chat, "phase", "streaming", 2000)
+            t.broker.release("answer:")
+            t.broker.release("answer:")
+            tryCompare(t.chat, "pending", false, 2000)
+            compare(clipboard(), "dài lắm")
+        }
+
+        function test_answer_copy_hundred_times_leaves_no_objects() {
+            const t = answerChat()
+            const maker = findByName(t.chat, "aiClipboard", [], true)
+            verify(maker !== null)
+            compare(maker.item, null, "no clipboard before the first copy")
+            press(t.chat, "answerCopy")
+            tryVerify(() => marked(t.chat), 2000)
+            wait(30)
+            const objects = t.chat.data.length
+            const destroyed = scene.destroyedReplies
+            for (let i = 0; i < 100; ++i) {
+                setClipboard("untouched")
+                press(t.chat, "answerCopy")
+                tryCompare(scene, "destroyedReplies", destroyed + i + 1, 2000)
+                compare(clipboard(), "Chữ của 2")
+                compare(maker.item, null, "the clipboard object goes with the write")
+                compare(maker.active, false)
+            }
+            wait(50)
+            compare(t.chat.data.length, objects)
+            compare(t.broker.of("answer:").length, 101)
+        }
+
+        function test_answer_rating_shows_after_the_broker_has_it() {
+            const t = answerChat()
+            t.broker.hold = req => req.indexOf("rate:") === 0
+            const steps = [
+                { press: "answerUseful", value: "up", up: true, down: false },
+                { press: "answerNotUseful", value: "down", up: false, down: true },
+                { press: "answerNotUseful", value: "", up: false, down: false }
+            ]
+            let was = { up: false, down: false }
+            for (const s of steps) {
+                t.broker.sent = []
+                mouseClick(answerButton(t.chat, s.press))
+                compare(t.broker.of("rate:").length, 1)
+                compare(t.broker.body("rate:", 0), { Chat: hexId(1), Message: 2, Value: s.value })
+                compare(thumb(t.chat, "answerUseful"), was.up, "not before the reply")
+                compare(thumb(t.chat, "answerNotUseful"), was.down)
+                press(t.chat, "answerUseful")
+                compare(t.broker.of("rate:").length, 1, "the thumbs wait")
+                t.broker.release("rate:")
+                settle(t.chat)
+                compare(thumb(t.chat, "answerUseful"), s.up)
+                compare(thumb(t.chat, "answerNotUseful"), s.down)
+                was = s
+            }
+        }
+
+        function test_answer_rating_refused_and_lost_data() {
+            return [
+                { tag: "refused", reply: { error: "org.example.InvalidAction" } },
+                { tag: "history-error", reply: { error: "org.example.HistoryError" } },
+                { tag: "no-room", reply: { error: "org.example.NoRoom" } },
+                { tag: "lost", reply: { error: "org.freedesktop.DBus.Error.NoReply" } },
+                { tag: "older-view", reply: { value: viewReply("ready", 0, hexId(1)) } },
+                { tag: "broken", broken: true, reply: { value: "{" } },
+                { tag: "wrong-shape", broken: true, reply: { value: '{"State":"ready"}' } }
+            ]
+        }
+
+        function test_answer_rating_refused_and_lost(d) {
+            const t = answerChat()
+            t.broker.override = req => req.indexOf("rate:") === 0 ? d.reply : undefined
+            press(t.chat, "answerUseful")
+            settle(t.chat)
+            compare(thumb(t.chat, "answerUseful"), false)
+            compare(t.broker.of("rate:").length, 1, "never sent again by itself")
+            if (d.broken) {
+                compare(t.chat.note, t.chat.protocolErrorNote)
+                t.chat.brokerConnected = true
+                t.chat.note = ""
+            } else {
+                compare(t.chat.phase, "ready", "a lost rating does not take the tab offline")
+            }
+            t.broker.override = req => undefined
+            press(t.chat, "answerUseful")
+            tryVerify(() => thumb(t.chat, "answerUseful"), 2000, "the thumbs work again")
+        }
+
+        function test_answer_rating_other_conversation_with_the_same_number_data() {
+            return [ { tag: "accepted", refuse: false }, { tag: "refused", refuse: true } ]
+        }
+
+        function test_answer_rating_other_conversation_with_the_same_number(d) {
+            const t = answerChat()
+            // The reply that shows the other conversation brings its page along.
+            t.broker.override = req => {
+                if (req.indexOf("chat-open:") !== 0)
+                    return undefined
+                t.broker.view += 1
+                t.broker.chat = hexId(2)
+                const rows = t.broker.blocks()
+                return { value: pollViewReply("ready", t.broker.view, hexId(2), rows.length + ":0", rows) }
+            }
+            t.broker.hold = req => req.indexOf("chat-open:") === 0 || req.indexOf("rate:") === 0
+            verify(t.chat.openChat(hexId(2)))
+            press(t.chat, "answerUseful")
+            compare(t.broker.of("rate:").length, 0, "queued behind the opening")
+            t.broker.release("chat-open:")
+            tryCompare(t.chat, "viewedChat", hexId(2), 2000)
+            tryVerify(() => t.broker.waiting("rate:") === 1, 2000)
+            tryVerify(() => answerButton(t.chat, "answerNotUseful") !== null, 2000)
+            compare(t.broker.body("rate:", 0).Chat, hexId(1), "the conversation shown at the press")
+
+            press(t.chat, "answerNotUseful")
+            if (d.refuse)
+                t.broker.override = req => req.indexOf("rate:") === 0 && JSON.parse(req.slice(5)).Chat === hexId(1)
+                    ? { error: "org.example.InvalidAction" } : undefined
+            t.broker.release("rate:")
+            tryVerify(() => t.broker.waiting("rate:") === 1, 2000)
+            compare(thumb(t.chat, "answerUseful"), false, "the other conversation keeps its rating")
+            compare(t.broker.body("rate:", 1), { Chat: hexId(2), Message: 2, Value: "down" })
+            // Still waiting for its own reply.
+            press(t.chat, "answerUseful")
+            compare(t.chat.queuedCount, 0)
+            t.broker.release("rate:")
+            tryVerify(() => thumb(t.chat, "answerNotUseful"), 2000)
+            compare(thumb(t.chat, "answerUseful"), false)
+        }
+
+        function test_answer_rating_while_an_answer_runs() {
+            const t = answerChat()
+            findComposer(t.chat, []).text = "Câu hỏi mới"
+            t.chat.submit()
+            tryCompare(t.chat, "phase", "streaming", 2000)
+            tryVerify(() => t.broker.of("poll:").length > 2, 2000)
+            press(t.chat, "answerUseful")
+            tryVerify(() => thumb(t.chat, "answerUseful"), 2000)
+            compare(t.broker.of("rate:").length, 1)
+            const polls = t.broker.of("poll:").length
+            tryVerify(() => t.broker.of("poll:").length > polls, 2000, "polling goes on")
+
+            // Stop does not wait for a rating.
+            t.broker.hold = req => req.indexOf("rate:") === 0
+            press(t.chat, "answerNotUseful")
+            tryVerify(() => t.broker.waiting("rate:") === 1, 2000)
+            t.chat.requestStop()
+            compare(t.broker.of("cancel").length, 1)
+            t.broker.release("rate:")
+            tryVerify(() => thumb(t.chat, "answerNotUseful"), 2000)
+        }
+
+        function test_answer_rating_kept_while_failed_and_over_a_hidden_tab() {
+            const t = answerChat()
+            t.broker.hold = req => req.indexOf("poll:") === 0 || req.indexOf("rate:") === 0
+            t.chat.pollNow()
+            press(t.chat, "answerUseful")
+            compare(t.chat.queuedCount, 1)
+            t.broker.state = "failed"
+            t.broker.release("poll:")
+            tryVerify(() => t.broker.waiting("rate:") === 1, 2000, "kept in the queue while failed")
+            host.visible = false
+            t.broker.release("rate:")
+            host.visible = true
+            tryVerify(() => thumb(t.chat, "answerUseful"), 2000)
+
+            // Queued when the tab is hidden: it still goes. Showing the tab has asked for a poll.
+            t.broker.state = "ready"
+            tryVerify(() => t.broker.waiting("poll:") === 1, 2000)
+            press(t.chat, "answerNotUseful")
+            host.visible = false
+            t.broker.release("poll:")
+            tryVerify(() => t.broker.waiting("rate:") === 1, 2000)
+            t.broker.release("rate:")
+            host.visible = true
+            tryVerify(() => thumb(t.chat, "answerNotUseful"), 2000)
+        }
+
+        function test_answer_rating_dropped_from_the_queue_releases_the_thumbs_data() {
+            return [
+                { tag: "protocol-error", drop: t => t.chat.protocolError() },
+                { tag: "reconnect", drop: t => t.chat.clearQueue() },
+                { tag: "transport-off", drop: t => { t.chat.transportEnabled = false; t.chat.transportEnabled = true } }
+            ]
+        }
+
+        function test_answer_rating_dropped_from_the_queue_releases_the_thumbs(d) {
+            const t = answerChat()
+            t.broker.hold = req => req.indexOf("poll:") === 0
+            t.chat.pollNow()
+            press(t.chat, "answerUseful")
+            compare(t.chat.queuedCount, 1)
+            d.drop(t)
+            compare(t.chat.queuedCount, 0)
+            // At once: a later reply may reload the page, which frees the thumbs anyway.
+            compare(findAgentPanel(t.chat, []).isRatingPending(2), false)
+            t.broker.hold = req => false
+            t.broker.release("poll:")
+            settle(t.chat)
+            compare(t.broker.of("rate:").length, 0)
+            t.chat.brokerConnected = true
+            t.chat.note = ""
+            t.chat.phase = "ready"
+            compare(thumb(t.chat, "answerUseful"), false)
+            press(t.chat, "answerUseful")
+            tryVerify(() => thumb(t.chat, "answerUseful"), 2000, "the thumbs work again")
+        }
+
+        function test_answer_rating_reply_while_transport_is_off_releases_the_thumbs() {
+            const t = answerChat()
+            t.broker.hold = req => req.indexOf("rate:") === 0
+            press(t.chat, "answerUseful")
+            t.chat.transportEnabled = false
+            t.broker.release("rate:")
+            wait(30)
+            t.chat.transportEnabled = true
+            t.broker.hold = req => false
+            compare(thumb(t.chat, "answerUseful"), false)
+            press(t.chat, "answerUseful")
+            tryVerify(() => thumb(t.chat, "answerUseful"), 2000, "the thumbs work again")
+        }
+
+        function test_answer_rating_full_queue_releases_the_thumbs() {
+            const t = answerChat()
+            t.chat.setQueue(["a", "b", "c", "d", "e", "f", "g", "h"])
+            press(t.chat, "answerUseful")
+            compare(t.broker.of("rate:").length, 0)
+            t.chat.clearQueue()
+            press(t.chat, "answerUseful")
+            tryVerify(() => thumb(t.chat, "answerUseful"), 2000)
+        }
+
+        function test_answer_rating_ends_with_a_sign_out_or_a_closed_tab_data() {
+            return [ { tag: "sign-out", how: "sign-out" }, { tag: "tab-closed", how: "tab-closed" },
+                     { tag: "offline", how: "offline" } ]
+        }
+
+        function test_answer_rating_ends_with_a_sign_out_or_a_closed_tab(d) {
+            const t = answerChat()
+            t.broker.hold = req => req.indexOf("rate:") === 0
+            press(t.chat, "answerUseful")
+            interrupt(t, d.how)
+            if (d.how === "sign-out")
+                compare(t.broker.of("logout").length, 1, "sign-out does not wait for a rating")
+            wait(30)
+            const destroyed = scene.destroyedReplies
+            t.broker.release("rate:")
+            tryCompare(scene, "destroyedReplies", destroyed + 1, 2000)
+            wait(30)
+            compare(t.broker.of("rate:").length, 1)
+            if (d.how === "sign-out")
+                compare(t.chat.phase, "closed")
+        }
+
+        function test_answer_copy_older_reply_arrives_last() {
+            const t = answerChat([2, 4])
+            t.broker.parts[hexId(1) + ":2"] = ["cũ một ", "cũ hai"]
+            t.broker.parts[hexId(1) + ":4"] = ["mới một ", "mới hai"]
+            t.broker.hold = req => req.indexOf("answer:") === 0
+            press(t.chat, "answerCopy", 0)
+            press(t.chat, "answerCopy", 1)
+            t.broker.releaseNewest("answer:")
+            t.broker.releaseNewest("answer:")
+            tryVerify(() => marked(t.chat, 1), 2000)
+            compare(clipboard(), "mới một mới hai")
+            const destroyed = scene.destroyedReplies
+            t.broker.release("answer:")
+            tryVerify(() => scene.destroyedReplies > destroyed, 2000)
+            wait(30)
+            compare(t.broker.of("answer:").length, 3, "the replaced copy asks for nothing more")
+            compare(clipboard(), "mới một mới hai")
+            compare(marked(t.chat, 0), false)
+        }
+
+        function test_answer_copy_dropped_leaves_nothing_asked_data() {
+            return [ { tag: "replaced" }, { tag: "tab-hidden" }, { tag: "history-page" } ]
+        }
+
+        function test_answer_copy_dropped_leaves_nothing_asked(d) {
+            const t = answerChat([2, 4])
+            t.broker.hold = req => req.indexOf("answer:") === 0
+            press(t.chat, "answerCopy", 0)
+            if (d.tag === "replaced") {
+                press(t.chat, "answerCopy", 1)
+                t.broker.release("answer:")
+                t.broker.release("answer:")
+                tryVerify(() => marked(t.chat, 1), 2000)
+            } else {
+                interrupt(t, d.tag)
+                tryVerify(() => answerButton(t.chat, "answerCopy") !== null, 2000)
+            }
+            // An answer nobody waits for must stay without effect.
+            findAgentPanel(t.chat, []).copyDone(2, true)
+            compare(marked(t.chat, 0), false)
+        }
+
+        function historyVerb(t, verb, body) {
+            verify(t.chat.enqueueHistoryAction(verb + (body ? JSON.stringify(Object.assign(body, { No: 1 })) : "")))
+        }
+
+        // The poll reply for a conversation of one page per answer, from where the request stands.
+        function pagedReply(broker, state, req) {
+            const parts = req.split(":")
+            const at = Number(parts[parts.length - 2])
+            const blocks = broker.blocks()
+            return { value: pollViewReply(state, broker.view, broker.chat, (at + 2) + ":0", blocks.slice(at, at + 2),
+                                          { More: at + 2 < blocks.length }) }
+        }
+
+        // Every request that changes the stored history.
+        function storeWrites() {
+            return [
+                { tag: "rate", verb: "rate:", send: t => press(t.chat, "answerUseful") },
+                { tag: "rename", verb: "chat-rename:", send: t => historyVerb(t, "chat-rename:", { ID: hexId(3), Title: "Tên" }) },
+                { tag: "pin", verb: "chat-pin:", send: t => historyVerb(t, "chat-pin:", { ID: hexId(3), On: true }) },
+                { tag: "archive", verb: "chat-archive:", send: t => historyVerb(t, "chat-archive:", { IDs: [hexId(3)], On: true }) },
+                { tag: "delete", verb: "chat-delete:", send: t => historyVerb(t, "chat-delete:", { IDs: [hexId(3)] }) },
+                { tag: "delete-all", verb: "chat-delete-all", send: t => historyVerb(t, "chat-delete-all") }
+            ]
+        }
+
+        function test_answer_page_is_read_after_a_write_behind_an_opening_data() {
+            const rows = []
+            const outcomes = {
+                "ok": undefined,
+                "refused": { error: "org.example.InvalidAction" },
+                "history-error": { error: "org.example.HistoryError" },
+                "lost": { error: "org.freedesktop.DBus.Error.NoReply" },
+                "broken": { value: "{" }
+            }
+            const add = (w, state, outcome) =>
+                rows.push({ tag: w.tag + "-" + state + "-" + outcome, write: w.tag, state: state, reply: outcomes[outcome] })
+            // Three pages: the write is sent between two of them, or waits for one in flight.
+            const paged = (w, state, outcome, refusedPage) => {
+                for (const when of ["between-pages", "page-in-flight"]) {
+                    if (refusedPage && when === "between-pages")
+                        continue
+                    rows.push({ tag: w.tag + "-" + state + "-" + outcome + "-" + when + (refusedPage ? "-refused" : ""),
+                                write: w.tag, state: state, reply: outcomes[outcome], when: when,
+                                refusedPage: refusedPage === true })
+                }
+            }
+            for (const w of storeWrites()) {
+                paged(w, "failed", "ok")
+                if (w.tag !== "rate" && w.tag !== "pin")
+                    continue
+                paged(w, "failed", "refused")
+                paged(w, "failed", "ok", true)
+                for (const state of ["limit", "interrupted", "choose"])
+                    paged(w, state, "ok")
+            }
+            for (const w of storeWrites()) {
+                const rating = w.tag === "rate"
+                for (const state of ["ready", "failed"])
+                    for (const outcome of rating ? Object.keys(outcomes) : ["ok", "refused"])
+                        add(w, state, outcome)
+                // These states differ from ready only in what may be pressed afterwards.
+                for (const state of ["limit", "interrupted", "choose"])
+                    for (const outcome of rating ? ["refused", "lost"] : ["refused"])
+                        add(w, state, outcome)
+            }
+            return rows
+        }
+
+        function test_answer_page_is_read_after_a_write_behind_an_opening(d) {
+            const t = answerChat()
+            const w = storeWrites().find(x => x.tag === d.write)
+            const pages = d.when ? 3 : 1
+            let refusePage = d.refusedPage === true
+            if (d.when)
+                t.broker.rows = [2, 4, 6]
+            t.broker.state = d.state
+            t.broker.override = req => {
+                if (req.indexOf(w.verb) === 0)
+                    return d.reply
+                if (!d.when || req.indexOf("poll:") !== 0)
+                    return undefined
+                if (refusePage && req.endsWith(":2:0") && req.split(":").length === 4) {
+                    refusePage = false
+                    return { error: "org.example.InvalidAction" }
+                }
+                return pagedReply(t.broker, d.state, req)
+            }
+            if (!d.when) {
+                t.broker.hold = req => req.indexOf("chat-open:") === 0
+                verify(t.chat.openChat(hexId(2)))
+                w.send(t)
+                compare(t.chat.queuedCount, 1)
+                // As the broker does, the opening names the conversation and brings no page.
+                t.broker.release("chat-open:")
+            } else {
+                t.broker.hold = req => req.indexOf("poll:") === 0
+                verify(t.chat.openChat(hexId(2)))
+                tryVerify(() => t.broker.waiting("poll:") === 1, 2000)
+                // The first page arrives, and says there is more.
+                t.broker.release("poll:")
+                compare(t.chat.morePending, true)
+                const inFlight = d.when === "page-in-flight"
+                if (inFlight)
+                    tryVerify(() => t.broker.waiting("poll:") === 1, 2000)
+                t.broker.hold = req => !inFlight && req.indexOf(w.verb) === 0
+                // The thumbs of this page may not be built yet, and the poll timer is running.
+                if (w.tag === "rate")
+                    t.chat.rateAnswer(2, "up")
+                else
+                    w.send(t)
+                compare(t.chat.queuedCount, inFlight ? 1 : 0)
+                if (inFlight) {
+                    t.broker.release("poll:")
+                } else {
+                    // A write takes longer than the poll timer, which finds it pending.
+                    wait(60)
+                    compare(t.broker.of("poll:").length, 1)
+                    t.broker.release(w.verb)
+                }
+            }
+            tryVerify(() => t.chat.viewedChat === hexId(2) && t.chat.hasHydrated, 2000, "the page is never read")
+            tryVerify(() => findAgentPanel(t.chat, []).committedCount === 2 * pages && !t.chat.morePending, 2000,
+                      "the conversation stays cut")
+            tryVerify(() => answerButton(t.chat, "answerCopy") !== null, 2000)
+            compare(t.broker.of(w.verb).length, 1)
+            // Longer than the poll timer, which must not run again.
+            wait(60)
+            compare(t.broker.of("poll:").length, pages + (d.refusedPage ? 1 : 0), "each page read once")
+            compare(t.chat.note, "")
+        }
+
+        // A conversation left cut on purpose is not read on: its error stays, or nobody is signed in.
+        function test_answer_cut_page_is_not_polled_again_data() {
+            return [
+                { tag: "broken-write-between-pages", when: "between", broken: "rate:" },
+                { tag: "broken-write-behind-a-page", when: "in-flight", broken: "rate:" },
+                { tag: "broken-page", when: "in-flight", broken: "poll:", thenRate: true },
+                { tag: "sign-out-between-pages", when: "between", signOut: true },
+                { tag: "sign-out-while-a-page-is-in-flight", when: "in-flight", signOut: true }
+            ]
+        }
+
+        function test_answer_cut_page_is_not_polled_again(d) {
+            const t = answerChat()
+            t.broker.rows = [2, 4, 6]
+            t.broker.state = "failed"
+            let breakPage = false
+            t.broker.override = req => {
+                if (req.indexOf("poll:") === 0)
+                    return breakPage ? { value: "{" } : pagedReply(t.broker, "failed", req)
+                return d.broken && req.indexOf(d.broken) === 0 ? { value: "{" } : undefined
+            }
+            t.broker.hold = req => req.indexOf("poll:") === 0
+            verify(t.chat.openChat(hexId(2)))
+            tryVerify(() => t.broker.waiting("poll:") === 1, 2000)
+            t.broker.release("poll:")
+            compare(t.chat.morePending, true)
+            if (d.when === "in-flight")
+                tryVerify(() => t.broker.waiting("poll:") === 1, 2000)
+            t.broker.hold = req => d.when === "between" && (req === "logout" || req.indexOf("rate:") === 0)
+            if (d.signOut)
+                verify(t.chat.enqueue("logout"))
+            else if (d.broken === "rate:")
+                t.chat.rateAnswer(2, "up")
+            breakPage = d.broken === "poll:"
+            // Sign-out does not wait behind a poll; its reply is dropped.
+            if (d.when === "in-flight") {
+                t.broker.release("poll:")
+            } else {
+                wait(60)
+                t.broker.release(d.signOut ? "logout" : "rate:")
+            }
+            if (d.signOut)
+                tryCompare(t.chat, "phase", "closed", 2000)
+            else
+                tryCompare(t.chat, "note", t.chat.protocolErrorNote, 2000)
+            const polls = t.broker.of("poll:").length
+            wait(100)
+            compare(t.broker.of("poll:").length, polls)
+            if (!d.signOut)
+                compare(t.chat.note, t.chat.protocolErrorNote)
+        }
+
+        // A sign-out that the broker could not finish: the call it overtook answers last.
+        function test_answer_late_reply_does_not_poll_after_a_failed_sign_out() {
+            const t = answerChat()
+            t.broker.hold = req => req.indexOf("chat-open:") === 0 || req.indexOf("chat-pin:") === 0
+            t.broker.override = req => req === "logout" ? { value: viewReply("failed", 2, "") }
+                : (req.indexOf("poll:") === 0 ? { error: "org.example.InvalidAction" } : undefined)
+            // Sign out while the opened conversation is still unread.
+            verify(t.chat.openChat(hexId(2)))
+            t.broker.release("chat-open:")
+            historyVerb(t, "chat-pin:", { ID: hexId(3), On: true })
+            verify(t.chat.enqueue("logout"))
+            tryVerify(() => t.broker.of("poll:").length === 1, 2000)
+            wait(60)
+            compare(t.broker.of("poll:").length, 1)
+            const destroyed = scene.destroyedReplies
+            t.broker.release("chat-pin:")
+            tryVerify(() => scene.destroyedReplies > destroyed, 2000)
+            wait(100)
+            compare(t.broker.of("poll:").length, 1, "an overtaken reply starts no poll")
+        }
+
+        function test_answer_failed_poll_after_a_write_is_not_repeated_data() {
+            return [
+                { tag: "refused", reply: { error: "org.example.InvalidAction" } },
+                { tag: "broken", reply: { value: "{" } }
+            ]
+        }
+
+        function test_answer_failed_poll_after_a_write_is_not_repeated(d) {
+            const t = answerChat()
+            t.broker.override = req => req.indexOf("poll:") === 0 ? d.reply
+                : (req.indexOf("rate:") === 0 ? { value: "{" } : undefined)
+            t.broker.hold = req => req.indexOf("chat-open:") === 0
+            verify(t.chat.openChat(hexId(2)))
+            press(t.chat, "answerUseful")
+            t.broker.release("chat-open:")
+            tryVerify(() => t.broker.of("poll:").length === 1, 2000)
+            wait(200)
+            compare(t.broker.of("poll:").length, 1)
+        }
+
+        // The broker reads the store again when a rating fails, and says so only in a later reply.
+        function test_answer_rating_that_fails_is_followed_by_a_poll() {
+            const t = answerChat()
+            t.broker.override = req => {
+                if (req.indexOf("rate:") !== 0)
+                    return undefined
+                t.broker.view += 1
+                t.broker.chat = ""
+                return { error: "org.example.InvalidAction" }
+            }
+            press(t.chat, "answerUseful")
+            tryCompare(t.chat, "viewedChat", "", 2000, "the conversation that is gone stays on the page")
+        }
+
+        function test_answer_stop_does_not_wait_for_a_queued_write_data() {
+            return storeWrites().map(w => ({ tag: w.tag, write: w.tag }))
+        }
+
+        function test_answer_stop_does_not_wait_for_a_queued_write(d) {
+            const t = answerChat()
+            const w = storeWrites().find(x => x.tag === d.write)
+            findComposer(t.chat, []).text = "Câu hỏi mới"
+            t.chat.submit()
+            tryCompare(t.chat, "phase", "streaming", 2000)
+            t.broker.hold = req => req.indexOf("poll:") === 0
+            tryVerify(() => t.broker.waiting("poll:") === 1, 2000)
+            w.send(t)
+            compare(t.chat.queuedCount, 1)
+            t.chat.requestStop()
+            compare(t.broker.of("cancel").length, 1, "Stop goes at once")
+            compare(t.broker.of(w.verb).length, 0, "the write still waits")
+            t.chat.requestStop()
+            compare(t.chat.enqueue("cancel"), false)
+            compare(t.broker.of("cancel").length, 1, "a second Stop has no effect")
+            compare(t.chat.queuedCount, 1)
+            t.broker.hold = req => false
+            t.broker.release("poll:")
+            tryVerify(() => t.broker.of(w.verb).length === 1, 2000)
+            wait(100)
+            compare(t.broker.of("cancel").length, 1)
+        }
+
+        function test_answer_rating_and_question_keep_their_order_data() {
+            return [ { tag: "rating-first", rating: true }, { tag: "question-first", rating: false } ]
+        }
+
+        function test_answer_rating_and_question_keep_their_order(d) {
+            const t = answerChat()
+            const composer = findComposer(t.chat, [])
+            t.broker.hold = req => req.indexOf("poll:") === 0
+            t.chat.pollNow()
+            composer.text = "Câu hỏi mới"
+            if (d.rating)
+                press(t.chat, "answerUseful")
+            t.chat.submit()
+            if (!d.rating)
+                press(t.chat, "answerUseful")
+            compare(t.chat.queuedCount, 2)
+            t.broker.hold = req => false
+            t.broker.release("poll:")
+            tryVerify(() => t.broker.of("rate:").length === 1 && t.broker.of("turn:").length === 1, 2000)
+            const at = verb => t.broker.sent.findIndex(r => r.indexOf(verb) === 0)
+            compare(at("rate:") < at("turn:"), d.rating, "sent in the order pressed")
+            tryVerify(() => thumb(t.chat, "answerUseful"), 2000)
+            tryCompare(t.chat, "phase", "streaming", 2000)
+            compare(composer.text, "", "the question was taken")
+        }
+
+        // An empty conversation that was read keeps the error: polling it would wipe the message at once.
+        function test_answer_broken_reply_on_a_read_empty_page_keeps_its_error() {
+            const chat = loadChat(false)
+            const broker = answerBroker(chat)
+            broker.override = req => req.indexOf("poll:") === 0 ? { value: pollViewReply("ready", 1, hexId(1), "0:0", null) }
+                : (req.indexOf("turn:") === 0 ? { value: "{" } : undefined)
+            chat.transportEnabled = true
+            chat.pollNow()
+            tryVerify(() => !chat.pending && chat.hasHydrated, 2000)
+            findComposer(chat, []).text = "Câu hỏi mới"
+            broker.sent = []
+            chat.submit()
+            tryCompare(chat, "note", chat.protocolErrorNote, 2000)
+            wait(100)
+            compare(broker.of("poll:").length, 0)
+            compare(chat.note, chat.protocolErrorNote)
         }
     }
 }

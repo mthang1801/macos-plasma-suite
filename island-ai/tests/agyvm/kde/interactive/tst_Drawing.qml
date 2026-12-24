@@ -259,8 +259,8 @@ TestCase {
         verify(item !== null)
         return item
     }
-    function shapePath(item) {
-        return item.data.find(part => part.strokeWidth !== undefined)
+    function shapePaths(item) {
+        return item.data.filter(part => part.strokeWidth !== undefined)
     }
 
     function test_ai_tab_pill_data() {
@@ -360,17 +360,28 @@ TestCase {
     function test_icons_are_stroked_and_filled_as_drawn() {
         for (const name in Drawing.icons) {
             const item = glyph(name)
-            const part = shapePath(item)
-            compare(String(part.strokeColor), "#123456", name)
-            compare(String(part.fillColor), Drawing.icons[name].filled ? "#123456" : "#00000000", name)
-            fuzzyCompare(part.strokeWidth, Drawing.stroke.width * 2, 0.001, name)
-            compare(part.capStyle, 0x20, name)  // round cap
-            compare(part.joinStyle, 0x80, name) // round join
+            const icon = Drawing.icons[name]
+            const parts = shapePaths(item)
+            compare(parts.length, 2, name)
+            const line = parts[0], fill = parts[1]
+            const expected = canonical(icon.d, icon.turned)
+            compare(String(line.strokeColor), "#123456", name)
+            compare(String(line.fillColor), "#00000000", name)
+            fuzzyCompare(line.strokeWidth, Drawing.stroke.width * 2, 0.001, name)
+            compare(line.capStyle, 0x20, name)  // round cap
+            compare(line.joinStyle, 0x80, name) // round join
+            compare(canonical(line.pathElements[0].path, false), expected, name + " line")
+            verify(fill.strokeWidth < 0, name + " fill has no line")
+            compare(String(fill.fillColor), "#123456", name + " fill colour")
+            compare(fill.pathElements[0].path === "" ? "" : canonical(fill.pathElements[0].path, false),
+                    icon.filled ? expected : "", name + " fill")
         }
-        compare(String(shapePath(glyph("warn")).fillColor), "#00000000")
-        compare(String(shapePath(glyph("play")).fillColor), "#123456")
+        compare(shapePaths(glyph("warn"))[1].pathElements[0].path, "")
+        const play = shapePaths(glyph("play"))
+        compare(String(play[1].fillColor), "#123456")
+        compare(play[1].pathElements[0].path, play[0].pathElements[0].path)
         // The pickers of the model and of the review mode draw theirs heavier.
-        fuzzyCompare(shapePath(glyph("caret", { weight: Drawing.stroke.chipWidth })).strokeWidth,
+        fuzzyCompare(shapePaths(glyph("caret", { weight: Drawing.stroke.chipWidth }))[0].strokeWidth,
                      Drawing.stroke.chipWidth * 2, 0.001)
     }
 

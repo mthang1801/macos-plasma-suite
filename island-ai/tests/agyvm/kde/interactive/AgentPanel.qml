@@ -2,17 +2,21 @@ import QtQuick
 import QtQml.Models
 import QtQuick.Controls as C
 import QtQuick.Layouts
+import QtQuick.Window
 
 Item {
     id: panel
     clip: false
 
     required property AiTheme theme
+    signal copyRequested(int message)
+    signal rateRequested(int message, string value)
     property string placeholderTitle: ""
     property string placeholderText: ""
     property string notice: ""
     property string errorNotice: ""
     property var errorActions: []
+    readonly property bool isShown: visible && Window.window !== null && Window.window.visible
     readonly property bool transcriptFocusVisible: transcriptHost.visualFocus
     readonly property bool scrolledAbove: transcript.contentY > transcript.originY + 0.5
 
@@ -21,6 +25,7 @@ Item {
         objectName: "transcriptFocusOutline"
         anchors.fill: parent
         anchors.margins: -4
+        anchors.leftMargin: -panel.theme.gap
         z: 5
         color: "transparent"
         border.width: panel.theme.focus
@@ -118,7 +123,7 @@ Item {
             id: nCol
             anchors.left: parent.left
             anchors.right: parent.right
-            anchors.leftMargin: 0
+            anchors.leftMargin: panel.theme.gap
             anchors.rightMargin: panel.theme.gutter
             anchors.top: parent.top
             anchors.topMargin: nRow.topGap
@@ -168,6 +173,18 @@ Item {
     property int previewOffset: 0
     property int lastMsgId: -1
     property int lastMsgFirstIndex: -1
+    property int lastRowIndex: -1
+    property bool lastMsgHasText: false
+    property int copiedMessage: -1
+    property var pendingCopies: ({})
+    property var pendingRatings: ({})
+    property var nowFn: function() { return new Date() }
+    property string todayKey: ""
+    property bool skipBackRedirect: false
+    property Item tipItem: null
+    property Item tipBtn: null
+    property string tipText: ""
+    property bool tipShown: false
     readonly property bool isEmptyState: blockModel.count === 0 && !hasPreview && errorNotice.length === 0
     readonly property bool showTopNotice: notice.length > 0
         && !(isEmptyState && placeholderTitle.length > 0 && height > 0
@@ -179,6 +196,7 @@ Item {
     property int lastConv: -1
     property string lastRole: ""
     property string lastKind: ""
+    property bool lastShowActions: false
     property bool hasPreview: false
     // The user is at the end. Only the user moving up, or a long hold, takes them off it.
     property bool atTail: true
@@ -305,9 +323,292 @@ Item {
         }
     }
 
+    function dayKey(d) {
+        return d.getFullYear() + "-" + d.getMonth() + "-" + d.getDate()
+    }
+
+    function refreshToday() {
+        const k = dayKey(nowFn())
+        if (k !== todayKey)
+            todayKey = k
+    }
+
+    function isFinishedStatus(status) {
+        return status === "done" || status === "stopped" || status === "interrupted"
+    }
+
+    function headerStatusText(status) {
+        return status === "stopped" ? "Đã dừng." : (status === "interrupted" ? "Lượt bị ngắt." : "")
+    }
+
+    function findAnswerRow(message) {
+        for (let i = blockModel.count - 1; i >= 0; --i) {
+            const row = blockModel.get(i)
+            if (row.showActions && row.answerMsg === message)
+                return i
+        }
+        return -1
+    }
+
+    function isRatingPending(message) {
+        return message > 0 && Boolean(pendingRatings[message])
+    }
+
+    function requestCopy(message) {
+        if (message <= 0)
+            return
+        const next = Object.assign({}, pendingCopies)
+        next[message] = (next[message] || 0) + 1
+        pendingCopies = next
+        copyRequested(message)
+    }
+
+    function requestRate(message, value) {
+        if (message <= 0 || isRatingPending(message))
+            return
+        if (value !== "up" && value !== "down" && value !== "")
+            return
+        const next = Object.assign({}, pendingRatings)
+        next[message] = true
+        pendingRatings = next
+        rateRequested(message, value)
+    }
+
+    function stopCopied() {
+        copiedTimer.stop()
+        copiedMessage = -1
+    }
+
+    function copyDone(message, ok) {
+        const msg = Number(message) || 0
+        if (msg <= 0 || !pendingCopies[msg])
+            return
+        const next = Object.assign({}, pendingCopies)
+        if (next[msg] > 1)
+            next[msg] = next[msg] - 1
+        else
+            delete next[msg]
+        pendingCopies = next
+        if (!ok || !isShown || disposed || findAnswerRow(msg) < 0)
+            return
+        copiedMessage = msg
+        copiedTimer.restart()
+        let announced = false
+        for (let i = 0; transcript.contentItem && i < transcript.contentItem.children.length; ++i) {
+            const del = transcript.contentItem.children[i]
+            if (del && del.answerActionsItem && del.answerActionsItem.message === msg) {
+                del.answerActionsItem.announceCopied()
+                announced = true
+                break
+            }
+        }
+        if (!announced && typeof panel.Accessible.announce === "function")
+            panel.Accessible.announce("Đã sao chép câu trả lời", Accessible.Polite)
+    }
+
+    function rateDone(message, ok, value) {
+        const msg = Number(message) || 0
+        if (msg <= 0 || !pendingRatings[msg])
+            return
+        const next = Object.assign({}, pendingRatings)
+        delete next[msg]
+        pendingRatings = next
+        if (!ok)
+            return
+        const idx = findAnswerRow(msg)
+        if (idx < 0)
+            return
+        const clean = value === "up" || value === "down" ? value : ""
+        blockModel.setProperty(idx, "rating", clean)
+    }
+
+    function clearTip() {
+        tipItem = null
+        tipBtn = null
+        tipText = ""
+        tipShown = false
+    }
+
+    function handleTipChanged(row, btn, text, shown) {
+        if (shown && isShown && text.length > 0) {
+            tipItem = row
+            tipBtn = btn
+            tipText = text
+            updateTipGeometry()
+        } else if (tipBtn === btn) {
+            clearTip()
+        }
+    }
+
+    function updateTipGeometry() {
+        if (!isShown || !tipBtn || !tipItem || tipText.length === 0 || height <= 0 || transcript.height <= 0) {
+            tipShown = false
+            return
+        }
+        const btnInList = tipBtn.mapToItem(transcript, 0, 0, tipBtn.width, tipBtn.height)
+        if (btnInList.y + btnInList.height <= 0 || btnInList.y >= transcript.height) {
+            tipShown = false
+            return
+        }
+        const r = tipBtn.mapToItem(panel, 0, 0, tipBtn.width, tipBtn.height)
+        const tipW = Math.ceil(tipLabel.implicitWidth) + theme.gap * 2
+        const tipH = theme.tip
+        const belowY = r.y + r.height + theme.unit
+        const aboveY = r.y - theme.unit - tipH
+        tipRect.width = tipW
+        tipRect.x = Math.max(0, Math.min(r.x, Math.max(0, panel.width - tipW)))
+        tipRect.y = belowY + tipH <= panel.height ? belowY : Math.max(0, aboveY)
+        tipShown = true
+    }
+
+    function ensureItemVisible(item) {
+        if (!item || !item.parent || transcript.height <= 0)
+            return
+        autoScrolling = true
+        let moved = false
+        for (let pass = 0; pass < 3; ++pass) {
+            const r = item.mapToItem(transcript, 0, 0, item.width, item.height)
+            const minY = transcript.originY - transcript.topMargin
+            const maxY = maxContentY()
+            let target = transcript.contentY
+            if (r.y < 0)
+                target = Math.max(minY, transcript.contentY + r.y)
+            else if (r.y + r.height > transcript.height)
+                target = Math.min(maxY, transcript.contentY + (r.y + r.height - transcript.height))
+            if (Math.abs(target - transcript.contentY) <= 0.5)
+                break
+            transcript.contentY = target
+            transcript.forceLayout()
+            moved = true
+        }
+        lastContentY = transcript.contentY
+        autoScrolling = false
+        if (moved) {
+            pruneCodeHolds()
+            if (endShown())
+                arrive()
+            else
+                atTail = false
+            updateTipGeometry()
+        }
+    }
+
+    function isButtonPartlyInView(btn) {
+        if (!btn || !btn.visible || !btn.enabled || btn.width <= 0 || btn.height <= 0 || transcript.height <= 0)
+            return false
+        const r = btn.mapToItem(transcript, 0, 0, btn.width, btn.height)
+        return r.y + r.height > 0 && r.y < transcript.height
+    }
+
+    function tabButtonsInView() {
+        const items = transcript.contentItem ? transcript.contentItem.children : []
+        const rows = []
+        for (let i = 0; i < items.length; ++i) {
+            const del = items[i]
+            if (del && del.visible && del.rowModelIndex !== undefined
+                    && del.rowModelIndex >= 0 && del.rowModelIndex < blockModel.count)
+                rows.push(del)
+        }
+        rows.sort((a, b) => a.rowModelIndex - b.rowModelIndex)
+        const out = []
+        for (let i = 0; i < rows.length; ++i) {
+            const del = rows[i]
+            if (del.copyCodeBtn && isButtonPartlyInView(del.copyCodeBtn))
+                out.push(del.copyCodeBtn)
+            const actions = del.answerActionsItem
+            if (actions && actions.focusButtons) {
+                for (let j = 0; j < actions.focusButtons.length; ++j) {
+                    const btn = actions.focusButtons[j]
+                    if (isButtonPartlyInView(btn))
+                        out.push(btn)
+                }
+            }
+        }
+        return out
+    }
+
+    function handleTranscriptTab(event) {
+        if (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))
+            return false
+        const back = event.key === Qt.Key_Backtab
+            || (event.key === Qt.Key_Tab && (event.modifiers & Qt.ShiftModifier))
+        if (!back && event.key !== Qt.Key_Tab)
+            return false
+        const buttons = tabButtonsInView()
+        const cur = Window.window ? Window.window.activeFocusItem : null
+        if (cur === transcriptHost) {
+            if (!back && buttons.length > 0) {
+                buttons[0].forceActiveFocus(Qt.TabFocusReason)
+                event.accepted = true
+                return true
+            }
+            return false
+        }
+        const idx = buttons.indexOf(cur)
+        let target = null
+        if (idx >= 0) {
+            if (back)
+                target = idx > 0 ? buttons[idx - 1] : null
+            else if (idx + 1 < buttons.length)
+                target = buttons[idx + 1]
+        } else if (cur && cur.mapToItem) {
+            // Focus may sit inside codeEdit or on a button scrolled into cacheBuffer.
+            const curY = cur.mapToItem(transcript, 0, 0).y
+            if (back) {
+                for (let i = buttons.length - 1; i >= 0; --i) {
+                    if (buttons[i].mapToItem(transcript, 0, 0).y < curY) {
+                        target = buttons[i]
+                        break
+                    }
+                }
+            } else {
+                for (let i = 0; i < buttons.length; ++i) {
+                    if (buttons[i].mapToItem(transcript, 0, 0).y > curY) {
+                        target = buttons[i]
+                        break
+                    }
+                }
+            }
+        }
+        if (back) {
+            if (target) {
+                target.forceActiveFocus(Qt.BacktabFocusReason)
+            } else {
+                skipBackRedirect = true
+                transcriptHost.forceActiveFocus(Qt.BacktabFocusReason)
+                skipBackRedirect = false
+            }
+            event.accepted = true
+            return true
+        }
+        if (target) {
+            target.forceActiveFocus(Qt.TabFocusReason)
+            event.accepted = true
+            return true
+        }
+        return false
+    }
+
+    Component.onCompleted: refreshToday()
+
+    onIsShownChanged: {
+        if (isShown) {
+            refreshToday()
+        } else {
+            stopCopied()
+            clearTip()
+        }
+    }
+    onWidthChanged: updateTipGeometry()
+    onHeightChanged: updateTipGeometry()
+
     function clearAll() {
         const wasAuto = autoScrolling
         autoScrolling = true
+        stopCopied()
+        pendingCopies = ({})
+        pendingRatings = ({})
+        clearTip()
         clearCodeHolds()
         blockModel.clear()
         clearPreview()
@@ -315,9 +616,12 @@ Item {
         previewOffset = 0
         lastMsgId = -1
         lastMsgFirstIndex = -1
+        lastRowIndex = -1
+        lastMsgHasText = false
         lastConv = -1
         lastRole = ""
         lastKind = ""
+        lastShowActions = false
         hasNewMessages = false
         atTail = true
         lastContentY = transcript.contentY
@@ -483,6 +787,15 @@ Item {
         onTriggered: panel.settle()
     }
 
+    Timer {
+        id: copiedTimer
+        objectName: "answerCopiedTimer"
+        interval: 2000
+        repeat: false
+        running: false
+        onTriggered: panel.copiedMessage = -1
+    }
+
     function scheduleTailLayout() {
         if (!disposed && !autoScrolling)
             tailLayout.start()
@@ -491,6 +804,8 @@ Item {
     Component.onDestruction: {
         disposed = true
         tailLayout.stop()
+        stopCopied()
+        clearTip()
     }
 
     function scrollToLatest() {
@@ -524,6 +839,7 @@ Item {
         if (added) {
             clearPreview()
             previewOffset = 0
+            refreshToday()
         }
 
         for (let i = blocks.length - added; i < blocks.length; ++i) {
@@ -537,11 +853,20 @@ Item {
             const body = b.Text !== undefined ? String(b.Text) : ""
             const lang = b.Language !== undefined ? String(b.Language) : ""
             const status = b.Status !== undefined ? String(b.Status) : ""
+            const rawMsg = Number(b.Message)
+            const answerMsg = rawMsg > 0 && Number.isFinite(rawMsg) ? Math.floor(rawMsg) : 0
+            const rawEnded = Number(b.Ended)
+            const ended = rawEnded > 0 && Number.isFinite(rawEnded) ? rawEnded : 0
+            const rawMillis = Number(b.Millis)
+            const millis = rawMillis > 0 && Number.isFinite(rawMillis) ? rawMillis : 0
+            const rawRating = b.Rating !== undefined && b.Rating !== null ? String(b.Rating) : ""
+            const rating = rawRating === "up" || rawRating === "down" ? rawRating : ""
             const styled = role === "assistant"
                 && (kind === "text" || kind === "heading" || kind === "list")
                 && isSafeStyledHtml(body)
             const newConv = blockModel.count > 0 && conv !== lastConv
             const afterUser = blockModel.count > 0 && lastRole === "user"
+            const afterActions = blockModel.count > 0 && lastShowActions
             const firstInMsg = blockModel.count === 0 || newConv || msgId !== lastMsgId || role !== lastRole
             const viewType = role === "user"
                 ? "user"
@@ -553,8 +878,14 @@ Item {
                             ? "code"
                             : "prose")))
             const rowIndex = blockModel.count
-            if (firstInMsg)
+            if (firstInMsg) {
                 lastMsgFirstIndex = rowIndex
+                lastMsgHasText = false
+            }
+            if (role === "assistant" && (viewType === "prose" || viewType === "code") && body.length > 0)
+                lastMsgHasText = true
+            const showActions = role === "assistant" && (viewType === "prose" || viewType === "code")
+                && answerMsg > 0 && isFinishedStatus(status) && lastMsgHasText
             blockModel.append({
                 msgId: msgId,
                 conv: conv,
@@ -568,17 +899,29 @@ Item {
                 firstInMsg: firstInMsg,
                 newConv: newConv,
                 afterUser: afterUser,
-                viewType: viewType
+                afterActions: afterActions,
+                viewType: viewType,
+                answerMsg: answerMsg,
+                ended: ended,
+                millis: millis,
+                rating: rating,
+                showActions: showActions
             })
             // The broker marks Status on the answer's last block, which may arrive in a later poll.
             if (!firstInMsg && lastMsgFirstIndex >= 0 && lastMsgFirstIndex < rowIndex
                     && status.length > 0 && blockModel.get(lastMsgFirstIndex).status !== status) {
                 blockModel.setProperty(lastMsgFirstIndex, "status", status)
             }
+            if (!firstInMsg && lastRowIndex === rowIndex - 1 && lastRowIndex >= 0
+                    && blockModel.get(lastRowIndex).showActions) {
+                blockModel.setProperty(lastRowIndex, "showActions", false)
+            }
             lastMsgId = msgId
             lastConv = conv
             lastRole = role
             lastKind = kind
+            lastShowActions = showActions
+            lastRowIndex = rowIndex
         }
         if (added)
             needsLayoutPass = true
@@ -650,6 +993,7 @@ Item {
         id: transcriptHost
         objectName: "transcriptFocus"
         anchors.fill: parent
+        anchors.leftMargin: -panel.theme.gap
         padding: 0
         topPadding: 0
         bottomPadding: 0
@@ -658,6 +1002,15 @@ Item {
         focusPolicy: Qt.StrongFocus
         activeFocusOnTab: true
         background: null
+
+        Keys.onPressed: event => panel.handleTranscriptTab(event)
+        onActiveFocusChanged: {
+            if (activeFocus && focusReason === Qt.BacktabFocusReason && !panel.skipBackRedirect) {
+                const buttons = panel.tabButtonsInView()
+                if (buttons.length > 0)
+                    buttons[buttons.length - 1].forceActiveFocus(Qt.BacktabFocusReason)
+            }
+        }
 
         contentItem: ListView {
             id: transcript
@@ -679,9 +1032,18 @@ Item {
                 }
             }
 
-            onContentYChanged: panel.contentMoved()
-            onContentHeightChanged: panel.scheduleTailLayout()
-            onHeightChanged: panel.scheduleTailLayout()
+            onContentYChanged: {
+                panel.contentMoved()
+                panel.updateTipGeometry()
+            }
+            onContentHeightChanged: {
+                panel.scheduleTailLayout()
+                panel.updateTipGeometry()
+            }
+            onHeightChanged: {
+                panel.scheduleTailLayout()
+                panel.updateTipGeometry()
+            }
             onMovementEnded: panel.scheduleTailLayout()
 
             header: Item {
@@ -696,9 +1058,9 @@ Item {
                 Item {
                     id: topNoticeRow
                     objectName: "aiTopNotice"
-                    x: 0
+                    x: panel.theme.gap
                     y: 0
-                    width: Math.max(0, parent.width - panel.theme.gutter)
+                    width: Math.max(0, parent.width - panel.theme.gap - panel.theme.gutter)
                     implicitHeight: Math.max(24, topNoticeText.implicitHeight + 6)
                     height: implicitHeight
 
@@ -738,8 +1100,8 @@ Item {
                     Item {
                         id: uRow
                         width: ListView.view ? ListView.view.width : 0
-                        readonly property real topGap: model.newConv ? 10 : (index === 0 ? 0 : 12)
-                        readonly property real contentW: Math.max(0, width - panel.theme.gutter)
+                        readonly property real topGap: model.newConv ? 10 : (index === 0 ? 0 : (model.afterActions ? 24 : 12))
+                        readonly property real contentW: Math.max(0, width - panel.theme.gap - panel.theme.gutter)
                         readonly property real maxBubbleW: Math.floor(contentW * panel.theme.limit)
                         implicitHeight: uCol.implicitHeight + topGap
 
@@ -747,7 +1109,7 @@ Item {
                             id: uCol
                             anchors.left: parent.left
                             anchors.right: parent.right
-                            anchors.leftMargin: 0
+                            anchors.leftMargin: panel.theme.gap
                             anchors.rightMargin: panel.theme.gutter
                             anchors.top: parent.top
                             anchors.topMargin: uRow.topGap
@@ -821,15 +1183,15 @@ Item {
                         width: ListView.view ? ListView.view.width : 0
                         readonly property real topGap: model.newConv ? 10 : (model.afterUser ? 12 : (index === 0 ? 0 : (model.firstInMsg ? 12 : 8)))
                         readonly property bool isAssistant: model.role === "assistant"
-                        readonly property bool showStopped: isAssistant && Boolean(model && model.firstInMsg)
-                            && model.status === "stopped"
+                        readonly property string headerStatus: isAssistant && Boolean(model && model.firstInMsg)
+                            ? panel.headerStatusText(model.status) : ""
                         implicitHeight: eCol.implicitHeight + topGap
 
                         Column {
                             id: eCol
                             anchors.left: parent.left
                             anchors.right: parent.right
-                            anchors.leftMargin: 0
+                            anchors.leftMargin: panel.theme.gap
                             anchors.rightMargin: panel.theme.gutter
                             anchors.top: parent.top
                             anchors.topMargin: eRow.topGap
@@ -847,7 +1209,7 @@ Item {
                                 visible: active
                                 width: active ? parent.width : 0
                                 sourceComponent: AssistantHeader {
-                                    statusText: eRow.showStopped ? "Đã dừng." : ""
+                                    statusText: eRow.headerStatus
                                 }
                             }
 
@@ -882,20 +1244,24 @@ Item {
                         readonly property bool isAssistant: model.role === "assistant"
                         readonly property bool isList: isAssistant && model.kind === "list"
                         readonly property bool isHeading: isAssistant && model.kind === "heading"
-                        readonly property bool showStopped: isAssistant && Boolean(model && model.firstInMsg)
-                            && model.status === "stopped"
+                        readonly property string headerStatus: isAssistant && Boolean(model && model.firstInMsg)
+                            ? panel.headerStatusText(model.status) : ""
+                        readonly property int rowModelIndex: index
+                        readonly property Item copyCodeBtn: null
+                        readonly property Item answerActionsItem: pActionsLoader.item
                         readonly property real topGap: model.newConv ? 10
                             : (model.afterUser ? 12
                             : (index === 0 ? 0
                             : (model.firstInMsg ? 12
                             : (isList && model.prevKind === "list" ? 0
                             : (isList || model.prevKind === "code" || model.prevKind === "diff" || model.prevKind === "table" ? 8 : 3)))))
-                        implicitHeight: pBody.y + pBody.implicitHeight
+                        implicitHeight: pBody.y + pBody.implicitHeight + (pActionsLoader.active ? panel.theme.unit + panel.theme.target : 0)
 
                         Rectangle {
                             id: pDivider
                             visible: model.newConv
                             anchors.left: parent.left
+                            anchors.leftMargin: panel.theme.gap
                             anchors.right: parent.right
                             anchors.rightMargin: panel.theme.gutter
                             y: pRow.topGap
@@ -909,17 +1275,19 @@ Item {
                             active: model.firstInMsg && pRow.isAssistant
                             visible: active
                             anchors.left: parent.left
+                            anchors.leftMargin: panel.theme.gap
                             anchors.right: parent.right
                             anchors.rightMargin: panel.theme.gutter
                             y: pRow.contentTop
                             sourceComponent: AssistantHeader {
-                                statusText: pRow.showStopped ? "Đã dừng." : ""
+                                statusText: pRow.headerStatus
                             }
                         }
 
                         Text {
                             visible: model.firstInMsg && !pRow.isAssistant
                             anchors.left: parent.left
+                            anchors.leftMargin: panel.theme.gap
                             anchors.right: parent.right
                             anchors.rightMargin: panel.theme.gutter
                             y: pRow.contentTop
@@ -936,6 +1304,7 @@ Item {
                         Item {
                             id: pBody
                             anchors.left: parent.left
+                            anchors.leftMargin: panel.theme.gap
                             anchors.right: parent.right
                             anchors.rightMargin: panel.theme.gutter
                             y: pRow.contentTop + (model.firstInMsg ? 24 : 0)
@@ -975,6 +1344,31 @@ Item {
                                 onLinkActivated: {}
                             }
                         }
+
+                        Loader {
+                            id: pActionsLoader
+                            objectName: "answerActionsLoader"
+                            active: Boolean(model && model.showActions)
+                            visible: active
+                            x: 0
+                            y: pBody.y + pBody.implicitHeight + panel.theme.unit
+                            width: active ? Math.max(0, pRow.width - panel.theme.gutter) : 0
+                            height: active ? panel.theme.target : 0
+                            sourceComponent: AiAnswerActions {
+                                theme: panel.theme
+                                message: model.answerMsg
+                                ended: model.ended
+                                millis: model.millis
+                                rating: model.rating
+                                ratingPending: panel.isRatingPending(model.answerMsg)
+                                copied: panel.copiedMessage === model.answerMsg
+                                todayKey: panel.todayKey
+                                onCopyClicked: msg => panel.requestCopy(msg)
+                                onRateClicked: (msg, val) => panel.requestRate(msg, val)
+                                onTipChanged: (btn, text, shown) => panel.handleTipChanged(pRow, btn, text, shown)
+                                onFocusEntered: item => panel.ensureItemVisible(item)
+                            }
+                        }
                     }
                 }
 
@@ -983,15 +1377,19 @@ Item {
                     Item {
                         id: cRow
                         width: ListView.view ? ListView.view.width : 0
-                        readonly property bool showStopped: Boolean(model && model.firstInMsg)
-                            && model.status === "stopped"
+                        readonly property string headerStatus: Boolean(model && model.firstInMsg)
+                            ? panel.headerStatusText(model.status) : ""
+                        readonly property int rowModelIndex: index
+                        readonly property Item copyCodeBtn: copyBtnLoader.item
+                        readonly property Item answerActionsItem: cActionsLoader.item
                         readonly property real topGap: model.newConv ? 10 : (model.afterUser ? 12 : (index === 0 ? 0 : (model.firstInMsg ? 12 : 8)))
                         readonly property real contentTop: cRow.topGap + (model.newConv ? panel.theme.line + 4 : 0)
-                        implicitHeight: codeBox.y + codeBox.implicitHeight
+                        implicitHeight: codeBox.y + codeBox.implicitHeight + (cActionsLoader.active ? panel.theme.unit + panel.theme.target : 0)
 
                         Rectangle {
                             visible: model.newConv
                             anchors.left: parent.left
+                            anchors.leftMargin: panel.theme.gap
                             anchors.right: parent.right
                             anchors.rightMargin: panel.theme.gutter
                             y: cRow.topGap
@@ -1003,11 +1401,12 @@ Item {
                             active: model.firstInMsg
                             visible: active
                             anchors.left: parent.left
+                            anchors.leftMargin: panel.theme.gap
                             anchors.right: parent.right
                             anchors.rightMargin: panel.theme.gutter
                             y: cRow.contentTop
                             sourceComponent: AssistantHeader {
-                                statusText: cRow.showStopped ? "Đã dừng." : ""
+                                statusText: cRow.headerStatus
                             }
                         }
 
@@ -1015,6 +1414,7 @@ Item {
                             id: codeBox
                             objectName: "codeBlock"
                             anchors.left: parent.left
+                            anchors.leftMargin: panel.theme.gap
                             anchors.right: parent.right
                             anchors.rightMargin: panel.theme.gutter
                             y: cRow.contentTop + (model.firstInMsg ? 24 : 0)
@@ -1068,10 +1468,11 @@ Item {
                                             topPadding: 0
                                             bottomPadding: 0
                                             focusPolicy: Qt.StrongFocus
-                                            activeFocusOnTab: true
+                                            activeFocusOnTab: false
                                             hoverEnabled: true
+                                            onVisualFocusChanged: if (visualFocus) panel.ensureItemVisible(copyBtn)
                                             text: codeBox.copied ? "Đã chép" : "Sao chép"
-                                            Accessible.name: "Sao chép"
+                                            Accessible.name: copyBtn.text
                                             font.family: panel.theme.sansFamily
                                             font.pixelSize: panel.theme.metaSize
                                             font.weight: Font.Medium
@@ -1086,7 +1487,7 @@ Item {
                                                 onTriggered: codeBox.copied = false
                                             }
 
-                                            readonly property bool panelShown: panel.visible
+                                            readonly property bool panelShown: panel.isShown
                                             onPanelShownChanged: {
                                                 if (!panelShown) {
                                                     copiedReset.stop()
@@ -1198,6 +1599,31 @@ Item {
                                 }
                             }
                         }
+
+                        Loader {
+                            id: cActionsLoader
+                            objectName: "answerActionsLoader"
+                            active: Boolean(model && model.showActions)
+                            visible: active
+                            x: 0
+                            y: codeBox.y + codeBox.implicitHeight + panel.theme.unit
+                            width: active ? Math.max(0, cRow.width - panel.theme.gutter) : 0
+                            height: active ? panel.theme.target : 0
+                            sourceComponent: AiAnswerActions {
+                                theme: panel.theme
+                                message: model.answerMsg
+                                ended: model.ended
+                                millis: model.millis
+                                rating: model.rating
+                                ratingPending: panel.isRatingPending(model.answerMsg)
+                                copied: panel.copiedMessage === model.answerMsg
+                                todayKey: panel.todayKey
+                                onCopyClicked: msg => panel.requestCopy(msg)
+                                onRateClicked: (msg, val) => panel.requestRate(msg, val)
+                                onTipChanged: (btn, text, shown) => panel.handleTipChanged(cRow, btn, text, shown)
+                                onFocusEntered: item => panel.ensureItemVisible(item)
+                            }
+                        }
                     }
                 }
             }
@@ -1221,7 +1647,7 @@ Item {
                     visible: panel.hasPreview
                     anchors.left: parent.left
                     anchors.right: parent.right
-                    anchors.leftMargin: 0
+                    anchors.leftMargin: panel.theme.gap
                     anchors.rightMargin: panel.theme.gutter
                     anchors.top: parent.top
                     anchors.topMargin: panel.blockCount > 0 ? 12 : 0
@@ -1276,8 +1702,9 @@ Item {
                 Loader {
                     id: liveNoticeLoader
                     objectName: "liveNoticeLoader"
+                    x: panel.theme.gap
                     y: transcriptFooter.previewHeight + transcriptFooter.noticeTopGap
-                    width: Math.max(0, transcriptFooter.width - panel.theme.gutter)
+                    width: Math.max(0, transcriptFooter.width - panel.theme.gap - panel.theme.gutter)
                     active: panel.errorNotice.length > 0
                     sourceComponent: Component {
                         AiStrip {
@@ -1433,5 +1860,42 @@ Item {
             verticalAlignment: Text.AlignVCenter
         }
         onClicked: panel.scrollToLatest()
+    }
+
+    Rectangle {
+        id: tipRect
+        objectName: "answerTip"
+        visible: panel.tipShown && panel.isShown
+        z: 20
+        height: panel.theme.tip
+        radius: panel.theme.button
+        color: panel.theme.text
+
+        Repeater {
+            model: 3
+            Rectangle {
+                z: -1
+                x: 0
+                y: panel.theme.unit - index
+                width: tipRect.width
+                height: tipRect.height
+                radius: tipRect.radius
+                color: Qt.alpha(panel.theme.shadow, panel.theme.shadow.a / 3)
+            }
+        }
+
+        Text {
+            id: tipLabel
+            objectName: "answerTipText"
+            anchors.centerIn: parent
+            text: panel.tipText
+            textFormat: Text.PlainText
+            font.family: panel.theme.sansFamily
+            font.pixelSize: panel.theme.metaSize
+            font.weight: Font.Normal
+            lineHeightMode: Text.FixedHeight
+            lineHeight: panel.theme.metaLine
+            color: panel.theme.panel
+        }
     }
 }

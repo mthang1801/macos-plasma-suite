@@ -1947,7 +1947,7 @@ Item {
             wait(20)
             compare(outline.visible, false, "Focus outline must stay hidden on OtherFocusReason")
 
-            // Keyboard Tab from settings -> transcript gets focus-visible 2 px accent outline offset by 2 px.
+            // Keyboard Tab from settings -> transcript gets focus-visible 2 px accent outline (left edge clears copyBtn at -theme.gap).
             settings.forceActiveFocus()
             compare(Window.window.activeFocusItem, settings)
             keyClick(Qt.Key_Tab)
@@ -1956,15 +1956,16 @@ Item {
             compare(outline.border.width, 2, "Focus outline must be 2 px wide")
             compare(colorHex(outline.border.color), drawn.accent, "Focus outline must use accent color")
             const ro = rectIn(outline, panel)
-            verify(Math.abs(ro.x - (-4)) <= 0.5 && Math.abs(ro.y - (-4)) <= 0.5
-                && Math.abs(ro.w - (panel.width + 8)) <= 0.5 && Math.abs(ro.h - (panel.height + 8)) <= 0.5,
-                "Focus outline must sit 2 px outside panel with 2 px stroke (margins: -4)")
+            const leftPad = panel.theme.gap
+            verify(Math.abs(ro.x - (-leftPad)) <= 0.5 && Math.abs(ro.y - (-4)) <= 0.5
+                && Math.abs(ro.w - (panel.width + leftPad + 4)) <= 0.5 && Math.abs(ro.h - (panel.height + 8)) <= 0.5,
+                "Focus outline must sit at -theme.gap on the left and 2 px outside elsewhere")
             wait(20)
             sampleGrab(chat, function(cpx) {
-                const outlinePx = cpx(ppInChat.x - 3, ppInChat.y + panel.height * 0.5)
+                const outlinePx = cpx(ppInChat.x - leftPad + 1, ppInChat.y + panel.height * 0.5)
                 const offsetGapPx = cpx(ppInChat.x - 1, ppInChat.y + panel.height * 0.5)
                 verify(colorDist(outlinePx, Qt.color(drawn.accent)) < 0.08, "Rendered focus outline pixel must match accent, got " + colorHex(outlinePx))
-                verify(colorDist(offsetGapPx, Qt.color(drawn.panel)) < 0.08, "2 px outline-offset gap must show panel, got " + colorHex(offsetGapPx))
+                verify(colorDist(offsetGapPx, Qt.color(drawn.panel)) < 0.08, "Outline-offset gap must show panel, got " + colorHex(offsetGapPx))
             })
 
             // Clicking transcript while keyboard-focused clears focus-visible outline.
@@ -3234,9 +3235,13 @@ Item {
                 check(byName(panel, "aiEmptyTitle"), "centerTitle")
                 check(byName(panel, "aiEmptyText"), "centerText")
             } else if (d.of === "conversation") {
+                const now = new Date()
+                const ended1431 = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 14, 31, 0, 0).getTime()
+                const ended1432 = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 14, 32, 0, 0).getTime()
                 const blocks = [
                     { ID: 1, Conversation: 1, Role: "user", Kind: "text", Text: drawn.question0.text, Language: "" },
-                    { ID: 2, Conversation: 1, Role: "assistant", Kind: "text", Text: drawn.reply0.text, Language: "" },
+                    { ID: 2, Conversation: 1, Role: "assistant", Kind: "text", Text: drawn.reply0.text, Language: "",
+                      Message: 2, Ended: ended1431, Millis: 3000, Status: "done", Rating: "" },
                     { ID: 3, Conversation: 1, Role: "user", Kind: "text", Text: drawn.question1.text, Language: "" }
                 ]
                 if (d.w >= 520)
@@ -3244,29 +3249,36 @@ Item {
                 blocks.push(
                     { ID: 4, Conversation: 1, Role: "assistant", Kind: "list", Text: "Dùng <b>set</b> để bỏ các tên trùng nhau.", Language: "" },
                     { ID: 4, Conversation: 1, Role: "assistant", Kind: "list", Text: "Dùng <b>sorted</b> để xếp tên theo thứ tự.", Language: "" },
-                    { ID: 4, Conversation: 1, Role: "assistant", Kind: "code", Text: drawn.codeText.text, Language: drawn.codeLang.text }
+                    { ID: 4, Conversation: 1, Role: "assistant", Kind: "code", Text: drawn.codeText.text, Language: drawn.codeLang.text,
+                      Message: d.w >= 520 ? 0 : 4, Ended: d.w >= 520 ? 0 : ended1432, Millis: d.w >= 520 ? 0 : 8000,
+                      Status: d.w >= 520 ? "" : "done", Rating: "" }
                 )
                 if (d.w >= 520)
-                    blocks.push({ ID: 4, Conversation: 1, Role: "assistant", Kind: "text", Text: drawn.tail.text, Language: "" })
+                    blocks.push({ ID: 4, Conversation: 1, Role: "assistant", Kind: "text", Text: drawn.tail.text, Language: "",
+                                  Message: 4, Ended: ended1432, Millis: 8000, Status: "done", Rating: "" })
                 chat.acceptPage({ State: "ready", Model: "gemini-4-hydrogen-medium", Used: 2, Next: blocks.length + ":0", More: false, Delta: "", Blocks: blocks }, true)
                 waitForPolish(popupLayout)
                 wait(60)
                 list.positionViewAtEnd()
                 waitForPolish(popupLayout)
                 wait(20)
-                // The action row under the last answer (32 px) is not built yet; on narrow 366 the drawing also adds 8 px after .previous.
-                drawnPanel.y = d.w < 520 ? 40 : 32
+                // Never shift drawnPanel to fit the drawing; on 366 the sample crops 8 px below question1 (ruling GG).
+                drawnPanel.y = 0
                 const bubbles = shownNamed(list, "userBubble", [], []).sort((a, b) => a.mapToItem(panel, 0, 0).y - b.mapToItem(panel, 0, 0).y)
                 verify(bubbles.length >= 1, "Expected visible userBubble for question1")
+                const q1 = bubbles[bubbles.length - 1]
                 if (d.w < 520) {
-                    // Without the 32 px action row under the answer, question1 sits at y=55 (inside viewport) instead of y=15 (clipped).
-                    compare(drawing.differences(bubbles[bubbles.length - 1], state, "question1"),
-                        state + " question1: not cut off, the drawing cuts it off")
+                    const r = q1.mapToItem(drawnPanel, 0, 0, q1.width, q1.height)
+                    verify(Math.abs(r.y - (drawn.question1.y + 8)) <= 1,
+                           state + " question1 y expected " + (drawn.question1.y + 8) + " (ruling GG), got " + r.y)
+                    verify(Math.abs(r.x - drawn.question1.x) <= 3 && Math.abs(r.width - drawn.question1.w) <= 3
+                           && Math.abs(r.height - drawn.question1.h) <= 1,
+                           state + " question1 box mismatch: " + r.x + "," + r.y + " " + r.width + "x" + r.height)
                 } else {
-                    check(bubbles[bubbles.length - 1], "question1")
+                    check(q1, "question1")
                 }
 
-                drawnPanel.y = 32
+                drawnPanel.y = 0
                 const gRows = shownNamed(list, "assistantLabel", [], []).sort((a, b) => a.mapToItem(panel, 0, 0).y - b.mapToItem(panel, 0, 0).y)
                 verify(gRows.length >= 1, "Expected visible assistantLabel for gemini1")
                 const g1 = gRows[gRows.length - 1]
@@ -3316,7 +3328,7 @@ Item {
                 const preview = byName(list.footerItem, "previewBody")
                 check(preview ? findAll(preview, n => n instanceof Text && n.text === drawn.reply0.text, [], [], false)[0] : null, "reply0")
             } else if (d.of === "stopped") {
-                // The action row under the answer is not built yet; compare only the rest.
+                // Compare the stopped conversation items checked in this suite; tst_AnswerActions covers the action row.
                 chat.acceptPage({
                     State: "ready", Model: "gemini-4-hydrogen-medium", Used: 2, Next: "2:0", More: false, Delta: "",
                     Blocks: [
@@ -3593,7 +3605,7 @@ Item {
             wait(30)
             compare(statusLabels(), ["Đã dừng."], "Second poll with Status=stopped must update first block header")
 
-            // Interrupted answer keeps its red strip and shows no Đã dừng.
+            // Interrupted answer keeps its red strip and shows Lượt bị ngắt.
             chat.acceptPage({
                 State: "interrupted", Model: "gemini-4-hydrogen-medium", Used: 4, Next: "3:0", More: false, Delta: "",
                 Blocks: [
@@ -3604,7 +3616,7 @@ Item {
             }, true)
             waitForPolish(popupLayout)
             wait(30)
-            compare(statusLabels(), [""], "Interrupted answer must not show Đã dừng.")
+            compare(statusLabels(), ["Lượt bị ngắt."], "Interrupted answer must show Lượt bị ngắt.")
             const strip = findAll(list, n => n.objectName === "blockText" && String(n.text).indexOf("Lượt bị ngắt") !== -1, [], [], false)
             compare(strip.length, 1, "Interrupted answer must keep its red strip")
         }

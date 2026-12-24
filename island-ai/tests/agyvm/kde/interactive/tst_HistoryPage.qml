@@ -415,6 +415,54 @@ Item {
             ])
         }
 
+        function findColumn(root) {
+            if (!root)
+                return null
+            if (root instanceof Column)
+                return root
+            const kids = root.children || []
+            for (let i = 0; i < kids.length; ++i) {
+                const found = findColumn(kids[i])
+                if (found)
+                    return found
+            }
+            if (root.contentItem)
+                return findColumn(root.contentItem)
+            return null
+        }
+
+        function waitForStackedColumn(col, centerIn, expectedCount, state) {
+            verify(col !== null, state + ": missing Column")
+            // Column positions its children asynchronously on polish.
+            tryVerify(() => {
+                const kids = []
+                for (let i = 0; i < col.children.length; ++i) {
+                    const c = col.children[i]
+                    if (c.visible && !(c instanceof Repeater))
+                        kids.push(c)
+                }
+                if (kids.length === 0 || (expectedCount > 0 && kids.length !== expectedCount))
+                    return false
+                let y = 0
+                for (let i = 0; i < kids.length; ++i) {
+                    if (Math.abs(kids[i].y - y) > 0.5)
+                        return false
+                    y += kids[i].height + (i + 1 < kids.length ? col.spacing : 0)
+                }
+                if (Math.abs(col.height - y) > 0.5)
+                    return false
+                if (centerIn && Math.abs(col.y - (centerIn.height - col.height) / 2) > 1.0)
+                    return false
+                return true
+            }, 1000, state + ": Column did not finish laying out visible children")
+        }
+
+        function waitForCenterColumn(page, state) {
+            const center = findByName(page, "aiHistoryCenter")
+            verify(center !== null && center.visible, state + ": missing visible aiHistoryCenter")
+            waitForStackedColumn(center.children[0], center, 0, state)
+        }
+
         function test_history_matches_drawing(d) {
             const state = d.of + d.suffix
             const drawn = Drawing.states[state]
@@ -500,7 +548,8 @@ Item {
             }
 
             waitForPolish(drawnPanel)
-            wait(20)
+            if (listView && listView.visible)
+                listView.forceLayout()
 
             const found = []
             const check = (item, name) => {
@@ -514,10 +563,10 @@ Item {
                 // Scroll so group3 ("7 ngày trước") sits at the top of the viewport.
                 const delta = Drawing.states["history-light-" + d.size].group3.y - drawn.group3.y
                 listView.contentY = listView.originY + delta
+                listView.forceLayout()
                 waitForPolish(drawnPanel)
                 hoverGutter(page)
                 waitForPolish(drawnPanel)
-                wait(20)
             } else if (d.of === "history") {
                 const row2 = listView ? listView.itemAtIndex(2) : null
                 verify(row2 !== null, state + ": missing row2")
@@ -531,21 +580,27 @@ Item {
                 waitForPolish(drawnPanel)
             } else if (d.of === "history-menu") {
                 page.openHistoryMenu(moreAnchor)
+                tryVerify(() => page.historyMenuItem && page.historyMenuItem.opened, 1000, state + ": history menu not open")
+                waitForStackedColumn(findColumn(page.historyMenuItem.contentItem), null, page.historyMenuItem.entries.length, state)
                 waitForPolish(drawnPanel)
-                wait(20)
             } else if (d.of === "archive-menu") {
                 const row0 = listView ? listView.itemAtIndex(0) : null
                 verify(row0 !== null, state + ": missing row0")
                 hoverRow(row0.rowItem)
                 row0.rowItem.moreClicked(row0.rowItem.moreButton)
+                tryVerify(() => page.rowMenuItem && page.rowMenuItem.opened, 1000, state + ": row menu not open")
+                waitForStackedColumn(findColumn(page.rowMenuItem.contentItem), null, page.rowMenuItem.entries.length, state)
                 waitForPolish(drawnPanel)
-                wait(20)
             } else if (d.of === "history-error") {
                 const strip = findByName(page, "aiHistoryError")
                 const retryBtn = strip ? findByName(strip, "aiStripAction") : null
                 if (retryBtn)
                     retryBtn.forceActiveFocus(Qt.TabFocusReason)
-                waitForPolish(drawnPanel)
+                tryVerify(() => strip && strip.visible && retryBtn && retryBtn.visible
+                    && retryBtn.parent.width >= retryBtn.width, 1000, state + ": error strip not laid out")
+                waitForPolish(strip)
+            } else if (d.of === "loading" || d.of === "history-empty" || d.of === "no-results") {
+                waitForCenterColumn(page, state)
             }
 
             // Common search bar.
