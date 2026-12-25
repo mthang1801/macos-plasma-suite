@@ -1542,7 +1542,7 @@ Item {
                 { tag: "history", replyKind: "refused-history", reason: "history", state: "ready", access: "open", kind: "error", readOnly: false,
                   text: "Không lưu được lịch sử. Tin nhắn chưa được gửi.", action: "" },
                 { tag: "full", replyKind: "refused-full", reason: "full", state: "ready", access: "open", kind: "error", readOnly: false,
-                  text: "Lịch sử đã đầy 50 MiB. Tải xuống hoặc xóa bớt cuộc cũ rồi gửi lại.", action: "" },
+                  text: "Lịch sử đã đầy 50 MB. Tải xuống hoặc xóa bớt cuộc cũ rồi gửi lại.", action: "" },
                 { tag: "open", replyKind: "refused-open", reason: "open", state: "ready", access: "failed", kind: "error", readOnly: true,
                   text: "Không tiếp tục được phiên này. Tin nhắn chưa được gửi và vẫn còn ở dưới.", action: "Bắt đầu cuộc mới" },
                 { tag: "worker", replyKind: "refused-worker-failed", reason: "worker", state: "failed", access: "ended", kind: "error", readOnly: true,
@@ -8242,7 +8242,7 @@ Item {
             nextErr = "org.example.NoRoom"
             page.requestPin(hexId(1), true)
             tryVerify(() => !chat.pending && !page.busy && page.actionErrorText !== "", 2000)
-            compare(page.actionErrorText, "Lịch sử đã đầy 50 MiB.")
+            compare(page.actionErrorText, "Lịch sử đã đầy 50 MB.")
 
             // Trigger other refusal -> "Không lưu được lịch sử."
             nextErr = "org.example.HistoryError"
@@ -12576,6 +12576,46 @@ Item {
                 tryVerify(() => b.of("export-close").length === 1 && page.exportState === null, 2000)
                 noSaveDialog(chat)
             }
+        }
+
+        function test_a_saved_strip_tells_the_broker_to_forget_it_once() {
+            const chat = loadChat(false)
+            const b = downloadBroker(chat)
+            const page = openedHistory(chat, 5)
+            exportStripOf(page).savedDurationMs = 300
+            b.exported = exportOf("done", 1, 1, "d.md")
+            b.sent = []
+            chat.pollNow()
+            tryVerify(() => exportStripOf(page).visible, 1000)
+            tryVerify(() => b.of("export-close").length === 1 && page.exportState === null && !chat.pending, 3000)
+            chat.pollNow()
+            wait(500)
+            compare(b.of("export-close").length, 1)
+            compare(exportStripOf(page).visible, false)
+        }
+
+        // The number comes with the poll; the words go by the kind of the newest export.
+        function test_the_damaged_of_an_export_reach_the_strip() {
+            const chat = loadChat(false)
+            const b = downloadBroker(chat)
+            const page = openedHistory(chat, 5)
+            const strip = exportStripOf(page)
+            const said = []
+            strip.announce = text => said.push(text)
+            const done = (name, count) => {
+                const state = exportOf("done", 1, 1, name)
+                state.Damaged = count
+                b.exported = state
+                chat.pollNow()
+                tryVerify(() => page.exportState !== null && page.exportState.Name === name && !chat.pending, 2000)
+            }
+            done("d.md", 1)
+            done("a.zip", 1)
+            tryVerify(() => strip.visible, 1000)
+            compare(said, ["Đã lưu d.md. Không gồm tệp đính kèm. Cuộc này bị hỏng một phần, có thể thiếu tin nhắn.",
+                           "Đã lưu a.zip. Không gồm tệp đính kèm. 1 cuộc bị hỏng một phần, có thể thiếu tin nhắn."])
+            compare(findByName(strip, "aiExportStripDamaged", [], false).text,
+                    "1 cuộc bị hỏng một phần, có thể thiếu tin nhắn.")
         }
 
         // A list reply alone must start the polling.

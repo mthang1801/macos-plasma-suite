@@ -621,6 +621,13 @@ func TestSendStopsWhenHistoryCannotBeWritten(t *testing.T) {
 		x.tr.openHistory(dir, time.Now)
 		x.dir = dir
 		check(t, x, "full")
+		// The page of today has no token: it is told by a notice.
+		x.must("detach:" + x.state().Items[0].ID)
+		x.must("send:Không được gửi")
+		want := "Lịch sử đã đầy 50 MB. Tải xuống hoặc xóa bớt cuộc cũ rồi gửi lại."
+		if got := x.notices(); !slices.Equal(got, []string{want}) {
+			t.Fatalf("notices: %q", got)
+		}
 	})
 }
 
@@ -5194,6 +5201,7 @@ type exportInfo struct {
 	State        string
 	Done, Total  int
 	Name, Folder string
+	Damaged      int
 }
 
 type exportAnswer struct {
@@ -5209,6 +5217,7 @@ type heldExport struct {
 	chats    []string
 	path     string
 	progress func(done, total int)
+	damaged  int // set before the result is sent
 	result   chan error
 }
 
@@ -5245,23 +5254,23 @@ func (s *exportStore) seen() string {
 }
 
 // hold ignores ctx, as a write to a disk that does not answer would.
-func (s *exportStore) hold(c *heldExport) error {
+func (s *exportStore) hold(c *heldExport) (int, error) {
 	c.result = make(chan error, 1)
 	s.calls <- c
 	select {
 	case err := <-c.result:
 		s.note("returned")
-		return err
+		return c.damaged, err
 	case <-s.quit:
-		return context.Canceled
+		return 0, context.Canceled
 	}
 }
 
-func (s *exportStore) ExportMarkdown(ctx context.Context, chat, path string) error {
+func (s *exportStore) ExportMarkdown(ctx context.Context, chat, path string) (int, error) {
 	return s.hold(&heldExport{ctx: ctx, format: "md", chats: []string{chat}, path: path})
 }
 
-func (s *exportStore) ExportZip(ctx context.Context, chats []string, path string, progress func(done, total int)) error {
+func (s *exportStore) ExportZip(ctx context.Context, chats []string, path string, progress func(done, total int)) (int, error) {
 	return s.hold(&heldExport{ctx: ctx, format: "zip", chats: chats, path: path, progress: progress})
 }
 
@@ -5587,6 +5596,73 @@ func TestExportFailureIsShownAndReplaced(t *testing.T) {
 	x.wantExport(exportInfo{State: "failed", Total: 1, Name: "c.md", Folder: "/media"})
 	x.exported("export-close")
 	x.noExport()
+}
+
+// The number is said with "done" only, and not at all when nothing is damaged.
+func TestExportReportsTheDamaged(t *testing.T) {
+	x := newExportRig(t, 0)
+	one, two := x.kept("một"), x.kept("hai")
+	wire := func() (string, bool) {
+		t.Helper()
+		raw, derr, err := x.dispatchTimed("poll:0:0")
+		if err != nil || derr != nil {
+			t.Fatal(err, derr)
+		}
+		var page struct{ Export map[string]any }
+		if err := json.Unmarshal([]byte(raw), &page); err != nil || page.Export == nil {
+			t.Fatalf("no export: %v", err)
+		}
+		_, there := page.Export["Damaged"]
+		return fmt.Sprint(page.Export["State"]), there
+	}
+	run := func(damaged int, result error) {
+		t.Helper()
+		c := x.begin(zipReq("/home/u/a.zip", one, two))
+		c.damaged = damaged
+		if state, there := wire(); state != "running" || there {
+			t.Fatalf("while %s the number is there: %t", state, there)
+		}
+		x.finish(c, result)
+	}
+
+	run(2, nil)
+	if got := x.shown(); got == nil || got.State != "done" || got.Damaged != 2 {
+		t.Fatalf("done: %+v", got)
+	}
+	run(2, errors.New("disk trouble"))
+	if state, there := wire(); state != "failed" || there {
+		t.Fatalf("after a failure (%s) the number is there: %t", state, there)
+	}
+	run(0, nil)
+	if state, there := wire(); state != "done" || there {
+		t.Fatalf("nothing damaged (%s), yet the number is there: %t", state, there)
+	}
+}
+
+// A real damaged file, through the real store.
+func TestExportOfADamagedFileSaysSo(t *testing.T) {
+	x := newHistHarness(t, 0, nil)
+	over, _ := exportSteps(x.tr)
+	one := x.old(x.tr.worker, "s-1", "câu một", "đáp một")
+	files, _ := filepath.Glob(filepath.Join(x.dir, "*", "chats", one+".jsonl"))
+	if len(files) != 1 {
+		t.Fatal("no file:", files)
+	}
+	f, err := os.OpenFile(files[0], os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.WriteString("rác\n")
+	if err := errors.Join(err, f.Close()); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	for _, req := range []string{mdReq(filepath.Join(dir, "a.md"), one),
+		exportReq(map[string]any{"All": true, "Format": "zip", "Path": filepath.Join(dir, "a.zip")})} {
+		if got := x.exportedFile(req, over); got.State != "done" || got.Damaged != 1 {
+			t.Fatalf("%+v", got)
+		}
+	}
 }
 
 func TestExportCancel(t *testing.T) {

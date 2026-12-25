@@ -204,7 +204,7 @@ func TestMarkdownMatchesGoldenTTT(t *testing.T) {
 	// Reopen so the unanswered question is genuinely interrupted.
 	s = open(t, dir, c)
 	out := filepath.Join(t.TempDir(), "chat.md")
-	if err := s.ExportMarkdown(context.Background(), chat, out); err != nil {
+	if _, err := s.ExportMarkdown(context.Background(), chat, out); err != nil {
 		t.Fatal(err)
 	}
 	got := string(contents(t, out))
@@ -277,7 +277,7 @@ func TestMarkdownMatchesGoldenTTT(t *testing.T) {
 		t.Fatal(err)
 	}
 	outSingle := filepath.Join(t.TempDir(), "single.md")
-	if err := s.ExportMarkdown(context.Background(), single, outSingle); err != nil {
+	if _, err := s.ExportMarkdown(context.Background(), single, outSingle); err != nil {
 		t.Fatal(err)
 	}
 	wantSingle := "# Một ngày\n\n*gemini-pro · 23/12/2026*\n\n## Bạn · 23/12/2026 10:00\n\nMột ngày\n\n## Gemini · 23/12/2026 10:00\n\n*Gemini không trả về văn bản.*\n\n*Đã dừng.*\n"
@@ -296,12 +296,112 @@ func TestMarkdownMatchesGoldenTTT(t *testing.T) {
 	}
 	s = open(t, dir, c)
 	outBad := filepath.Join(t.TempDir(), "bad.md")
-	if err := s.ExportMarkdown(context.Background(), badID, outBad); err != nil {
+	if _, err := s.ExportMarkdown(context.Background(), badID, outBad); err != nil {
 		t.Fatal(err)
 	}
-	wantBad := "# Cuộc trò chuyện\n\n*20/12/2026*\n"
+	wantBad := "# Cuộc trò chuyện\n\n*20/12/2026*\n\n" + damagedLine + "\n"
 	if gotBad := string(contents(t, outBad)); gotBad != wantBad {
 		t.Fatalf("damaged empty mismatch: %q, want %q", gotBad, wantBad)
+	}
+}
+
+const damagedLine = "> Cuộc trò chuyện này bị hỏng một phần nên có thể thiếu tin nhắn."
+
+func TestExportSaysWhatIsDamaged(t *testing.T) {
+	useZone(t, "Asia/Ho_Chi_Minh")
+	dir, c := t.TempDir(), &clock{at: time.Date(2026, 12, 23, 2, 0, 0, 0, time.UTC)} // 09:00 +07
+	s := open(t, dir, c)
+	chats := filepath.Join(profileDir(t, dir), chatsDir)
+	closeStore(t, s)
+
+	line := func(seq int, kind, text string) []byte {
+		data, err := encode(record{Seq: seq, At: c.now(), Type: kind, Title: text, Text: text})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	head, asked, answered := line(1, "chat", "Tên"), line(2, "user", "hỏi"), line(3, "answer", "đáp")
+	junk := []byte("rác\n")
+	long := append(bytes.Repeat([]byte("a"), maxLine+1), '\n')
+	cases := []struct {
+		name  string
+		data  []byte
+		later string // written while the store is open, so that nothing cuts it first
+		want  int
+	}{
+		{name: "whole", data: slices.Concat(head, asked, answered)},
+		{name: "unreadable line in the middle", data: slices.Concat(head, asked, junk, answered), want: 1},
+		{name: "line over the limit", data: slices.Concat(head, asked, long, answered), want: 1},
+		{name: "line out of order", data: slices.Concat(head, asked, answered, line(2, "title", "muộn")), want: 1},
+		{name: "nothing readable", data: junk, want: 1},
+		{name: "empty file", data: []byte{}, want: 1},
+		{name: "cut last line", data: slices.Concat(head, asked, answered), later: `{"v":1,"seq":4,"ty`},
+	}
+	ids := make([]string, len(cases))
+	for i, tc := range cases {
+		ids[i] = fmt.Sprintf("%032d", i+1)
+		put(t, filepath.Join(chats, ids[i]+chatSuffix), tc.data)
+	}
+	s = open(t, dir, c)
+	outDir := t.TempDir()
+	for i, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.later != "" {
+				path := filepath.Join(chats, ids[i]+chatSuffix)
+				put(t, path, append(slices.Clone(tc.data), tc.later...))
+			}
+			out := filepath.Join(outDir, ids[i]+".md")
+			got, err := s.ExportMarkdown(context.Background(), ids[i], out)
+			if err != nil || got != tc.want {
+				t.Fatalf("damaged = %d, %v, want %d", got, err, tc.want)
+			}
+			text := string(contents(t, out))
+			if tc.want == 0 {
+				if strings.Contains(text, damagedLine) {
+					t.Fatalf("a whole conversation is called damaged:\n%s", text)
+				}
+				return
+			}
+			// Under the date, a blank line before it and before the first message.
+			after := "\n"
+			if strings.Contains(text, "## ") {
+				after = "\n\n## Bạn · "
+			}
+			if !strings.Contains(text, "/2026*\n\n"+damagedLine+after) || strings.Count(text, damagedLine) != 1 {
+				t.Fatalf("no line under the date:\n%s", text)
+			}
+			if after == "\n" && !strings.HasSuffix(text, damagedLine+"\n") {
+				t.Fatalf("something follows the line:\n%s", text)
+			}
+		})
+	}
+
+	// A zip counts what it wrote and marks only those files.
+	z := filepath.Join(outDir, "three.zip")
+	missing := strings.Repeat("0", 32)
+	got, err := s.ExportZip(context.Background(), []string{ids[1], ids[0], missing, ids[4]}, z, nil)
+	if err != nil || got != 2 {
+		t.Fatalf("zip: damaged = %d, %v, want 2", got, err)
+	}
+	var marked, whole int
+	for _, entry := range readZip(t, z) {
+		if strings.Contains(entry.body, damagedLine) {
+			marked++
+		} else {
+			whole++
+		}
+	}
+	if marked != 2 || whole != 1 {
+		t.Fatalf("zip: %d marked, %d not", marked, whole)
+	}
+
+	// The turn that runs is not damage.
+	running, _ := ask(t, s, "", "đang chạy")
+	out := filepath.Join(outDir, "running.md")
+	got, err = s.ExportMarkdown(context.Background(), running, out)
+	if err != nil || got != 0 || strings.Contains(string(contents(t, out)), damagedLine) {
+		t.Fatalf("running: damaged = %d, %v", got, err)
 	}
 }
 
@@ -377,7 +477,7 @@ func TestMarkdownKeepsCodeBlocks(t *testing.T) {
 			}
 			reply(t, s, chat, "tiếp theo")
 			out := filepath.Join(t.TempDir(), "out.md")
-			if err := s.ExportMarkdown(context.Background(), chat, out); err != nil {
+			if _, err := s.ExportMarkdown(context.Background(), chat, out); err != nil {
 				t.Fatal(err)
 			}
 			got := string(contents(t, out))
@@ -563,7 +663,7 @@ func TestZipNamesAreSafeAndUnique(t *testing.T) {
 
 	out := filepath.Join(t.TempDir(), "all.zip")
 	var lastDone, lastTotal, calls int
-	if err := s.ExportZip(context.Background(), nil, out, func(done, total int) {
+	if _, err := s.ExportZip(context.Background(), nil, out, func(done, total int) {
 		calls++
 		if done != calls || total != len(specs) {
 			t.Errorf("progress(%d, %d) on call %d", done, total, calls)
@@ -822,10 +922,10 @@ func TestCancelLeavesNoFile(t *testing.T) {
 	// Pre-cancelled context.
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err := s.ExportMarkdown(cancelled, chat1, mdTarget); !errors.Is(err, context.Canceled) {
+	if _, err := s.ExportMarkdown(cancelled, chat1, mdTarget); !errors.Is(err, context.Canceled) {
 		t.Fatalf("ExportMarkdown(cancelled) = %v", err)
 	}
-	if err := s.ExportZip(cancelled, nil, zipTarget, nil); !errors.Is(err, context.Canceled) {
+	if _, err := s.ExportZip(cancelled, nil, zipTarget, nil); !errors.Is(err, context.Canceled) {
 		t.Fatalf("ExportZip(cancelled) = %v", err)
 	}
 	if !bytes.Equal(contents(t, mdTarget), old) || !bytes.Equal(contents(t, zipTarget), old) {
@@ -836,7 +936,7 @@ func TestCancelLeavesNoFile(t *testing.T) {
 	// Cancel in progress callback after first chat.
 	ctx, cancel := context.WithCancel(context.Background())
 	newTarget := filepath.Join(outDir, "new.zip")
-	err := s.ExportZip(ctx, nil, newTarget, func(done, total int) {
+	_, err := s.ExportZip(ctx, nil, newTarget, func(done, total int) {
 		cancel()
 	})
 	if !errors.Is(err, context.Canceled) {
@@ -861,7 +961,7 @@ func TestCancelLeavesNoFile(t *testing.T) {
 		}
 		return realWrite(f, p)
 	}
-	err = ls.ExportMarkdown(ctx, ids[0], mdTarget)
+	_, err = ls.ExportMarkdown(ctx, ids[0], mdTarget)
 	ls.io.write = realWrite
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("ExportMarkdown(cancel mid-write) = %v", err)
@@ -905,10 +1005,10 @@ func TestFailedExportKeepsTheOldFile(t *testing.T) {
 			s.io = real
 			set.fn()
 			defer func() { s.io = real }()
-			if err := s.ExportMarkdown(context.Background(), chat, mdTarget); !errors.Is(err, set.want) {
+			if _, err := s.ExportMarkdown(context.Background(), chat, mdTarget); !errors.Is(err, set.want) {
 				t.Errorf("ExportMarkdown = %v, want %v", err, set.want)
 			}
-			if err := s.ExportZip(context.Background(), nil, zipTarget, nil); !errors.Is(err, set.want) {
+			if _, err := s.ExportZip(context.Background(), nil, zipTarget, nil); !errors.Is(err, set.want) {
 				t.Errorf("ExportZip = %v, want %v", err, set.want)
 			}
 			if !bytes.Equal(contents(t, mdTarget), old) || !bytes.Equal(contents(t, zipTarget), old) {
@@ -930,10 +1030,10 @@ func TestFailedExportKeepsTheOldFile(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = os.Chmod(roDir, 0o700) })
-		if err := s.ExportMarkdown(context.Background(), chat, roTarget); err == nil {
+		if _, err := s.ExportMarkdown(context.Background(), chat, roTarget); err == nil {
 			t.Fatal("expected error writing to read-only folder")
 		}
-		if err := s.ExportZip(context.Background(), nil, filepath.Join(roDir, "out.zip"), nil); err == nil {
+		if _, err := s.ExportZip(context.Background(), nil, filepath.Join(roDir, "out.zip"), nil); err == nil {
 			t.Fatal("expected error writing zip to read-only folder")
 		}
 		if !bytes.Equal(contents(t, roTarget), old) {
@@ -942,10 +1042,10 @@ func TestFailedExportKeepsTheOldFile(t *testing.T) {
 	}
 
 	// Missing parent folder and missing chat.
-	if err := s.ExportMarkdown(context.Background(), chat, filepath.Join(outDir, "missing", "a.md")); err == nil {
+	if _, err := s.ExportMarkdown(context.Background(), chat, filepath.Join(outDir, "missing", "a.md")); err == nil {
 		t.Fatal("expected error for missing parent folder")
 	}
-	if err := s.ExportMarkdown(context.Background(), strings.Repeat("0", 32), mdTarget); !errors.Is(err, ErrNotFound) {
+	if _, err := s.ExportMarkdown(context.Background(), strings.Repeat("0", 32), mdTarget); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("missing chat = %v, want ErrNotFound", err)
 	}
 	if !bytes.Equal(contents(t, mdTarget), old) {
@@ -963,7 +1063,7 @@ func TestFailedExportKeepsTheOldFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	s = open(t, dir, c)
-	if err := s.ExportZip(context.Background(), []string{chat}, zipTarget, nil); !errors.Is(err, ErrUnsafe) {
+	if _, err := s.ExportZip(context.Background(), []string{chat}, zipTarget, nil); !errors.Is(err, ErrUnsafe) {
 		t.Fatalf("unsafe chat in zip = %v, want ErrUnsafe", err)
 	}
 	if !bytes.Equal(contents(t, zipTarget), old) {
@@ -975,10 +1075,10 @@ func TestFailedExportKeepsTheOldFile(t *testing.T) {
 	if err := s.LockProfile(); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.ExportMarkdown(context.Background(), chat, mdTarget); !errors.Is(err, ErrLocked) {
+	if _, err := s.ExportMarkdown(context.Background(), chat, mdTarget); !errors.Is(err, ErrLocked) {
 		t.Fatalf("locked ExportMarkdown = %v", err)
 	}
-	if err := s.ExportZip(context.Background(), nil, zipTarget, nil); !errors.Is(err, ErrLocked) {
+	if _, err := s.ExportZip(context.Background(), nil, zipTarget, nil); !errors.Is(err, ErrLocked) {
 		t.Fatalf("locked ExportZip = %v", err)
 	}
 }
@@ -1001,13 +1101,13 @@ func TestExportDirFsyncFailureSucceeds(t *testing.T) {
 	}
 	defer func() { s.io = real }()
 
-	if err := s.ExportMarkdown(context.Background(), chat, mdTarget); err != nil {
+	if _, err := s.ExportMarkdown(context.Background(), chat, mdTarget); err != nil {
 		t.Fatalf("ExportMarkdown with dir fsync error = %v, want nil", err)
 	}
 	if !strings.Contains(string(contents(t, mdTarget)), "đáp một") {
 		t.Fatal("exported markdown missing content")
 	}
-	if err := s.ExportZip(context.Background(), nil, zipTarget, nil); err != nil {
+	if _, err := s.ExportZip(context.Background(), nil, zipTarget, nil); err != nil {
 		t.Fatalf("ExportZip with dir fsync error = %v, want nil", err)
 	}
 	entries := readZip(t, zipTarget)
@@ -1026,10 +1126,10 @@ func TestExportZipEmptyReturnsNotFound(t *testing.T) {
 
 	// Empty store with chats == nil.
 	emptyStore := open(t, t.TempDir(), newClock())
-	if err := emptyStore.ExportZip(context.Background(), nil, target, nil); !errors.Is(err, ErrNotFound) {
+	if _, err := emptyStore.ExportZip(context.Background(), nil, target, nil); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("empty nil ExportZip(existing) = %v, want ErrNotFound", err)
 	}
-	if err := emptyStore.ExportZip(context.Background(), nil, newTarget, nil); !errors.Is(err, ErrNotFound) {
+	if _, err := emptyStore.ExportZip(context.Background(), nil, newTarget, nil); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("empty nil ExportZip(new) = %v, want ErrNotFound", err)
 	}
 
@@ -1037,17 +1137,17 @@ func TestExportZipEmptyReturnsNotFound(t *testing.T) {
 	s := open(t, t.TempDir(), newClock())
 	chat, _ := ask(t, s, "", "còn đây")
 	reply(t, s, chat, "ok")
-	if err := s.ExportZip(context.Background(), []string{}, target, nil); !errors.Is(err, ErrNotFound) {
+	if _, err := s.ExportZip(context.Background(), []string{}, target, nil); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("empty slice ExportZip = %v, want ErrNotFound", err)
 	}
-	if err := s.ExportZip(context.Background(), []string{}, newTarget, nil); !errors.Is(err, ErrNotFound) {
+	if _, err := s.ExportZip(context.Background(), []string{}, newTarget, nil); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("empty slice ExportZip(new) = %v, want ErrNotFound", err)
 	}
 	missing1, missing2 := strings.Repeat("0", 32), strings.Repeat("1", 32)
-	if err := s.ExportZip(context.Background(), []string{missing1, missing2}, target, nil); !errors.Is(err, ErrNotFound) {
+	if _, err := s.ExportZip(context.Background(), []string{missing1, missing2}, target, nil); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("all-missing ExportZip = %v, want ErrNotFound", err)
 	}
-	if err := s.ExportZip(context.Background(), []string{missing1, missing2}, newTarget, nil); !errors.Is(err, ErrNotFound) {
+	if _, err := s.ExportZip(context.Background(), []string{missing1, missing2}, newTarget, nil); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("all-missing ExportZip(new) = %v, want ErrNotFound", err)
 	}
 	if !bytes.Equal(contents(t, target), old) {
@@ -1088,21 +1188,21 @@ func TestMarkdownZeroTimestampFallback(t *testing.T) {
 	s = open(t, dir, c)
 	outDir := t.TempDir()
 	md1 := filepath.Join(outDir, "c.md")
-	if err := s.ExportMarkdown(context.Background(), withCreated, md1); err != nil {
+	if _, err := s.ExportMarkdown(context.Background(), withCreated, md1); err != nil {
 		t.Fatal(err)
 	}
 	if got := string(contents(t, md1)); !strings.Contains(got, "\n*gemini-pro · 21/12/2026*\n") {
 		t.Fatalf("withCreated subtitle wrong:\n%s", got)
 	}
 	md2 := filepath.Join(outDir, "d.md")
-	if err := s.ExportMarkdown(context.Background(), noCreated, md2); err != nil {
+	if _, err := s.ExportMarkdown(context.Background(), noCreated, md2); err != nil {
 		t.Fatal(err)
 	}
 	if got := string(contents(t, md2)); !strings.Contains(got, "\n*gemini-pro · 20/12/2026*\n") {
 		t.Fatalf("noCreated subtitle wrong:\n%s", got)
 	}
 	z := filepath.Join(outDir, "z.zip")
-	if err := s.ExportZip(context.Background(), []string{withCreated, noCreated}, z, nil); err != nil {
+	if _, err := s.ExportZip(context.Background(), []string{withCreated, noCreated}, z, nil); err != nil {
 		t.Fatal(err)
 	}
 	entries := readZip(t, z)
@@ -1163,7 +1263,8 @@ func TestExportTornChatIgnoresTornEnd(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		done <- s.ExportMarkdown(context.Background(), chat, out)
+		_, err := s.ExportMarkdown(context.Background(), chat, out)
+		done <- err
 	}()
 	<-entered
 	if _, _, err := s.BeginTurn(chat, "gemini-pro", "high", "câu mới đồng thời", nil); err != nil {
@@ -1214,10 +1315,10 @@ func TestExportRefusesSymlinkAndFolderTargets(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, target := range []string{"relative.md", "", folder, folder + "/", linkToFile, brokenLink, linkToFolder, fifo, "/"} {
-		if err := s.ExportMarkdown(context.Background(), chat, target); !errors.Is(err, ErrInvalid) {
+		if _, err := s.ExportMarkdown(context.Background(), chat, target); !errors.Is(err, ErrInvalid) {
 			t.Errorf("ExportMarkdown(%q) = %v, want ErrInvalid", target, err)
 		}
-		if err := s.ExportZip(context.Background(), nil, target, nil); !errors.Is(err, ErrInvalid) {
+		if _, err := s.ExportZip(context.Background(), nil, target, nil); !errors.Is(err, ErrInvalid) {
 			t.Errorf("ExportZip(%q) = %v, want ErrInvalid", target, err)
 		}
 	}
@@ -1247,7 +1348,10 @@ func TestExportRefusesSymlinkAndFolderTargets(t *testing.T) {
 		return realWrite(f, p)
 	}
 	done := make(chan error, 1)
-	go func() { done <- s.ExportMarkdown(context.Background(), chat, filepath.Join(origDir, "out.md")) }()
+	go func() {
+		_, err := s.ExportMarkdown(context.Background(), chat, filepath.Join(origDir, "out.md"))
+		done <- err
+	}()
 	<-entered
 	if err := os.Rename(origDir, movedDir); err != nil {
 		t.Fatal(err)
@@ -1276,7 +1380,7 @@ func TestExportOfARunningChatHasItsFinishedMessages(t *testing.T) {
 	ask(t, s, chat, "Câu 2 đang chạy")
 
 	out := filepath.Join(t.TempDir(), "running.md")
-	if err := s.ExportMarkdown(context.Background(), chat, out); err != nil {
+	if _, err := s.ExportMarkdown(context.Background(), chat, out); err != nil {
 		t.Fatal(err)
 	}
 	got := string(contents(t, out))
@@ -1292,7 +1396,7 @@ func TestExportOfARunningChatHasItsFinishedMessages(t *testing.T) {
 	// Brand-new chat with only an open question.
 	fresh, _ := ask(t, s, "", "Mở đầu")
 	outFresh := filepath.Join(t.TempDir(), "fresh.md")
-	if err := s.ExportMarkdown(context.Background(), fresh, outFresh); err != nil {
+	if _, err := s.ExportMarkdown(context.Background(), fresh, outFresh); err != nil {
 		t.Fatal(err)
 	}
 	gotFresh := string(contents(t, outFresh))
@@ -1304,7 +1408,7 @@ func TestExportOfARunningChatHasItsFinishedMessages(t *testing.T) {
 	closeStore(t, s)
 	s = open(t, dir, c)
 	outAfter := filepath.Join(t.TempDir(), "after.md")
-	if err := s.ExportMarkdown(context.Background(), chat, outAfter); err != nil {
+	if _, err := s.ExportMarkdown(context.Background(), chat, outAfter); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(string(contents(t, outAfter)), "*Lượt bị ngắt.*") {
@@ -1353,7 +1457,7 @@ func TestZipStreams(t *testing.T) {
 			var elapsed, used time.Duration
 			if !raceEnabled() {
 				start, cpuStart := time.Now(), cpuTime(t)
-				if err := s.ExportZip(context.Background(), nil, out, nil); err != nil {
+				if _, err := s.ExportZip(context.Background(), nil, out, nil); err != nil {
 					t.Fatal(err)
 				}
 				elapsed, used = time.Since(start), cpuTime(t)-cpuStart
@@ -1390,7 +1494,7 @@ func TestZipStreams(t *testing.T) {
 				return n, err
 			}
 			defer func() { s.io.write = realWrite }()
-			err := s.ExportZip(context.Background(), nil, out, func(done, total int) {
+			_, err := s.ExportZip(context.Background(), nil, out, func(done, total int) {
 				doneChats = done
 				if tc.chats == 1 || done%5 == 0 || done == total {
 					sample()
@@ -1443,7 +1547,7 @@ func TestExportNeverHoldsIDs(t *testing.T) {
 
 	outDir := t.TempDir()
 	zipPath := filepath.Join(outDir, "out.zip")
-	if err := s.ExportZip(context.Background(), nil, zipPath, nil); err != nil {
+	if _, err := s.ExportZip(context.Background(), nil, zipPath, nil); err != nil {
 		t.Fatal(err)
 	}
 	secrets := []string{chat, other, profID, workerID, acpID}
@@ -1455,7 +1559,7 @@ func TestExportNeverHoldsIDs(t *testing.T) {
 			}
 		}
 	}
-	err := s.ExportMarkdown(context.Background(), strings.Repeat("a", 32), filepath.Join(outDir, "x.md"))
+	_, err := s.ExportMarkdown(context.Background(), strings.Repeat("a", 32), filepath.Join(outDir, "x.md"))
 	if err == nil {
 		t.Fatal("expected error for missing chat")
 	}
@@ -1465,7 +1569,7 @@ func TestExportNeverHoldsIDs(t *testing.T) {
 		}
 	}
 	badPath := filepath.Join(outDir, "missing-dir", "secret-name.md")
-	err = s.ExportMarkdown(context.Background(), chat, badPath)
+	_, err = s.ExportMarkdown(context.Background(), chat, badPath)
 	if err == nil {
 		t.Fatal("expected error for missing export dir")
 	}
@@ -1493,7 +1597,7 @@ func TestExportNeverHoldsIDs(t *testing.T) {
 	done := make(chan error, 1)
 	progressChecked := false
 	go func() {
-		done <- s.ExportZip(context.Background(), nil, filepath.Join(outDir, "lock.zip"), func(_, _ int) {
+		_, err := s.ExportZip(context.Background(), nil, filepath.Join(outDir, "lock.zip"), func(_, _ int) {
 			if !progressChecked {
 				progressChecked = true
 				if _, err := s.Meta(chat); err != nil {
@@ -1501,6 +1605,7 @@ func TestExportNeverHoldsIDs(t *testing.T) {
 				}
 			}
 		})
+		done <- err
 	}()
 	select {
 	case <-entered:
@@ -1565,7 +1670,7 @@ func TestExportZipConcurrentMutations(t *testing.T) {
 		for i := range 10 {
 			out := filepath.Join(outDir, fmt.Sprintf("r-%d.zip", i))
 			var lastDone, lastTotal int
-			if err := s.ExportZip(context.Background(), nil, out, func(done, total int) {
+			if _, err := s.ExportZip(context.Background(), nil, out, func(done, total int) {
 				lastDone, lastTotal = done, total
 			}); err != nil {
 				t.Errorf("ExportZip %d: %v", i, err)
@@ -1619,7 +1724,7 @@ func TestExportZipConcurrentMutations(t *testing.T) {
 
 	// Verify the damaged chat exports what could be read.
 	md := filepath.Join(outDir, "damaged.md")
-	if err := s.ExportMarkdown(context.Background(), damagedID, md); err != nil {
+	if _, err := s.ExportMarkdown(context.Background(), damagedID, md); err != nil {
 		t.Fatal(err)
 	}
 	got := string(contents(t, md))
@@ -1660,7 +1765,7 @@ func benchmarkZip(b *testing.B, text func() string) {
 	for i := 0; b.Loop(); i++ {
 		out := filepath.Join(outDir, fmt.Sprintf("out-%d.zip", i))
 		start := time.Now()
-		err := s.ExportZip(context.Background(), nil, out, nil)
+		_, err := s.ExportZip(context.Background(), nil, out, nil)
 		elapsed := time.Since(start)
 		b.StopTimer()
 		if err != nil {
@@ -1703,7 +1808,7 @@ func benchmarkZip(b *testing.B, text func() string) {
 		}
 		return n, err
 	}
-	err := s.ExportZip(context.Background(), nil, out, nil)
+	_, err := s.ExportZip(context.Background(), nil, out, nil)
 	s.io.write = realWrite
 	os.Remove(out)
 	if err != nil {

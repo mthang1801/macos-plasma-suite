@@ -16,6 +16,17 @@ Rectangle {
     readonly property bool failed: stage === "failed"
     property bool cancelAsked: false
     property bool closeAsked: false
+    // Conversations in the written file from which messages may be missing.
+    readonly property int damagedCount: damagedIn(exportState)
+    // A saved file is told for this long, unless messages may be missing.
+    property int savedDurationMs: 6000
+    property int savedLeftMs: 0
+    property double savedSince: 0
+    // The time stands still while nobody can see the strip, under the pointer, and
+    // under a focus that came by key.
+    readonly property bool savedRuns: done && damagedCount === 0 && !closeAsked
+        && visible && Window.window !== null && Window.window.visible
+        && !pointer.hovered && !button.visualFocus
     // A single .md is written in a moment and there are no words for its progress.
     readonly property bool shows: !closeAsked && (done || failed || running && format !== "md")
     // One result, however often it is sent again.
@@ -44,6 +55,32 @@ Rectangle {
         return "Đã lưu " + String(exportState.Name).replace(/[\u0000-\u001f\u2028\u2029]/g, " ")
     }
 
+    function damagedIn(state) {
+        return state && state.State === "done" ? Number(state.Damaged) || 0 : 0
+    }
+
+    // Of exportState itself: when a result is announced, what is bound to it may
+    // still be of the export before. So the kind is told by the name, not by format.
+    function damagedText() {
+        const count = damagedIn(exportState)
+        if (count === 0)
+            return ""
+        return (/\.md$/i.test(exportState.Name) ? "Cuộc này" : count + " cuộc")
+            + " bị hỏng một phần, có thể thiếu tin nhắn."
+    }
+
+    // Goes on with the time that is left, or keeps what is left of it.
+    function countDown() {
+        if (savedRuns && !savedTimer.running) {
+            savedSince = Date.now()
+            savedTimer.interval = Math.max(1, savedLeftMs)
+            savedTimer.start()
+        } else if (!savedRuns && savedTimer.running) {
+            savedTimer.stop()
+            savedLeftMs -= Date.now() - savedSince
+        }
+    }
+
     // A finished export stays until the page asks the broker to forget it.
     function close() {
         if (closeAsked || !done && !failed)
@@ -53,12 +90,18 @@ Rectangle {
     }
 
     onStageChanged: cancelAsked = false
+    onSavedRunsChanged: countDown()
     onResultKeyChanged: {
         closeAsked = false
+        savedTimer.stop()
+        savedLeftMs = savedDurationMs
+        countDown()
         const state = exportState ? exportState.State : ""
         if (state !== "done" && state !== "failed")
             return
-        announce(state === "done" ? savedText() + ". Không gồm tệp đính kèm." : failedText)
+        const harm = damagedText()
+        announce(state !== "done" ? failedText
+            : savedText() + ". Không gồm tệp đính kèm." + (harm ? " " + harm : ""))
     }
 
     implicitHeight: running ? theme.shelf : Math.max(theme.feedback, lines.height + 8)
@@ -68,6 +111,15 @@ Rectangle {
 
     Accessible.role: running ? Accessible.ProgressBar : Accessible.Grouping
     Accessible.name: words.text
+
+    Timer {
+        id: savedTimer
+        onTriggered: strip.close()
+    }
+
+    HoverHandler {
+        id: pointer
+    }
 
     AiGlyph {
         objectName: "aiExportStripIcon"
@@ -84,7 +136,7 @@ Rectangle {
         readonly property real room: Math.max(0, button.x - strip.theme.gap - x)
         x: 2 * strip.theme.gap + strip.theme.icon
         y: Math.round((strip.height - height) / 2)
-        height: words.height + (strip.done ? meta.height : 0)
+        height: words.height + (strip.done ? meta.height : 0) + (strip.damagedCount > 0 ? harm.height : 0)
 
         Text {
             id: words
@@ -122,6 +174,22 @@ Rectangle {
             lineHeightMode: Text.FixedHeight
             lineHeight: strip.theme.metaLine
             color: strip.theme.secondary
+        }
+
+        Text {
+            id: harm
+            objectName: "aiExportStripDamaged"
+            visible: strip.damagedCount > 0
+            y: words.height + meta.height
+            width: lines.room
+            text: strip.damagedText()
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
+            font.family: strip.theme.sansFamily
+            font.pixelSize: strip.theme.metaSize
+            lineHeightMode: Text.FixedHeight
+            lineHeight: strip.theme.metaLine
+            color: strip.theme.warning
         }
     }
 

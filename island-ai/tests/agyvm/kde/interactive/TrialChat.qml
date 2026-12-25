@@ -156,7 +156,7 @@ Item {
         if (refusedReason === "history")
             return { kind: "error", text: "Không lưu được lịch sử. Tin nhắn chưa được gửi.", actions: [] }
         if (refusedReason === "full")
-            return { kind: "error", text: "Lịch sử đã đầy 50 MiB. Tải xuống hoặc xóa bớt cuộc cũ rồi gửi lại.", actions: [] }
+            return { kind: "error", text: "Lịch sử đã đầy 50 MB. Tải xuống hoặc xóa bớt cuộc cũ rồi gửi lại.", actions: [] }
         if (refusedReason === "worker" && !inNotice)
             return { kind: "warning", text: "Phiên cũ đã kết thúc. Bạn vẫn đọc được cuộc trò chuyện này.", actions: startNew }
         if (phase === "interrupted" && !pageOwed && (panel.errorNoticeRow < 0 || held))

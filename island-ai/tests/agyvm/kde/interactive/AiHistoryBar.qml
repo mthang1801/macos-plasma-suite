@@ -15,6 +15,9 @@ Rectangle {
     property bool downloadEnabled: true
     property bool deleteAllowed: true
     property bool confirming: false
+    // Whether the page has room for the line that says a deletion is final.
+    property bool finalFits: true
+    readonly property bool finalShown: confirming && finalFits
 
     readonly property bool countOk: selectedCount > 0 && selectedCount <= maxCount
     readonly property bool canDownload: downloadEnabled && !loadingAll && !pending && countOk
@@ -43,8 +46,8 @@ Rectangle {
             confirmCancelBtn.focusReason = reason
     }
 
-    implicitHeight: theme.shelf
-    height: theme.shelf
+    implicitHeight: theme.shelf + (finalShown ? theme.metaLine : 0)
+    height: implicitHeight
     radius: theme.radius
     color: confirming ? theme.errTint : theme.raised
 
@@ -164,9 +167,10 @@ Rectangle {
         visible: bar.confirming
 
         Text {
+            id: question
             objectName: "aiHistoryBarConfirmText"
             x: bar.theme.gap
-            y: Math.round((bar.height - height) / 2)
+            y: Math.round((bar.height - height - (bar.finalShown ? bar.theme.metaLine : 0)) / 2)
             width: Math.min(Math.ceil(implicitWidth), Math.max(0, confirmActions.x - bar.theme.gap - x))
             height: bar.theme.labelLine
             verticalAlignment: Text.AlignVCenter
@@ -179,6 +183,22 @@ Rectangle {
             lineHeightMode: Text.FixedHeight
             lineHeight: bar.theme.labelLine
             color: bar.theme.text
+        }
+
+        Text {
+            objectName: "aiHistoryBarFinal"
+            visible: bar.finalShown
+            x: question.x
+            y: question.y + question.height
+            width: Math.min(Math.ceil(implicitWidth), Math.max(0, confirmActions.x - bar.theme.gap - x))
+            elide: Text.ElideRight
+            text: "Không thể hoàn tác."
+            textFormat: Text.PlainText
+            font.family: bar.theme.sansFamily
+            font.pixelSize: bar.theme.metaSize
+            lineHeightMode: Text.FixedHeight
+            lineHeight: bar.theme.metaLine
+            color: bar.theme.secondary
         }
 
         Row {

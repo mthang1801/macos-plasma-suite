@@ -152,7 +152,7 @@ function actionErrorText(errName) {
     if (e === "org.example.ChatBusy")
         return "Dừng câu trả lời trước."
     if (e === "org.example.NoRoom")
-        return "Lịch sử đã đầy 50 MiB."
+        return "Lịch sử đã đầy 50 MB."
     // Refused as asked: nothing was wrong with the store.
     if (e === "org.example.InvalidAction" || e === "org.example.OtherRun")
         return "Chưa thực hiện được. Hãy thử lại."

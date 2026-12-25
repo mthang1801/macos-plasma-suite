@@ -77,7 +77,7 @@ func TestTurnWhoseEndCannotBeWrittenIsReleased(t *testing.T) {
 			}
 			repair()
 			out := filepath.Join(t.TempDir(), "a.md")
-			if err := s.ExportMarkdown(context.Background(), chat, out); err != nil {
+			if _, err := s.ExportMarkdown(context.Background(), chat, out); err != nil {
 				t.Fatal(err)
 			}
 			if got := string(contents(t, out)); !strings.Contains(got, "*Lượt bị ngắt.*") {

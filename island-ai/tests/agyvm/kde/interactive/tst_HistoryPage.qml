@@ -4013,7 +4013,7 @@ Item {
         }
 
         function test_download_states_match_drawing(d) {
-            const state = d.of + d.suffix
+            const state = d.of === "delete-many" ? withFinalLine(d.of + d.suffix) : d.of + d.suffix
             const drawn = Drawing.states[state]
             if (d.of === "zip-progress" || d.of === "zip-done" || d.of === "download-failed"
                     || d.of === "delete-all") {
@@ -4139,6 +4139,29 @@ Item {
             }
 
             compare(found.join("\n"), "", state)
+        }
+
+        // 2026-12-25-island-ai-small-ui-design.md, change 3: while the bar asks, a second
+        // line makes it taller by one small line. The drawing has one line.
+        function withFinalLine(state) {
+            const drawn = Drawing.states[state], now = Object.assign({}, drawn), line = sharedTheme.metaLine
+            const move = (name, dy, dh) => now[name] = Object.assign({}, drawn[name], { y: drawn[name].y + dy, h: drawn[name].h + dh })
+            move("body", 0, -line)
+            move("shelf", -line, line)
+            move("shelfText", -line, 0)
+            move("shelfAction0", -line / 2, 0)
+            move("shelfAction1", -line / 2, 0)
+            // The thumb stands for the shorter list: its place goes with the height of the
+            // list, its length with the square of it, never under the shortest.
+            const by = now.body.h / drawn.body.h, thumb = drawn.thumb
+            now.thumb = Object.assign({}, thumb, { y: drawn.body.y + Math.round((thumb.y - drawn.body.y) * by),
+                                                   h: Math.max(sharedTheme.minimum, Math.round(thumb.h * by * by)) })
+            for (const key in drawn)
+                if (/^(row|group)\d+$/.test(key) && drawn[key].y + drawn[key].h > now.body.y + now.body.h)
+                    now[key] = Object.assign({}, drawn[key], { clipped: true })
+            const name = state + " with the final line"
+            Drawing.states[name] = now
+            return name
         }
 
         function test_selection_survives_paging_and_search() {
@@ -4493,7 +4516,7 @@ Item {
 
             const cases = [
                 { err: "org.example.ChatBusy", text: "Dừng câu trả lời trước." },
-                { err: "org.example.NoRoom", text: "Lịch sử đã đầy 50 MiB." },
+                { err: "org.example.NoRoom", text: "Lịch sử đã đầy 50 MB." },
                 { err: "org.example.HistoryError", text: "Không lưu được lịch sử." },
                 { err: "", text: "" }
             ]
@@ -5103,6 +5126,301 @@ Item {
             page.exportState = exportOf("failed", 3)
             compare(said.length, 2)
             compare(said[1], "Không lưu được tệp. Kiểm tra dung lượng hoặc chọn thư mục khác.")
+        }
+
+        Component {
+            id: stripComponent
+            AiExportStrip {
+                theme: sharedTheme
+                width: 342
+            }
+        }
+
+        function damagedExport(count, name) {
+            return Object.assign(exportOf("done", 24, 24, name), { Damaged: count })
+        }
+
+        function test_a_saved_strip_closes_itself_data() {
+            return [{ tag: "saved", state: "done", damaged: 0, closes: true },
+                    { tag: "running", state: "running", damaged: 0, closes: false },
+                    { tag: "failed", state: "failed", damaged: 0, closes: false },
+                    { tag: "damaged", state: "done", damaged: 1, closes: false }]
+        }
+
+        function test_a_saved_strip_closes_itself(d) {
+            const page = openPage(5)
+            const log = watchExport(page)
+            const strip = stripPart(page)
+            const state = () => Object.assign(exportOf(d.state, 24), d.damaged ? { Damaged: d.damaged } : {})
+            compare(strip.savedDurationMs, 6000)
+            strip.savedDurationMs = 200
+            page.exportState = state()
+            compare(strip.visible, true)
+            if (!d.closes) {
+                wait(500)
+                compare(strip.visible, true)
+                compare(log.close, 0)
+                return
+            }
+            wait(50)
+            compare(strip.visible, true, "gone before its time")
+            tryVerify(() => !strip.visible, 1000)
+            compare(log.close, 1)
+            // The next poll says the same again.
+            page.exportState = state()
+            wait(400)
+            compare(strip.visible, false)
+            compare(log.close, 1)
+            // A later one has its own time.
+            page.exportState = exportOf("running", 1)
+            page.exportState = state()
+            compare(strip.visible, true)
+            wait(50)
+            compare(strip.visible, true, "gone before its time")
+            tryVerify(() => !strip.visible, 1000)
+            compare(log.close, 2)
+        }
+
+        // The benchmark of the design: gone 6 seconds after it appears, within half a second.
+        function test_a_saved_strip_is_gone_after_six_seconds() {
+            const page = openPage(5)
+            const strip = stripPart(page)
+            const start = Date.now()
+            page.exportState = exportOf("done", 24)
+            tryVerify(() => !strip.visible, 8000)
+            const took = Date.now() - start
+            console.info("PERF saved strip gone after " + took + "ms")
+            verify(took >= 5500 && took <= 6500, "gone after " + took + " ms")
+        }
+
+        function test_the_saved_strip_waits_data() {
+            return [{ tag: "pointer-on-the-strip" }, { tag: "pointer-on-the-button" }, { tag: "focus-by-key" },
+                    { tag: "no-room" }]
+        }
+
+        function test_the_saved_strip_waits(d) {
+            const page = openPage(5)
+            const log = watchExport(page)
+            const strip = stripPart(page)
+            const button = stripPart(page, "aiExportStripAction")
+            const height = loader.height
+            strip.savedDurationMs = 1000
+            page.exportState = exportOf("done", 24)
+            waitForPolish(drawnPanel)
+            wait(600)
+            compare(log.close, 0)
+            if (d.tag === "pointer-on-the-strip")
+                mouseMove(strip, 40, strip.height / 2)
+            else if (d.tag === "pointer-on-the-button")
+                mouseMove(button, button.width / 2, button.height / 2)
+            else if (d.tag === "focus-by-key")
+                button.forceActiveFocus(Qt.TabFocusReason)
+            else
+                loader.height = 100
+            if (d.tag === "no-room")
+                compare(strip.visible, false)
+            wait(1200)
+            compare(log.close, 0, "it closed while it had to wait")
+            compare(strip.shows, true)
+            if (d.tag === "focus-by-key")
+                page.focusSearch()
+            else if (d.tag === "no-room")
+                loader.height = height
+            else
+                mouseMove(scene, 0, 0)
+            // What was left of the time goes on: not all of it anew, not none.
+            const start = Date.now()
+            wait(100)
+            compare(log.close, 0, "closed at once")
+            tryVerify(() => log.close === 1, 1500)
+            const took = Date.now() - start
+            verify(took < 800, "the time began anew: " + took + " ms")
+        }
+
+        // A file that was saved while there was no room has not been told yet.
+        function test_a_strip_never_seen_keeps_all_of_its_time() {
+            const page = openPage(5)
+            const log = watchExport(page)
+            const strip = stripPart(page)
+            const height = loader.height
+            strip.savedDurationMs = 400
+            loader.height = 100
+            page.exportState = exportOf("done", 24)
+            wait(700)
+            compare(log.close, 0)
+            loader.height = height
+            tryCompare(strip, "visible", true, 500)
+            wait(200)
+            compare(log.close, 0)
+            tryVerify(() => log.close === 1, 1000)
+        }
+
+        // The panel that is closed shows nothing, though its items stay visible.
+        function test_the_saved_strip_waits_for_its_window() {
+            otherWindow = Qt.createQmlObject("import QtQuick; Window { width: 360; height: 200 }", scene)
+            // Out from under where the pointer of the test rests.
+            const strip = createTemporaryObject(stripComponent, otherWindow.contentItem,
+                { y: 100, savedDurationMs: 400, exportState: exportOf("done", 24) })
+            let closed = 0
+            strip.closeRequested.connect(() => { closed += 1 })
+            wait(700)
+            compare(closed, 0, "it closed in a window nobody sees")
+            otherWindow.visible = true
+            wait(200)
+            compare(closed, 0, "it closed before its time")
+            tryVerify(() => closed === 1, 1000)
+        }
+
+        function test_a_damaged_download_is_told_data() {
+            const out = []
+            for (const size of ["366", "600"])
+                out.push({ tag: "md-" + size, size: size, format: "md", name: "Cuộc 1.md", damaged: 1,
+                           says: "Cuộc này bị hỏng một phần, có thể thiếu tin nhắn." },
+                         { tag: "zip-" + size, size: size, format: "zip", name: "island-ai-2026-12-23.zip", damaged: 2,
+                           says: "2 cuộc bị hỏng một phần, có thể thiếu tin nhắn." })
+            return out
+        }
+
+        function test_a_damaged_download_is_told(d) {
+            const page = loadPage(false, d.size, { viewedChat: "" })
+            page.refresh()
+            sendReply(page, requests.shift(), listData(page, plainRows(5)), "")
+            waitForPolish(drawnPanel)
+            const log = watchExport(page)
+            const strip = stripPart(page)
+            const said = []
+            strip.announce = text => said.push(text)
+            strip.savedDurationMs = 100
+            page.exportFormat = d.format
+            page.exportState = damagedExport(d.damaged, d.name)
+            page.exportState = damagedExport(d.damaged, d.name)
+            waitForPolish(drawnPanel)
+            compare(strip.damagedCount, d.damaged)
+            compare(strip.visible, true)
+            const harm = stripPart(page, "aiExportStripDamaged")
+            const meta = stripPart(page, "aiExportStripMeta")
+            const button = stripPart(page, "aiExportStripAction")
+            verify(harm !== null, "missing aiExportStripDamaged")
+            compare(harm.visible, true)
+            compare(harm.text, d.says)
+            compare(harm.truncated, false)
+            compare(harm.font.pixelSize, sharedTheme.metaSize)
+            compare(String(harm.color), String(sharedTheme.warning))
+            compare(meta.visible, true)
+            compare(meta.text, "Không gồm tệp đính kèm.")
+            compare(meta.truncated, false)
+            verify(harm.mapToItem(strip, 0, 0).y >= meta.mapToItem(strip, 0, meta.height).y, "it covers the line above")
+            verify(harm.mapToItem(strip, 0, harm.height).y <= strip.height, "it leaves the strip")
+            verify(harm.mapToItem(button, harm.width, 0).x <= 0, "it reaches under the button")
+            verify(harm.contentWidth <= harm.width + 0.5)
+            compare(said, ["Đã lưu " + d.name + ". Không gồm tệp đính kèm. " + d.says])
+            compare(checkStack(page), ["aiExportStrip"])
+            // It never closes itself.
+            wait(400)
+            compare(strip.visible, true)
+            compare(log.close, 0)
+            const tall = strip.height
+            // Nothing of it stays for a whole one.
+            page.exportState = exportOf("running", 1)
+            page.exportState = exportOf("done", 24, 24, d.name)
+            compare(strip.damagedCount, 0)
+            compare(harm.visible, false)
+            verify(strip.height < tall)
+            compare(said[1], "Đã lưu " + d.name + ". Không gồm tệp đính kèm.")
+        }
+
+        // A name says what was written, while the format may still be of the export before.
+        function test_a_damaged_download_is_worded_by_what_was_written() {
+            const page = openPage(5)
+            const strip = stripPart(page)
+            const said = []
+            strip.announce = text => said.push(text)
+            page.exportFormat = "md"
+            page.exportState = damagedExport(1, "a.zip")
+            compare(said, ["Đã lưu a.zip. Không gồm tệp đính kèm. 1 cuộc bị hỏng một phần, có thể thiếu tin nhắn."])
+        }
+
+        function test_deleting_several_says_it_is_final_data() {
+            return [{ tag: "366", size: "366" }, { tag: "600", size: "600" }]
+        }
+
+        function test_deleting_several_says_it_is_final(d) {
+            const page = loadPage(false, d.size, { viewedChat: "" })
+            page.refresh()
+            sendReply(page, requests.shift(), listData(page, plainRows(5)), "")
+            waitForPolish(drawnPanel)
+            page.focusSearch()
+            const bar = findByName(page, "aiHistoryBar")
+            const note = findByName(page, "aiHistoryBarFinal")
+            verify(note !== null, "missing aiHistoryBarFinal")
+            // One row, asked about in the row itself, is as before.
+            page.beginDelete(hexId(1), false)
+            compare(note.visible, false)
+            page.cancelDelete()
+
+            enterSelectionByMenu(page)
+            mouseClick(rowOf(page, 1))
+            mouseClick(rowOf(page, 2))
+            waitForPolish(drawnPanel)
+            const shelf = sharedTheme.shelf
+            compare(bar.height, shelf)
+            compare(note.visible, false)
+            mouseClick(findByName(page, "aiHistoryBarDelete"))
+            compare(page.confirmingMany, true)
+            waitForPolish(drawnPanel)
+            compare(bar.height, shelf + sharedTheme.metaLine)
+            const question = findByName(page, "aiHistoryBarConfirmText")
+            compare(note.visible, true)
+            compare(note.text, "Không thể hoàn tác.")
+            compare(note.font.pixelSize, sharedTheme.metaSize)
+            compare(String(note.color), String(sharedTheme.secondary))
+            compare(question.truncated, false)
+            compare(note.truncated, false)
+            compare(note.x, question.x)
+            verify(question.y >= 0 && note.y >= question.y + question.height && note.y + note.height <= bar.height,
+                   "the lines leave the bar or cover each other: " + question.y + " " + note.y + " " + bar.height)
+            for (const name of ["aiHistoryBarConfirmCancel", "aiHistoryBarConfirmDelete"]) {
+                const button = findByName(page, name)
+                fuzzyCompare(button.mapToItem(bar, 0, button.height / 2).y, bar.height / 2, 0.5, name)
+                verify(button.mapToItem(bar, button.width, 0).x <= bar.width, name)
+                verify(note.x + note.width <= button.mapToItem(bar, 0, 0).x, "the line reaches under " + name)
+            }
+            compare(checkStack(page), ["aiHistoryBar"])
+            keyClick(Qt.Key_Escape)
+            compare(page.confirmingMany, false)
+            compare(bar.height, shelf)
+            compare(note.visible, false)
+        }
+
+        function test_the_final_line_goes_first_on_a_low_page() {
+            const page = openPage(5)
+            enterSelectionByMenu(page)
+            mouseClick(rowOf(page, 1))
+            mouseClick(rowOf(page, 2))
+            waitForPolish(drawnPanel)
+            const bar = findByName(page, "aiHistoryBar")
+            const note = findByName(page, "aiHistoryBarFinal")
+            verify(note !== null, "missing aiHistoryBarFinal")
+            // Room for the search field, one row and the bar of one line.
+            const low = page.bodyTop + sharedTheme.pad + sharedTheme.item + sharedTheme.shelf + sharedTheme.gap
+            loader.height = low
+            mouseClick(findByName(page, "aiHistoryBarDelete"))
+            compare(page.confirmingMany, true)
+            waitForPolish(drawnPanel)
+            compare(note.visible, false)
+            compare(bar.height, sharedTheme.shelf)
+            for (const name of ["aiHistoryBarConfirmText", "aiHistoryBarConfirmCancel", "aiHistoryBarConfirmDelete"]) {
+                const item = findByName(page, name)
+                compare(item.visible, true, name)
+                verify(item.mapToItem(bar, 0, 0).y >= 0 && item.mapToItem(bar, 0, item.height).y <= bar.height, name)
+            }
+            compare(checkStack(page), ["aiHistoryBar"])
+            loader.height = low + sharedTheme.metaLine - 1
+            compare(note.visible, false)
+            loader.height = low + sharedTheme.metaLine
+            compare(note.visible, true)
+            compare(bar.height, sharedTheme.shelf + sharedTheme.metaLine)
+            compare(checkStack(page), ["aiHistoryBar"])
         }
 
         // Every strip on screen, from the top; none may reach into another or into the list.

@@ -64,7 +64,8 @@ Item {
     // The room below the list that leaves the search field free, and one row or
     // the whole of what stands for an empty list. Each strip takes its height and
     // a gap. When they do not all fit, the download strip waits first, then the
-    // paging error, then the undo strip.
+    // paging error, then the undo strip, and last the final line of the question
+    // about several.
     readonly property real stripRoom: height - bodyTop - (!wide ? theme.pad : 0)
         - (rowsModel.count > 0 || hasError ? theme.item : centerColumn.implicitHeight)
     readonly property real actErrH: actionErrorText !== "" ? actionErrorStrip.implicitHeight + theme.gap : 0
@@ -1818,6 +1819,8 @@ Item {
             downloadEnabled: history.canDownload
             deleteAllowed: history.canDeleteChosen
             confirming: history.confirmManyActive
+            finalFits: history.actErrH + history.liveWarnH + history.theme.shelf + history.theme.metaLine
+                + history.theme.gap <= history.stripRoom
             onDownloadRequested: history.requestDownloadMany()
             onArchiveRequested: byKey => history.requestArchiveMany(byKey)
             onDeleteRequested: byKey => history.beginDeleteMany(byKey)

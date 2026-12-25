@@ -184,7 +184,7 @@ func historyZip(t *testing.T, change func(q *[]string, title *string)) string {
 		t.Fatal(err)
 	}
 	path := filepath.Join(t.TempDir(), "all.zip")
-	if err := store.ExportZip(context.Background(), nil, path, nil); err != nil {
+	if _, err := store.ExportZip(context.Background(), nil, path, nil); err != nil {
 		t.Fatal(err)
 	}
 	return path

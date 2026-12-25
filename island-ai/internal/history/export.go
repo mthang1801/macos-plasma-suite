@@ -24,6 +24,8 @@ const (
 	defaultTitle = "Cuộc trò chuyện"
 	zipUTF8Flag  = 0x800
 	exportBufCap = 32 << 10
+	// Under the date of a file from which messages may be missing.
+	damagedMark = "> Cuộc trò chuyện này bị hỏng một phần nên có thể thiếu tin nhắn."
 )
 
 // FileName returns a safe base name (without ".md") for saving one conversation.
@@ -63,66 +65,71 @@ func isWindowsReserved(stem string) bool {
 }
 
 // ExportMarkdown writes one conversation as Markdown to path atomically.
-func (s *Store) ExportMarkdown(ctx context.Context, chat, path string) error {
+// damaged is 1 if the file says that messages may be missing.
+func (s *Store) ExportMarkdown(ctx context.Context, chat, path string) (damaged int, err error) {
 	s.mu.Lock()
-	err := s.ready()
+	err = s.ready()
 	s.mu.Unlock()
 	if err != nil {
-		return err
+		return 0, err
 	}
 	dirPath, name, err := splitExportPath(path)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	f, st, size, running, err := s.openForExport(chat)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer f.Close()
 	if err := ctx.Err(); err != nil {
-		return err
+		return 0, err
 	}
 	target, err := openExportTarget(dirPath, name)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer target.close()
 
 	src := io.NewSectionReader(f, 0, size)
 	head, err := scanChatHead(ctx, src, st, running)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	bw := bufio.NewWriterSize(&exportWriter{ctx: ctx, f: target.file, io: s.io}, exportBufCap)
 	if err := writeChatMarkdown(ctx, bw, src, head, running); err != nil {
-		return err
+		return 0, err
 	}
 	if err := bw.Flush(); err != nil {
-		return err
+		return 0, err
 	}
-	return target.commit(ctx, s.io)
+	if head.damaged {
+		damaged = 1
+	}
+	return damaged, target.commit(ctx, s.io)
 }
 
 // ExportZip writes conversations as Markdown entries in a streamed zip at path.
 // A nil chats slice exports all conversations, including pinned and archived.
-func (s *Store) ExportZip(ctx context.Context, chats []string, path string, progress func(done, total int)) error {
+// damaged counts the entries that say that messages may be missing.
+func (s *Store) ExportZip(ctx context.Context, chats []string, path string, progress func(done, total int)) (damaged int, err error) {
 	ids, err := s.snapshotChats(chats)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	dirPath, name, err := splitExportPath(path)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if err := ctx.Err(); err != nil {
-		return err
+		return 0, err
 	}
 	if len(ids) == 0 {
-		return ErrNotFound
+		return 0, ErrNotFound
 	}
 	target, err := openExportTarget(dirPath, name)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer target.close()
 
@@ -134,32 +141,35 @@ func (s *Store) ExportZip(ctx context.Context, chats []string, path string, prog
 
 	for i, id := range ids {
 		if err := ctx.Err(); err != nil {
-			return err
+			return 0, err
 		}
-		if err := s.writeZipEntry(ctx, zw, id, seen); err != nil {
+		if harmed, err := s.writeZipEntry(ctx, zw, id, seen); err != nil {
 			if !errors.Is(err, ErrNotFound) {
-				return err
+				return 0, err
 			}
 		} else {
 			written++
+			if harmed {
+				damaged++
+			}
 		}
 		if progress != nil {
 			progress(i+1, total)
 		}
 	}
 	if err := ctx.Err(); err != nil {
-		return err
+		return 0, err
 	}
 	if written == 0 {
-		return ErrNotFound
+		return 0, ErrNotFound
 	}
 	if err := zw.Close(); err != nil {
-		return err
+		return 0, err
 	}
 	if err := bw.Flush(); err != nil {
-		return err
+		return 0, err
 	}
-	return target.commit(ctx, s.io)
+	return damaged, target.commit(ctx, s.io)
 }
 
 func (s *Store) snapshotChats(chats []string) ([]string, error) {
@@ -211,17 +221,18 @@ func (s *Store) openForExport(chat string) (*os.File, unix.Stat_t, int64, bool, 
 	return f, st, size, s.running[chat], nil
 }
 
-func (s *Store) writeZipEntry(ctx context.Context, zw *zip.Writer, chat string, seen *zipNames) error {
+// writeZipEntry reports whether the conversation is damaged.
+func (s *Store) writeZipEntry(ctx context.Context, zw *zip.Writer, chat string, seen *zipNames) (bool, error) {
 	f, st, size, running, err := s.openForExport(chat)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer f.Close()
 
 	src := io.NewSectionReader(f, 0, size)
 	head, err := scanChatHead(ctx, src, st, running)
 	if err != nil {
-		return err
+		return false, err
 	}
 	hdr := zip.FileHeader{
 		Name:     uniqueZipName(head.last, head.title, seen),
@@ -231,21 +242,22 @@ func (s *Store) writeZipEntry(ctx context.Context, zw *zip.Writer, chat string, 
 	}
 	entry, err := zw.CreateHeader(&hdr)
 	if err != nil {
-		return err
+		return false, err
 	}
-	return writeChatMarkdown(ctx, entry, src, head, running)
+	return head.damaged, writeChatMarkdown(ctx, entry, src, head, running)
 }
 
 type chatHead struct {
 	title, model string
 	first, last  time.Time
+	damaged      bool // by the rule of parse
 }
 
 func scanChatHead(ctx context.Context, src *io.SectionReader, st unix.Stat_t, running bool) (chatHead, error) {
 	var head chatHead
 	var created, asked time.Time
 	var seq, question int
-	var hasMsg bool
+	var hasMsg, valid bool
 	recordTime := func(at time.Time) {
 		if at.IsZero() {
 			return
@@ -276,13 +288,16 @@ func scanChatHead(ctx context.Context, src *io.SectionReader, st unix.Stat_t, ru
 		}
 		buf = line
 		if long {
+			head.damaged = true
 			continue
 		}
 		v, ok := decode(line)
 		reserved := v.Type == "answer" && question != 0 && v.Seq == question+1
 		if !ok || v.Seq <= seq && !reserved {
+			head.damaged = true
 			continue
 		}
+		valid = true
 		seq = max(seq, v.Seq)
 		switch v.Type {
 		case "chat":
@@ -299,6 +314,7 @@ func scanChatHead(ctx context.Context, src *io.SectionReader, st unix.Stat_t, ru
 			recordTime(v.At.UTC())
 		}
 	}
+	head.damaged = head.damaged || !valid
 	if !hasMsg {
 		t := created
 		if t.IsZero() {
@@ -328,6 +344,9 @@ func writeChatMarkdown(ctx context.Context, w io.Writer, src *io.SectionReader, 
 	subtitle := "*" + dates + "*\n"
 	if model != "" {
 		subtitle = "*" + model + " · " + dates + "*\n"
+	}
+	if head.damaged {
+		subtitle += "\n" + damagedMark + "\n"
 	}
 	if err := writeStr("# " + title + "\n\n" + subtitle); err != nil {
 		return err

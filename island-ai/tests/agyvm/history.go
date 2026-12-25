@@ -136,8 +136,8 @@ type histStore interface {
 	SetArchived(chats []string, on bool) error
 	Delete(chats []string) error
 	DeleteAll() error
-	ExportMarkdown(ctx context.Context, chat, path string) error
-	ExportZip(ctx context.Context, chats []string, path string, progress func(done, total int)) error
+	ExportMarkdown(ctx context.Context, chat, path string) (damaged int, err error)
+	ExportZip(ctx context.Context, chats []string, path string, progress func(done, total int)) (damaged int, err error)
 	LockProfile() error
 	Close() error
 }
@@ -612,7 +612,7 @@ func (t *trial) refuseLocked(p *pendingTurn, reason string) {
 		case reasonHistory:
 			t.appendNotice("Không lưu được lịch sử. Tin nhắn chưa được gửi.")
 		case reasonFull:
-			t.appendNotice("Lịch sử đã đầy 50 MiB. Tải xuống hoặc xóa bớt cuộc cũ rồi gửi lại.")
+			t.appendNotice("Lịch sử đã đầy 50 MB. Tải xuống hoặc xóa bớt cuộc cũ rồi gửi lại.")
 		}
 	}
 }
@@ -2292,6 +2292,7 @@ type exportView struct {
 	State        string
 	Done, Total  int
 	Name, Folder string
+	Damaged      int `json:",omitempty"` // conversations, said with "done" only
 }
 
 // exportJob is the one export, running or not yet closed. view is under mu. The
@@ -2401,7 +2402,7 @@ func (t *trial) startExport(raw string) (string, *dbus.Error) {
 	job.total.Store(int64(total))
 	t.export = job
 	reply := t.exportReplyLocked()
-	go t.runExport(ctx, job, func() error {
+	go t.runExport(ctx, job, func() (int, error) {
 		if req.Format == "md" {
 			return store.ExportMarkdown(ctx, ids[0], req.Path)
 		}
@@ -2413,8 +2414,8 @@ func (t *trial) startExport(raw string) (string, *dbus.Error) {
 	return reply, nil
 }
 
-func (t *trial) runExport(ctx context.Context, job *exportJob, write func() error) {
-	err := write()
+func (t *trial) runExport(ctx context.Context, job *exportJob, write func() (int, error)) {
+	damaged, err := write()
 	t.step("export-written")
 	t.mu.Lock()
 	stopped := ctx.Err() != nil // under mu, so that an accepted cancel is seen
@@ -2422,7 +2423,7 @@ func (t *trial) runExport(ctx context.Context, job *exportJob, write func() erro
 	switch {
 	case err == nil: // the file is there, even if a stop came too late
 		job.done.Store(job.total.Load())
-		job.view.State = exportDone
+		job.view.State, job.view.Damaged = exportDone, damaged
 	case !stopped:
 		job.view.State = exportFailed
 	case t.export == job:
