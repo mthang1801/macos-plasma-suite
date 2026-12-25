@@ -1932,7 +1932,7 @@ public HTTPS access than the CLI. The original no-NIC probes stay separate.
   receives no previous messages. Authentication, access and quota failures
   stop the trial. Stop or Exit ends the local worker.
   Closing the VM discards the browser profile and desktop changes.
-  The 40-minute worker and 50-minute VM limits also end the trial.
+  The worker ends after 40 minutes and the VM after two hours.
   Do not restart to replenish an agreed test budget.
 
 The manual trace contains fixed stages, approved CLI destination names
@@ -2477,7 +2477,7 @@ It exists only in the VM trial.
 
 ### Checks
 
-* 19,008 Qt Quick results pass, none fail, over Basic, Fusion and the KDE desktop
+* 19,044 Qt Quick results pass, none fail, over Basic, Fusion and the KDE desktop
   style at 100%, 150% and 200%.
 * The offline suite passes. Statement coverage of `internal/` is 89.8%.
 * The headless VM run passes 13 of 13 steps: two conversations, rename, archive
