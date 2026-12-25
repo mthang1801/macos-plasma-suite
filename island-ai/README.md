@@ -2477,9 +2477,9 @@ It exists only in the VM trial.
 
 ### Checks
 
-* 19,125 Qt Quick results pass, none fail, over Basic, Fusion and the KDE desktop
+* 19,980 Qt Quick results pass, none fail, over Basic, Fusion and the KDE desktop
   style at 100%, 150% and 200%.
-* The offline suite passes. Statement coverage of `internal/` is 89.8%.
+* The offline suite passes. Statement coverage of `internal/` is 89.9%.
 * The headless VM run passes 13 of 13 steps: two conversations, rename, archive
   and undo, a restart of `plasmashell`, opening and continuing the first one, a
   zip, a deletion. The answers in it are scripted; no account is used.
@@ -2494,7 +2494,7 @@ There is no "before" for the first five rows: nothing was stored until now.
 | Open a 1 MiB conversation, first page | p95 ≤ 50 ms | 1.9 and 4.2 ms (two kinds of text) | met |
 | Record a message, with `fsync` | p95 ≤ 20 ms | question 4.5, new conversation 9.2, answer 8.2 ms | met |
 | Rebuild the index, 50 MiB | ≤ 2 s | slowest 0.23 and 0.36 s, file cache warm | met |
-| Zip of 50 MiB | ≤ 5 s, ≤ 8 MiB extra memory | repeated text 0.32 s, random text 2.78 s; 1.2 MiB | met |
+| Zip of 50 MiB | ≤ 5 s, ≤ 8 MiB extra memory | repeated text 0.24 s, random text 1.84 s; 1.2 MiB | met |
 | Growth in the VM, 40 cycles | ≤ 128 KiB per cycle | see [Memory](#p05n7-memory) | met |
 
 The disk was an NVMe drive, with 300 samples for each p95. These rows time the
@@ -2540,6 +2540,11 @@ after the last answer once more.
   46. The two cycles do different things, so this compares levels of growth and
   not the same work.
 * These cycles send no message and make no zip.
+* After the eight small interface changes (commit `b034a62`) four more runs of 40
+  cycles passed. Growth over cycles 20–40 was 20 KiB per cycle in IslandMorphWindow
+  and −1 in IslandPopup with the history cycle, 12 and 13 KiB with the plain
+  cycle. One further VM stalled while starting and gave no numbers; it was run
+  again. The level was 19 to 27 MiB.
 
 ### Limits
 

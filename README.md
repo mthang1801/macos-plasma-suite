@@ -67,7 +67,7 @@ The look follows the [approved drawing](docs/specs/assets/2026-12-23-island-ai-v
 | First page of a 1 MiB conversation (p95) | ≤ 50 ms | 1.9 and 4.2 ms |
 | Writing a message to disk (p95) | ≤ 20 ms | 4.5 to 9.2 ms |
 | Rebuilding the index, 50 MiB | ≤ 2 s | 0.36 s at most, file cache warm |
-| Zip of 50 MiB | ≤ 5 s, ≤ 8 MiB extra memory | 0.32 to 2.78 s, 1.2 MiB |
+| Zip of 50 MiB | ≤ 5 s, ≤ 8 MiB extra memory | 0.24 to 1.84 s, 1.2 MiB |
 | Memory growth of `plasmashell`, 40 cycles | ≤ 128 KiB per cycle | within the limit in 6 of 6 runs |
 
 The first five rows time the history store alone, without D-Bus or drawing. In the memory runs, all 6 also raised a warning about the level: `plasmashell` ended 23 to 32 MiB higher, above the 20 MiB at which the test warns. Most of that comes with the first use. Those cycles open the tab and the history; they send no message.

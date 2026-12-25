@@ -69,7 +69,7 @@ Giao diện làm theo [bản vẽ đã duyệt](docs/specs/assets/2026-12-23-isl
 | Trang đầu của cuộc trò chuyện 1 MiB (p95) | ≤ 50 ms | 1,9 và 4,2 ms |
 | Ghi một tin xuống đĩa (p95) | ≤ 20 ms | 4,5 đến 9,2 ms |
 | Dựng lại chỉ mục, 50 MiB | ≤ 2 giây | nhiều nhất 0,36 giây, tệp đã có sẵn trong bộ đệm |
-| Nén zip 50 MiB | ≤ 5 giây, thêm ≤ 8 MiB bộ nhớ | 0,32 đến 2,78 giây, 1,2 MiB |
+| Nén zip 50 MiB | ≤ 5 giây, thêm ≤ 8 MiB bộ nhớ | 0,24 đến 1,84 giây, 1,2 MiB |
 | Bộ nhớ `plasmashell` tăng thêm, 40 chu kỳ | ≤ 128 KiB mỗi chu kỳ | cả 6 trên 6 lượt đo trong giới hạn |
 
 Năm dòng đầu chỉ đo phần lưu lịch sử, không tính D-Bus hay phần vẽ. Ở các lượt đo bộ nhớ, cả 6 lượt đều kèm cảnh báo về mức tăng: `plasmashell` tăng thêm 23 đến 32 MiB, cao hơn ngưỡng 20 MiB mà bài đo bắt đầu cảnh báo. Phần lớn đến từ lần dùng đầu tiên. Các chu kỳ này mở tab và lịch sử, không gửi tin nào.
