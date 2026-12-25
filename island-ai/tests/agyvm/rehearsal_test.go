@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/godbus/dbus/v5"
+	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/broker"
 	"golang.org/x/sys/unix"
 )
 
@@ -34,29 +35,34 @@ func TestHistoryRehearsal(t *testing.T) {
 		t.Fatal(err)
 	}
 	pipe, child := os.NewFile(uintptr(pair[0]), "ui"), os.NewFile(uintptr(pair[1]), "worker")
-	broker, quit := context.WithCancel(context.Background())
-	ctx, cancel := context.WithCancel(broker)
-	tr := newTrial(trialView{State: "login"}, bus, pipe, cancel, t.TempDir(), filepath.Join(t.TempDir(), "island-ai"))
-	tr.ownerCheck = func(dbus.Sender) bool { return true }
-	tr.quit = quit
-	held := make(chan struct{})
-	go func() {
-		defer close(held)
-		tr.hold(broker, bus, filepath.Join(t.TempDir(), "history"), func() int {
+	b := broker.New(bus, broker.Config{
+		BusName:    trialName,
+		StateDir:   t.TempDir(),
+		RuntimeDir: t.TempDir(),
+		Limit:      trialLimit,
+		Log:        trialLog,
+		Owner:      func(dbus.Sender) bool { return true },
+		Start: func(work context.Context, _, _ string) (*broker.Run, error) {
 			done := make(chan error, 1)
 			go func() {
 				agent := newDemoAgent(20*time.Millisecond, os.Getenv("ISLAND_DEMO_FORGET") == "1")
-				done <- demoWorker(ctx, child, child, 0, agent)
+				done <- demoWorker(work, child, child, 0, agent)
 				_ = unix.Shutdown(pair[1], unix.SHUT_RDWR)
 			}()
-			tr.serveWorker(broker, ctx, cancel, pipe, func() error { return <-done })
-			return 0
-		})
+			context.AfterFunc(work, func() { _ = unix.Shutdown(pair[0], unix.SHUT_RDWR) })
+			return &broker.Run{Pipe: pipe, Wait: func() error { return <-done }}, nil
+		},
+	})
+	ctx, quit := context.WithCancel(context.Background())
+	held := make(chan struct{})
+	go func() {
+		defer close(held)
+		b.Serve(ctx)
 	}()
 	defer func() {
 		quit()
-		_ = unix.Shutdown(pair[0], unix.SHUT_RDWR)
 		<-held
+		_ = child.Close()
 	}()
 
 	lines := make(chan string, 256)

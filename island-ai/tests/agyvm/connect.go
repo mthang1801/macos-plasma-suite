@@ -6,8 +6,9 @@ import (
 	"io"
 	"net"
 	"net/netip"
-	"sync"
 	"time"
+
+	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/tunnel"
 )
 
 // Test-only CONNECT endpoint. There is no system resolver, public dialer or
@@ -82,32 +83,5 @@ func relay(ctx context.Context, down net.Conn, buffered io.Reader, up net.Conn) 
 
 // One worker, two concurrent tunnels. Never queue more sockets in Go.
 func serve(parent context.Context, l net.Listener, handle func(context.Context, net.Conn)) error {
-	return serveLimited(parent, l, 2, handle)
-}
-
-func serveLimited(parent context.Context, l net.Listener, limit int, handle func(context.Context, net.Conn)) error {
-	ctx, cancel := context.WithCancel(parent)
-	var active sync.WaitGroup
-	stop := context.AfterFunc(ctx, func() { l.Close() })
-	defer func() { cancel(); stop(); l.Close(); active.Wait() }()
-	slots := make(chan struct{}, limit)
-	for {
-		c, err := l.Accept()
-		if err != nil {
-			if ctx.Err() != nil {
-				return nil
-			}
-			return err
-		}
-		select {
-		case slots <- struct{}{}:
-			active.Go(func() {
-				defer func() { <-slots }()
-				defer c.Close()
-				handle(ctx, c)
-			})
-		default:
-			c.Close()
-		}
-	}
+	return tunnel.Serve(parent, l, 2, handle)
 }

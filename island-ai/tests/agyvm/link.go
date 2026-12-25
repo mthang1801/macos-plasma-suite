@@ -12,6 +12,8 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+
+	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/worker"
 )
 
 // The guest has no NIC. Each connection consumes one pre-opened, single-use
@@ -97,34 +99,16 @@ func linkCheck(mode string, args []string) int {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
-	l, err := net.Listen("tcp4", "127.0.0.1:0")
+	// The test modes give a connection a short life of its own.
+	var each time.Duration
+	if mode != "manual" && mode != "media" {
+		each = 80 * time.Second
+	}
+	addr, wait, err := worker.Relay(ctx, "/link/proxy", each)
 	if err != nil {
 		return 30
 	}
-	done := make(chan error, 1)
-	go func() {
-		done <- serve(ctx, l, func(parent context.Context, c net.Conn) {
-			up, err := new(net.Dialer).DialContext(parent, "unix", "/link/proxy")
-			if err != nil {
-				return
-			}
-			defer up.Close()
-			if mode != "manual" && mode != "media" {
-				c.SetDeadline(time.Now().Add(80 * time.Second))
-			} else {
-				deadline, _ := parent.Deadline()
-				c.SetDeadline(deadline)
-				up.SetDeadline(deadline)
-			}
-			closed := make(chan struct{})
-			go func() { defer close(closed); io.Copy(up, c); up.Close() }()
-			io.Copy(c, up)
-			c.Close()
-			<-closed
-		})
-	}()
-	defer func() { cancel(); <-done }()
-	addr := l.Addr().String()
+	defer func() { cancel(); wait() }()
 	if mode == "login" || mode == "prompt" || mode == "manual" || mode == "media" {
 		return personal(ctx, addr, args, mode)
 	}

@@ -6,10 +6,9 @@ import (
 	"strings"
 	"syscall"
 	"time"
-)
 
-// A test input, not proof that the runtime honors its permission settings.
-const settings = `{"agentMode":"","toolPermission":"strict","useG1Credits":false,"permissions":{"deny":["read_file(*)","write_file(*)","command(*)","unsandboxed(*)","read_url(*)","execute_url(*)"]}}`
+	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/worker"
+)
 
 // Check the actual worker namespaces and replace this process in place.
 // Interactive login is confined to the dedicated prompt worker.
@@ -86,7 +85,7 @@ func check() int {
 	case "tools", "acp", "auth", "fresh", "login", "prompt", "manual", "media":
 		const profile = home + "/.gemini/island"
 		syscall.Umask(0077)
-		if os.MkdirAll(profile, 0700) != nil || os.WriteFile(profile+"/settings.json", []byte(settings), 0600) != nil {
+		if os.MkdirAll(profile, 0700) != nil || os.WriteFile(profile+"/settings.json", []byte(worker.Settings), 0600) != nil {
 			return 8
 		}
 		args = append(args, "acp", "--app-data-dir=island", "--gemini-dir=.gemini", "--include-default-customizations=false")

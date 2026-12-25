@@ -1,15 +1,15 @@
-// Package tunnel implements the test-only CONNECT policy. Each channel carries at most
+// Package tunnel implements the CONNECT policy of the way out. Each channel carries at most
 // one CONNECT request. No TCP listener, TLS termination or request logging.
 package tunnel
 
 import (
 	"bufio"
 	"context"
-	"fmt"
 	"io"
 	"net"
 	"net/netip"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -78,8 +78,9 @@ func pin(ips []netip.Addr) netip.Addr {
 
 // Each one-use virtio port gets an independent connection. Never open a
 // listener on the desktop. The fixture branch has no resolver or upstream.
-// Failures return only a fixed label, never peer names or raw errors.
-func Channel(ctx context.Context, c net.Conn, mode string) string {
+// Failures return only a fixed label, never peer names or raw errors. log, if
+// not nil, gets one line of fixed words for a connection that is let through.
+func Channel(ctx context.Context, c net.Conn, mode string, log func(line string)) string {
 	defer c.Close()
 	stop := context.AfterFunc(ctx, func() { c.Close() })
 	defer stop()
@@ -121,8 +122,8 @@ func Channel(ctx context.Context, c net.Conn, mode string) string {
 		return "policy"
 	}
 	// host has passed the exact-name allowlist. Never log unparsed input.
-	if mode != "browser" {
-		fmt.Println("ISLAND_ACP connect=" + host)
+	if mode != "browser" && log != nil {
+		log("connect=" + host)
 	}
 	dial, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -136,8 +137,8 @@ func Channel(ctx context.Context, c net.Conn, mode string) string {
 		return "dial"
 	}
 	defer up.Close()
-	if mode == "browser" && host == "accounts.google.com" {
-		fmt.Println("ISLAND_ACP browser=accounts-connected")
+	if mode == "browser" && host == "accounts.google.com" && log != nil {
+		log("browser=accounts-connected")
 	}
 	if _, err = io.WriteString(c, ok); err != nil {
 		return "serial"
@@ -160,4 +161,33 @@ func Channel(ctx context.Context, c net.Conn, mode string) string {
 	c.Close()
 	<-done
 	return ""
+}
+
+// Serve handles the connections of l, at most limit at once, until parent ends.
+// It closes l.
+func Serve(parent context.Context, l net.Listener, limit int, handle func(context.Context, net.Conn)) error {
+	ctx, cancel := context.WithCancel(parent)
+	var active sync.WaitGroup
+	stop := context.AfterFunc(ctx, func() { l.Close() })
+	defer func() { cancel(); stop(); l.Close(); active.Wait() }()
+	slots := make(chan struct{}, limit)
+	for {
+		c, err := l.Accept()
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
+			return err
+		}
+		select {
+		case slots <- struct{}{}:
+			active.Go(func() {
+				defer func() { <-slots }()
+				defer c.Close()
+				handle(ctx, c)
+			})
+		default:
+			c.Close()
+		}
+	}
 }

@@ -1,4 +1,4 @@
-package main
+package broker
 
 import (
 	"bytes"
@@ -281,7 +281,7 @@ func TestRememberedModel(t *testing.T) {
 					if err := emitCatalog(json.NewEncoder(outW2), fp); err != nil {
 						return err
 					}
-					if err := json.NewEncoder(outW2).Encode(trialEvent{"ready", "gemini-4-hydrogen"}); err != nil {
+					if err := json.NewEncoder(outW2).Encode(trialEvent{Kind: "ready", Value: "gemini-4-hydrogen"}); err != nil {
 						return err
 					}
 					return send(&interruptingModelPrompter{fp})
@@ -297,7 +297,7 @@ func TestRememberedModel(t *testing.T) {
 				if err := emitCatalog(json.NewEncoder(outW2), fp); err != nil {
 					return err
 				}
-				if err := json.NewEncoder(outW2).Encode(trialEvent{"ready", fp.curModel}); err != nil {
+				if err := json.NewEncoder(outW2).Encode(trialEvent{Kind: "ready", Value: fp.curModel}); err != nil {
 					return err
 				}
 				return send(fp)
@@ -352,7 +352,7 @@ func TestRememberedModel(t *testing.T) {
 		go func() {
 			errCh3 <- dialogWithState(t.Context(), inR3, outW3, 0, &state3, func(ctx context.Context, send func(prompter) error) error {
 				_ = emitCatalog(json.NewEncoder(outW3), fp3)
-				_ = json.NewEncoder(outW3).Encode(trialEvent{"ready", "gemini-4-hydrogen"})
+				_ = json.NewEncoder(outW3).Encode(trialEvent{Kind: "ready", Value: "gemini-4-hydrogen"})
 				return send(fp3)
 			})
 			_ = outW3.Close()
@@ -679,7 +679,7 @@ func TestBrokenSwitchKeepsConversation(t *testing.T) {
 		h := newModelHarness(t, "ready", 0, sampleCatalogJSON("gemini-4-hydrogen", "medium"))
 		if before == 1 {
 			h.mustCall(t, "send:hi")
-			if !h.tr.event(trialEvent{"delta", "ok"}) || !h.tr.event(trialEvent{"done", ""}) {
+			if !h.tr.event(trialEvent{Kind: "delta", Value: "ok"}) || !h.tr.event(trialEvent{Kind: "done", Value: ""}) {
 				t.Fatal("first turn")
 			}
 		}
@@ -689,7 +689,7 @@ func TestBrokenSwitchKeepsConversation(t *testing.T) {
 		}
 		mustAttach(t, h, note)
 		h.mustCall(t, "model:gemini-4-neon")
-		if !h.tr.event(trialEvent{"interrupted", "rpc"}) {
+		if !h.tr.event(trialEvent{Kind: "interrupted", Value: "rpc"}) {
 			t.Fatal("broker ended the session")
 		}
 		v := h.tr.snapshotView()
@@ -702,7 +702,7 @@ func TestBrokenSwitchKeepsConversation(t *testing.T) {
 		}
 		h.mustCall(t, "reset")
 		if !h.tr.event(trialEvent{Kind: "catalog", Value: sampleCatalogJSON("gemini-4-hydrogen", "medium")}) ||
-			!h.tr.event(trialEvent{"ready", "gemini-4-hydrogen"}) {
+			!h.tr.event(trialEvent{Kind: "ready", Value: "gemini-4-hydrogen"}) {
 			t.Fatal("no new conversation")
 		}
 		if v := h.tr.snapshotView(); v.State != "ready" || len(v.Items) != 1 {
@@ -711,7 +711,7 @@ func TestBrokenSwitchKeepsConversation(t *testing.T) {
 	}
 	// Without a pending switch this event still means a broken worker.
 	h := newModelHarness(t, "ready", 0, sampleCatalogJSON("gemini-4-hydrogen", "medium"))
-	if h.tr.event(trialEvent{"interrupted", "rpc"}) {
+	if h.tr.event(trialEvent{Kind: "interrupted", Value: "rpc"}) {
 		t.Fatal("accepted while ready")
 	}
 }
@@ -730,7 +730,7 @@ func TestWorkerSurvivesBrokenSwitch(t *testing.T) {
 				if runs == 1 {
 					fp.setErr = broken
 				}
-				_ = json.NewEncoder(outW).Encode(trialEvent{"ready", state.Model})
+				_ = json.NewEncoder(outW).Encode(trialEvent{Kind: "ready", Value: state.Model})
 				return send(fp)
 			})
 			_ = outW.Close()

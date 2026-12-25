@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/acp"
+	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/worker"
 	"golang.org/x/sys/unix"
 )
 
@@ -377,7 +378,7 @@ func mediaFailureStage(err error, ctxErr error, client any) string {
 	}
 }
 
-func runMediaPrompts(ctx context.Context, client prompter, out io.Writer, samplesDir string, limit int, ask func() bool) error {
+func runMediaPrompts(ctx context.Context, client worker.Prompter, out io.Writer, samplesDir string, limit int, ask func() bool) error {
 	atts := make([]acp.Attachment, len(mediaSamples))
 	for i, s := range mediaSamples {
 		att, err := loadMediaSample(samplesDir, s)
@@ -422,7 +423,7 @@ func runMediaPrompts(ctx context.Context, client prompter, out io.Writer, sample
 			Attachments: []acp.Attachment{atts[i]},
 			Share:       true,
 			Delta: func(delta string) error {
-				if len(delta) > trialOutput-reply.Len() {
+				if len(delta) > worker.OutputLimit-reply.Len() {
 					return acp.ErrProtocol
 				}
 				reply.WriteString(delta)
@@ -463,12 +464,12 @@ var mediaQuota = regexp.MustCompile(`(?i)\d\s*%|\bremaining\b`)
 
 // checkMediaUsage asks for the account quota with /usage, which agy acp answers
 // without a model turn (agy changelog, 1.5.31). Only a fixed word is recorded.
-func checkMediaUsage(ctx context.Context, client prompter, out io.Writer) error {
+func checkMediaUsage(ctx context.Context, client worker.Prompter, out io.Writer) error {
 	var reply strings.Builder
 	usageCtx, stop := context.WithTimeout(ctx, 35*time.Second)
 	defer stop()
 	err := client.Prompt(usageCtx, acp.Turn{Text: "/usage", Delta: func(delta string) error {
-		if len(delta) > trialOutput-reply.Len() {
+		if len(delta) > worker.OutputLimit-reply.Len() {
 			return acp.ErrProtocol
 		}
 		reply.WriteString(delta)

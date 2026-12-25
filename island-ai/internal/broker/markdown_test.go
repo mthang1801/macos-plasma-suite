@@ -1,4 +1,4 @@
-package main
+package broker
 
 import (
 	"encoding/json"
@@ -53,7 +53,7 @@ func TestMarkdownChunkedAndSafety(t *testing.T) {
 		"```diff\n-old\n+new\n```\n\n", `safe <img src="https://x.test/a.png"><script>x()</script>[lk](https://x.test/u)<a href="https://x.test/h">h</a>`,
 	}
 	for _, c := range chunks[:2] {
-		w.event(trialEvent{"delta", c})
+		w.event(trialEvent{Kind: "delta", Value: c})
 	}
 	streamCur, d, pre := mdDrain(t, dispatch, cur)
 	if !strings.Contains(d, "# Heading") {
@@ -63,9 +63,9 @@ func TestMarkdownChunkedAndSafety(t *testing.T) {
 		t.Fatalf("preview committed early: %+v", pre)
 	}
 	for _, c := range chunks[2:] {
-		w.event(trialEvent{"delta", c})
+		w.event(trialEvent{Kind: "delta", Value: c})
 	}
-	w.event(trialEvent{"done", ""})
+	w.event(trialEvent{Kind: "done", Value: ""})
 	cur, d, blks := mdDrain(t, dispatch, streamCur)
 	if d != "" {
 		t.Fatalf("stale delta after done: %q", d)
@@ -118,9 +118,9 @@ func TestMarkdownIncompleteFenceAndBounded(t *testing.T) {
 	w, dispatch := openPanel(t)
 	cur, _, _ := mdDrain(t, dispatch, "0:0")
 	dispatch("send:fence")
-	w.event(trialEvent{"delta", "```py\n"})
-	w.event(trialEvent{"delta", "x = 42\nprint(x)"})
-	w.event(trialEvent{"done", ""})
+	w.event(trialEvent{Kind: "delta", Value: "```py\n"})
+	w.event(trialEvent{Kind: "delta", Value: "x = 42\nprint(x)"})
+	w.event(trialEvent{Kind: "done", Value: ""})
 	cur, d, blks := mdDrain(t, dispatch, cur)
 	if txt, n := mdAsst(blks); d != "" || n == 0 || !strings.Contains(txt, "x = 42") || !strings.Contains(txt, "print(x)") {
 		t.Fatalf("incomplete fence: d=%q blks=%+v", d, blks)
@@ -128,12 +128,12 @@ func TestMarkdownIncompleteFenceAndBounded(t *testing.T) {
 	dispatch("send:big")
 	big := strings.Repeat("<x&>", 8<<10)
 	for i := 0; i < 256; i++ {
-		w.event(trialEvent{"delta", big[i : i+1]})
+		w.event(trialEvent{Kind: "delta", Value: big[i : i+1]})
 	}
 	for i := 256; i < len(big); i += 256 {
-		w.event(trialEvent{"delta", big[i : i+256]})
+		w.event(trialEvent{Kind: "delta", Value: big[i : i+256]})
 	}
-	w.event(trialEvent{"done", ""})
+	w.event(trialEvent{Kind: "done", Value: ""})
 	cur, d, blks = mdDrain(t, dispatch, cur)
 	if _, n := mdAsst(blks); d != "" || n == 0 {
 		t.Fatalf("big reply failed: d=%q n=%d", d, n)
@@ -145,9 +145,9 @@ func TestMarkdownIncompleteFenceAndBounded(t *testing.T) {
 	}
 	dispatch("send:lines")
 	for i := 0; i < 400; i++ {
-		w.event(trialEvent{"delta", "- <p>\n"})
+		w.event(trialEvent{Kind: "delta", Value: "- <p>\n"})
 	}
-	w.event(trialEvent{"done", ""})
+	w.event(trialEvent{Kind: "done", Value: ""})
 	cur, d, blks = mdDrain(t, dispatch, cur)
 	if _, n := mdAsst(blks); d != "" || n == 0 {
 		t.Fatalf("many lines failed: d=%q n=%d", d, n)
@@ -164,12 +164,12 @@ func TestPanelEmptyMarkupAfterPreview(t *testing.T) {
 	next := "0:0"
 	for _, raw := range []string{"  \n", "```go\n```", "#  "} {
 		dispatch("send:hello")
-		w.event(trialEvent{"delta", raw})
+		w.event(trialEvent{Kind: "delta", Value: raw})
 		cursor, delta, _ := mdDrain(t, dispatch, next)
 		if delta != raw {
 			t.Fatal("missing preview")
 		}
-		w.event(trialEvent{"done", ""})
+		w.event(trialEvent{Kind: "done", Value: ""})
 		var blocks []testBlock
 		next, delta, blocks = mdDrain(t, dispatch, cursor)
 		if len(blocks) != 1 || delta != "" || blocks[0].Text == "" {
@@ -181,16 +181,16 @@ func TestPanelEmptyMarkupAfterPreview(t *testing.T) {
 func TestPanelListAndFallback(t *testing.T) {
 	w, dispatch := openPanel(t)
 	dispatch("send:list")
-	w.event(trialEvent{"delta", "- one\n- two"})
-	w.event(trialEvent{"done", ""})
+	w.event(trialEvent{Kind: "delta", Value: "- one\n- two"})
+	w.event(trialEvent{Kind: "done", Value: ""})
 	next, _, blocks := mdDrain(t, dispatch, "0:0")
 	if len(blocks) != 3 || blocks[1].Kind != "list" || blocks[2].Kind != "list" || blocks[1].Text != "one" || blocks[2].Text != "two" {
 		t.Fatalf("need a bullet per list item: %+v", blocks)
 	}
 	dispatch("send:many")
 	raw := strings.Repeat("# <img>\n", 500)
-	w.event(trialEvent{"delta", raw})
-	w.event(trialEvent{"done", ""})
+	w.event(trialEvent{Kind: "delta", Value: raw})
+	w.event(trialEvent{Kind: "done", Value: ""})
 	_, _, blocks = mdDrain(t, dispatch, next)
 	if s, n := mdAsst(blocks); s != raw || n > 8 {
 		t.Fatalf("unbounded or lossy fallback, rows=%d", n)
@@ -205,8 +205,8 @@ func TestPanelListAndFallback(t *testing.T) {
 func TestPanelMixedMarkup(t *testing.T) {
 	tr, dispatch := openPanel(t)
 	dispatch("send:hello")
-	tr.event(trialEvent{"delta", "```word```\n# Heading\n**See `**` here**\n\ndiff --git a/a b/a\nnew file mode 100644\n--- /dev/null\n+++ b/a\n@@ -0,0 +1 @@\n+line"})
-	tr.event(trialEvent{"done", ""})
+	tr.event(trialEvent{Kind: "delta", Value: "```word```\n# Heading\n**See `**` here**\n\ndiff --git a/a b/a\nnew file mode 100644\n--- /dev/null\n+++ b/a\n@@ -0,0 +1 @@\n+line"})
+	tr.event(trialEvent{Kind: "done", Value: ""})
 	_, _, blocks := mdDrain(t, dispatch, "0:0")
 	if len(blocks) != 5 || blocks[2].Kind != "heading" || blocks[3].Text != "<b>See <font face=\"monospace\">**</font> here</b>" || blocks[4].Kind != "diff" || !strings.Contains(blocks[4].Text, "+line") {
 		t.Fatalf("bad mixed markup: %+v", blocks)

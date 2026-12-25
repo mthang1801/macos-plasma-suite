@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/acp"
+	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/worker"
 	"golang.org/x/sys/unix"
 )
 
@@ -62,7 +63,7 @@ func personal(ctx context.Context, addr string, args []string, mode string) int 
 	if !setupTerminal() {
 		return 40
 	}
-	if os.Chmod(home, 0700) != nil || !locked(ctx, args) || checkProfile(home) != nil {
+	if os.Chmod(home, 0700) != nil || !locked(ctx, args) || worker.CheckProfile(home) != nil {
 		return 41
 	}
 	if os.Setenv("HTTPS_PROXY", "http://"+addr) != nil || os.Setenv("SSL_CERT_FILE", "/ca.pem") != nil {
@@ -87,12 +88,12 @@ func personal(ctx context.Context, addr string, args []string, mode string) int 
 		}
 		io.WriteString(term, "\nIf the CLI reported invalid_grant, type 1 + Enter within 2 minutes for a NEW link. Input is hidden. For access or quota errors type 0 to stop.\n")
 		if !readConsent(term, time.Now().Add(2*time.Minute)) || ctx.Err() != nil ||
-			checkProfile(home) != nil || !locked(ctx, args) {
+			worker.CheckProfile(home) != nil || !locked(ctx, args) {
 			return 43
 		}
 		io.WriteString(term, "\nUse only the NEW link below. Paste its new code once with Ctrl+Shift+V, then Enter.\n")
 	}
-	if checkProfile(home) != nil {
+	if worker.CheckProfile(home) != nil {
 		return 44
 	}
 	if mode != "media" {
@@ -110,21 +111,21 @@ func personal(ctx context.Context, addr string, args []string, mode string) int 
 	turnCtx, stop := context.WithTimeout(ctx, limit)
 	defer stop()
 	state := initialModelPref()
-	run := func(ctx context.Context, send func(prompter) error) error {
-		return liveExchange(ctx, args, func(in io.ReadCloser, out io.WriteCloser) error {
-			if mode == "manual" {
-				return manualSessionWithState(ctx, acp.New(in, out), term, &state, send)
-			}
+	run := func(ctx context.Context, send func(worker.Prompter) error) error {
+		return worker.Exchange(ctx, args, func(in io.ReadCloser, out io.WriteCloser) error {
 			return verifySession(ctx, in, out, ask)
 		})
 	}
 	var turnErr error
 	if mode == "manual" {
-		turnErr = dialogWithState(turnCtx, os.Stdout, os.Stdout, initialUsed(), &state, run)
+		budget := worker.Budget{Used: initialUsed(), Limit: trialLimit}
+		turnErr = worker.Session(turnCtx, os.Stdout, os.Stdout, args, state, budget, func() {
+			io.WriteString(term, "\nReady. Minimize Konsole, click Dynamic Island at the top, then AI. Leave this terminal open.\n")
+		})
 	} else if mode == "media" {
 		checked := false
 		turnErr = retryMediaSetup(turnCtx, mediaSetupWait, func(sent *bool) error {
-			return liveExchange(turnCtx, args, func(in io.ReadCloser, out io.WriteCloser) error {
+			return worker.Exchange(turnCtx, args, func(in io.ReadCloser, out io.WriteCloser) error {
 				return mediaProbe(turnCtx, acp.New(in, out), term, sent, &checked)
 			})
 		})
@@ -155,41 +156,9 @@ func personal(ctx context.Context, addr string, args []string, mode string) int 
 		}
 		return 46
 	}
-	if checkProfile(home) != nil {
+	if worker.CheckProfile(home) != nil {
 		return 47
 	}
 	io.WriteString(term, "\nSession check complete. Discarding the VM profile...\n")
 	return 0
-}
-
-func liveExchange(ctx context.Context, args []string, exchange func(io.ReadCloser, io.WriteCloser) error) error {
-	turnCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	cmd := exec.CommandContext(turnCtx, args[0], args[1:]...)
-	in, err := cmd.StdoutPipe()
-	if err != nil {
-		return err
-	}
-	out, err := cmd.StdinPipe()
-	if err != nil {
-		in.Close()
-		return err
-	}
-	if err := cmd.Start(); err != nil {
-		in.Close()
-		out.Close()
-		return err
-	}
-
-	err = exchange(in, out)
-	out.Close()
-	in.Close()
-	if err != nil {
-		cancel()
-	}
-	waitErr := cmd.Wait()
-	if err != nil {
-		return err
-	}
-	return waitErr
 }

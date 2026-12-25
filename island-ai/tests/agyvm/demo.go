@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/acp"
+	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/worker"
 )
 
 const (
@@ -258,11 +259,12 @@ func (a *demoAgent) connect() (*acp.Client, func()) {
 
 // demoWorker is the worker's loop with the scripted agent in place of the CLI.
 func demoWorker(ctx context.Context, in io.Reader, out io.Writer, used int, agent *demoAgent) error {
-	state := &modelState{}
-	return dialogWithState(ctx, in, out, used, state, func(ctx context.Context, send func(prompter) error) error {
+	state := &worker.ModelState{}
+	budget := worker.Budget{Used: used, Limit: trialLimit}
+	return worker.Dialog(ctx, in, out, budget, state, func(ctx context.Context, send func(worker.Prompter) error) error {
 		client, end := agent.connect()
 		defer end()
-		return manualSessionIO(ctx, client, out, io.Discard, state, send)
+		return worker.Connect(ctx, client, out, state, send)
 	})
 }
 

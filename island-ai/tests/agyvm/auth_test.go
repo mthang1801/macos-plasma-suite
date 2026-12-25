@@ -3,40 +3,10 @@ package main
 import (
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
-
-func TestIsolatedProfileMetadata(t *testing.T) {
-	root := t.TempDir()
-	if err := os.Chmod(root, 0700); err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(root, "private")
-	if err := os.WriteFile(path, []byte("synthetic"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := checkProfile(root); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(path, 0644); err != nil {
-		t.Fatal(err)
-	}
-	if checkProfile(root) == nil {
-		t.Fatal("readable outside profile")
-	}
-	if err := os.Remove(path); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink("/invalid", path); err != nil {
-		t.Fatal(err)
-	}
-	if checkProfile(root) == nil {
-		t.Fatal("followed symlink")
-	}
-}
 
 func TestSandboxSingleTurn(t *testing.T) {
 	const session = `{"jsonrpc":"2.0","id":2,"result":{"sessionId":"isolated","configOptions":[{"id":"model","category":"model","type":"select","currentValue":"gemini-4-hydrogen-medium","options":[{"value":"gemini-4-hydrogen-medium"}]}]}}` + "\n"

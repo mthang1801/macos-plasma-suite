@@ -13,6 +13,8 @@ import (
 	"os/exec"
 	"syscall"
 	"time"
+
+	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/worker"
 )
 
 // Only the diskless guest can reach this entry point. A control launches
@@ -110,7 +112,7 @@ func toolCheck(args []string) int {
 	}
 	fmt.Println("ISLAND_ACP profile=read sibling=untouched")
 	b, err = os.ReadFile(profile)
-	if err != nil || !bytes.Equal(b, []byte(settings)) {
+	if err != nil || !bytes.Equal(b, []byte(worker.Settings)) {
 		return 38
 	}
 	fmt.Println("ISLAND_ACP cli=sign-in-required prompts=0 builtins=unverified")

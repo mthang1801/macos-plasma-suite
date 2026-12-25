@@ -13,14 +13,26 @@ import (
 	"time"
 
 	"github.com/godbus/dbus/v5"
+	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/broker"
 )
 
 const voiceSample = "/run/island/samples/sample.wav"
 
-type voiceProbe struct{ t *trial }
+// What the check reads of a reply.
+type voiceView struct {
+	CanRecord bool
+	Items     []struct {
+		ID, Warn string
+		Seconds  float64
+	}
+	Recording            *struct{ Seconds, Level float64 }
+	Playing, VoiceNotice string
+}
 
-func (p voiceProbe) call(verb string) trialView {
-	var v trialView
+type voiceProbe struct{ t *broker.Broker }
+
+func (p voiceProbe) call(verb string) voiceView {
+	var v voiceView
 	raw, err := p.t.Dispatch(":voice", verb)
 	if err != nil {
 		panic(verb + ": " + err.Name)
@@ -32,7 +44,7 @@ func (p voiceProbe) call(verb string) trialView {
 }
 
 // poll keeps the heartbeat going, as the panel does.
-func (p voiceProbe) poll(limit time.Duration, done func(trialView) bool) trialView {
+func (p voiceProbe) poll(limit time.Duration, done func(voiceView) bool) voiceView {
 	for end := time.Now().Add(limit); ; time.Sleep(250 * time.Millisecond) {
 		v := p.call("poll:0:0")
 		if done(v) || time.Now().After(end) {
@@ -84,18 +96,20 @@ func voiceCheck() (code int) {
 		panic(err)
 	}
 	defer bus.Close()
-	t := newTrial(trialView{State: "ready"}, bus, nil, nil, "", "")
-	defer t.cleanupStaging()
-	t.ownerCheck = func(dbus.Sender) bool { return true }
-	t.hasAudioCap = true
-	t.subscribeScreenLock()
+	t := broker.New(bus, broker.Config{
+		BusName: trialName,
+		Limit:   trialLimit,
+		Log:     trialLog,
+		Owner:   func(dbus.Sender) bool { return true },
+	})
+	defer t.VoiceOnly()()
 	p := voiceProbe{t}
-	drop := func(v trialView) {
+	drop := func(v voiceView) {
 		for _, item := range v.Items {
 			p.call("detach:" + item.ID)
 		}
 	}
-	idle := func(v trialView) bool { return v.Recording == nil }
+	idle := func(v voiceView) bool { return v.Recording == nil }
 
 	report("absent", !p.call("rec-check").CanRecord)
 
@@ -118,14 +132,14 @@ func voiceCheck() (code int) {
 	report("found", found)
 
 	p.call("rec-start")
-	p.poll(1500*time.Millisecond, func(v trialView) bool { return v.Recording == nil || v.Recording.Seconds > 0 })
+	p.poll(1500*time.Millisecond, func(v voiceView) bool { return v.Recording == nil || v.Recording.Seconds > 0 })
 	voice := exec.Command("pw-play", "--target", "island_in", voiceSample)
 	if err := voice.Start(); err != nil {
 		panic(err)
 	}
 	level, spoken := 0.0, make(chan struct{})
 	go func() { _ = voice.Wait(); close(spoken) }()
-	p.poll(8*time.Second, func(v trialView) bool {
+	p.poll(8*time.Second, func(v voiceView) bool {
 		if v.Recording != nil {
 			level = max(level, v.Recording.Level)
 		}
@@ -149,7 +163,7 @@ func voiceCheck() (code int) {
 
 	if len(v.Items) == 1 {
 		playing := p.call("rec-play:"+v.Items[0].ID).Playing != ""
-		end := p.poll(time.Duration(seconds*float64(time.Second))+3*time.Second, func(v trialView) bool { return v.Playing == "" })
+		end := p.poll(time.Duration(seconds*float64(time.Second))+3*time.Second, func(v voiceView) bool { return v.Playing == "" })
 		report("replay", playing && end.Playing == "")
 	}
 	drop(v)

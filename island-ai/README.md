@@ -1690,7 +1690,7 @@ and [pair 3](tests/agyvm/fixtures/j-3.trace).
 | Signed-out CLI | The probe sent ACP initialize and session/new with one fixed local MCP server. All three returned sign-in required. No helper marker was observed during the exchange. |
 | Synthetic MCP | All 30 READ/SHARE cases negotiated before dispatch and checked the exact output through EOF, including the zero-byte response after revocation. |
 
-The [worker configuration](tests/agyvm/check.go) adds `unsandboxed(*)`
+The [worker configuration](internal/worker/settings.go) adds `unsandboxed(*)`
 to the deny rules for file, command and URL access, following the
 [CLI permission categories](https://antigravity.google/docs/permissions.md).
 The read observation cannot establish which rules the CLI enforces.
@@ -2060,8 +2060,8 @@ text. Large code blocks split into 4 KiB sections with copy per section.
 
 Run `./test-offline.sh` from this directory and the Qt Quick command
 under [P0.5N.1](#p05n1). The Go tests start a private D-Bus daemon.
-[Panel tests](tests/agyvm/panel_test.go) cover pagination, replay,
-interruption and recovery. [Markdown tests](tests/agyvm/markdown_test.go)
+[Panel tests](internal/broker/panel_test.go) cover pagination, replay,
+interruption and recovery. [Markdown tests](internal/broker/markdown_test.go)
 exercise split fences, UTF-8, hostile markup, empty previews, lists,
 tables and diffs. The UI test clicks Copy, pastes into the guest composer,
 checks long stream scrolling, duplicate delivery and the original

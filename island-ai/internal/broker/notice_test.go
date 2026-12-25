@@ -1,4 +1,4 @@
-package main
+package broker
 
 import (
 	"slices"
@@ -102,7 +102,7 @@ func TestNoticesAreSentencesAndTheCodeIsInTheLog(t *testing.T) {
 			if !slices.Equal(notices, []string{c.want}) {
 				t.Errorf("notices %q, want %q", notices, c.want)
 			}
-			if !strings.Contains(log, "ISLAND_TRIAL "+c.log+"\n") {
+			if !strings.Contains(log, logMark+""+c.log+"\n") {
 				t.Errorf("log lacks %q:\n%s", c.log, log)
 			}
 		})

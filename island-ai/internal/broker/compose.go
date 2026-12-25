@@ -1,4 +1,4 @@
-package main
+package broker
 
 import (
 	"bytes"
@@ -28,6 +28,7 @@ import (
 	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/folders"
 	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/pref"
 	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/voice"
+	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/worker"
 )
 
 const (
@@ -81,7 +82,7 @@ type folderReply struct {
 	Folders []folderItem
 }
 
-func newTrial(view trialView, bus *dbus.Conn, pipe *os.File, cancel context.CancelFunc, prefDir, stageRoot string) *trial {
+func newBroker(view trialView, bus *dbus.Conn, pipe *os.File, cancel context.CancelFunc, prefDir, stageRoot string) *Broker {
 	if view.Items == nil {
 		view.Items = []stagedItem{}
 	}
@@ -89,7 +90,7 @@ func newTrial(view trialView, bus *dbus.Conn, pipe *os.File, cancel context.Canc
 		stageRoot = defaultStageRoot()
 	}
 	voiceCtx, voiceCancel := context.WithCancel(context.Background())
-	t := &trial{
+	t := &Broker{
 		view:        view,
 		bus:         bus,
 		pipe:        pipe,
@@ -115,16 +116,6 @@ func newTrial(view trialView, bus *dbus.Conn, pipe *os.File, cancel context.Canc
 	return t
 }
 
-func defaultStateDir() string {
-	if dir := os.Getenv("XDG_STATE_HOME"); dir != "" && filepath.IsAbs(dir) {
-		return dir
-	}
-	if home, err := os.UserHomeDir(); err == nil && filepath.IsAbs(home) {
-		return filepath.Join(home, ".local", "state")
-	}
-	return ""
-}
-
 func defaultStageRoot() string {
 	rt := os.Getenv("XDG_RUNTIME_DIR")
 	if rt == "" || !filepath.IsAbs(rt) {
@@ -137,7 +128,7 @@ func composeAllowedState(state string) bool {
 	return state == "ready" || state == "streaming" || state == "interrupted"
 }
 
-func (t *trial) checkOwner(sender dbus.Sender) bool {
+func (t *Broker) checkOwner(sender dbus.Sender) bool {
 	if t.ownerCheck != nil {
 		return t.ownerCheck(sender)
 	}
@@ -149,7 +140,7 @@ func (t *trial) checkOwner(sender dbus.Sender) bool {
 }
 
 // copyView returns a shallow copy with an independent Items slice and omits catalog slices. Caller must hold t.mu.
-func (t *trial) copyView() trialView {
+func (t *Broker) copyView() trialView {
 	v := t.view
 	v.ChatView = t.chatViewLocked()
 	items := make([]stagedItem, len(v.Items))
@@ -168,13 +159,13 @@ func (t *trial) copyView() trialView {
 	return v
 }
 
-func (t *trial) snapshotView() trialView {
+func (t *Broker) snapshotView() trialView {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.copyView()
 }
 
-func (t *trial) rebuildItemsLocked() {
+func (t *Broker) rebuildItemsLocked() {
 	if len(t.staged) == 0 {
 		t.view.Items = []stagedItem{}
 		return
@@ -187,14 +178,14 @@ func (t *trial) rebuildItemsLocked() {
 }
 
 // draftLocked returns what is staged for a conversation, viewed or not.
-func (t *trial) draftLocked(chat string) []internalStaged {
+func (t *Broker) draftLocked(chat string) []internalStaged {
 	if chat == t.chat {
 		return t.staged
 	}
 	return t.drafts[chat]
 }
 
-func (t *trial) beginReadLocked(chat string) uint64 {
+func (t *Broker) beginReadLocked(chat string) uint64 {
 	t.readSeq++
 	tok := t.readSeq
 	if t.reads == nil {
@@ -204,19 +195,19 @@ func (t *trial) beginReadLocked(chat string) uint64 {
 	return tok
 }
 
-func (t *trial) hasReadLocked(tok uint64) bool {
+func (t *Broker) hasReadLocked(tok uint64) bool {
 	_, ok := t.reads[tok]
 	return ok
 }
 
-func (t *trial) endReadLocked(tok uint64) {
+func (t *Broker) endReadLocked(tok uint64) {
 	delete(t.reads, tok)
 	if len(t.reads) == 0 {
 		t.reads = nil
 	}
 }
 
-func (t *trial) endRead(tok uint64) {
+func (t *Broker) endRead(tok uint64) {
 	t.mu.Lock()
 	t.endReadLocked(tok)
 	t.mu.Unlock()
@@ -225,7 +216,7 @@ func (t *trial) endRead(tok uint64) {
 // dropReadsLocked removes in-flight read tokens for conversations being deleted.
 // New-chat reads ("") survive delete-all. If the delete then fails for a
 // conversation, its dropped reads are lost while its draft stays.
-func (t *trial) dropReadsLocked(ids []string, deleteAll bool) {
+func (t *Broker) dropReadsLocked(ids []string, deleteAll bool) {
 	for tok, chat := range t.reads {
 		if chat != "" && (deleteAll || slices.Contains(ids, chat)) {
 			delete(t.reads, tok)
@@ -237,7 +228,7 @@ func (t *trial) dropReadsLocked(ids []string, deleteAll bool) {
 }
 
 // stagedBytesLocked counts every conversation's items: the limit is on memory.
-func (t *trial) stagedBytesLocked() int {
+func (t *Broker) stagedBytesLocked() int {
 	total := 0
 	for _, s := range t.staged {
 		total += len(s.att.Data)
@@ -251,7 +242,7 @@ func (t *trial) stagedBytesLocked() int {
 }
 
 // endStagingLocked stops voice and rejects what is still being read.
-func (t *trial) endStagingLocked() {
+func (t *Broker) endStagingLocked() {
 	t.gen++
 	t.reads = nil
 	t.hasAudioCap = false
@@ -266,7 +257,7 @@ func (t *trial) endStagingLocked() {
 
 // takeStageCleanupLocked invalidates in-flight staging, drops every draft and
 // returns paths to delete outside t.mu.
-func (t *trial) takeStageCleanupLocked() (string, []string) {
+func (t *Broker) takeStageCleanupLocked() (string, []string) {
 	t.endStagingLocked()
 	dir := t.stageDir
 	t.stageDir = ""
@@ -298,7 +289,7 @@ func removeStageFiles(dir string, paths []string) {
 	}
 }
 
-func (t *trial) cleanupStaging() {
+func (t *Broker) cleanupStaging() {
 	t.mu.Lock()
 	dir, paths := t.takeStageCleanupLocked()
 	t.mu.Unlock()
@@ -364,7 +355,7 @@ func cleanStaleStaging(root string) {
 	}
 }
 
-func (t *trial) ensureStageDir(startGen uint64) (string, bool) {
+func (t *Broker) ensureStageDir(startGen uint64) (string, bool) {
 	t.mu.Lock()
 	if t.gen != startGen {
 		t.mu.Unlock()
@@ -425,7 +416,7 @@ func (t *trial) ensureStageDir(startGen uint64) (string, bool) {
 	return dir, true
 }
 
-func (t *trial) commitItem(startGen uint64, chat string, readTok uint64, item attach.Item, rejectName string) (dropped bool, rej *rejectedItem) {
+func (t *Broker) commitItem(startGen uint64, chat string, readTok uint64, item attach.Item, rejectName string) (dropped bool, rej *rejectedItem) {
 	id := rand.Text()
 	var dir, thumbPath, thumbURL string
 	if len(item.Thumb) > 0 {
@@ -468,7 +459,7 @@ func (t *trial) commitItem(startGen uint64, chat string, readTok uint64, item at
 		slots++
 		total += voice.MaxClipWAVBytes
 	}
-	if slots >= maxTurnItems {
+	if slots >= worker.MaxItems {
 		t.mu.Unlock()
 		if thumbPath != "" {
 			_ = os.Remove(thumbPath)
@@ -622,10 +613,7 @@ func pasteType(ctx context.Context, mime string) ([]byte, error) {
 	return data, nil
 }
 
-func (t *trial) sendWorkerMsg(msg workerMsg) error {
-	if t.pipe == nil {
-		return io.ErrClosedPipe
-	}
+func (t *Broker) sendWorkerMsg(msg worker.Message) error {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
@@ -634,11 +622,14 @@ func (t *trial) sendWorkerMsg(msg workerMsg) error {
 	}
 	t.pipeMu.Lock()
 	defer t.pipeMu.Unlock()
+	if t.pipe == nil {
+		return io.ErrClosedPipe
+	}
 	_, err := t.pipe.Write(buf.Bytes())
 	return err
 }
 
-func (t *trial) savePref() {
+func (t *Broker) savePref() {
 	t.prefMu.Lock()
 	defer t.prefMu.Unlock()
 	t.mu.Lock()
@@ -656,7 +647,7 @@ func (t *trial) savePref() {
 	_ = p.Save(dir)
 }
 
-func (t *trial) addFolderLockedFree(p string) (string, error) {
+func (t *Broker) addFolderLockedFree(p string) (string, error) {
 	before := t.folders.List()
 	seen := make(map[string]bool, len(before))
 	for _, f := range before {
@@ -673,7 +664,7 @@ func (t *trial) addFolderLockedFree(p string) (string, error) {
 	return "", folders.ErrRejected
 }
 
-func (t *trial) folderList() []folderItem {
+func (t *Broker) folderList() []folderItem {
 	live := t.folders.List()
 	counts := make(map[string]int, len(live))
 	for _, f := range live {
@@ -697,7 +688,7 @@ func (t *trial) folderList() []folderItem {
 	return out
 }
 
-func (t *trial) dispatchCompose(request string) (bool, string, *dbus.Error) {
+func (t *Broker) dispatchCompose(request string) (bool, string, *dbus.Error) {
 	switch {
 	case strings.HasPrefix(request, "attach:"):
 		raw := strings.TrimPrefix(request, "attach:")
@@ -777,7 +768,7 @@ func (t *trial) dispatchCompose(request string) (bool, string, *dbus.Error) {
 	}
 }
 
-func (t *trial) handleAttach(raw string) (string, *dbus.Error) {
+func (t *Broker) handleAttach(raw string) (string, *dbus.Error) {
 	var urls []string
 	if json.Unmarshal([]byte(raw), &urls) != nil || len(urls) == 0 || len(urls) > maxAttachURLs {
 		return "", dbus.NewError("org.example.InvalidAction", nil)
@@ -807,7 +798,7 @@ func (t *trial) handleAttach(raw string) (string, *dbus.Error) {
 			t.mu.Unlock()
 			break
 		}
-		if len(t.draftLocked(chat)) >= maxTurnItems {
+		if len(t.draftLocked(chat)) >= worker.MaxItems {
 			t.mu.Unlock()
 			rejected = append(rejected, rejectedItem{Name: base, Reason: "count"})
 			continue
@@ -838,7 +829,7 @@ func (t *trial) handleAttach(raw string) (string, *dbus.Error) {
 	return string(data), nil
 }
 
-func (t *trial) handleMention(raw string) (string, *dbus.Error) {
+func (t *Broker) handleMention(raw string) (string, *dbus.Error) {
 	var req struct{ Folder, Rel string }
 	if json.Unmarshal([]byte(raw), &req) != nil || req.Folder == "" || req.Rel == "" {
 		return "", dbus.NewError("org.example.InvalidAction", nil)
@@ -852,7 +843,7 @@ func (t *trial) handleMention(raw string) (string, *dbus.Error) {
 	}
 	t.view.VoiceNotice = ""
 	startGen, chat := t.gen, t.chat
-	if len(t.staged) >= maxTurnItems {
+	if len(t.staged) >= worker.MaxItems {
 		t.mu.Unlock()
 		rejected = append(rejected, rejectedItem{Name: base, Reason: "count"})
 		data, _ := json.Marshal(attachReply{trialView: t.snapshotView(), Rejected: rejected})
@@ -879,7 +870,7 @@ func (t *trial) handleMention(raw string) (string, *dbus.Error) {
 	return string(data), nil
 }
 
-func (t *trial) handlePaste() (string, *dbus.Error) {
+func (t *Broker) handlePaste() (string, *dbus.Error) {
 	rejected := []rejectedItem{}
 	t.mu.Lock()
 	if !composeAllowedState(t.view.State) || t.view.Recording != nil || t.isMutatingLocked(t.chat) {
@@ -889,7 +880,7 @@ func (t *trial) handlePaste() (string, *dbus.Error) {
 	t.view.VoiceNotice = ""
 	startGen, chat := t.gen, t.chat
 	pasteFn := t.pasteCmd
-	if len(t.staged) >= maxTurnItems {
+	if len(t.staged) >= worker.MaxItems {
 		t.mu.Unlock()
 		rejected = append(rejected, rejectedItem{Name: "clipboard", Reason: "count"})
 		data, _ := json.Marshal(attachReply{trialView: t.snapshotView(), Rejected: rejected})
@@ -932,7 +923,7 @@ func (t *trial) handlePaste() (string, *dbus.Error) {
 	return string(data), nil
 }
 
-func (t *trial) handleDetach(id string) (string, *dbus.Error) {
+func (t *Broker) handleDetach(id string) (string, *dbus.Error) {
 	if id == "" {
 		return "", dbus.NewError("org.example.InvalidAction", nil)
 	}
@@ -970,7 +961,7 @@ func (t *trial) handleDetach(id string) (string, *dbus.Error) {
 	return string(data), nil
 }
 
-func (t *trial) handleFind(query string) (string, *dbus.Error) {
+func (t *Broker) handleFind(query string) (string, *dbus.Error) {
 	if len(query) > maxQueryBytes || !utf8.ValidString(query) {
 		return "", dbus.NewError("org.example.InvalidAction", nil)
 	}
@@ -995,7 +986,7 @@ func (t *trial) handleFind(query string) (string, *dbus.Error) {
 	return string(data), nil
 }
 
-func (t *trial) handleFolderAdd(raw string) (string, *dbus.Error) {
+func (t *Broker) handleFolderAdd(raw string) (string, *dbus.Error) {
 	p, ok := parseFileURL(raw)
 	if !ok {
 		return "", dbus.NewError("org.example.InvalidAction", nil)
@@ -1040,7 +1031,7 @@ func (t *trial) handleFolderAdd(raw string) (string, *dbus.Error) {
 	return string(data), nil
 }
 
-func (t *trial) handleFolderRemove(id string) (string, *dbus.Error) {
+func (t *Broker) handleFolderRemove(id string) (string, *dbus.Error) {
 	if id == "" {
 		return "", dbus.NewError("org.example.InvalidAction", nil)
 	}
@@ -1075,7 +1066,7 @@ func (t *trial) handleFolderRemove(id string) (string, *dbus.Error) {
 	return string(data), nil
 }
 
-func (t *trial) handleShareAccept() (string, *dbus.Error) {
+func (t *Broker) handleShareAccept() (string, *dbus.Error) {
 	t.mu.Lock()
 	if !composeAllowedState(t.view.State) {
 		t.mu.Unlock()
@@ -1090,7 +1081,7 @@ func (t *trial) handleShareAccept() (string, *dbus.Error) {
 	return string(data), nil
 }
 
-func (t *trial) handleTurn(raw string) (string, *dbus.Error) {
+func (t *Broker) handleTurn(raw string) (string, *dbus.Error) {
 	var req struct {
 		Text        string
 		Items       []string
@@ -1116,11 +1107,11 @@ func (t *trial) handleTurn(raw string) (string, *dbus.Error) {
 	}
 	// 2. Text.
 	if len(req.Items) == 0 {
-		if !validText(req.Text) {
+		if !worker.ValidText(req.Text) {
 			t.mu.Unlock()
 			return "", dbus.NewError("org.example.InvalidTurn", nil)
 		}
-	} else if len(req.Text) > trialInput || !utf8.ValidString(req.Text) || strings.ContainsRune(req.Text, 0) {
+	} else if len(req.Text) > worker.InputLimit || !utf8.ValidString(req.Text) || strings.ContainsRune(req.Text, 0) {
 		t.mu.Unlock()
 		return "", dbus.NewError("org.example.InvalidTurn", nil)
 	}
@@ -1160,7 +1151,7 @@ func validToken(token string) bool {
 	}) < 0
 }
 
-func (t *trial) handleCancel() (string, *dbus.Error) {
+func (t *Broker) handleCancel() (string, *dbus.Error) {
 	t.mu.Lock()
 	switch {
 	case t.live != nil && t.live.writing:
@@ -1186,7 +1177,7 @@ func (t *trial) handleCancel() (string, *dbus.Error) {
 
 // Called with mu held. Other callers share the in-flight result. Neither
 // waiting nor starting the probe may block unrelated broker operations.
-func (t *trial) checkCanRecordLocked() {
+func (t *Broker) checkCanRecordLocked() {
 	if pending := t.voiceChecking; pending != nil {
 		t.mu.Unlock()
 		<-pending
@@ -1208,31 +1199,31 @@ func (t *trial) checkCanRecordLocked() {
 	if !t.voiceChecked {
 		t.voiceChecked = true
 		if ok {
-			fmt.Println("ISLAND_TRIAL voice=ok")
+			t.log("voice=ok")
 		} else {
-			fmt.Println("ISLAND_TRIAL voice=none")
+			t.log("voice=none")
 		}
 	}
 }
 
 // Never hold mu here: it lists the devices.
-func (t *trial) microphone() string {
+func (t *Broker) microphone() string {
 	if t.microphoneCmd != nil {
 		return t.microphoneCmd(t.voiceCtx, t.dumpCmd)
 	}
 	return voice.Microphone(t.voiceCtx, t.dumpCmd)
 }
 
-func (t *trial) beforeReadyLocked(model string) bool {
+func (t *Broker) beforeReadyLocked(model string) bool {
 	if t.voiceChecked {
 		return true
 	}
 	gen, state := t.gen, t.view.State
 	t.checkCanRecordLocked()
-	return t.gen == gen && t.view.State == state && currentChoice(t.view.Models) == model
+	return t.gen == gen && t.view.State == state && worker.CurrentChoice(t.view.Models) == model
 }
 
-func (t *trial) subscribeScreenLock() {
+func (t *Broker) subscribeScreenLock() {
 	const iface = "org.freedesktop.ScreenSaver"
 	ch := make(chan *dbus.Signal, 16)
 	t.bus.Signal(ch)
@@ -1267,7 +1258,7 @@ func (t *trial) subscribeScreenLock() {
 
 // voiceMu serializes starts, stops and replacements. Never acquire it
 // under mu. Recording completion needs only mu, so we can join it here.
-func (t *trial) handleVoice(request string) (string, *dbus.Error) {
+func (t *Broker) handleVoice(request string) (string, *dbus.Error) {
 	t.voiceMu.Lock()
 	defer t.voiceMu.Unlock()
 	switch request {
@@ -1312,9 +1303,9 @@ func (t *trial) handleVoice(request string) (string, *dbus.Error) {
 	return string(data), nil
 }
 
-func (t *trial) startRecording() (string, *dbus.Error) {
+func (t *Broker) startRecording() (string, *dbus.Error) {
 	t.mu.Lock()
-	if t.view.State != "ready" || !t.view.CanRecord || t.screenLocked || t.view.Recording != nil || len(t.staged) >= maxTurnItems || t.isMutatingLocked(t.chat) {
+	if t.view.State != "ready" || !t.view.CanRecord || t.screenLocked || t.view.Recording != nil || len(t.staged) >= worker.MaxItems || t.isMutatingLocked(t.chat) {
 		t.mu.Unlock()
 		return "", dbus.NewError("org.example.InvalidAction", nil)
 	}
@@ -1352,14 +1343,14 @@ func (t *trial) startRecording() (string, *dbus.Error) {
 }
 
 // Offer no recording again until rec-check finds a microphone.
-func (t *trial) loseMicrophoneLocked() {
+func (t *Broker) loseMicrophoneLocked() {
 	t.view.VoiceNotice = "microphone"
 	t.view.CanRecord = false
 }
 
 // The sole collector publishes the item and releases the reservation in
 // the same critical section, even if Stop races the last sample.
-func (t *trial) collectRecording(gen, readTok uint64, r *voice.Recorder, done <-chan struct{}) {
+func (t *Broker) collectRecording(gen, readTok uint64, r *voice.Recorder, done <-chan struct{}) {
 	<-done
 	att, info, err := r.Stop()
 	t.mu.Lock()
@@ -1398,7 +1389,7 @@ func (t *trial) collectRecording(gen, readTok uint64, r *voice.Recorder, done <-
 }
 
 // Caller holds voiceMu. Keep the reservation until the collector exits.
-func (t *trial) requestRecordingEnd(discard bool) <-chan struct{} {
+func (t *Broker) requestRecordingEnd(discard bool) <-chan struct{} {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.recDone != nil {
@@ -1408,7 +1399,7 @@ func (t *trial) requestRecordingEnd(discard bool) <-chan struct{} {
 	return t.recDone
 }
 
-func (t *trial) cancelVoice() {
+func (t *Broker) cancelVoice() {
 	t.voiceMu.Lock()
 	defer t.voiceMu.Unlock()
 	if done := t.requestRecordingEnd(true); done != nil {
@@ -1419,7 +1410,7 @@ func (t *trial) cancelVoice() {
 	}
 }
 
-func (t *trial) handleScreenLock(active bool) {
+func (t *Broker) handleScreenLock(active bool) {
 	t.voiceMu.Lock()
 	defer t.voiceMu.Unlock()
 	t.mu.Lock()
@@ -1438,7 +1429,7 @@ func (t *trial) handleScreenLock(active bool) {
 }
 
 // A replacement may have started since detach or turn released mu.
-func (t *trial) stopRemovedPlayer() {
+func (t *Broker) stopRemovedPlayer() {
 	t.voiceMu.Lock()
 	defer t.voiceMu.Unlock()
 	t.mu.Lock()

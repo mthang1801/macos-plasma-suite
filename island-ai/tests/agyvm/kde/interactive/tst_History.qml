@@ -379,7 +379,7 @@ Item {
             return JSON.stringify(obj)
         }
 
-        // Builds only turn reply states that island-ai/tests/agyvm/history.go emits.
+        // Builds only turn reply states that island-ai/internal/broker/history.go emits.
         function turnReply(kind, opts) {
             const o = opts || {}
             const view = o.view

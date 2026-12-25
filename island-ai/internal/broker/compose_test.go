@@ -1,4 +1,4 @@
-package main
+package broker
 
 import (
 	"bytes"
@@ -20,7 +20,6 @@ import (
 	"time"
 
 	"github.com/godbus/dbus/v5"
-	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/acp"
 	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/pref"
 )
 
@@ -400,141 +399,6 @@ func TestItemsClearOnlyAfterAccepted(t *testing.T) {
 	if _, err := os.Stat(thumbPath); !os.IsNotExist(err) {
 		t.Fatalf("thumb still exists after accept: %v", err)
 	}
-}
-
-type capturePrompter struct {
-	mu       sync.Mutex
-	turns    []acp.Turn
-	started  chan struct{}
-	release  chan struct{}
-	canceled atomic.Bool
-}
-
-func (p *capturePrompter) Prompt(_ context.Context, turn acp.Turn) error {
-	p.mu.Lock()
-	p.turns = append(p.turns, turn)
-	p.mu.Unlock()
-	if p.started != nil {
-		select {
-		case p.started <- struct{}{}:
-		default:
-		}
-	}
-	if turn.Cancel != nil && p.release != nil {
-		select {
-		case <-turn.Cancel:
-			p.canceled.Store(true)
-			return acp.ErrCancelled
-		case <-p.release:
-		}
-	}
-	if turn.Delta != nil {
-		return turn.Delta("ok")
-	}
-	return nil
-}
-
-func TestWorkerReadsLargeTurn(t *testing.T) {
-	// 20 MiB raw across two 10 MiB PDFs base64-encodes to ~26.7 MiB JSON line.
-	pdf1 := make([]byte, 10<<20)
-	pdf2 := make([]byte, 10<<20)
-	copy(pdf1, "%PDF-1.4\n")
-	copy(pdf2, "%PDF-1.4\n")
-	pdf1[len(pdf1)-1] = 0x5A
-	pdf2[len(pdf2)-1] = 0xA5
-
-	pr, pw, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pr.Close()
-
-	capClient := &capturePrompter{}
-	var out bytes.Buffer
-	done := make(chan error, 1)
-	go func() {
-		done <- dialog(t.Context(), pr, &out, 0, func(ctx context.Context, send func(prompter) error) error {
-			return send(capClient)
-		})
-	}()
-
-	msg := workerMsg{
-		Kind: "send",
-		Text: "large",
-		Items: []acp.Attachment{
-			{Kind: "pdf", Name: "a.pdf", MIME: "application/pdf", Data: pdf1},
-			{Kind: "pdf", Name: "b.pdf", MIME: "application/pdf", Data: pdf2},
-		},
-	}
-	if err := json.NewEncoder(pw).Encode(msg); err != nil {
-		t.Fatalf("encode large workerMsg: %v", err)
-	}
-	_ = pw.Close()
-
-	if err := <-done; err != nil {
-		t.Fatalf("dialog failed on 20 MiB turn: %v", err)
-	}
-	capClient.mu.Lock()
-	defer capClient.mu.Unlock()
-	if len(capClient.turns) != 1 || !capClient.turns[0].Share || len(capClient.turns[0].Attachments) != 2 {
-		t.Fatalf("unexpected turns: %d", len(capClient.turns))
-	}
-	if !bytes.Equal(capClient.turns[0].Attachments[0].Data, pdf1) || !bytes.Equal(capClient.turns[0].Attachments[1].Data, pdf2) {
-		t.Fatal("20 MiB attachment bytes corrupted across pipe")
-	}
-
-	// Verify control reader sees cancel while Prompt runs and rejects >1 queued message.
-	t.Run("cancel while running and queue bound", func(t *testing.T) {
-		r, w, err := os.Pipe()
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer r.Close()
-		defer w.Close()
-		p := &capturePrompter{started: make(chan struct{}, 1), release: make(chan struct{})}
-		var ev bytes.Buffer
-		ch := make(chan error, 1)
-		go func() {
-			ch <- dialog(t.Context(), r, &ev, 0, func(ctx context.Context, send func(prompter) error) error {
-				return send(p)
-			})
-		}()
-		if err := json.NewEncoder(w).Encode(workerMsg{Kind: "send", Text: "slow"}); err != nil {
-			t.Fatal(err)
-		}
-		<-p.started
-		if err := json.NewEncoder(w).Encode(workerMsg{Kind: "cancel"}); err != nil {
-			t.Fatal(err)
-		}
-		// Queue overflow: two non-cancel messages while Prompt runs.
-		p2 := &capturePrompter{started: make(chan struct{}, 1), release: make(chan struct{})}
-		r2, w2, err := os.Pipe()
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer r2.Close()
-		ch2 := make(chan error, 1)
-		go func() {
-			ch2 <- dialog(t.Context(), r2, io.Discard, 0, func(ctx context.Context, send func(prompter) error) error {
-				return send(p2)
-			})
-		}()
-		_ = json.NewEncoder(w2).Encode(workerMsg{Kind: "send", Text: "one"})
-		<-p2.started
-		_ = json.NewEncoder(w2).Encode(workerMsg{Kind: "send", Text: "two"})
-		_ = json.NewEncoder(w2).Encode(workerMsg{Kind: "send", Text: "three"})
-		_ = w2.Close()
-		if err := <-ch2; err != acp.ErrDenied {
-			t.Fatalf("queue overflow: got %v, want ErrDenied", err)
-		}
-		_ = w.Close()
-		if err := <-ch; err != nil {
-			t.Fatalf("cancel dialog: %v", err)
-		}
-		if !p.canceled.Load() || !strings.Contains(ev.String(), `"cancelled"`) {
-			t.Fatalf("cancel event missing: canceled=%t out=%q", p.canceled.Load(), ev.String())
-		}
-	})
 }
 
 func TestStagingIsPrivateAndRemoved(t *testing.T) {

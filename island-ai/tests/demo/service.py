@@ -3,7 +3,7 @@
 
 It answers the requests of the real tab (org.example.IslandTrial /Chat Dispatch)
 from the invented data of content.py: no account, no CLI, no network. What it
-says follows tests/agyvm/{history,compose,interactive,panel,markdown}.go, and it
+says follows internal/broker/{broker,history,compose,panel,markdown}.go, and it
 refuses what they refuse for the requests the scenes make, so that a clip cannot
 show something the real service would not do. Not modelled: a draft staying with
 its conversation, byte limits, secret warnings, delete-all and sign-out.
@@ -32,8 +32,8 @@ THINKING = 0.6     # s until the first word
 SPEED = 110        # characters of an answer in a second
 PIECE = 12         # characters come in pieces
 EXPORT_STEP = 0.5  # s for one conversation of a download
-# The worker of a trial lives 40 minutes (interactive.go) and takes 5 turns
-# (manual.go). A conversation it has not seen can be read, not continued.
+# The worker of a trial lives 40 minutes and takes 5 turns
+# (tests/agyvm/interactive.go). A conversation it has not seen can be read, not continued.
 WORKER_LIFE = datetime.timedelta(minutes=40)
 TURN_LIMIT = 5
 MAX_ITEMS = 5

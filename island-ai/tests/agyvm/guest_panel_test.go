@@ -24,8 +24,8 @@ import (
 	"github.com/godbus/dbus/v5"
 
 	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/acp"
+	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/broker"
 	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/history"
-	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/voice"
 )
 
 func TestGuestPanel(t *testing.T) {
@@ -43,7 +43,10 @@ func TestGuestPanel(t *testing.T) {
 		defer stop()
 		ctx, cancel := context.WithTimeout(signalled, time.Minute)
 		defer cancel()
-		b := newTrial(trialView{State: "login"}, c, nil, cancel, t.TempDir(), t.TempDir())
+		cfg := guestConfig()
+		cfg.StateDir, cfg.RuntimeDir = t.TempDir(), t.TempDir()
+		b := broker.New(c, cfg)
+		b.Attach(nil, cancel)
 		if err := guestHistoryBroker(ctx, c, b, dir); err != nil {
 			t.Fatal(err)
 		}
@@ -62,21 +65,22 @@ func TestGuestPanel(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), limit)
 	defer cancel()
-	b := &trial{view: trialView{State: "login"}, bus: c, pipe: w, cancel: cancel}
+	b := broker.Bare(c, guestConfig())
 	if attach {
 		// Real staging, no real microphone.
-		b = newTrial(trialView{State: "login"}, c, w, cancel, t.TempDir(), "")
-		b.lockSubscribed = true
-		b.microphoneCmd = func(context.Context, []string) string { return "none" }
-		b.recorder = voice.New([]string{"/run/island/fake-record"}, nil)
+		cfg := guestConfig()
+		cfg.StateDir = t.TempDir()
+		b = broker.New(c, cfg)
+		b.FakeAudio([]string{"/run/island/fake-record"})
 	}
+	b.Attach(w, cancel)
 	if err = c.Export(b, "/Chat", trialName); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = c.RequestName(trialName, dbus.NameFlagDoNotQueue); err != nil {
 		t.Fatal(err)
 	}
-	if !b.event(trialEvent{"ready", "fixture"}) {
+	if !b.Handle(trialEvent{Kind: "ready", Value: "fixture"}) {
 		t.Fatal("not ready")
 	}
 	d := json.NewDecoder(r)
@@ -86,35 +90,33 @@ func TestGuestPanel(t *testing.T) {
 			t.Fatal("bad smoke request")
 		}
 		if i == 0 {
-			b.event(trialEvent{"delta", "Một phần"})
-			b.event(trialEvent{"interrupted", "protocol"})
+			b.Handle(trialEvent{Kind: "delta", Value: "Một phần"})
+			b.Handle(trialEvent{Kind: "interrupted", Value: "protocol"})
 			var action workerMsg
 			if err = d.Decode(&action); err != nil || action.Kind != "reset" {
 				t.Fatal("bad recovery")
 			}
-			b.event(trialEvent{"ready", "fixture"})
+			b.Handle(trialEvent{Kind: "ready", Value: "fixture"})
 		} else {
 			for _, s := range []string{"Đã ", "nhận 43", "\n\n## Đo thử\n", "- **Kiểm tra**\n", "```go\n", "fmt.Println(1)\n", "```\n"} {
-				if !b.event(trialEvent{"delta", s}) {
+				if !b.Handle(trialEvent{Kind: "delta", Value: s}) {
 					t.Fatal("bad stream")
 				}
 				time.Sleep(58 * time.Millisecond)
 			}
 			if i == 2 {
 				for range 100 {
-					b.event(trialEvent{"delta", "This bounded synthetic text tests UI streaming. 0123456789. "})
+					b.Handle(trialEvent{Kind: "delta", Value: "This bounded synthetic text tests UI streaming. 0123456789. "})
 					time.Sleep(49 * time.Millisecond)
 				}
 			}
 			if i == 2 && attach {
-				b.mu.Lock()
 				// A fixture model may not record, so only after the last "ready".
-				b.hasCatalog, b.catalogDirty, b.hasAudioCap = true, true, true
-				b.view.Models = []acp.Choice{{Value: "gemini-a", Name: "Gemini A", Current: true}, {Value: "gemini-b", Name: "Gemini B"}}
-				b.view.Efforts = []acp.Choice{{Value: "low", Name: "Low", Current: true}, {Value: "high", Name: "High"}}
-				b.mu.Unlock()
+				b.FakeChoices(
+					[]acp.Choice{{Value: "gemini-a", Name: "Gemini A", Current: true}, {Value: "gemini-b", Name: "Gemini B"}},
+					[]acp.Choice{{Value: "low", Name: "Low", Current: true}, {Value: "high", Name: "High"}})
 			}
-			b.event(trialEvent{"done", ""})
+			b.Handle(trialEvent{Kind: "done", Value: ""})
 		}
 	}
 	<-ctx.Done()
@@ -171,14 +173,19 @@ func seedQAHistory(dir string, now time.Time) (err error) {
 	return nil
 }
 
+// guestConfig is the broker of the trial, printing as it does.
+func guestConfig() broker.Config {
+	return broker.Config{BusName: trialName, Limit: trialLimit, Log: trialLog}
+}
+
 // guestHistoryBroker is the broker of one cycle: the real history, and a worker
 // that only says which session it has. It serves until ctx ends.
-func guestHistoryBroker(ctx context.Context, bus *dbus.Conn, b *trial, dir string) (err error) {
+func guestHistoryBroker(ctx context.Context, bus *dbus.Conn, b *broker.Broker, dir string) (err error) {
 	r, w, err := os.Pipe()
 	if err != nil {
 		return err
 	}
-	b.pipe = w
+	b.Attach(w, nil)
 	asked := make(chan struct{})
 	go func() {
 		defer close(asked)
@@ -188,7 +195,7 @@ func guestHistoryBroker(ctx context.Context, bus *dbus.Conn, b *trial, dir strin
 				return
 			}
 			if msg.Kind == "open" {
-				b.event(trialEvent{"opened", "fixture"})
+				b.Handle(trialEvent{Kind: "opened", Value: "fixture"})
 			}
 		}
 	}()
@@ -197,20 +204,13 @@ func guestHistoryBroker(ctx context.Context, bus *dbus.Conn, b *trial, dir strin
 		<-asked
 		r.Close()
 	}()
-	code := b.hold(ctx, bus, dir, func() int {
-		b.mu.Lock()
-		store := b.hist
-		b.mu.Unlock()
-		if store == nil {
-			err = errors.New("history unavailable")
+	code := b.Hold(ctx, bus, dir, func() int {
+		total, listErr := b.Stored()
+		if listErr != nil || total != qaChats {
+			err = fmt.Errorf("history holds %d conversations, want %d: %v", total, qaChats, listErr)
 			return 1
 		}
-		page, listErr := store.List(history.Query{Limit: 1})
-		if listErr != nil || page.Total != qaChats {
-			err = fmt.Errorf("history holds %d conversations, want %d: %v", page.Total, qaChats, listErr)
-			return 1
-		}
-		if !b.event(trialEvent{"ready", "fixture"}) {
+		if !b.Handle(trialEvent{Kind: "ready", Value: "fixture"}) {
 			err = errors.New("not ready")
 			return 1
 		}
@@ -354,8 +354,11 @@ func TestGuestHistoryBrokerRestart(t *testing.T) {
 	for cycle := 1; cycle <= 3; cycle++ {
 		bus := connect()
 		ctx, cancel := context.WithCancel(t.Context())
-		b := newTrial(trialView{State: "login"}, bus, nil, cancel, t.TempDir(), t.TempDir())
-		b.ownerCheck = func(dbus.Sender) bool { return true }
+		cfg := guestConfig()
+		cfg.StateDir, cfg.RuntimeDir = t.TempDir(), t.TempDir()
+		cfg.Owner = func(dbus.Sender) bool { return true }
+		b := broker.New(bus, cfg)
+		b.Attach(nil, cancel)
 		done := make(chan error, 1)
 		began := time.Now()
 		go func() { done <- guestHistoryBroker(ctx, bus, b, dir) }()
@@ -440,14 +443,15 @@ func TestGuestHistoryCycles(t *testing.T) {
 			t.Fatal(err)
 		}
 		ctx, cancel := context.WithCancel(t.Context())
-		b := newTrial(trialView{State: "login"}, bus, nil, cancel, t.TempDir(), t.TempDir())
-		b.ownerCheck = func(dbus.Sender) bool { return true }
+		cfg := guestConfig()
+		cfg.StateDir, cfg.RuntimeDir = t.TempDir(), t.TempDir()
+		cfg.Owner = func(dbus.Sender) bool { return true }
+		b := broker.New(bus, cfg)
+		b.Attach(nil, cancel)
 		done := make(chan error, 1)
 		go func() { done <- guestHistoryBroker(ctx, bus, b, dir) }()
 		stop = func() (string, int) {
-			b.mu.Lock()
-			shown, blocks := b.chat, len(b.panel.blocks)
-			b.mu.Unlock()
+			shown, blocks := b.Shown()
 			cancel()
 			if err := <-done; err != nil {
 				t.Error(err)

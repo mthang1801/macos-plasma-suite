@@ -1,4 +1,4 @@
-package main
+package broker
 
 import (
 	"bufio"
@@ -190,7 +190,7 @@ func wireBytes(t *testing.T, records bool, question string) int {
 	// With a history the message is stored before the turn starts.
 	streaming := func(turn int) {
 		t.Helper()
-		if records && turn == 0 && !tr.event(trialEvent{"opened", "sess"}) {
+		if records && turn == 0 && !tr.event(trialEvent{Kind: "opened", Value: "sess"}) {
 			t.Fatal("session rejected")
 		}
 		for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
@@ -211,12 +211,12 @@ func wireBytes(t *testing.T, records bool, question string) int {
 		streaming(turn)
 		poll()
 		for range trialOutput / len(chunk) {
-			if !tr.event(trialEvent{"delta", chunk}) {
+			if !tr.event(trialEvent{Kind: "delta", Value: chunk}) {
 				t.Fatal("chunk rejected")
 			}
 			poll()
 		}
-		if !tr.event(trialEvent{"done", ""}) {
+		if !tr.event(trialEvent{Kind: "done", Value: ""}) {
 			t.Fatal("completion rejected")
 		}
 		poll()
@@ -249,7 +249,7 @@ func TestPanelWireBudget(t *testing.T) {
 func TestPanelRejectOversizedModel(t *testing.T) {
 	tr := trial{view: trialView{State: "login"}}
 	for _, id := range []string{strings.Repeat("a", 129), "gemini\nname"} {
-		if tr.event(trialEvent{"ready", id}) {
+		if tr.event(trialEvent{Kind: "ready", Value: id}) {
 			t.Fatal("unbounded or malformed model name")
 		}
 	}

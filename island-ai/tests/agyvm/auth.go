@@ -5,38 +5,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"os/exec"
-	"path/filepath"
-	"syscall"
 	"time"
 
 	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/acp"
+	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/worker"
 )
-
-// Only inspect metadata after the worker exits. In particular never open
-// credential files or include their names in a trace.
-var errProfile = errors.New("unsafe profile metadata")
-
-func checkProfile(root string) error {
-	entries := 0
-	return filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
-		entries++
-		if err != nil || entries > 1024 {
-			return errProfile
-		}
-		info, err := entry.Info()
-		if err != nil || info.Mode().Perm()&0077 != 0 || (!info.IsDir() && !info.Mode().IsRegular()) {
-			return errProfile
-		}
-		stat, ok := info.Sys().(*syscall.Stat_t)
-		if !ok || int(stat.Uid) != os.Getuid() || (!info.IsDir() && stat.Nlink != 1) || (path == root && !info.IsDir()) {
-			return errProfile
-		}
-		return nil
-	})
-}
 
 // runAuth is deliberately offline, including during the CLI login flow.
 // The second worker gets a new tmpfs. Neither can inherit a desktop session.
@@ -110,7 +85,7 @@ func authCheck(args []string, cancelLogin bool) int {
 	if os.Chmod(home, 0700) != nil || !locked(ctx, args) {
 		return 21
 	}
-	if checkProfile(home) != nil {
+	if worker.CheckProfile(home) != nil {
 		return 22
 	}
 	if !cancelLogin {
@@ -134,10 +109,10 @@ func authCheck(args []string, cancelLogin bool) int {
 	if !url || !codePrompt || err == nil || ctx.Err() != nil {
 		return 23
 	}
-	if checkProfile(home) != nil {
+	if worker.CheckProfile(home) != nil {
 		return 24
 	}
-	if !locked(ctx, args) || checkProfile(home) != nil {
+	if !locked(ctx, args) || worker.CheckProfile(home) != nil {
 		return 25
 	}
 	return 0

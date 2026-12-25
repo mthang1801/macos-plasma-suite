@@ -1,7 +1,6 @@
-package main
+package broker
 
 import (
-	"fmt"
 	"html"
 	"regexp"
 	"strings"
@@ -15,14 +14,14 @@ const (
 
 // finishReply commits the buffered assistant preview as bounded markdown blocks.
 // Caller must hold t.mu.
-func (t *trial) finishReply() {
+func (t *Broker) finishReply() {
 	text := t.panel.takePreview()
 	if text == "" {
 		return
 	}
 	t.panel.appendAssistantMarkdown(text)
 	if t.hasCatalog { // a real session, not the fixture
-		fmt.Println("ISLAND_TRIAL saw=" + sampleMarks(text))
+		t.log("saw=" + sampleMarks(text))
 	}
 }
 

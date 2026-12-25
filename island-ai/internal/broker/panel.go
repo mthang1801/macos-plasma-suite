@@ -1,4 +1,4 @@
-package main
+package broker
 
 import (
 	"bytes"
@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/acp"
+	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/worker"
 )
 
 const (
@@ -66,7 +67,7 @@ func (p *trialPanel) newConversation() {
 }
 
 func (p *trialPanel) appendPreview(delta string) bool {
-	if !utf8.ValidString(delta) || len(delta) > trialOutput-p.preview.Len() {
+	if !utf8.ValidString(delta) || len(delta) > worker.OutputLimit-p.preview.Len() {
 		return false
 	}
 	p.preview.WriteString(delta)
@@ -92,9 +93,9 @@ func (p *trialPanel) appendMessage(role, kind, text, lang string) {
 }
 
 // appendNotice appends a visible error notice row. Caller must hold t.mu.
-func (t *trial) appendNotice(text string) { t.panel.appendMessage("notice", "error", text, "") }
+func (t *Broker) appendNotice(text string) { t.panel.appendMessage("notice", "error", text, "") }
 
-func (t *trial) copyViewWireLocked(includeCatalog bool) trialViewWire {
+func (t *Broker) copyViewWireLocked(includeCatalog bool) trialViewWire {
 	v := t.copyView()
 	wire := trialViewWire{
 		State:         v.State,
@@ -141,7 +142,7 @@ func marshalPage(res trialPage) ([]byte, error) {
 	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
 }
 
-func (t *trial) page(n, k int) ([]byte, bool) {
+func (t *Broker) page(n, k int) ([]byte, bool) {
 	p := &t.panel
 	total, preview := len(p.blocks), p.preview.String()
 	if n < 0 || k < 0 || n > total ||
@@ -165,28 +166,28 @@ func (t *trial) page(n, k int) ([]byte, bool) {
 	}
 	nextK := 0
 	if nextN == total {
-		res.Delta = preview[k : k+cutUTF8(preview[k:], trialInput)]
+		res.Delta = preview[k : k+cutUTF8(preview[k:], worker.InputLimit)]
 		nextK = k + len(res.Delta)
 	}
 	res.Next, res.More = formatCursor(nextN, nextK), nextN < total || nextK < len(preview)
 	data, err := marshalPage(res)
-	if err == nil && len(data) > trialOutput && len(res.Blocks) > 0 && res.Delta != "" {
+	if err == nil && len(data) > worker.OutputLimit && len(res.Blocks) > 0 && res.Delta != "" {
 		res.Delta, res.Next, res.More = "", formatCursor(nextN, 0), true
 		data, err = marshalPage(res)
 	}
-	for err == nil && len(data) > trialOutput && len(res.Blocks) > 1 {
+	for err == nil && len(data) > worker.OutputLimit && len(res.Blocks) > 1 {
 		keep := len(res.Blocks) / 2
 		res.Blocks, res.Next, res.More = res.Blocks[:keep], formatCursor(n+keep, 0), true
 		data, err = marshalPage(res)
 	}
-	if err == nil && len(data) > trialOutput && includeCatalog && (len(res.Blocks) == 1 || (len(res.Blocks) == 0 && len(res.Delta) > 0)) {
+	if err == nil && len(data) > worker.OutputLimit && includeCatalog && (len(res.Blocks) == 1 || (len(res.Blocks) == 0 && len(res.Delta) > 0)) {
 		res.Models, res.Efforts = nil, nil
 		includeCatalog = false
 		// A new tab has no other way to get the list.
 		t.catalogDirty, res.More = true, true
 		data, err = marshalPage(res)
 	}
-	for err == nil && len(data) > trialOutput && len(res.Blocks) == 0 && len(res.Delta) > 0 {
+	for err == nil && len(data) > worker.OutputLimit && len(res.Blocks) == 0 && len(res.Delta) > 0 {
 		keep := cutUTF8(res.Delta, len(res.Delta)/2)
 		if keep <= 0 {
 			break
@@ -198,14 +199,14 @@ func (t *trial) page(n, k int) ([]byte, bool) {
 	}
 	// The longest folder may not fit beside text: a later page has it. A page
 	// without text moves no cursor, so it has to fit as it is.
-	if err == nil && len(data) > trialOutput && res.Export != nil && (len(res.Blocks) > 0 || len(res.Delta) > 0) {
+	if err == nil && len(data) > worker.OutputLimit && res.Export != nil && (len(res.Blocks) > 0 || len(res.Delta) > 0) {
 		res.Export, res.More = nil, true
 		data, err = marshalPage(res)
 	}
-	if err == nil && len(data) <= trialOutput && includeCatalog {
+	if err == nil && len(data) <= worker.OutputLimit && includeCatalog {
 		t.catalogDirty = false
 	}
-	return data, err == nil && len(data) <= trialOutput
+	return data, err == nil && len(data) <= worker.OutputLimit
 }
 
 // parsePoll reads "<view>:<n>:<k>". The old "<n>:<k>" means the current view,

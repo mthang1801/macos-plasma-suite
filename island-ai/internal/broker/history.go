@@ -1,4 +1,4 @@
-package main
+package broker
 
 // The broker views one conversation and answers one, which need not be the
 // same. Locks: voiceMu, then histMu, then mu. The store is called under histMu
@@ -24,6 +24,7 @@ import (
 	"github.com/godbus/dbus/v5"
 	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/acp"
 	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/history"
+	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/worker"
 )
 
 const unsentNotice = "[Không gửi được yêu cầu.]"
@@ -89,7 +90,7 @@ type openStep struct {
 	state     string // to go back to
 	choose    string
 	turn      *pendingTurn
-	model     *workerMsg
+	model     *worker.Message
 	cancelled bool
 }
 
@@ -144,7 +145,7 @@ type histStore interface {
 
 // openHistory makes the broker record conversations below dir. It comes before
 // the first request. If it fails nothing can be sent.
-func (t *trial) openHistory(dir string, now func() time.Time) {
+func (t *Broker) openHistory(dir string, now func() time.Time) {
 	store, err := history.Open(dir, now)
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -156,24 +157,24 @@ func (t *trial) openHistory(dir string, now func() time.Time) {
 	t.hist = store
 	if err != nil {
 		t.hist = nil
-		fmt.Println("ISLAND_TRIAL history=unavailable")
+		t.log("history=unavailable")
 	}
 }
 
-func (t *trial) clock() time.Time {
+func (t *Broker) clock() time.Time {
 	if t.now == nil {
 		return time.Now()
 	}
 	return t.now()
 }
 
-func (t *trial) step(name string) {
+func (t *Broker) step(name string) {
 	if t.turnStep != nil {
 		t.turnStep(name)
 	}
 }
 
-func (t *trial) accessLocked() string {
+func (t *Broker) accessLocked() string {
 	switch {
 	case t.chat == "":
 	case t.damaged:
@@ -189,7 +190,7 @@ func (t *trial) accessLocked() string {
 }
 
 // chatViewLocked is nil for a broker without history, which answers as before.
-func (t *trial) chatViewLocked() *ChatView {
+func (t *Broker) chatViewLocked() *ChatView {
 	if !t.records {
 		return nil
 	}
@@ -204,7 +205,7 @@ func (t *trial) chatViewLocked() *ChatView {
 	return v
 }
 
-func (t *trial) replyLocked() string {
+func (t *Broker) replyLocked() string {
 	data, _ := json.Marshal(t.copyView())
 	return string(data)
 }
@@ -216,12 +217,12 @@ type carryReply struct {
 	Carried bool `json:",omitempty"` // the draft may move to the new conversation
 }
 
-func (t *trial) chatsAllowedLocked() bool {
+func (t *Broker) chatsAllowedLocked() bool {
 	return t.hist != nil && !t.signedOut && t.view.State != "login" && t.view.State != "closed"
 }
 
 // forgetViewLocked leaves an empty new conversation on the page.
-func (t *trial) forgetViewLocked() {
+func (t *Broker) forgetViewLocked() {
 	t.viewNo++
 	t.chat, t.title, t.session = "", "", history.Session{}
 	t.damaged, t.resumeFailed, t.startAfresh = false, false, false
@@ -229,7 +230,7 @@ func (t *trial) forgetViewLocked() {
 }
 
 // switchLocked views another conversation. Staged items stay with theirs.
-func (t *trial) switchLocked(chat string) {
+func (t *Broker) switchLocked(chat string) {
 	if t.drafts == nil {
 		t.drafts = map[string][]internalStaged{}
 	}
@@ -251,7 +252,7 @@ func (t *trial) switchLocked(chat string) {
 
 // leaveView ends what belongs to the conversation on the page. The caller holds
 // voiceMu and not mu.
-func (t *trial) leaveView() {
+func (t *Broker) leaveView() {
 	// A clip belongs to the conversation it was begun in.
 	if done := t.requestRecordingEnd(false); done != nil {
 		<-done
@@ -261,7 +262,7 @@ func (t *trial) leaveView() {
 	}
 }
 
-func (t *trial) dispatchChat(request string) (bool, string, *dbus.Error) {
+func (t *Broker) dispatchChat(request string) (bool, string, *dbus.Error) {
 	id, open := strings.CutPrefix(request, "chat-open:")
 	switch {
 	case open:
@@ -305,7 +306,7 @@ func (t *trial) dispatchChat(request string) (bool, string, *dbus.Error) {
 }
 
 // newChat is local, but like "＋ Cuộc mới" of today it brings a lost session back.
-func (t *trial) newChat(carry bool) (string, *dbus.Error) {
+func (t *Broker) newChat(carry bool) (string, *dbus.Error) {
 	t.voiceMu.Lock()
 	defer t.voiceMu.Unlock()
 	t.mu.Lock()
@@ -327,20 +328,20 @@ func (t *trial) newChat(carry bool) (string, *dbus.Error) {
 		delete(t.drafts, from)
 		t.rebuildItemsLocked()
 	}
-	reconnect := t.view.State == "interrupted" && t.view.Used < trialLimit
+	reconnect := t.view.State == "interrupted" && !t.full(t.view.Used)
 	if reconnect {
 		t.reconnectLocked()
 	}
 	data, _ := json.Marshal(carryReply{trialView: t.copyView(), Carried: carried})
 	t.mu.Unlock()
 	if reconnect {
-		go t.post(workerMsg{Kind: "reset"})
+		go t.post(worker.Message{Kind: "reset"})
 	}
 	return string(data), nil
 }
 
 // openChat shows a stored conversation. Nothing goes to the worker.
-func (t *trial) openChat(id string) (string, *dbus.Error) {
+func (t *Broker) openChat(id string) (string, *dbus.Error) {
 	refused := dbus.NewError("org.example.InvalidAction", nil)
 	t.voiceMu.Lock()
 	defer t.voiceMu.Unlock()
@@ -488,16 +489,16 @@ func (p *trialPanel) appendAnswer(m history.Message, notice, kind, unsaved strin
 // ---- A turn ----
 
 // canSendLocked: one answer at a time, and only into a session that can go on.
-func (t *trial) canSendLocked() bool {
-	return !t.workerGone && t.view.State == "ready" && t.view.Used < trialLimit && t.view.Recording == nil &&
+func (t *Broker) canSendLocked() bool {
+	return !t.workerGone && t.view.State == "ready" && !t.full(t.view.Used) && t.view.Recording == nil &&
 		t.pending == nil && t.accessLocked() == "open" && !t.isMutatingLocked(t.chat)
 }
 
-func (t *trial) isMutatingLocked(chat string) bool {
+func (t *Broker) isMutatingLocked(chat string) bool {
 	return t.mutatingAll > 0 || (chat != "" && t.mutating[chat] > 0)
 }
 
-func (t *trial) markMutatingLocked(ids []string, all bool) {
+func (t *Broker) markMutatingLocked(ids []string, all bool) {
 	if all {
 		t.mutatingAll++
 		return
@@ -510,7 +511,7 @@ func (t *trial) markMutatingLocked(ids []string, all bool) {
 	}
 }
 
-func (t *trial) unmarkMutating(ids []string, all bool) {
+func (t *Broker) unmarkMutating(ids []string, all bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if all {
@@ -529,13 +530,13 @@ func (t *trial) unmarkMutating(ids []string, all bool) {
 	}
 }
 
-func (t *trial) needsOpenLocked(session history.Session) bool {
+func (t *Broker) needsOpenLocked(session history.Session) bool {
 	// Without the ID of the session it has, it cannot be stored with the turn.
 	return t.held == "" || (session.ACP != "" && t.held != session.ACP) || (session.ACP == "" && !t.heldFresh)
 }
 
 // A model is set on the session of the viewed conversation.
-func (t *trial) modelNeedsOpenLocked() bool {
+func (t *Broker) modelNeedsOpenLocked() bool {
 	if t.hist == nil || t.accessLocked() != "open" {
 		return false
 	}
@@ -547,7 +548,7 @@ func (t *trial) modelNeedsOpenLocked() bool {
 
 // leaveOldChatLocked: "reset" is "new conversation" on the page of today, so its
 // next text does not go on in the old one.
-func (t *trial) leaveOldChatLocked() {
+func (t *Broker) leaveOldChatLocked() {
 	if t.startAfresh && t.view.State == "ready" && t.pending == nil {
 		t.chat, t.title, t.session = "", "", history.Session{}
 		t.damaged, t.resumeFailed, t.startAfresh = false, false, false
@@ -557,7 +558,7 @@ func (t *trial) leaveOldChatLocked() {
 // startTurnLocked takes checked text and everything staged. It is called with mu
 // held and releases it. The page of today has no token: it counts on the reply
 // to say whether the turn was taken, so it waits for the disk.
-func (t *trial) startTurnLocked(token, text string) (string, *dbus.Error) {
+func (t *Broker) startTurnLocked(token, text string) (string, *dbus.Error) {
 	v := &t.view
 	p := &pendingTurn{chat: t.chat, view: t.viewNo, token: token, text: text, session: t.session, gen: t.gen}
 	for _, s := range t.staged {
@@ -597,7 +598,7 @@ func (t *trial) startTurnLocked(token, text string) (string, *dbus.Error) {
 }
 
 // refuseLocked gives up a turn that was not sent. Draft and items stay.
-func (t *trial) refuseLocked(p *pendingTurn, reason string) {
+func (t *Broker) refuseLocked(p *pendingTurn, reason string) {
 	if p == nil || t.pending != p {
 		return
 	}
@@ -618,7 +619,7 @@ func (t *trial) refuseLocked(p *pendingTurn, reason string) {
 }
 
 // refusePendingLocked reports whether p may still be sent, and gives it up if not.
-func (t *trial) refusePendingLocked(p *pendingTurn) bool {
+func (t *Broker) refusePendingLocked(p *pendingTurn) bool {
 	switch {
 	case t.pending != p:
 	case p.cancelled:
@@ -633,7 +634,7 @@ func (t *trial) refusePendingLocked(p *pendingTurn) bool {
 
 // stagedLocked finds items wherever their conversation is, and removes them if
 // take is set.
-func (t *trial) stagedLocked(ids []string, take bool) []internalStaged {
+func (t *Broker) stagedLocked(ids []string, take bool) []internalStaged {
 	wanted := map[string]bool{}
 	for _, id := range ids {
 		wanted[id] = true
@@ -668,7 +669,7 @@ func (t *trial) stagedLocked(ids []string, take bool) []internalStaged {
 }
 
 // restoreLocked puts the items of a turn that did not go out back.
-func (t *trial) restoreLocked(chat string, items []internalStaged) {
+func (t *Broker) restoreLocked(chat string, items []internalStaged) {
 	if len(items) == 0 {
 		return
 	}
@@ -685,7 +686,7 @@ func (t *trial) restoreLocked(chat string, items []internalStaged) {
 
 // showQuestionLocked adds a recorded question to the page, if it shows that
 // conversation, and moves a new conversation to its ID.
-func (t *trial) showQuestionLocked(p *pendingTurn, chat, title string, session history.Session, msg int, question string) {
+func (t *Broker) showQuestionLocked(p *pendingTurn, chat, title string, session history.Session, msg int, question string) {
 	// A new conversation may have been opened from the list meanwhile.
 	viewing := t.chat == p.chat && (p.chat != "" || t.viewNo == p.view) || chat != "" && t.chat == chat
 	if !viewing {
@@ -713,7 +714,7 @@ func refusalOf(err error) string {
 
 // runTurn records the question and then sends it. The worker holds the session
 // of the turn by now. It returns the reply for a caller that waited.
-func (t *trial) runTurn(p *pendingTurn) string {
+func (t *Broker) runTurn(p *pendingTurn) string {
 	t.step("opened")
 	t.histMu.Lock()
 	locked := true
@@ -735,7 +736,7 @@ func (t *trial) runTurn(p *pendingTurn) string {
 	for i, s := range items {
 		names[i], stored[i] = s.meta.Name, history.Item{Name: s.meta.Name, Kind: s.att.Kind}
 	}
-	model, effort := v.Model, currentChoice(v.Efforts)
+	model, effort := v.Model, worker.CurrentChoice(v.Efforts)
 	session := history.Session{Worker: t.worker, ACP: t.held}
 	store := t.hist
 	t.mu.Unlock()
@@ -801,7 +802,7 @@ func (t *trial) runTurn(p *pendingTurn) string {
 	lt := &liveTurn{chat: chat, msg: msg, started: started, writing: true,
 		asked: &askedTurn{p: p, title: title, question: question, session: session, recorded: store != nil}}
 	t.live = lt
-	fmt.Printf("ISLAND_TRIAL reserved=%d\n", v.Used+1)
+	t.log(fmt.Sprintf("reserved=%d", v.Used+1))
 	t.mu.Unlock()
 	unlockHistory()
 
@@ -809,7 +810,7 @@ func (t *trial) runTurn(p *pendingTurn) string {
 	for i, s := range items {
 		atts[i] = s.att
 	}
-	if err := t.sendWorkerMsg(workerMsg{Kind: "send", Text: p.text, Items: atts}); err != nil {
+	if err := t.sendWorkerMsg(worker.Message{Kind: "send", Text: p.text, Items: atts}); err != nil {
 		return t.unsentTurn(lt)
 	}
 	t.step("wrote")
@@ -823,7 +824,7 @@ func (t *trial) runTurn(p *pendingTurn) string {
 
 // retitle reads the title again: the conversation may have been renamed while
 // its first message was being written. The caller holds histMu and not mu.
-func (t *trial) retitle(lt *liveTurn) {
+func (t *Broker) retitle(lt *liveTurn) {
 	t.mu.Lock()
 	store := t.hist
 	t.mu.Unlock()
@@ -844,7 +845,7 @@ func (t *trial) retitle(lt *liveTurn) {
 // delivered publishes a turn: the worker has its message, as the write or an
 // event of the worker says. A writer names its turn, which may be over and
 // followed by another; an event is nil and speaks of the live one.
-func (t *trial) delivered(wrote *liveTurn) {
+func (t *Broker) delivered(wrote *liveTurn) {
 	t.mu.Lock()
 	waiting := t.live != nil && t.live.asked != nil
 	t.mu.Unlock()
@@ -880,7 +881,7 @@ func (t *trial) delivered(wrote *liveTurn) {
 
 // abandonTurn closes a question that is on disk but will not be sent. The
 // caller holds histMu.
-func (t *trial) abandonTurn(p *pendingTurn, chat, title string, session history.Session, msg int, question, reason string) string {
+func (t *Broker) abandonTurn(p *pendingTurn, chat, title string, session history.Session, msg int, question, reason string) string {
 	at := t.clock()
 	answer := history.Message{At: at.UTC(), Status: "interrupted"}
 	id, err := t.hist.EndTurn(chat, answer)
@@ -909,7 +910,7 @@ func (t *trial) abandonTurn(p *pendingTurn, chat, title string, session history.
 
 // unsentTurn gives up a turn whose message could not be written. The worker is
 // of no use any more, whether or not its end has been seen already.
-func (t *trial) unsentTurn(lt *liveTurn) string {
+func (t *Broker) unsentTurn(lt *liveTurn) string {
 	t.histMu.Lock()
 	t.retitle(lt)
 	t.mu.Lock()
@@ -956,7 +957,7 @@ func (t *trial) unsentTurn(lt *liveTurn) string {
 }
 
 // writtenTurn passes on what came while the message was being written.
-func (t *trial) writtenTurn(lt *liveTurn) {
+func (t *Broker) writtenTurn(lt *liveTurn) {
 	t.mu.Lock()
 	lt.writing = false
 	if t.live != lt {
@@ -989,7 +990,7 @@ type storedAnswer struct {
 
 // storeAnswer writes the live answer. The caller holds histMu and not mu, and
 // shows it only afterwards.
-func (t *trial) storeAnswer(lt *liveTurn, status string) storedAnswer {
+func (t *Broker) storeAnswer(lt *liveTurn, status string) storedAnswer {
 	t.mu.Lock()
 	text, store := lt.text.String(), t.hist
 	t.mu.Unlock()
@@ -1011,7 +1012,7 @@ func (t *trial) storeAnswer(lt *liveTurn, status string) storedAnswer {
 
 // showAnswerLocked ends the live turn. The page changes only if it shows that
 // conversation.
-func (t *trial) showAnswerLocked(lt *liveTurn, a storedAnswer, notice, kind string) {
+func (t *Broker) showAnswerLocked(lt *liveTurn, a storedAnswer, notice, kind string) {
 	t.live = nil
 	if a.message.ID != 0 || a.changed {
 		t.rev++
@@ -1029,20 +1030,20 @@ func (t *trial) showAnswerLocked(lt *liveTurn, a storedAnswer, notice, kind stri
 	}
 	if t.chat != lt.chat {
 		if t.hasCatalog && a.message.Text != "" {
-			fmt.Println("ISLAND_TRIAL saw=" + sampleMarks(a.message.Text))
+			t.log("saw=" + sampleMarks(a.message.Text))
 		}
 		return
 	}
 	t.panel.takePreview()
 	if t.hasCatalog && a.message.Text != "" { // a real session, not the fixture
-		fmt.Println("ISLAND_TRIAL saw=" + sampleMarks(a.message.Text))
+		t.log("saw=" + sampleMarks(a.message.Text))
 	}
 	t.panel.appendAnswer(a.message, notice, kind, a.unsaved)
 }
 
 // endLiveAnswer stores a running answer as interrupted and shows the notice
 // after it.
-func (t *trial) endLiveAnswer(notice string) {
+func (t *Broker) endLiveAnswer(notice string) {
 	t.histMu.Lock()
 	defer t.histMu.Unlock()
 	t.mu.Lock()
@@ -1068,7 +1069,7 @@ func (t *trial) endLiveAnswer(notice string) {
 
 // turnEnded handles "done", "empty", "cancelled" and "interrupted". The state
 // stays "streaming" until the answer is on disk, so no turn can start before.
-func (t *trial) turnEnded(e trialEvent) {
+func (t *Broker) turnEnded(e worker.Event) {
 	status, notice, kind := "done", "", "text"
 	switch e.Kind {
 	case "empty":
@@ -1086,7 +1087,7 @@ func (t *trial) turnEnded(e trialEvent) {
 	}
 }
 
-func (t *trial) finishTurnEvent(e trialEvent, status, notice, kind string) (dir string, paths []string, atLimit bool) {
+func (t *Broker) finishTurnEvent(e worker.Event, status, notice, kind string) (dir string, paths []string, atLimit bool) {
 	t.histMu.Lock()
 	defer t.histMu.Unlock()
 	t.mu.Lock()
@@ -1116,15 +1117,15 @@ func (t *trial) finishTurnEvent(e trialEvent, status, notice, kind string) (dir 
 	case "interrupted":
 		v.State = "interrupted"
 		t.held, t.heldFresh = "", false
-		fmt.Println("ISLAND_TRIAL interrupted=" + e.Value)
+		t.log("interrupted=" + e.Value)
 	case "cancelled":
 		v.State = "ready"
-		fmt.Println("ISLAND_TRIAL cancelled")
+		t.log("cancelled")
 	default:
 		v.State = "ready"
-		fmt.Printf("ISLAND_TRIAL done=%d\n", v.Used)
+		t.log(fmt.Sprintf("done=%d", v.Used))
 	}
-	if atLimit = v.Used >= trialLimit; atLimit {
+	if atLimit = t.full(v.Used); atLimit {
 		v.State = "limit"
 		dir, paths = t.takeStageCleanupLocked()
 	}
@@ -1134,12 +1135,12 @@ func (t *trial) finishTurnEvent(e trialEvent, status, notice, kind string) (dir 
 // ---- The worker's sessions ----
 
 // openMsgLocked asks the worker for a session, or for a new one if value is "".
-func (t *trial) openMsgLocked(value string) workerMsg {
-	return workerMsg{Kind: "open", Value: value, Spent: t.spent}
+func (t *Broker) openMsgLocked(value string) worker.Message {
+	return worker.Message{Kind: "open", Value: value, Spent: t.spent}
 }
 
 // spendSession keeps a session that never had a turn to its own conversation.
-func (t *trial) spendSession(acp string) {
+func (t *Broker) spendSession(acp string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.spent = acp
@@ -1149,21 +1150,21 @@ func (t *trial) spendSession(acp string) {
 }
 
 // post writes to the worker and gives the session up if that fails.
-func (t *trial) post(msg workerMsg) {
+func (t *Broker) post(msg worker.Message) {
 	if t.sendWorkerMsg(msg) != nil {
 		t.failWrite(unsentNotice)
 	}
 }
 
 // sendCancel asks the worker to stop the answer and returns the reply.
-func (t *trial) sendCancel(reply string) string {
-	if t.sendWorkerMsg(workerMsg{Kind: "cancel"}) == nil {
+func (t *Broker) sendCancel(reply string) string {
+	if t.sendWorkerMsg(worker.Message{Kind: "cancel"}) == nil {
 		return reply
 	}
 	t.mu.Lock()
 	// The worker ends after its last turn, perhaps just now. What it wrote is
 	// still to be read, and says how the turn ended.
-	last := t.view.Used >= trialLimit
+	last := t.full(t.view.Used)
 	t.mu.Unlock()
 	if last {
 		return reply
@@ -1173,7 +1174,7 @@ func (t *trial) sendCancel(reply string) string {
 
 // learnLocked asks which session a new CLI process has, so that the turns can be
 // stored with it. It costs the CLI nothing. The caller posts the message.
-func (t *trial) learnLocked() (ask bool) {
+func (t *Broker) learnLocked() (ask bool) {
 	if t.hist == nil || t.held != "" || t.view.State != "ready" {
 		return false
 	}
@@ -1182,26 +1183,26 @@ func (t *trial) learnLocked() (ask bool) {
 	return true
 }
 
-func (t *trial) reconnectLocked() {
+func (t *Broker) reconnectLocked() {
 	t.view.State = "connecting"
 	t.pendingReset, t.pendingModel = true, false
 	t.held, t.heldFresh = "", false
 }
 
-func (t *trial) chooseLocked(reason string) {
+func (t *Broker) chooseLocked(reason string) {
 	t.view.State = "choose"
 	t.view.ModelNotice = reason
 	if reason == "missing" {
 		t.view.Model = ""
 	} else {
-		t.view.Model = currentChoice(t.view.Models)
+		t.view.Model = worker.CurrentChoice(t.view.Models)
 	}
-	fmt.Println("ISLAND_TRIAL choose=" + reason)
+	t.log("choose=" + reason)
 }
 
 // openedLocked goes on with what waited for the session. The returned function
 // runs without mu.
-func (t *trial) openedLocked(session string) (then func()) {
+func (t *Broker) openedLocked(session string) (then func()) {
 	o := t.opening
 	t.opening = nil
 	t.held, t.heldFresh = session, o.value == ""
@@ -1227,12 +1228,12 @@ func (t *trial) openedLocked(session string) (then func()) {
 	return nil
 }
 
-func (t *trial) openFailedLocked(reason string) {
+func (t *Broker) openFailedLocked(reason string) {
 	o := t.opening
 	t.opening = nil
 	t.refuseLocked(o.turn, reasonOpen)
 	t.pendingModel = false
-	fmt.Println("ISLAND_TRIAL open-failed=" + reason)
+	t.log("open-failed=" + reason)
 	if reason == "sign-in" { // the worker has no session and waits for "reset"
 		t.held, t.heldFresh = "", false
 		t.view.State = "interrupted"
@@ -1249,7 +1250,7 @@ func (t *trial) openFailedLocked(reason string) {
 	}
 }
 
-func (t *trial) openInterruptedLocked(reason string) {
+func (t *Broker) openInterruptedLocked(reason string) {
 	o := t.opening
 	t.opening = nil
 	t.refuseLocked(o.turn, reasonWorker)
@@ -1261,7 +1262,7 @@ func (t *trial) openInterruptedLocked(reason string) {
 	} else {
 		t.appendNotice(sessionInterruptedNotice)
 	}
-	fmt.Println("ISLAND_TRIAL interrupted=" + reason)
+	t.log("interrupted=" + reason)
 }
 
 // ---- The end of the worker and of the broker ----
@@ -1270,7 +1271,7 @@ func (t *trial) openInterruptedLocked(reason string) {
 // caller wins and later ones change nothing. notice is "" for an expected end:
 // the turn limit, sign-out, the end of the broker. keep leaves the drafts, as
 // does an end in the middle of anything. The caller runs then without a lock.
-func (t *trial) endSessionLocked(notice string, keep bool) (then func()) {
+func (t *Broker) endSessionLocked(notice string, keep bool) (then func()) {
 	if t.workerGone {
 		return func() {}
 	}
@@ -1318,7 +1319,7 @@ func (t *trial) endSessionLocked(notice string, keep bool) (then func()) {
 	}
 }
 
-func (t *trial) endSession(notice string, keep bool) {
+func (t *Broker) endSession(notice string, keep bool) {
 	t.mu.Lock()
 	then := t.endSessionLocked(notice, keep)
 	t.mu.Unlock()
@@ -1326,16 +1327,16 @@ func (t *trial) endSession(notice string, keep bool) {
 }
 
 // failSession ends a worker that broke. The history stays readable.
-func (t *trial) failSession(reason string) {
-	fmt.Println("ISLAND_TRIAL session-failed=" + reason)
+func (t *Broker) failSession(reason string) {
+	t.log("session-failed=" + reason)
 	t.endSession(sessionFailedNotice, false)
 }
 
 // workerEnded is an end that was expected.
-func (t *trial) workerEnded() { t.endSession("", true) }
+func (t *Broker) workerEnded() { t.endSession("", true) }
 
 // failWrite gives up a worker that cannot be written to and returns the view.
-func (t *trial) failWrite(notice string) string {
+func (t *Broker) failWrite(notice string) string {
 	t.mu.Lock()
 	then := t.endSessionLocked(notice, true)
 	if t.cancel != nil {
@@ -1351,7 +1352,7 @@ func (t *trial) failWrite(notice string) string {
 // closeHistory is the broker's last step: a running answer is stored and the
 // profile is released. A sign-out that could not write its lock tries again; it
 // reports false if the lock is still not written.
-func (t *trial) closeHistory() (complete bool) {
+func (t *Broker) closeHistory() (complete bool) {
 	t.workerEnded()
 	t.endLiveAnswer("") // one that was still being written
 	t.histMu.Lock()
@@ -1375,9 +1376,9 @@ func (t *trial) closeHistory() (complete bool) {
 	complete = true
 	if signedOut {
 		if complete = t.lockStore(); complete {
-			fmt.Println("ISLAND_TRIAL history=closed")
+			t.log("history=closed")
 		} else {
-			fmt.Println("ISLAND_TRIAL history=not-locked")
+			t.log("history=not-locked")
 		}
 	}
 	t.endComplete = complete
@@ -1395,7 +1396,7 @@ func (t *trial) closeHistory() (complete bool) {
 
 // lockHistory is the history's part of sign-out. A running answer is stored
 // first. Nothing is read or written afterwards.
-func (t *trial) lockHistory() bool {
+func (t *Broker) lockHistory() bool {
 	t.histMu.Lock()
 	defer t.histMu.Unlock()
 	t.mu.Lock()
@@ -1411,7 +1412,7 @@ func (t *trial) lockHistory() bool {
 }
 
 // lockStore does the work of lockHistory. The caller holds histMu.
-func (t *trial) lockStore() bool {
+func (t *Broker) lockStore() bool {
 	t.mu.Lock()
 	t.cancelExportLocked()
 	records, store, lt := t.records, t.hist, t.live
@@ -1440,7 +1441,7 @@ func (t *trial) lockStore() bool {
 }
 
 // signOut is refused once the end of the broker could no longer finish it.
-func (t *trial) signOut() (string, *dbus.Error) {
+func (t *Broker) signOut() (string, *dbus.Error) {
 	t.mu.Lock()
 	if t.closing {
 		t.mu.Unlock()
@@ -1473,7 +1474,7 @@ func (t *trial) signOut() (string, *dbus.Error) {
 	if !locked {
 		v.State = "failed"
 		t.appendNotice(signOutUnfinishedNotice)
-		fmt.Println("ISLAND_TRIAL history=not-locked")
+		t.log("history=not-locked")
 	}
 	reply := t.replyLocked()
 	t.mu.Unlock()
@@ -1583,7 +1584,7 @@ func decodeStrictObject(raw string, limit int, dst any) bool {
 	return dec.Decode(&struct{}{}) == io.EOF
 }
 
-func (t *trial) liveChatLocked() string {
+func (t *Broker) liveChatLocked() string {
 	if t.live != nil {
 		return t.live.chat
 	}
@@ -1593,7 +1594,7 @@ func (t *trial) liveChatLocked() string {
 	return ""
 }
 
-func (t *trial) hasLiveLocked(ids []string, deleteAll bool) bool {
+func (t *Broker) hasLiveLocked(ids []string, deleteAll bool) bool {
 	if deleteAll {
 		return t.live != nil || t.pending != nil
 	}
@@ -1695,7 +1696,7 @@ func buildHistoryReply(page history.Page, archived bool, now time.Time, currentI
 	}
 }
 
-func (t *trial) listHistory(raw string) (string, *dbus.Error) {
+func (t *Broker) listHistory(raw string) (string, *dbus.Error) {
 	var req struct {
 		Search   string
 		Archived bool
@@ -1740,7 +1741,7 @@ func (t *trial) listHistory(raw string) (string, *dbus.Error) {
 		return marshalHistoryReply(res)
 	}
 	data := marshal()
-	for len(data) > trialOutput && len(page.Rows) > 1 {
+	for len(data) > worker.OutputLimit && len(page.Rows) > 1 {
 		q.Limit = len(page.Rows) / 2
 		page, err = store.List(q)
 		if err != nil {
@@ -1748,7 +1749,7 @@ func (t *trial) listHistory(raw string) (string, *dbus.Error) {
 		}
 		data = marshal()
 	}
-	if len(data) > trialOutput {
+	if len(data) > worker.OutputLimit {
 		return "", dbus.NewError("org.example.HistoryError", nil)
 	}
 	// A sign-out may have come while the store was read again.
@@ -1776,7 +1777,7 @@ func mayHaveChanged(err error, ignoreNotFound bool) bool {
 
 // reconcileStore compares the viewed chat and drafts against store (in memory)
 // while holding histMu and not mu, drops anything gone, and raises Rev.
-func (t *trial) reconcileStore(store histStore, ids []string, deleteAll, bumpRev bool) (string, *dbus.Error) {
+func (t *Broker) reconcileStore(store histStore, ids []string, deleteAll, bumpRev bool) (string, *dbus.Error) {
 	t.mu.Lock()
 	cur := t.chat
 	seen := map[string]bool{}
@@ -1854,7 +1855,7 @@ func (t *trial) reconcileStore(store histStore, ids []string, deleteAll, bumpRev
 	return reply, nil
 }
 
-func (t *trial) renameChat(raw string) (string, *dbus.Error) {
+func (t *Broker) renameChat(raw string) (string, *dbus.Error) {
 	var req struct {
 		ID    string
 		Title string
@@ -1884,7 +1885,7 @@ func (t *trial) renameChat(raw string) (string, *dbus.Error) {
 	return reply, nil
 }
 
-func (t *trial) pinChat(raw string) (string, *dbus.Error) {
+func (t *Broker) pinChat(raw string) (string, *dbus.Error) {
 	var req struct {
 		ID string
 		On *bool
@@ -1928,7 +1929,7 @@ func marshalAnswerReply(res answerReply) []byte {
 	return bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
 }
 
-func (t *trial) answerText(raw string) (string, *dbus.Error) {
+func (t *Broker) answerText(raw string) (string, *dbus.Error) {
 	var req struct {
 		Chat    string
 		Message int
@@ -1979,8 +1980,8 @@ func (t *trial) answerText(raw string) (string, *dbus.Error) {
 	part := rest[:cutUTF8(rest, answerPartBytes)]
 	res := answerReply{Text: part, Offset: req.Offset + len(part), More: req.Offset+len(part) < len(text)}
 	data := marshalAnswerReply(res)
-	// Escaped control or quote bytes can expand a 16 KiB slice past trialOutput.
-	for len(data) > trialOutput && len(part) > 0 {
+	// Escaped control or quote bytes can expand a 16 KiB slice past worker.OutputLimit.
+	for len(data) > worker.OutputLimit && len(part) > 0 {
 		keep := cutUTF8(part, len(part)/2)
 		if keep <= 0 {
 			break
@@ -1989,13 +1990,13 @@ func (t *trial) answerText(raw string) (string, *dbus.Error) {
 		res = answerReply{Text: part, Offset: req.Offset + len(part), More: true}
 		data = marshalAnswerReply(res)
 	}
-	if len(data) > trialOutput {
+	if len(data) > worker.OutputLimit {
 		return "", dbus.NewError("org.example.HistoryError", nil)
 	}
 	return string(data), nil
 }
 
-func (t *trial) rateAnswer(raw string) (string, *dbus.Error) {
+func (t *Broker) rateAnswer(raw string) (string, *dbus.Error) {
 	var req struct {
 		Chat    string
 		Message int
@@ -2060,7 +2061,7 @@ func (t *trial) rateAnswer(raw string) (string, *dbus.Error) {
 	return reply, nil
 }
 
-func (t *trial) archiveChats(raw string) (string, *dbus.Error) {
+func (t *Broker) archiveChats(raw string) (string, *dbus.Error) {
 	var req struct {
 		IDs []string
 		On  *bool
@@ -2126,13 +2127,13 @@ func takeThumbs(list []internalStaged) []string {
 	return paths
 }
 
-func (t *trial) viewingDeletedLocked(ids []string, deleteAll bool) bool {
+func (t *Broker) viewingDeletedLocked(ids []string, deleteAll bool) bool {
 	return t.chat != "" && (deleteAll || slices.Contains(ids, t.chat))
 }
 
 // deleteSignedOut carries out a deletion that was confirmed before the sign-out
 // overtook it. The caller holds histMu and mu; both are released.
-func (t *trial) deleteSignedOut(ids []string, deleteAll bool) (string, *dbus.Error) {
+func (t *Broker) deleteSignedOut(ids []string, deleteAll bool) (string, *dbus.Error) {
 	store := t.hist
 	t.mu.Unlock()
 	defer t.histMu.Unlock()
@@ -2149,7 +2150,7 @@ func (t *trial) deleteSignedOut(ids []string, deleteAll bool) (string, *dbus.Err
 
 // deleteChats takes the request without its verb. A deletion names the broker
 // run it was confirmed on, so that a broker that replaced it deletes nothing.
-func (t *trial) deleteChats(raw string, deleteAll bool) (string, *dbus.Error) {
+func (t *Broker) deleteChats(raw string, deleteAll bool) (string, *dbus.Error) {
 	var ids []string
 	var req struct {
 		IDs []string
@@ -2310,7 +2311,7 @@ type exportReply struct {
 }
 
 // exportViewLocked is nil after sign-out: the export is of the account that left.
-func (t *trial) exportViewLocked() *exportView {
+func (t *Broker) exportViewLocked() *exportView {
 	job := t.export
 	if job == nil || t.signedOut {
 		return nil
@@ -2323,7 +2324,7 @@ func (t *trial) exportViewLocked() *exportView {
 
 // exportReplyLocked does not escape HTML, which would make the longest path too
 // long for a reply.
-func (t *trial) exportReplyLocked() string {
+func (t *Broker) exportReplyLocked() string {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
@@ -2342,7 +2343,7 @@ func validExportPath(path string) bool {
 }
 
 // startExport answers at once. The store writes without a lock of the broker.
-func (t *trial) startExport(raw string) (string, *dbus.Error) {
+func (t *Broker) startExport(raw string) (string, *dbus.Error) {
 	var req struct {
 		IDs, All     json.RawMessage // raw, so that a null is not taken for an absent field
 		Format, Path string
@@ -2414,7 +2415,7 @@ func (t *trial) startExport(raw string) (string, *dbus.Error) {
 	return reply, nil
 }
 
-func (t *trial) runExport(ctx context.Context, job *exportJob, write func() (int, error)) {
+func (t *Broker) runExport(ctx context.Context, job *exportJob, write func() (int, error)) {
 	damaged, err := write()
 	t.step("export-written")
 	t.mu.Lock()
@@ -2435,7 +2436,7 @@ func (t *trial) runExport(ctx context.Context, job *exportJob, write func() (int
 }
 
 // stopExport is "export-cancel", or with forget "export-close".
-func (t *trial) stopExport(forget bool) (string, *dbus.Error) {
+func (t *Broker) stopExport(forget bool) (string, *dbus.Error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if !t.chatsAllowedLocked() {
@@ -2450,7 +2451,7 @@ func (t *trial) stopExport(forget bool) (string, *dbus.Error) {
 	return t.exportReplyLocked(), nil
 }
 
-func (t *trial) cancelExportLocked() {
+func (t *Broker) cancelExportLocked() {
 	if t.export != nil {
 		t.export.cancel()
 	}
@@ -2458,7 +2459,7 @@ func (t *trial) cancelExportLocked() {
 
 // endExport stops the export and waits for the store to leave it. The caller
 // holds histMu, so that no other one starts, and not mu, which the export needs.
-func (t *trial) endExport() {
+func (t *Broker) endExport() {
 	t.mu.Lock()
 	job, wait := t.export, t.exportGrace
 	t.cancelExportLocked()

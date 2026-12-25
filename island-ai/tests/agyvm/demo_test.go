@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"io"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -14,58 +13,78 @@ import (
 
 	"github.com/godbus/dbus/v5"
 	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/acp"
+	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/broker"
 	"golang.org/x/sys/unix"
 )
 
 // newDemoRig is the broker with the demo worker on its socket.
-func newDemoRig(t *testing.T, forget bool) *chatUI {
+func newDemoRig(t *testing.T, forget bool) *demoUI {
 	t.Helper()
 	pair, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_CLOEXEC|unix.SOCK_NONBLOCK, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	pipe, child := os.NewFile(uintptr(pair[0]), "ui"), os.NewFile(uintptr(pair[1]), "worker")
-	broker, quit := context.WithCancel(context.Background())
-	ctx, cancel := context.WithCancel(broker)
-	tr := newTrial(trialView{State: "login"}, nil, pipe, cancel, t.TempDir(), filepath.Join(t.TempDir(), "island-ai"))
-	tr.ownerCheck = func(dbus.Sender) bool { return true }
-	tr.quit = quit
-	dir := filepath.Join(t.TempDir(), "history")
-	tr.openHistory(dir, time.Now)
-	worker, served := make(chan struct{}), make(chan struct{})
-	var werr error
-	go func() {
-		defer close(worker)
-		werr = demoWorker(ctx, child, child, 0, newDemoAgent(time.Millisecond, forget))
-		_ = unix.Shutdown(pair[1], unix.SHUT_RDWR)
-	}()
+	started, served := make(chan struct{}), make(chan struct{})
+	b := broker.New(privateBus(t)(), broker.Config{
+		BusName:    trialName,
+		StateDir:   t.TempDir(),
+		RuntimeDir: t.TempDir(),
+		Limit:      trialLimit,
+		Owner:      func(dbus.Sender) bool { return true },
+		Start: func(work context.Context, _, _ string) (*broker.Run, error) {
+			ended := make(chan error, 1)
+			go func() {
+				err := demoWorker(work, child, child, 0, newDemoAgent(time.Millisecond, forget))
+				_ = unix.Shutdown(pair[1], unix.SHUT_RDWR)
+				ended <- err
+			}()
+			context.AfterFunc(work, func() { _ = unix.Shutdown(pair[0], unix.SHUT_RDWR) })
+			close(started)
+			return &broker.Run{Pipe: pipe, Wait: func() error { return <-ended }}, nil
+		},
+	})
+	ctx, quit := context.WithCancel(context.Background())
 	go func() {
 		defer close(served)
-		tr.serveWorker(broker, ctx, cancel, pipe, func() error { <-worker; return werr })
+		b.Serve(ctx)
 	}()
 	t.Cleanup(func() {
 		quit()
-		_ = unix.Shutdown(pair[0], unix.SHUT_RDWR)
-		<-worker
 		<-served
-		tr.closeHistory()
-		tr.cleanupStaging()
 		_ = pipe.Close()
 		_ = child.Close()
 	})
-	u := &chatUI{t: t, tr: tr, dir: dir}
-	u.until("signed in", func(c chatReply) bool { return c.State == "ready" })
+	// The history is open once the worker is asked for.
+	select {
+	case <-started:
+	case <-served:
+		t.Fatal("the broker ended")
+	case <-time.After(5 * time.Second):
+		t.Fatal("no worker was asked for")
+	}
+	u := &demoUI{t: t, b: b}
+	u.until("signed in", func(c demoReply) bool { return c.State == "ready" })
 	return u
 }
 
 // lastAnswer is the stored Markdown of the newest answer of a conversation.
-func lastAnswer(u *chatUI, chat string) string {
+func lastAnswer(u *demoUI, chat string) string {
 	u.t.Helper()
-	_, messages := u.stored(chat)
-	if len(messages) == 0 || messages[len(messages)-1].Role != "assistant" {
-		u.t.Fatalf("no answer in %+v", messages)
+	// Opened again, the page is the stored conversation with its numbers.
+	u.must("chat-new")
+	page := u.must("chat-open:" + chat)
+	var blocks []demoBlock
+	for page = u.state(); ; page = u.must("poll:" + page.Next) {
+		blocks = append(blocks, page.Blocks...)
+		if !page.More {
+			break
+		}
 	}
-	return messages[len(messages)-1].Text
+	if len(blocks) == 0 || blocks[len(blocks)-1].Role != "assistant" {
+		u.t.Fatalf("no answer in %+v", blocks)
+	}
+	return u.answer(chat, blocks[len(blocks)-1].Message)
 }
 
 func wantAll(t *testing.T, text string, parts ...string) {
@@ -124,9 +143,9 @@ func TestDemoOffersModelsAndEfforts(t *testing.T) {
 		t.Fatalf("models %v, model %q", models, now.Model)
 	}
 	u.must("model:gemini-4-neon")
-	u.until("neon", func(r chatReply) bool { return r.State == "ready" && r.Model == "gemini-4-neon" })
+	u.until("neon", func(r demoReply) bool { return r.State == "ready" && r.Model == "gemini-4-neon" })
 	u.must("effort:high")
-	u.until("high", func(r chatReply) bool { return r.State == "ready" })
+	u.until("high", func(r demoReply) bool { return r.State == "ready" })
 	var view struct{ Efforts []acp.Choice }
 	if err := json.Unmarshal([]byte(u.replies[len(u.replies)-1]), &view); err != nil {
 		t.Fatal(err)

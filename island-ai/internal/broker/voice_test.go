@@ -1,23 +1,21 @@
-package main
+package broker
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/acp"
 	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/voice"
 )
 
 const voiceHold = "\nexec /bin/sleep 10"
+
 const halfSecond = "head -c 15998 /dev/zero; printf '\\000\\100'"
 
 func fakeVoice(t *testing.T, body string) []string {
@@ -64,7 +62,7 @@ func voiceLogin(t *testing.T) *composeHarness {
 	h.tr.lockSubscribed = true
 	h.tr.microphoneCmd = func(context.Context, []string) string { return "mic" }
 	h.tr.recorder = voice.New(nil, nil)
-	if !h.tr.event(trialEvent{"caps", "audio"}) || !h.tr.event(trialEvent{"catalog", sampleCatalogJSON(defaultModelID, "medium")}) {
+	if !h.tr.event(trialEvent{Kind: "caps", Value: "audio"}) || !h.tr.event(trialEvent{Kind: "catalog", Value: sampleCatalogJSON(defaultModelID, "medium")}) {
 		t.Fatal("voice login")
 	}
 	return h
@@ -74,7 +72,7 @@ func voiceReady(t *testing.T, body string) *composeHarness {
 	t.Helper()
 	h := voiceLogin(t)
 	h.tr.recorder = voice.New(fakeVoice(t, body), fakeVoice(t, voiceHold))
-	if !h.tr.event(trialEvent{"ready", defaultModelID}) {
+	if !h.tr.event(trialEvent{Kind: "ready", Value: defaultModelID}) {
 		t.Fatal("ready rejected")
 	}
 	return h
@@ -104,48 +102,15 @@ func voiceReject(t *testing.T, h *composeHarness, verb, why string) {
 	}
 }
 
-func TestVoiceCapabilities(t *testing.T) {
-	for _, audio := range []bool{false, true} {
-		state := modelState{}
-		for attempt := range 2 {
-			init := `{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"promptCapabilities":{"image":true,"audio":` + strconv.FormatBool(audio) + `}},"authMethods":[{"id":"oauth-personal"}]}}` + "\n"
-			sess := `{"jsonrpc":"2.0","id":2,"result":{"sessionId":"chat","configOptions":[{"id":"m","category":"model","type":"select","currentValue":"gemini-4-hydrogen-medium","options":[{"value":"gemini-4-hydrogen-medium"}]}]}}` + "\n"
-			var wire, out bytes.Buffer
-			c := acp.New(io.NopCloser(strings.NewReader(init+sess)), nopSink{&wire})
-			if err := manualSessionIO(t.Context(), c, &out, io.Discard, &state, func(prompter) error { return nil }); err != nil {
-				t.Fatal(err)
-			}
-			var events []trialEvent
-			dec := json.NewDecoder(&out)
-			for dec.More() {
-				var ev trialEvent
-				if err := dec.Decode(&ev); err != nil {
-					t.Fatal(err)
-				}
-				events = append(events, ev)
-			}
-			if audio && attempt == 0 {
-				if len(events) == 0 || events[0] != (trialEvent{"caps", "audio"}) {
-					t.Fatal("missing initial caps")
-				}
-				events = events[1:]
-			}
-			if len(events) != 2 || events[0].Kind != "catalog" {
-				t.Fatalf("unexpected events after caps, audio=%v attempt=%d: %v", audio, attempt, events)
-			}
-		}
-	}
-}
-
 func TestVoiceInvalidCaps(t *testing.T) {
-	caps := trialEvent{"caps", "audio"}
+	caps := trialEvent{Kind: "caps", Value: "audio"}
 	for _, st := range []string{"connecting", "ready", "choose", "streaming", "interrupted", "limit", "failed", "closed"} {
 		if newComposeHarness(t, st, 0).tr.event(caps) {
 			t.Error("accepted caps in", st)
 		}
 	}
 	for _, value := range []string{"", "video", "Audio", "audio "} {
-		if newComposeHarness(t, "login", 0).tr.event(trialEvent{"caps", value}) {
+		if newComposeHarness(t, "login", 0).tr.event(trialEvent{Kind: "caps", Value: value}) {
 			t.Error("accepted", value)
 		}
 	}
@@ -153,7 +118,7 @@ func TestVoiceInvalidCaps(t *testing.T) {
 	if !h.tr.event(caps) || h.tr.event(caps) {
 		t.Error("caps must be single-use")
 	}
-	if h.tr.event(trialEvent{"ready", "fixture"}) {
+	if h.tr.event(trialEvent{Kind: "ready", Value: "fixture"}) {
 		t.Error("caps accepted for fixture")
 	}
 	if newModelHarness(t, "login", 0, sampleCatalogJSON(defaultModelID, "medium")).tr.event(caps) {
@@ -169,10 +134,10 @@ func TestVoiceMissingCapabilityAndSmoke(t *testing.T) {
 		model := "fixture"
 		if !fixture {
 			model = defaultModelID
-			h.tr.event(trialEvent{"catalog", sampleCatalogJSON(model, "medium")})
+			h.tr.event(trialEvent{Kind: "catalog", Value: sampleCatalogJSON(model, "medium")})
 		}
 		out := captureVoiceOutput(t, func() {
-			if !h.tr.event(trialEvent{"ready", model}) {
+			if !h.tr.event(trialEvent{Kind: "ready", Value: model}) {
 				t.Fatal("ready")
 			}
 			voiceReject(t, h, "rec-check", "InvalidAction")
@@ -185,7 +150,7 @@ func TestVoiceMissingCapabilityAndSmoke(t *testing.T) {
 				}
 			}
 		})
-		if fixture && out != "ISLAND_TRIAL ready\n" {
+		if fixture && out != logMark+"ready\n" {
 			t.Error("smoke output changed", out)
 		}
 	}
@@ -208,14 +173,14 @@ func TestVoiceFirstReady(t *testing.T) {
 		}
 		event := "ready"
 		if choose {
-			if !h.tr.event(trialEvent{"choose", "missing"}) {
+			if !h.tr.event(trialEvent{Kind: "choose", Value: "missing"}) {
 				t.Fatal("choose")
 			}
 			h.mustCall(t, "model:default")
 			event = "chosen"
 		}
 		out := captureVoiceOutput(t, func() {
-			if !h.tr.event(trialEvent{event, defaultModelID}) || calls != 1 || !h.tr.snapshotView().CanRecord {
+			if !h.tr.event(trialEvent{Kind: event, Value: defaultModelID}) || calls != 1 || !h.tr.snapshotView().CanRecord {
 				t.Fatalf("%s missed first check", event)
 			}
 			h.tr.panel.appendMessage("user", "text", "hi", "")
@@ -229,7 +194,7 @@ func TestVoiceFirstReady(t *testing.T) {
 				t.Fatal("missing requested check")
 			}
 		})
-		if !strings.HasPrefix(out, "ISLAND_TRIAL voice=ok\n") || strings.Count(out, "voice=") != 1 {
+		if !strings.HasPrefix(out, logMark+"voice=ok\n") || strings.Count(out, "voice=") != 1 {
 			t.Error(out)
 		}
 	}
@@ -239,11 +204,11 @@ func TestVoiceNeedsLockSubscription(t *testing.T) {
 	h := voiceLogin(t)
 	h.tr.lockSubscribed = false
 	out := captureVoiceOutput(t, func() {
-		if !h.tr.event(trialEvent{"ready", defaultModelID}) || voiceView(t, h, "rec-check").CanRecord {
+		if !h.tr.event(trialEvent{Kind: "ready", Value: defaultModelID}) || voiceView(t, h, "rec-check").CanRecord {
 			t.Fatal("recording available without subscription")
 		}
 	})
-	if strings.Count(out, "ISLAND_TRIAL voice=none") != 1 {
+	if strings.Count(out, logMark+"voice=none") != 1 {
 		t.Fatal(out)
 	}
 }
@@ -551,7 +516,7 @@ func TestVoiceTurn(t *testing.T) {
 			t.Fatal("turn left playback active")
 		}
 	})
-	if out != "ISLAND_TRIAL reserved=1\n" {
+	if out != logMark+"reserved=1\n" {
 		t.Error("unexpected output")
 	}
 }
@@ -575,7 +540,7 @@ func TestVoiceSessionEnd(t *testing.T) {
 					h.tr.mu.Lock()
 					h.tr.view.State, h.tr.view.Used = "streaming", trialLimit
 					h.tr.mu.Unlock()
-					if !h.tr.event(trialEvent{"done", ""}) {
+					if !h.tr.event(trialEvent{Kind: "done", Value: ""}) {
 						t.Fatal("limit")
 					}
 				default:

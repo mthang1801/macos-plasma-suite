@@ -42,6 +42,8 @@ done
 if [[ -L /usr/bin/ld && -e /etc/alternatives/ld ]]; then
     args+=(--ro-bind "$(readlink -f /usr/bin/ld)" /etc/alternatives/ld)
 fi
+# internal/ holds the broker and the worker since they left tests/agyvm: its
+# coverage total counts more code than figures from before.
 ISLAND_HOST_CANARY=1 bwrap "${args[@]}" -- /bin/bash -eu <<'SANDBOX'
     chmod 700 /run/test /home/test
     [[ ! -e /run/user && ! -e /run/dbus && ! -e /sys && ! -v ISLAND_HOST_CANARY ]] || exit 1
@@ -53,7 +55,7 @@ ISLAND_HOST_CANARY=1 bwrap "${args[@]}" -- /bin/bash -eu <<'SANDBOX'
         go mod download all
         go mod verify
         go vet ./...
-        go test -timeout=30s -coverpkg=./internal/... -coverprofile=/tmp/island.out -count=1 ./tests ./internal/mcp ./internal/attach ./internal/folders ./internal/pref ./internal/voice ./internal/history ./internal/text
+        go test -timeout=30s -coverpkg=./internal/... -coverprofile=/tmp/island.out -count=1 ./tests ./internal/mcp ./internal/attach ./internal/folders ./internal/pref ./internal/voice ./internal/history ./internal/text ./internal/broker ./internal/worker ./internal/tunnel
         go tool cover -func=/tmp/island.out | tail -1
         go test -timeout=60s -race -count=1 ./...
         CGO_ENABLED=0 go build -trimpath ./...

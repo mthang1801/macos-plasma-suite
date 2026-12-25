@@ -1,4 +1,4 @@
-package main
+package broker
 
 import (
 	"archive/zip"
@@ -501,7 +501,7 @@ func newHistHarness(t *testing.T, used int, now func() time.Time) *histHarness {
 
 func (x *histHarness) event(kind, value string) {
 	x.t.Helper()
-	if !x.tr.event(trialEvent{kind, value}) {
+	if !x.tr.event(trialEvent{Kind: kind, Value: value}) {
 		x.t.Fatalf("broker refused %s", kind)
 	}
 }
@@ -1153,7 +1153,7 @@ func TestLogoutWhileOpeningEndsAtOnce(t *testing.T) {
 		t.Fatal("history not locked:", err)
 	}
 	// The open ends after the sign-out.
-	x.tr.event(trialEvent{"opened", "sess-old"})
+	x.tr.event(trialEvent{Kind: "opened", Value: "sess-old"})
 	x.silent()
 	after, err := os.ReadFile(chatFile(t, x.dir, chat))
 	if err != nil || !bytes.Equal(stored, after) {
@@ -1307,7 +1307,7 @@ func TestNextTurnWaitsForTheStoredAnswer(t *testing.T) {
 	})
 	defer release()
 	done := make(chan bool, 1)
-	go func() { done <- x.tr.event(trialEvent{"done", ""}) }()
+	go func() { done <- x.tr.event(trialEvent{Kind: "done", Value: ""}) }()
 	select {
 	case <-entered:
 	case <-time.After(2 * time.Second):
@@ -1420,7 +1420,7 @@ func TestIDsNeverReachRepliesOrLogs(t *testing.T) {
 		r.close()
 		replies = r.replies
 	})
-	if worker == "" || !strings.Contains(output, "ISLAND_TRIAL") {
+	if worker == "" || !strings.Contains(output, logMark) {
 		t.Fatal("nothing to check")
 	}
 	secret := regexp.MustCompile(`\bs[0-9]+\b|s-gone|s-ended|s-other-worker|` + regexp.QuoteMeta(worker))
@@ -1668,7 +1668,7 @@ func TestSignalClosesTheStore(t *testing.T) {
 		// The test survives the signal even if the broker ignores it.
 		guard := make(chan os.Signal, 1)
 		signal.Notify(guard, sig)
-		ctx, stop := brokerContext()
+		ctx, stop := SignalContext()
 		if err := syscall.Kill(os.Getpid(), sig); err != nil {
 			t.Fatal(err)
 		}
@@ -1701,7 +1701,7 @@ func TestSignalClosesTheStore(t *testing.T) {
 		t.Fatalf("stored: %+v %v", msgs, err)
 	}
 	// What still comes from the worker changes nothing.
-	x.tr.event(trialEvent{"done", ""})
+	x.tr.event(trialEvent{Kind: "done", Value: ""})
 }
 
 func TestAnswerWithoutTextStillHasItsRow(t *testing.T) {
@@ -1989,7 +1989,7 @@ func TestSessionEndsOnceWhenCancelFails(t *testing.T) {
 		x.h.pr.Close()
 		x.must("cancel")
 		check(t, x, draft, unsentNotice)
-		x.tr.event(trialEvent{"cancelled", ""}) // too late
+		x.tr.event(trialEvent{Kind: "cancelled", Value: ""}) // too late
 		x.tr.failSession("transport")
 		check(t, x, draft, unsentNotice)
 	})
@@ -2152,7 +2152,7 @@ func TestSessionEndsOnceWhenTheLockFails(t *testing.T) {
 				t.Fatalf("on disk: %s", msgs[0].Text)
 			}
 			// session.sh says the history stays readable on this line.
-			if strings.HasPrefix(order, "lock") && (strings.Contains(output, "worker-ended") || !strings.Contains(output, "ISLAND_TRIAL discarded")) {
+			if strings.HasPrefix(order, "lock") && (strings.Contains(output, "worker-ended") || !strings.Contains(output, logMark+"discarded")) {
 				t.Fatalf("output:\n%s", output)
 			}
 		})
@@ -2265,7 +2265,7 @@ func TestSessionIDMustFitTheStore(t *testing.T) {
 		x.must("chat-open:" + chat)
 		x.turn("nữa")
 		x.expect("open", "sess-old")
-		if got := x.tr.event(trialEvent{"opened", strings.Repeat("s", c.size)}); got != c.ok {
+		if got := x.tr.event(trialEvent{Kind: "opened", Value: strings.Repeat("s", c.size)}); got != c.ok {
 			t.Fatalf("%d bytes accepted: %v", c.size, got)
 		}
 		if c.ok {
@@ -2601,8 +2601,8 @@ func TestSignOutNeverLooksCompleteWhenItIsNot(t *testing.T) {
 		line     string
 		not      string
 	}{
-		{"still not locked", false, 82, "ISLAND_TRIAL history=not-locked", "history=closed"},
-		{"locked at the end", true, 0, "ISLAND_TRIAL history=closed", ""},
+		{"still not locked", false, 82, logMark + "history=not-locked", "history=closed"},
+		{"locked at the end", true, 0, logMark + "history=closed", ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			dial := privateBus(t)
@@ -3104,7 +3104,7 @@ func TestHistoryWorksWhenFailedOrAtTheLimit(t *testing.T) {
 				t.Fatalf("login %s: %q", req, errName)
 			}
 		}
-		h.tr.event(trialEvent{"ready", "fixture"})
+		h.tr.event(trialEvent{Kind: "ready", Value: "fixture"})
 		u.old(h.tr.worker, "s1", "một", "đáp")
 		u.must("logout")
 		for _, req := range blockedReqs {
@@ -4689,7 +4689,7 @@ func TestAnswerAndRateRefusedAndErrors(t *testing.T) {
 				t.Fatalf("login %s: %q", req, errName)
 			}
 		}
-		h.tr.event(trialEvent{"ready", "fixture"})
+		h.tr.event(trialEvent{Kind: "ready", Value: "fixture"})
 		chat, _, msg := u.oldExact(h.tr.worker, "s1", "một", "đáp")
 		u.must("logout")
 		signedOutReqs := []string{

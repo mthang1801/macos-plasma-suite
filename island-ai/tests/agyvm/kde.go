@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+
+	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/tunnel"
 )
 
 const kdeRunner = "/run/island/probe"
@@ -92,7 +94,7 @@ func kde(action string) int {
 		return 73
 	}
 	defer web.Close()
-	go serveLimited(ctx, web, 8, func(_ context.Context, c net.Conn) {
+	go tunnel.Serve(ctx, web, 8, func(_ context.Context, c net.Conn) {
 		c.SetDeadline(time.Now().Add(4 * time.Second))
 		name := browserTarget(c)
 		if name == "" {

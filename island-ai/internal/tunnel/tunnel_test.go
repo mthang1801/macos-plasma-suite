@@ -49,7 +49,7 @@ func TestOfflineChannelDoesNotDial(t *testing.T) {
 	} {
 		a, b := net.Pipe()
 		done := make(chan string, 1)
-		go func() { done <- Channel(t.Context(), a, "fixture") }()
+		go func() { done <- Channel(t.Context(), a, "fixture", nil) }()
 		b.SetDeadline(time.Now().Add(time.Second))
 		fmt.Fprintf(b, "CONNECT %s:443 HTTP/1.1\r\nHost: %s:443\r\n\r\nping", tc.host, tc.host)
 		data, err := io.ReadAll(b)
