@@ -53,6 +53,24 @@ type chatReply struct {
 	Blocks                    []chatBlock
 }
 
+// narrowPipe makes the pipe to the worker hold one page and returns a text that
+// does not fit in it: the write then waits for a reader, and attaching the text
+// stays short with -race.
+func narrowPipe(t *testing.T, pw *os.File) string {
+	t.Helper()
+	raw, err := pw.SyscallConn() // Fd would take the deadlines away
+	if err == nil {
+		control := raw.Control(func(fd uintptr) {
+			_, err = unix.FcntlInt(fd, unix.F_SETPIPE_SZ, os.Getpagesize())
+		})
+		err = errors.Join(control, err)
+	}
+	if err != nil {
+		t.Fatal("narrow the pipe:", err)
+	}
+	return strings.Repeat("a", 2*os.Getpagesize())
+}
+
 // chatUI is the panel's side of the D-Bus call.
 type chatUI struct {
 	t       *testing.T
@@ -71,9 +89,11 @@ func (u *chatUI) dispatchTimed(req string) (string, *dbus.Error, error) {
 		raw, derr = u.tr.Dispatch(":1.ui", req)
 		close(returned)
 	}()
+	// This finds a call that hangs. It does not measure speed: an attach takes
+	// seconds with -race on a busy machine.
 	select {
 	case <-returned:
-	case <-time.After(3 * time.Second):
+	case <-time.After(20 * time.Second):
 		return "", nil, fmt.Errorf("%.40s: Dispatch did not return", req)
 	}
 	if derr != nil {
@@ -359,11 +379,13 @@ func newChatRig(t *testing.T, a *scriptAgent) *chatRig {
 
 func newChatRigUsed(t *testing.T, a *scriptAgent, used int) *chatRig {
 	t.Helper()
-	return newChatRigFor(t, a, used, time.Hour)
+	return newChatRigFor(t, a, used, func(broker context.Context) (context.Context, context.CancelFunc) {
+		return context.WithTimeout(broker, time.Hour)
+	})
 }
 
-// newChatRigFor gives the worker a time after which it is killed.
-func newChatRigFor(t *testing.T, a *scriptAgent, used int, life time.Duration) *chatRig {
+// newChatRigFor takes what makes the worker's time: it is killed when that ends.
+func newChatRigFor(t *testing.T, a *scriptAgent, used int, life func(context.Context) (context.Context, context.CancelFunc)) *chatRig {
 	t.Helper()
 	pair, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_CLOEXEC|unix.SOCK_NONBLOCK, 0)
 	if err != nil {
@@ -371,7 +393,7 @@ func newChatRigFor(t *testing.T, a *scriptAgent, used int, life time.Duration) *
 	}
 	pipe, child := os.NewFile(uintptr(pair[0]), "ui"), os.NewFile(uintptr(pair[1]), "worker")
 	broker, quit := context.WithCancel(context.Background())
-	ctx, cancel := context.WithTimeout(broker, life)
+	ctx, cancel := life(broker)
 	tr := newTrial(trialView{State: "login", Used: used}, nil, pipe, cancel, t.TempDir(), filepath.Join(t.TempDir(), "island-ai"))
 	tr.ownerCheck = func(dbus.Sender) bool { return true }
 	tr.quit = quit
@@ -533,7 +555,7 @@ func (x *histHarness) silent() {
 func TestMessageIsOnDiskBeforeTheWorkerGetsIt(t *testing.T) {
 	x := newHistHarness(t, 0, nil)
 	// Too large for the pipe: the write waits until the test reads.
-	x.attach(x.note("big.txt", strings.Repeat("a", 200<<10)))
+	x.attach(x.note("big.txt", narrowPipe(t, x.h.pw)))
 	x.turn("Ghi trước khi gửi")
 	first := make([]byte, 1)
 	_ = x.h.pr.SetReadDeadline(time.Now().Add(2 * time.Second))
@@ -1165,7 +1187,7 @@ func TestWorkerDeathAtEveryStepOfATurn(t *testing.T) {
 		x := newHistHarness(t, 0, nil)
 		chat := x.old(x.tr.worker, "sess-old", "trước", "rồi")
 		x.must("chat-open:" + chat)
-		x.attach(x.note("big.txt", strings.Repeat("a", 200<<10)))
+		x.attach(x.note("big.txt", narrowPipe(t, x.h.pw)))
 		return x, chat
 	}
 	t.Run("before opened", func(t *testing.T) {
@@ -1501,11 +1523,43 @@ func TestWorkerEndSavesTheLiveAnswer(t *testing.T) {
 	readable(t, r, chat, "assistant: một phần")
 }
 
+// handTime is a worker's time that runs out when the test says so.
+type handTime struct {
+	context.Context // for Deadline and Value
+	done            chan struct{}
+	once            sync.Once
+	err             error // set before done is closed
+}
+
+func (h *handTime) end(err error) {
+	h.once.Do(func() {
+		h.err = err
+		close(h.done)
+	})
+}
+
+func (h *handTime) Done() <-chan struct{} { return h.done }
+
+func (h *handTime) Err() error {
+	select {
+	case <-h.done:
+		return h.err
+	default:
+		return nil
+	}
+}
+
 // A worker out of time is one that ended.
 func TestWorkerTimeoutKeepsTheBroker(t *testing.T) {
 	a := newScriptAgent(t)
-	r := newChatRigFor(t, a, 0, 3*time.Second)
+	var worker *handTime
+	r := newChatRigFor(t, a, 0, func(broker context.Context) (context.Context, context.CancelFunc) {
+		worker = &handTime{Context: broker, done: make(chan struct{})}
+		context.AfterFunc(broker, func() { worker.end(context.Canceled) })
+		return worker, func() { worker.end(context.Canceled) }
+	})
 	chat := r.answered("một").Chat
+	worker.end(context.DeadlineExceeded)
 	if code := r.ended(); code != 79 || r.worker.Err() != context.DeadlineExceeded {
 		t.Fatalf("exit code %d, %v", code, r.worker.Err())
 	}
@@ -1678,10 +1732,19 @@ func TestNothingIsSentOnceTheStoreIsClosed(t *testing.T) {
 func TestOldRequestsStillRecord(t *testing.T) {
 	a := newScriptAgent(t)
 	var once sync.Once
+	// The answers to "một" and "ba" wait until the reply to send has been
+	// checked: a finished answer would leave nothing streaming.
+	checked := make(chan struct{})
 	a.answer = func(text string, send func(string), _ <-chan struct{}) {
 		reply := "đáp"
 		if text == "hai" {
 			once.Do(func() { reply = strings.Repeat("x", trialOutput+1) })
+		} else {
+			select {
+			case <-checked:
+			case <-a.done:
+				return
+			}
 		}
 		send(reply)
 	}
@@ -1691,6 +1754,7 @@ func TestOldRequestsStillRecord(t *testing.T) {
 	if reply := r.must("send:một"); reply.State != "streaming" || reply.Used != 1 {
 		t.Fatalf("send: %+v", reply)
 	}
+	checked <- struct{}{}
 	first := r.idle().Chat
 	r.must("send:hai")
 	r.until("interrupted", func(c chatReply) bool { return c.State == "interrupted" && c.Live == "" })
@@ -1701,6 +1765,7 @@ func TestOldRequestsStillRecord(t *testing.T) {
 	if reply := r.must("send:ba"); reply.State != "streaming" || reply.Used != 3 {
 		t.Fatalf("send after reset: %+v", reply)
 	}
+	checked <- struct{}{}
 	last := r.idle()
 	_, blocks, _ := r.read()
 	text := blockText(blocks)
@@ -1779,7 +1844,7 @@ func wait(t *testing.T, done chan struct{}) {
 func (x *histHarness) draft() []stagedItem {
 	x.t.Helper()
 	picture := mustWriteFile(x.t, x.t.TempDir(), "a.png", testPNG(x.t, 8, 8))
-	items := x.attach(picture, x.note("big.txt", strings.Repeat("a", 200<<10))).Items
+	items := x.attach(picture, x.note("big.txt", narrowPipe(x.t, x.h.pw))).Items
 	if len(items) != 2 || items[0].Thumb == "" {
 		x.t.Fatalf("draft: %+v", items)
 	}

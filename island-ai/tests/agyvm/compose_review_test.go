@@ -85,7 +85,7 @@ func TestAttachSurvivesReset(t *testing.T) {
 func TestLogoutDuringSendStaysClosed(t *testing.T) {
 	h := newComposeHarness(t, "ready", 0)
 	h.mustCall(t, "share-accept")
-	rep := mustAttach(t, h, mustWriteFile(t, t.TempDir(), "a.txt", bytes.Repeat([]byte("a"), 200<<10)))
+	rep := mustAttach(t, h, mustWriteFile(t, t.TempDir(), "a.txt", []byte(narrowPipe(t, h.pw))))
 	done := make(chan string, 1)
 	go func() {
 		raw, _ := h.call(t, mustTurnJSON("a", []string{rep.Items[0].ID}, false))
