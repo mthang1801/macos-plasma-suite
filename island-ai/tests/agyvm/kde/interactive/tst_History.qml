@@ -259,6 +259,15 @@ Item {
             return chat
         }
 
+        // Layouts place their items in polishes that no fixed wait promises.
+        function waitUntilLaidOut() {
+            let top = popupLayout
+            while (top.parent)
+                top = top.parent
+            const owes = item => isPolishScheduled(item) || Array.prototype.some.call(item.children, owes)
+            tryVerify(() => !owes(top), 1000)
+        }
+
         function findByName(node, target, seen, includeHidden) {
             if (!node || (!includeHidden && !node.visible) || seen.indexOf(node) !== -1)
                 return null
@@ -2291,6 +2300,10 @@ Item {
             wait(40)
         }
 
+        readonly property string signOutKeptText: "Bạn sẽ không mở lại được lịch sử hiện tại. Lịch sử này không bị xóa mà vẫn nằm trên đĩa, không mã hóa."
+        // Said only where the history can be opened.
+        readonly property string signOutAdviceText: " Nếu muốn xóa, hãy bấm Hủy rồi xóa lịch sử trước khi đăng xuất."
+
         function test_sign_out_asks_first_data() {
             const rows = []
             for (const byKey of [false, true])
@@ -2310,7 +2323,7 @@ Item {
             const asked = findByName(chat, "aiShareNotice", [], false)
             verify(asked !== null, "the question is on the page")
             compare(findByName(asked, "aiShareTitle", [], false).text, "Đăng xuất?")
-            compare(findByName(asked, "aiShareText", [], false).text, "Bạn sẽ không mở lại được lịch sử hiện tại.")
+            compare(findByName(asked, "aiShareText", [], false).text, signOutKeptText + signOutAdviceText)
             const cancel = findByName(asked, "aiShareCancel", [], false)
             const confirm = findByName(asked, "aiSignOutConfirm", [], false)
             compare(findByName(asked, "aiShareConfirm", [], false), null)
@@ -2352,6 +2365,104 @@ Item {
             const gear = findByName(chat, "aiHeaderSettings", [], false)
             tryCompare(gear, "activeFocus", true, 500)
             compare(gear.visualFocus, d.byKey || d.answer === "escape")
+        }
+
+        function test_the_sign_out_question_offers_deletion_only_when_history_opens_data() {
+            return [{ tag: "ready", offers: true }, { tag: "sign-out-unfinished", offers: false },
+                    { tag: "login", offers: false }, { tag: "unreadable-reply", offers: false }]
+        }
+        function test_the_sign_out_question_offers_deletion_only_when_history_opens(d) {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            showPage(chat, "ready", 1, "chat-a", question())
+            if (d.tag === "sign-out-unfinished")
+                showPage(chat, "failed", 2, "", [errorRow(1, chat.signOutUnfinishedText)])
+            else if (d.tag === "login")
+                showPage(chat, "login", 1, "chat-a", question())
+            else if (d.tag === "unreadable-reply")
+                chat.protocolError()
+            compare(chat.historyAllowed, d.offers)
+            askToSignOut(chat, false)
+            compare(findByName(chat, "aiShareText", [], false).text,
+                    signOutKeptText + (d.offers ? signOutAdviceText : ""))
+        }
+
+        // New words under the pointer would move the buttons.
+        function test_the_sign_out_question_keeps_its_words_data() {
+            return [{ tag: "opened-with", offers: true }, { tag: "opened-without", offers: false }]
+        }
+        function test_the_sign_out_question_keeps_its_words(d) {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            showPage(chat, "ready", 1, "chat-a", question())
+            const unfinish = () => showPage(chat, "failed", 2, "", [errorRow(1, chat.signOutUnfinishedText)])
+            const recover = () => showPage(chat, "ready", 3, "chat-a", question())
+            if (!d.offers)
+                unfinish()
+            askToSignOut(chat, false)
+            const words = () => findByName(chat, "aiShareText", [], false).text
+            const asked = signOutKeptText + (d.offers ? signOutAdviceText : "")
+            compare(words(), asked)
+
+            if (d.offers)
+                unfinish()
+            else
+                recover()
+            compare(chat.historyAllowed, !d.offers, "the state did change")
+            compare(chat.shareNoticeMode, "signout")
+            compare(words(), asked)
+            // Asked again from the menu: it is the same question, still open.
+            askToSignOut(chat, false)
+            compare(words(), asked)
+            // The next one is decided anew.
+            chat.closeShareNotice(false)
+            askToSignOut(chat, false)
+            compare(words(), signOutKeptText + (d.offers ? "" : signOutAdviceText))
+        }
+
+        function test_the_sign_out_question_can_be_read_whole_data() {
+            return [{ tag: "366", w: 366, h: 350, mustScroll: false }, { tag: "600", w: 600, h: 472, mustScroll: false },
+                    { tag: "200", w: 366, h: 200, mustScroll: true }]
+        }
+        function test_the_sign_out_question_can_be_read_whole(d) {
+            const chat = loadDrawn({ theme: "light", w: d.w, h: d.h })
+            chat.transportEnabled = true
+            showPage(chat, "ready", 1, "chat-a", question())
+            askToSignOut(chat, false)
+            waitUntilLaidOut()
+
+            const notice = findByName(chat, "aiShareNotice", [], false)
+            const body = findByName(notice, "aiShareBody", [], false)
+            const words = findByName(notice, "aiShareText", [], false)
+            const cancel = findByName(notice, "aiShareCancel", [], false)
+            const confirm = findByName(notice, "aiSignOutConfirm", [], false)
+            compare(words.text, signOutKeptText + signOutAdviceText)
+            const on = (item, ref) => item.mapToItem(ref, 0, 0, item.width, item.height)
+            const whole = on(notice, chat)
+            verify(whole.y >= 0 && whole.y + whole.height <= d.h + 0.5, "the notice is on the tab")
+            const view = on(body, notice)
+            for (const button of [cancel, confirm]) {
+                const r = on(button, notice)
+                verify(r.x >= 0 && r.x + r.width <= notice.width + 0.5
+                    && r.y >= 0 && r.y + r.height <= notice.height + 0.5, button.text + " is inside the notice")
+                verify(view.y + view.height <= r.y + 0.5, "the words end above " + button.text)
+            }
+            verify(on(cancel, notice).x + cancel.width <= on(confirm, notice).x + 0.5)
+            // Across: wrapped within the view.
+            verify(words.contentWidth <= words.width + 0.5 && on(words, body).x + words.width <= body.width + 0.5)
+            const first = on(words, body).y
+            verify(first >= -0.5 && first + chat.theme.bodyLine <= body.height + 0.5, "the first line is in view")
+            // Down: all of it shows, or the keys reach the last word.
+            const cut = on(words, body).y + words.height > body.height + 0.5
+            if (d.mustScroll)
+                verify(cut, "too short for the words")
+            if (cut) {
+                verify(body.interactive, "the words scroll")
+                tryCompare(cancel, "activeFocus", true)
+                for (let i = 0; i < 40; ++i)
+                    keyClick(Qt.Key_Down)
+                fuzzyCompare(on(words, body).y + words.height, body.height, 0.5, "the keys reach the last word")
+            }
         }
 
         function test_the_question_before_sign_out_outlives_a_change_of_files() {

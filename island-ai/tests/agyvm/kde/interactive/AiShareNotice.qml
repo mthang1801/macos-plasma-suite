@@ -8,6 +8,8 @@ Rectangle {
     required property AiTheme theme
     property string mode: "consent" // "consent", "secret" or "signout"
     property string secretNames: ""
+    // Before sign-out: deleting is advised only where the history can be opened.
+    property bool canDeleteHistory: false
 
     // With the question the pressed button belongs to.
     signal accepted(string asked)
@@ -108,7 +110,8 @@ Rectangle {
             x: 12
             y: title.y + title.height + 4
             width: title.width
-            text: notice.isSignOut ? "Bạn sẽ không mở lại được lịch sử hiện tại."
+            text: notice.isSignOut ? ("Bạn sẽ không mở lại được lịch sử hiện tại. Lịch sử này không bị xóa mà vẫn nằm trên đĩa, không mã hóa."
+                    + (notice.canDeleteHistory ? " Nếu muốn xóa, hãy bấm Hủy rồi xóa lịch sử trước khi đăng xuất." : ""))
                 : notice.isSecret
                 ? (notice.secretNames + " có thể chứa khóa hoặc mật khẩu. Nội dung gửi tới Google không thể thu hồi. Sửa tệp xong, hãy gỡ rồi đính kèm lại.")
                 : "Nội dung tệp, ảnh và ghi âm bạn đính kèm sẽ được gửi tới Gemini qua tài khoản Google của bạn. Google có thể lưu lại theo cài đặt tài khoản. Không thu hồi được sau khi gửi."

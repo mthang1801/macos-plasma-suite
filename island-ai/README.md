@@ -2477,7 +2477,7 @@ It exists only in the VM trial.
 
 ### Checks
 
-* 19,044 Qt Quick results pass, none fail, over Basic, Fusion and the KDE desktop
+* 19,125 Qt Quick results pass, none fail, over Basic, Fusion and the KDE desktop
   style at 100%, 150% and 200%.
 * The offline suite passes. Statement coverage of `internal/` is 89.8%.
 * The headless VM run passes 13 of 13 steps: two conversations, rename, archive

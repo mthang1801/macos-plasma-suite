@@ -214,6 +214,8 @@ Item {
     property string revokedToken: ""
     property string shareNoticeMode: ""
     readonly property bool shareNoticeOpen: shareNoticeMode.length > 0
+    // Decided as the sign-out question opens: new words would move its buttons.
+    property bool signOutOffersDelete: false
     property var dockNoticeLines: []
     property bool dockNoticeTight: false
     property string dockNoticeGlyph: "warn"
@@ -1053,6 +1055,8 @@ Item {
         clearDockNotice()
         // The question takes the recorder's place; the clip is kept, as on leaving the tab.
         if (mode === "signout") {
+            if (shareNoticeMode !== "signout")
+                signOutOffersDelete = historyAllowed
             const queued = requestQueue.find(isTurnRequest)
             if (inFlightTurn || queued)
                 revokedToken = inFlightTurn ? String(inFlightTurn.Token || "") : turnToken(queued)
@@ -3348,6 +3352,7 @@ Item {
                             - (attachStrip.visible ? attachStrip.implicitHeight + dockLayout.spacing : 0))
                         mode: chat.shareNoticeMode
                         secretNames: chat.secretItemNames()
+                        canDeleteHistory: chat.signOutOffersDelete
                         // A press meant for one question never answers another.
                         onAccepted: asked => {
                             if (asked === chat.shareNoticeMode)

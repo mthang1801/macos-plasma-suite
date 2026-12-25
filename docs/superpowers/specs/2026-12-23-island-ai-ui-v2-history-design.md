@@ -119,7 +119,7 @@ Approved by the owner on 24 December 2026. They are not in the drawing. Signing 
 | 4 | Answer interrupted | Câu trả lời bị ngắt. Lượt này vẫn được tính và không tự gửi lại. |
 | 5 | Model change failed | Không đổi được mô hình. Bắt đầu cuộc mới để tiếp tục. |
 | 6 | Sign-out not finished | Chưa khóa được lịch sử nên chưa đăng xuất xong. Hãy bấm Đăng xuất lại. |
-| 7 | Question before sign-out | Đăng xuất? Bạn sẽ không mở lại được lịch sử hiện tại. (buttons "Hủy" and "Đăng xuất") |
+| 7 | Question before sign-out (content approved by the owner 2026-12-25; the last sentence is left out when the history cannot be opened) | Đăng xuất? Bạn sẽ không mở lại được lịch sử hiện tại. Lịch sử này không bị xóa mà vẫn nằm trên đĩa, không mã hóa. Nếu muốn xóa, hãy bấm Hủy rồi xóa lịch sử trước khi đăng xuất. (buttons "Hủy" and "Đăng xuất") |
 | 8 | Another export is running | Đang tạo tệp khác. |
 | 9 | Empty archive page | Chưa có cuộc nào được lưu trữ. |
 | 10 | Message empty or too long | Chưa gửi được. Tin nhắn trống hoặc quá dài, hãy sửa rồi gửi lại. |
