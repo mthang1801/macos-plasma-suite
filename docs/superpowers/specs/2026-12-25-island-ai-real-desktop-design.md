@@ -1,6 +1,6 @@
 # Island AI on the owner's own desktop: chat first
 
-Status: written for approval by the owner. The choices marked *owner* were made on 25 December 2026, one question at a time. The others are the builder's calls and are listed at the end.
+Status: approved by the owner on 25 December 2026. The choices marked *owner* were made on 25 December 2026, one question at a time. The others are the builder's calls and are listed at the end.
 
 ## Why
 
@@ -74,7 +74,7 @@ Checked on this computer, without reading anything secret: `agy login --status` 
 * **Đăng xuất** in Island becomes **Ngắt kết nối**: it ends the CLI, deletes Island's CLI home and locks the history, with the question asked today. It never runs `agy logout`, so terminal and IDE stay signed in. **Kết nối lại** takes one click.
 * If the owner signs out or changes the account in the terminal, Island follows at the next start of the CLI. Island cannot see which account it is.
 
-**Checked first, before anything is built:** that `agy acp` with a home of its own finds this sign-in through the door, and that the door lets nothing else through. No message is needed for it. If it does not work, the owner is asked again; the fallback is a sign-in of Island's own.
+**Tried first, on 25 December 2026, with `agy` 1.6.4 and no message:** with the door closed `agy acp` in the sandbox answered "sign-in required"; with it open it opened a session in 1.4 seconds and listed six Gemini models. Of six programs on the session bus only the password store could be reached, and no folder of the owner. The terminal stayed signed in.
 
 ### 3. What the CLI itself keeps
 
