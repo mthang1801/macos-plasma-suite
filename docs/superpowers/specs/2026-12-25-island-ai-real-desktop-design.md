@@ -1,6 +1,6 @@
 # Island AI on the owner's own desktop: chat first
 
-Status: draft, not yet approved. The choices marked *owner* were made on 25 December 2026, one question at a time. The others are the builder's calls and are listed at the end.
+Status: written for approval by the owner. The choices marked *owner* were made on 25 December 2026, one question at a time. The others are the builder's calls and are listed at the end.
 
 ## Why
 
@@ -31,6 +31,7 @@ The AI tab works, but only in a VM that throws everything away. The owner wants 
 | Number of messages | No limit of its own. When Google says the quota is used up, Island says so and stops. It does not resend, change the model or use paid credits |
 | History | Plain text, readable by this user only. The disk of this computer is not encrypted; the owner knows |
 | CLI version | Always the installed, newest `agy`. No pinned copy |
+| Long answers | As in Claude Desktop: no fixed time, stop by button, **Tiếp tục** when one is too long |
 | Features | All that the VM has now |
 
 ## Approaches
@@ -98,11 +99,15 @@ The owner chose the newest version, so Island must notice a change by itself.
 
 ### 7. Limits of one message
 
+The owner wants this as in Claude Desktop: an answer runs until it is finished or the owner presses **Dừng**.
+
 | | Trial | Now |
 |---|---|---|
-| Time for an answer | 65 seconds, then it is cut | **open, asked of the owner** |
-| Length of an answer | 32 KiB, then the session breaks off | **open, asked of the owner** |
+| Time for an answer | 65 seconds, then it is cut | No limit while something arrives. After 3 minutes without any sign from the CLI the connection counts as lost; what came is kept |
+| Length of an answer | 32 KiB, then the session breaks off | 1 MiB, only as a guard for memory and disk. What came is kept, the session goes on, and a button **Tiếp tục** asks for the rest |
 | Length of a question | 4 KiB; longer text goes in as a file | stays |
+
+The history, the paging to the tab and the download must carry answers of that size. Step 2 measures drawing, scrolling and memory with answers of 32 KiB, 256 KiB and 1 MiB. If 1 MiB is not smooth, the guard is lowered to the largest size that is, and the owner is told.
 
 ### 8. Older faults to fix first
 
@@ -135,4 +140,4 @@ Targets: no process of Island AI when unused; at most 1 GiB with the CLI running
 
 ## Calls made by the builder
 
-1. Approach A. 2. Sign-in in a Konsole window instead of in the tab. 3. The CLI starts on need and not when the tab opens. 4. Tool calls are counted first and stopped later. 5. Removing keeps conversations unless told otherwise, and always deletes sign-in and settings. 6. `install.sh` puts the tab back. 7. No real message before step 4. 8. Signing in again after an expired sign-in keeps the conversations.
+1. Approach A. 2. Sign-in in a Konsole window instead of in the tab. 3. The CLI starts on need and not when the tab opens. 4. Tool calls are counted first and stopped later. 5. Removing keeps conversations unless told otherwise, and always deletes sign-in and settings. 6. `install.sh` puts the tab back. 7. No real message before step 4. 8. Signing in again after an expired sign-in keeps the conversations. 9. The 3 minutes and 1 MiB of part 7.
