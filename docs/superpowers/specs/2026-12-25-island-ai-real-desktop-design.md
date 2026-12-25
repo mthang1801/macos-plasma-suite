@@ -10,7 +10,7 @@ The AI tab works, but only in a VM that throws everything away. The owner wants 
 
 * The AI tab in the Island of this one computer, with attachments, `@`, model choice, voice clips and history (*owner*).
 * One command switches it on, one removes it. The shared installer still gives everybody five tabs (*owner*).
-* Nothing runs in the background while the tab is not used.
+* It works on in the background and is as safe as Claude Desktop and Antigravity (*owner*); see part 9.
 
 ## Not in this step
 
@@ -19,7 +19,7 @@ The AI tab works, but only in a VM that throws everything away. The owner wants 
 
 ## What would make it a failure
 
-* The owner's `agy` in the terminal, `~/.gemini` or its sign-in is read, changed or signed out.
+* The owner's `agy` in the terminal is signed out, or its settings and conversations in `~/.gemini` are read or changed.
 * An error in the tab freezes or stops Plasma.
 * A message is sent that the owner did not send.
 
@@ -27,7 +27,7 @@ The AI tab works, but only in a VM that throws everything away. The owner wants 
 
 | Topic | Decision |
 |---|---|
-| Account | The main account. Island keeps its own sign-in, made once by the owner. The sign-in of the terminal is not copied or shared |
+| Account | The main account, with the sign-in that `agy` already has on this computer. No second sign-in (changed by the owner the same day; the first choice was a sign-in of Island's own) |
 | Number of messages | No limit of its own. When Google says the quota is used up, Island says so and stops. It does not resend, change the model or use paid credits |
 | History | Plain text, readable by this user only. The disk of this computer is not encrypted; the owner knows |
 | CLI version | Always the installed, newest `agy`. No pinned copy |
@@ -51,48 +51,55 @@ The AI tab works, but only in a VM that throws everything away. The owner wants 
 * It is a systemd user service `macos-island-ai.service`, started by D-Bus when the tab asks for it. It is not enabled at login and does not restart by itself.
 * Limits as measured in the VM: `MemoryHigh=640M`, `MemoryMax=1G`, `TasksMax=256`, `CPUQuota=50%`.
 * The CLI starts with the first need: typing, the model list, or continuing a conversation. Reading the history does not start it. Today the history is refused until the CLI is ready, so this needs a new state, "ready, CLI not started".
-* The CLI ends after 180 seconds without use, the helper after 300 seconds. A turn, a recording, an unsent attachment, a download or an open sign-in counts as use. The 40 minutes of the trial go away.
+* **Closing the tab stops nothing.** An answer goes on when the Island is closed or another tab is shown, and is there when the tab opens again. If the tab is not in view when it ends or fails, a Plasma notification says so, without any text of the conversation; a click opens it. **Dừng** is the only thing that ends an answer early.
+* The helper stays until the owner logs out of the computer. It is small. The CLI is the large part: it stays loaded for 30 minutes after the last use and is then let go to give the memory back. The next message loads it again. A turn, a recording, an unsent attachment and a download count as use. The 40 minutes of the trial go away.
+* Nothing starts at login. The first opening of the AI tab starts the helper.
 * **New: several runs of the CLI in one helper.** Today a helper has one run, and stored conversations can be continued only within it. From now on a conversation belongs to the CLI's home, and the next message opens its session again in a new run. With a real account this was never tried; step 4 does.
 * If the session cannot be opened, the tab says that Gemini no longer has the earlier messages, as today.
-* When the helper ends for lack of use while the tab is open, the page stays as it is. The next action starts the helper and reopens that conversation. Today the page would be cleared.
+* If the helper ends while the tab is open, by a fault or a stop, the page stays as it is. The next action starts the helper and reopens that conversation. Today the page would be cleared.
 * Before the CLI starts, the helper looks at the free memory. If one start does not fit, it says so and starts nothing.
 * Its socket goes to `$XDG_RUNTIME_DIR/island-ai/egress/`, a folder with nothing else in it, because the sandbox sees that folder. It is made, and a stale one replaced, only after the helper owns its bus name.
 * Connections through the proxy lost their end with the 40 minutes. They get an idle limit, so that dead ones after suspend or a change of network do not fill the four places.
 * The number of answers kept in memory because the disk refused them gets a fixed limit; so far the five messages limited it.
 
-### 2. Sign-in and sign-out
+### 2. The shared sign-in
 
-* The CLI gets a home of its own, `$XDG_STATE_HOME/island-ai/cli/`, folders `0700`, files `0600`. It is the only folder of the computer the sandbox can write to. Today that home is thrown away with each run; now it stays.
-* Without a sign-in the tab shows **Đăng nhập với Google**. The button opens a Konsole window with `island-ai login`. That runs the official login of `agy` **in Island's sandbox, home and proxy, never plain `agy`**, whose default folder is the terminal's own sign-in. The owner opens its link in the browser and pastes the code into that window. Island never sees the code. The chat CLI is stopped meanwhile, and Konsole does not count against the limits of the service.
+Checked on this computer, without reading anything secret: `agy login --status` says "signed in", and "not signed in" when it cannot reach the desktop's password store. So the sign-in is **not a file**. It lies in KWallet, as Google's documentation says for Linux, and App, IDE and CLI share it there.
+
+* The sandbox gets one door to the desktop: `xdg-dbus-proxy`, which lets through the password store `org.freedesktop.secrets` and nothing else of the session bus. The official `agy` fetches its own sign-in there. Island never asks the store for anything and never sees the sign-in.
+* **What this costs:** the password store does not separate programs. Behind that door `agy` could ask for any password kept in KWallet. Every program of the owner can do that today, `agy` in the terminal included, so it is no new power on this computer, but the sandbox is weaker by this one point.
+* The CLI still gets a home of its own for conversations and settings, `$XDG_STATE_HOME/island-ai/cli/`, folders `0700`, files `0600`. Settings, rules, plugins and MCP servers of the terminal do not reach Island, and Island's do not reach the terminal. Paid credits are off in Island's settings, whatever the terminal uses.
 * The present worker demands a signed-out, almost empty home and always signs in. Both demands go. The limit of 1,024 files goes too, or a home that grows would lock the owner out.
-* No keyring is reachable from the sandbox. The sign-in must be assumed to lie unencrypted in that folder. Island checks owner and rights of the files and never opens them.
-* When Google ends the sign-in, the same button signs in again, and conversations stay. Island cannot see which account was used, so the window says: the same account as before; for another one, sign out first.
-* **Đăng xuất** ends the CLI, deletes that folder and locks the history, with the question asked today. It does not touch the terminal's sign-in and does not revoke the access at Google.
+* If nobody is signed in, the tab says so with **Đăng nhập với Google**, which opens Konsole with the ordinary `agy login`. If KWallet is locked, KDE asks for its password as for any program, and the tab says what it waits for.
+* **Đăng xuất** in Island becomes **Ngắt kết nối**: it ends the CLI, deletes Island's CLI home and locks the history, with the question asked today. It never runs `agy logout`, so terminal and IDE stay signed in. **Kết nối lại** takes one click.
+* If the owner signs out or changes the account in the terminal, Island follows at the next start of the CLI. Island cannot see which account it is.
+
+**Checked first, before anything is built:** that `agy acp` with a home of its own finds this sign-in through the door, and that the door lets nothing else through. No message is needed for it. If it does not work, the owner is asked again; the fallback is a sign-in of Island's own.
 
 ### 3. What the CLI itself keeps
 
-The CLI keeps its own copy of every conversation in its home, and in one test also a file that had been sent. In the VM all of it vanished with the run; now it would stay after **Xóa**. So deleting a conversation must also delete the CLI's copy, with its attachments and logs. `agy conversations clean <id>` exists; whether it works for this home, and what it leaves behind, is **not yet checked** and is the first thing to find out. What cannot be removed is named in the delete question and on the privacy page, and signing out removes the whole home.
+The CLI keeps its own copy of every conversation in its home, and in one test also a file that had been sent. In the VM all of it vanished with the run; now it would stay after **Xóa**. So deleting a conversation must also delete the CLI's copy, with its attachments and logs. `agy conversations clean <id>` exists; whether it works for this home, and what it leaves behind, is **not yet checked** and is the first thing to find out. What cannot be removed is named in the delete question and on the privacy page, and **Ngắt kết nối** removes the whole home.
 
 ### 4. A new `agy` version
 
 The owner chose the newest version, so Island must notice a change by itself.
 
 * Setup stores where `agy` is, because a service does not find `~/.local/bin` by itself. At each start the helper opens that file, checks it and gives this very file to the sandbox.
-* If it differs from the last one that passed, a check runs first, in a fresh empty home, without an account and without a message: the sandbox holds, the CLI reads Island's settings, answers "sign-in required", and reports the expected abilities.
+* If it differs from the last one that passed, a check runs first, in a fresh empty home, with the door to the password store closed and without a message: the sandbox holds, the CLI reads Island's settings, answers "sign-in required", and reports the expected abilities.
 * If the check fails, sending is locked and the tab says **agy 1.x.y chưa dùng được với Island**, with **Thử lại**. The history stays readable. The terminal is not affected.
 * **The check cannot prove that the CLI obeys the ban on tools**, because that shows only in a real conversation. The sandbox covers this: it shows the CLI no file of the owner, and every permission it asks for is refused, as today.
 * What to do at a tool call is **decided after measuring**. Today a call is counted but never shown, and nobody knows whether an ordinary answer makes one; ending the turn at the first call might break ordinary chat. So the first real messages run with counting only, by number and kind, without content. If they show none, the first call ends the turn from then on, with **Đã dừng vì Gemini định dùng công cụ**. If they show some, the owner decides.
 
 ### 5. Isolation
 
-* The same sandbox as in the VM: no home, no desktop, no session bus, no network of its own. The way out is Island's proxy to the seven Google hosts on port 443. Private addresses are refused.
+* The same sandbox as in the VM: no home, no desktop, no network of its own, and of the session bus only the password store (part 2). The way out is Island's proxy to the seven Google hosts on port 443. Private addresses are refused.
 * That is one layer fewer than in the VM, where a firewall stood behind the proxy. The proxy's own check of addresses is the only guard, so its tests are part of every step. That the sandbox has no network card is checked at each start.
 * The check at start asks for the right owner and rights of the home instead of an empty one, and works for any user ID, not only 1000.
 
 ### 6. The tab
 
 * `scripts/setup-island-ai.sh` builds the helper, installs the service, and puts the tab into a copy of the Island with the patches that exist (`overlay-ui.sh`). Either all patches apply or nothing changes. It creates the folder for D-Bus services if there is none and makes the session bus read it, so that no new login is needed. It lists what is missing instead of installing it, and asks before it restarts Plasma.
-* `scripts/setup-island-ai.sh --remove` stops the service, removes program, service and tab, and deletes the sign-in and the settings (model, consent, paths of the `@` folders). It asks whether the conversations are to go too; the default is to keep them. It also works from a text console without Plasma.
+* `scripts/setup-island-ai.sh --remove` stops the service, removes program, service and tab, and deletes Island's CLI home and settings (model, consent, paths of the `@` folders). The sign-in of `agy` stays. It asks whether the conversations are to go too; the default is to keep them. It also works from a text console without Plasma.
 * `scripts/install.sh island` would take the tab away again. When Island AI is switched on, it rebuilds the helper and puts the tab back at its end, or leaves five tabs and says why: an old helper and a new tab do not understand each other. `uninstall.sh` calls `--remove`. These lines are agreed with the session that owns the installer.
 * The words "lượt thử", "máy ảo" and the count "2/5" go. The gear menu shows the state only.
 * Emergency stop: `systemctl --user mask --now --runtime macos-island-ai.service`. It holds until the next login, also when the open tab asks for the service again. A fault of the tab inside Plasma needs `--remove`.
@@ -114,30 +121,47 @@ The history, the paging to the tab and the download must carry answers of that s
 * One conversation file that is too large makes a whole zip fail.
 * Asking **Đăng xuất** twice from the gear menu leaves the focus on the gear, so Escape does not close the question.
 
+### 9. Compared with Claude Desktop and Antigravity
+
+From their public documentation, read on 25 December 2026, and from watching them on this computer. That Claude Desktop goes on in the tray after its window is closed comes from user reports, not from its documentation.
+
+| | Claude Desktop | Antigravity | Island AI |
+|---|---|---|---|
+| Window closed | Goes on in the tray | Not found in its documentation | Answers go on, a notification at the end |
+| Sign-in | Its own | One for App, IDE and CLI, in the password store | The same one as Antigravity |
+| Default | Asks before each edit and command | "Request Review": commands in a sandbox without network, everything else asks | This step: no tools at all. Agent step: **Ask Review**, the same idea |
+| More freedom | Accept edits, Plan, Auto | Auto | Agent step: **Auto**, for one task and one scope |
+| No questions at all | Bypass, meant for VMs | Turbo | Not offered |
+| The program itself | Runs with the rights of the user | Runs with the rights of the user; only commands are in the sandbox | In a sandbox as a whole |
+
+For the agent step this fixes the direction: the project folder becomes visible in the sandbox, first for reading, then for writing; commands run in it without network unless asked; `~/.ssh`, `.env` files and stored Git passwords stay closed, as in Antigravity's sandbox. Its details get a design of their own.
+
 ## How it is proven
 
 Each step ends with tests seen red first, a review and a report. The next begins only when it passes.
 
 | Step | What | Where |
 |---|---|---|
+| 0 | The shared sign-in through the door: `agy acp` opens a session and lists its models. No message | The owner's desktop, no installation |
 | 1 | Move the code. Nothing changes to see: all present tests, the 13 history steps and the memory runs pass as before | VM |
-| 2 | Service, own home, start and stop on need, version check, tool stop, new texts, both older faults | VM, scripted agent |
+| 2 | Service, own home, shared sign-in, answers in the background, notification, letting the CLI go, version check, long answers, new texts, both older faults | VM, scripted agent |
 | 3 | Install, use, update, remove, install again. Kill the helper in a turn, in a recording and in a download. A full disk, no network, suspend, a change of network, a CLI home with many files, the first start without a new login. 40 memory cycles. After removal nothing of it is left except the conversations, if kept | VM, installed as on the desktop |
-| 4 | Read the Antigravity terms again. Then, with the owner present: the owner confirms that paid credits are off at Google, install, sign-in by the owner, a clip recorded and played back without sending, and at most 6 real messages: answer, picture with a PDF chosen by `@`, voice clip, a request to read a file (must be refused), after a restart of the CLI and a change of model, after a new login to the computer. Tool calls are counted in each | The owner's desktop |
-| 5 | One day of ordinary use. Passed if Plasma did not stop or freeze, no message was lost or sent twice, no process was left after the idle time, and the memory targets hold | The owner's desktop |
+| 4 | Read the Antigravity terms again. Then, with the owner present: the owner confirms that paid credits are off at Google, install, a clip recorded and played back without sending, and at most 6 real messages: answer, picture with a PDF chosen by `@`, voice clip, a request to read a file (must be refused), after a restart of the CLI and a change of model, after a new login to the computer. Tool calls are counted in each | The owner's desktop |
+| 5 | One day of ordinary use. Passed if Plasma did not stop or freeze, no message was lost or sent twice, an answer finished with the tab closed, the CLI was let go after 30 minutes, the terminal stayed signed in, and the memory targets hold | The owner's desktop |
 
 Step 4 needs the owner's yes for the installation, the Plasma restart and the messages, asked at that time.
 
-Targets: no process of Island AI when unused; at most 1 GiB with the CLI running; plasmashell at most 128 KiB more per opening. The first opening adds about 19 to 32 MiB to plasmashell, which stay until Plasma restarts; first answer after an idle stop measured and reported, no target yet.
+Targets: no process before the first use after login; the helper alone at most 40 MiB; at most 1 GiB with the CLI running; plasmashell at most 128 KiB more per opening. The first opening adds about 19 to 32 MiB to plasmashell, which stay until Plasma restarts; first answer after an idle stop measured and reported, no target yet.
 
 ## Differences from the 16 December design
 
 * That design wants no daily account before G4. The owner decided on the main account, for one computer.
-* It wants a locked sign-in where storage cannot be shown to be safe. Here the folder's rights are the only protection.
+* It keeps the desktop's password store away from the CLI. Here the CLI reaches it, because the owner wants one sign-in for all.
 * It limits the processor per process group. Here one limit covers all, as measured in the trial.
+* It lets the helper go after five minutes. Here it stays until logout, as Claude Desktop does, and only the CLI is let go.
 * It wants the helper to start only with a message. Here opening the tab starts it, because the history is read by the helper. The CLI still waits for need, but typing is enough.
 * An unsent attachment keeps the helper alive, because it is held in its memory.
 
 ## Calls made by the builder
 
-1. Approach A. 2. Sign-in in a Konsole window instead of in the tab. 3. The CLI starts on need and not when the tab opens. 4. Tool calls are counted first and stopped later. 5. Removing keeps conversations unless told otherwise, and always deletes sign-in and settings. 6. `install.sh` puts the tab back. 7. No real message before step 4. 8. Signing in again after an expired sign-in keeps the conversations. 9. The 3 minutes and 1 MiB of part 7.
+1. Approach A. 2. The door to the password store with `xdg-dbus-proxy`. 3. The CLI starts on need and not when the tab opens. 4. Tool calls are counted first and stopped later. 5. Removing keeps conversations unless told otherwise, and always deletes Island's settings and CLI home, never the sign-in. 6. `install.sh` puts the tab back. 7. No real message before step 4. 8. The helper stays until logout, the CLI for 30 minutes. 9. The 3 minutes and 1 MiB of part 7.
