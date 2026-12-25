@@ -2880,6 +2880,152 @@ Item {
             verify(found.length === 0, found.join("\n"))
         }
 
+        // ---- the offline page offers to try again ----
+
+        readonly property var lost: ({ isError: true, value: "", error: { name: "org.freedesktop.DBus.Error.ServiceUnknown" } })
+
+        function goOffline(w, h) {
+            host.width = w
+            loadChat(h, false)
+            loader.Layout.preferredHeight = h
+            chat.availableHeight = h
+            scene.queuedReplies = [lost]
+            chat.transportEnabled = true
+            tryCompare(chat, "phase", "offline", 2000)
+            tryCompare(chat, "pending", false, 2000)
+            waitForPolish(popupLayout)
+            wait(40)
+            waitUntilLaidOut()
+            Window.window.requestActivate()
+            tryVerify(() => Window.window.active, 500)
+            return findAgentPanel(chat, [])
+        }
+
+        // Whole inside the panel, and below what stands above it.
+        function seenWhole(item, panel) {
+            const r = item.mapToItem(panel, 0, 0, item.width, item.height)
+            const list = findByName(panel, "transcript", [], false)
+            const notice = list.headerItem && list.headerItem.visible ? list.headerItem.height : 0
+            return r.x >= -0.5 && r.x + r.width <= panel.width + 0.5
+                && r.y >= notice - 0.5 && r.y + r.height <= panel.height + 0.5
+        }
+
+        function test_the_offline_page_offers_to_try_again_data() {
+            const rows = []
+            for (const [w, h] of [[366, 350], [600, 472]])
+                for (const by of ["pointer", "Return", "Enter", "Space"])
+                    rows.push({ tag: by + "-" + w + "x" + h, w: w, h: h, by: by })
+            return rows
+        }
+        function test_the_offline_page_offers_to_try_again(d) {
+            failOnWarning(/Binding loop|TypeError|ReferenceError|QQmlVMEMetaObject|Cannot read|Cannot assign/)
+            const panel = goOffline(d.w, d.h)
+            const button = findByName(panel, "aiEmptyAction", [], false)
+            verify(button !== null, "missing aiEmptyAction")
+            const words = findByName(panel, "aiEmptyText", [], false)
+            verify(words !== null && words.text.indexOf("Thử lại") !== -1)
+            compare(button.text, "Thử lại")
+            compare(button.Accessible.name, "Thử lại")
+            compare(button.enabled, true)
+            compare(button.height, chat.theme.control)
+            verify(Qt.colorEqual(button.contentItem.color, chat.theme.accent))
+            verify(seenWhole(words, panel) && seenWhole(button, panel), "cut off")
+            const under = words.mapToItem(panel, 0, words.height).y
+            fuzzyCompare(button.mapToItem(panel, 0, 0).y, under + chat.theme.gap, 1)
+            fuzzyCompare(button.mapToItem(panel, button.width / 2, 0).x,
+                         words.mapToItem(panel, words.width / 2, 0).x, 1)
+
+            // What the menu entry does: one call, and the next one waits for its end.
+            scene.sentRequests = []
+            scene.holdReplies = true
+            scene.queuedReplies = [lost]
+            const press = () => {
+                if (d.by === "pointer") {
+                    mouseClick(button)
+                } else {
+                    button.forceActiveFocus(Qt.TabFocusReason)
+                    keyClick(Qt["Key_" + d.by])
+                }
+            }
+            press()
+            compare(scene.sentRequests, ["poll:0:0"])
+            compare(chat.pending, true)
+            compare(button.enabled, false, "off while a try is running")
+            verify(Qt.colorEqual(button.contentItem.color, chat.theme.disabled))
+            mouseClick(button)
+            keyClick(Qt.Key_Return)
+            compare(scene.sentRequests, ["poll:0:0"])
+            scene.holdReplies = false
+            scene.flushHeldReplies()
+            tryCompare(chat, "pending", false, 2000)
+            compare(button.enabled, true)
+
+            // A broker that answers takes the button away.
+            scene.queuedReplies = [{ isError: false,
+                value: JSON.stringify({ State: "ready", Model: "fixture", Used: 2, Next: "0:0", More: false, Blocks: [], Delta: "" }) }]
+            waitForPolish(popupLayout)
+            press()
+            tryCompare(chat, "phase", "ready", 2000)
+            compare(findByName(panel, "aiEmptyAction", [], false), null)
+        }
+
+        function test_the_offline_button_is_reached_by_tab() {
+            const panel = goOffline(366, 350)
+            const button = findByName(panel, "aiEmptyAction", [], false)
+            verify(button !== null, "missing aiEmptyAction")
+            const gear = findByName(chat, "aiHeaderSettings", [], false)
+            const page = findByName(panel, "transcriptFocus", [], false)
+            gear.forceActiveFocus(Qt.TabFocusReason)
+            keyClick(Qt.Key_Tab)
+            tryCompare(button, "activeFocus", true, 500)
+            verify(button.background.border.width > 0)
+            keyClick(Qt.Key_Tab)
+            tryCompare(page, "activeFocus", true, 500)
+            keyClick(Qt.Key_Backtab, Qt.ShiftModifier)
+            tryCompare(button, "activeFocus", true, 500)
+            keyClick(Qt.Key_Backtab, Qt.ShiftModifier)
+            tryCompare(gear, "activeFocus", true, 500)
+        }
+
+        function test_only_the_offline_page_has_the_button_data() {
+            return ["", "connecting", "choose", "ready", "streaming", "login", "interrupted", "limit", "failed", "closed"]
+                .map(phase => ({ tag: phase || "none", phase: phase }))
+        }
+        function test_only_the_offline_page_has_the_button(d) {
+            const panel = goOffline(366, 350)
+            verify(findByName(panel, "aiEmptyAction", [], false) !== null, "missing aiEmptyAction")
+            chat.phase = d.phase
+            waitForPolish(popupLayout)
+            compare(findByName(panel, "aiEmptyAction", [], false), null)
+        }
+
+        // Every height from the full one down: the words make way, never the button.
+        function test_in_a_low_window_the_text_goes_before_the_button_data() {
+            return [{ tag: "366", w: 366 }, { tag: "260", w: 260 }]
+        }
+        function test_in_a_low_window_the_text_goes_before_the_button(d) {
+            failOnWarning(/Binding loop|TypeError|ReferenceError|QQmlVMEMetaObject|Cannot read|Cannot assign/)
+            const panel = goOffline(d.w, 350)
+            const button = findByName(panel, "aiEmptyAction", [], false)
+            verify(button !== null, "missing aiEmptyAction")
+            let alone = 0
+            for (let h = 350; h >= 150; h -= 2) {
+                loader.Layout.preferredHeight = h
+                chat.availableHeight = h
+                waitForPolish(popupLayout)
+                waitUntilLaidOut()
+                if (panel.height < button.height)
+                    break
+                verify(seenWhole(button, panel), "the button is cut at " + h + " (panel " + panel.height + ")")
+                const words = findByName(panel, "aiEmptyText", [], false)
+                if (words)
+                    verify(seenWhole(words, panel), "the text is cut at " + h + " (panel " + panel.height + ")")
+                else
+                    ++alone
+            }
+            verify(alone > 0, "the text never made way")
+        }
+
         function test_short_panel_data() {
             const rows = []
             for (const [w, h] of [[366, 200], [260, 200], [366, 350]])

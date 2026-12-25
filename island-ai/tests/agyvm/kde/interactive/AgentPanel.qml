@@ -13,6 +13,8 @@ Item {
     signal rateRequested(int message, string value)
     property string placeholderTitle: ""
     property string placeholderText: ""
+    // null, or { text, enabled, run }: the button under the text of the empty page.
+    property var placeholderAction: null
     property string notice: ""
     property string errorNotice: ""
     property var errorActions: []
@@ -64,6 +66,17 @@ Item {
 
     function focusTranscript() {
         transcriptHost.forceActiveFocus(Qt.TabFocusReason)
+    }
+
+    // The button under the last error notice; false where there is none.
+    function focusNoticeAction(reason) {
+        const row = errorNoticeRow >= 0 ? transcript.itemAtIndex(errorNoticeRow) : null
+        const button = row && row.noticeStrip ? row.noticeStrip.actionAt(0) : null
+        if (!button)
+            return false
+        // Its strip brings it into view.
+        button.forceActiveFocus(reason)
+        return true
     }
 
     component AssistantHeader: Item {
@@ -211,10 +224,12 @@ Item {
     property string tipText: ""
     property bool tipShown: false
     readonly property bool isEmptyState: blockModel.count === 0 && !hasPreview && errorNotice.length === 0
+    // It gives way to what the empty page must show whole: its title, or its button.
     readonly property bool showTopNotice: notice.length > 0
-        && !(isEmptyState && placeholderTitle.length > 0 && height > 0
+        && !(isEmptyState && (placeholderTitle.length > 0 || placeholderAction !== null) && height > 0
              && transcript.headerItem
-             && height < transcript.headerItem.naturalHeight + emptyTitle.implicitHeight)
+             && height < transcript.headerItem.naturalHeight
+                + (placeholderTitle.length > 0 ? emptyTitle.implicitHeight : emptyAction.implicitHeight))
     property bool emptyFooterRetry: false
     property var codeHolders: []
     readonly property bool holdingCode: codeHolders.length > 0
@@ -1097,6 +1112,8 @@ Item {
         anchors.rightMargin: panel.theme.gutter
         clip: true
         visible: panel.height > 0 && panel.isEmptyState
+        // Over the transcript, which would take the presses on the button.
+        z: 1
 
         Column {
             id: emptyCol
@@ -1126,10 +1143,10 @@ Item {
             Text {
                 id: emptyText
                 objectName: "aiEmptyText"
-                // At low height the title comes first and whole; drop the second line if it would clip.
-                visible: panel.placeholderText.length > 0 && (emptyTitle.visible
-                    ? emptyBox.height >= emptyTitle.implicitHeight + panel.theme.gap + implicitHeight
-                    : emptyBox.height >= implicitHeight)
+                // At low height the title and the button come whole; drop this line if it would clip.
+                visible: panel.placeholderText.length > 0 && emptyBox.height >= implicitHeight
+                    + (emptyTitle.visible ? emptyTitle.implicitHeight + panel.theme.gap : 0)
+                    + (emptyAction.visible ? panel.theme.gap + emptyAction.implicitHeight : 0)
                 anchors.horizontalCenter: parent.horizontalCenter
                 width: Math.min(Math.ceil(implicitWidth), parent.width)
                 horizontalAlignment: Text.AlignHCenter
@@ -1142,6 +1159,18 @@ Item {
                 lineHeightMode: Text.FixedHeight
                 lineHeight: panel.theme.bodyLine
                 color: panel.theme.secondary
+            }
+
+            AiAction {
+                id: emptyAction
+                objectName: "aiEmptyAction"
+                visible: panel.placeholderAction !== null
+                anchors.horizontalCenter: parent.horizontalCenter
+                theme: panel.theme
+                text: panel.placeholderAction ? panel.placeholderAction.text : ""
+                enabled: panel.placeholderAction !== null && panel.placeholderAction.enabled
+                ink: enabled ? panel.theme.accent : panel.theme.disabled
+                onClicked: panel.placeholderAction.run()
             }
         }
     }

@@ -130,12 +130,17 @@ Item {
     // press on "Đăng xuất", which "Đóng và mở lại" under it would contradict.
     readonly property string signOutUnfinishedText: "Chưa khóa được lịch sử nên chưa đăng xuất xong. Hãy bấm Đăng xuất lại."
     readonly property string interruptedText: "Phiên bị ngắt. Bắt đầu cuộc mới để hỏi tiếp."
-    // The broker's last notice carries the button while the session is interrupted.
-    readonly property var noticeActions: phase !== "interrupted" ? []
+    // The broker's last notice carries the button it asks for: "Đăng xuất" where the menu has
+    // it too, or a new conversation while the session is interrupted.
+    readonly property var noticeActions: panel.lastErrorNotice === signOutUnfinishedText
+            && phase !== "offline" && phase !== "closed"
+        ? [{ text: "Đăng xuất", danger: true, run: () => chat.openShareNotice("signout", null, true) }]
+        : phase !== "interrupted" ? []
         : [{ text: "Bắt đầu cuộc mới", primary: true, run: () => { chat.newChat(true); chat.focusComposer() } }]
     readonly property var stripSpec: {
         const startNew = [{ text: "Bắt đầu cuộc mới", primary: true, run: () => chat.newChat(true) }]
-        const inNotice = noticeActions.length > 0 && panel.errorNoticeRow >= 0
+        // Only the interrupted session's button takes the place of one in the dock.
+        const inNotice = phase === "interrupted" && panel.errorNoticeRow >= 0
         // The dock shows this one whether or not the conversation holds the broker's notice of it.
         const interrupted = { kind: "error", text: interruptedText, actions: noticeActions, docked: true }
         const held = inNotice && !pageOwed && panel.lastErrorNotice === interruptedText
@@ -216,6 +221,8 @@ Item {
     readonly property bool shareNoticeOpen: shareNoticeMode.length > 0
     // Decided as the sign-out question opens: new words would move its buttons.
     property bool signOutOffersDelete: false
+    // It was asked by the button under the notice, not by the menu.
+    property bool signOutFromNotice: false
     property var dockNoticeLines: []
     property bool dockNoticeTight: false
     property string dockNoticeGlyph: "warn"
@@ -1037,7 +1044,7 @@ Item {
         }
     }
 
-    function openShareNotice(mode, turnObj) {
+    function openShareNotice(mode, turnObj, fromNotice) {
         // Nothing takes the place of the sign-out question: Send asks again.
         if (shareNoticeMode === "signout" && mode !== "signout")
             return
@@ -1057,6 +1064,7 @@ Item {
         if (mode === "signout") {
             if (shareNoticeMode !== "signout")
                 signOutOffersDelete = historyAllowed
+            signOutFromNotice = fromNotice === true
             const queued = requestQueue.find(isTurnRequest)
             if (inFlightTurn || queued)
                 revokedToken = inFlightTurn ? String(inFlightTurn.Token || "") : turnToken(queued)
@@ -1079,22 +1087,29 @@ Item {
             closeShareNotice(false)
     }
 
-    // byKey matters for the question before sign-out only, which the settings menu asked.
+    // byKey matters for the question before sign-out only, which the settings menu or the
+    // button under the notice asked.
     function closeShareNotice(restoreFocus, byKey) {
         const mode = shareNoticeMode
         shareNoticeMode = ""
         pendingShareTurn = null
         if (mode.length === 0 || !restoreFocus || disposed || !dockActive)
             return
-        if (mode === "signout")
-            headerRow.settingsButton.forceActiveFocus(byKey ? Qt.ShortcutFocusReason : Qt.OtherFocusReason)
-        else
+        if (mode !== "signout") {
             composer.forceActiveFocus()
+            return
+        }
+        const reason = byKey ? Qt.ShortcutFocusReason : Qt.OtherFocusReason
+        // The button may have gone while the question was open.
+        if (!signOutFromNotice || !panel.focusNoticeAction(reason))
+            headerRow.settingsButton.forceActiveFocus(reason)
     }
 
     function acceptShareNotice(byKey) {
         const mode = shareNoticeMode
         const turn = pendingShareTurn
+        // The notice goes with the sign-out, and its button with it.
+        signOutFromNotice = false
         closeShareNotice(mode === "signout", byKey)
         if (mode === "signout") {
             if (transportActive && phase !== "closed")
@@ -2810,13 +2825,15 @@ Item {
         id: itemsModel
     }
 
-    // Takes Esc before the popup that hosts the panel closes on it.
+    // Takes Esc before the popup that hosts the panel closes on it, until the end is answered.
     Shortcut {
         sequence: "Escape"
         context: Qt.WindowShortcut
         autoRepeat: false
-        enabled: chat.recordingActive && chat.dockActive
-        onActivated: chat.endRecording("rec-cancel")
+        enabled: (chat.recordingActive || chat.recEndRequested) && chat.dockActive
+        // It keeps the clip, like "Xong". A microphone that is not open yet has none: the
+        // start is dropped.
+        onActivated: chat.endRecording(chat.recording ? "rec-stop" : "rec-cancel")
     }
 
     FontMetrics {
@@ -3203,6 +3220,9 @@ Item {
                 : (chat.phase === "offline"
                     ? "Mở Konsole để bắt đầu hoặc nhấn Thử lại."
                     : chat.hasModelList ? "" : "Xác nhận trong Konsole và đăng nhập Google trong Firefox của máy ảo.")
+            // The button the text names, as in the menu.
+            placeholderAction: chat.phase === "offline"
+                ? { text: "Thử lại", enabled: !chat.pending, run: () => chat.reconnect() } : null
         }
 
         ColumnLayout {

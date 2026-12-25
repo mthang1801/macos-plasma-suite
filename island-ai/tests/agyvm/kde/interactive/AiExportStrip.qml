@@ -6,7 +6,7 @@ Rectangle {
     objectName: "aiExportStrip"
 
     required property AiTheme theme
-    // null, or { State, Done, Total, Name, Folder } as the broker sends it.
+    // null, or { State, Done, Total, Name, Folder, Damaged } as the broker sends it.
     property var exportState: null
     property string format: "zip"
 
@@ -22,11 +22,13 @@ Rectangle {
     property int savedDurationMs: 6000
     property int savedLeftMs: 0
     property double savedSince: 0
+    // The page holds the time too, while going away would move what is in use.
+    property bool held: false
     // The time stands still while nobody can see the strip, under the pointer, and
     // under a focus that came by key.
     readonly property bool savedRuns: done && damagedCount === 0 && !closeAsked
         && visible && Window.window !== null && Window.window.visible
-        && !pointer.hovered && !button.visualFocus
+        && !held && !pointer.hovered && !button.visualFocus
     // A single .md is written in a moment and there are no words for its progress.
     readonly property bool shows: !closeAsked && (done || failed || running && format !== "md")
     // One result, however often it is sent again.
@@ -77,7 +79,8 @@ Rectangle {
             savedTimer.start()
         } else if (!savedRuns && savedTimer.running) {
             savedTimer.stop()
-            savedLeftMs -= Date.now() - savedSince
+            // The wall clock may be set while it counts.
+            savedLeftMs = Math.max(1, savedLeftMs - Math.max(0, Date.now() - savedSince))
         }
     }
 

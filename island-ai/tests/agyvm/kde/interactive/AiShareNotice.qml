@@ -178,6 +178,9 @@ Rectangle {
             theme: notice.theme
             visible: notice.isSecret
             text: "Vẫn gửi"
+            // A key or password cannot be called back: red, like "Đăng xuất".
+            destructive: true
+            primary: false
             KeyNavigation.tab: cancelBtn
             KeyNavigation.backtab: cancelBtn
             onConfirmed: notice.accepted("secret")

@@ -15,7 +15,7 @@ Item {
     // The history page, while there is one.
     property Item page: null
 
-    // What the broker has: null, or { State, Done, Total, Name, Folder }.
+    // What the broker has: null, or { State, Done, Total, Name, Folder, Damaged }.
     property var broker: null
     // A download that was refused, or of which nothing is known: then Lost.
     property var failure: null

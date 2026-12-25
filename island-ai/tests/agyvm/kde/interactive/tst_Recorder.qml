@@ -747,7 +747,7 @@ Item {
             compare(verbs(), ["rec-start", "rec-stop"], "stopping never sends")
         }
 
-        function test_escape_cancels_only_the_recording_data() {
+        function test_escape_keeps_only_the_recording_data() {
             return [
                 { tag: "Xong", at: "aiRecordDone" },
                 { tag: "composer", at: "composer" },
@@ -758,7 +758,7 @@ Item {
             ]
         }
 
-        function test_escape_cancels_only_the_recording(data) {
+        function test_escape_keeps_only_the_recording(data) {
             failOnWarning(quiet)
             const chat = loadChat()
             const items = [fileItem("a", "a.txt")]
@@ -778,15 +778,57 @@ Item {
             }
             keyClick(Qt.Key_Escape)
             keyClick(Qt.Key_Escape)
-            waitForRequest("rec-cancel")
-            compare(verbs(), ["rec-start", "rec-cancel"])
+            waitForRequest("rec-stop")
+            compare(verbs(), ["rec-start", "rec-stop"])
             compare(scene.hostEscapes, 0, "Esc must not reach the panel")
             if (data.at === "menu")
                 compare(menu.opened, true, "Esc must not close another popup")
-            answer(view({ CanRecord: true, Items: items }))
+            answer(view({ CanRecord: true, Items: items.concat([clip()]) }))
             tryCompare(composer, "activeFocus", true, 500)
-            compare(byName(chat, "aiStripList").count, 1, "cards stay")
-            compare(verbs(), ["rec-start", "rec-cancel"], "a second Esc queues nothing")
+            compare(byName(chat, "aiStripList").count, 2, "the cards stay and the clip joins them")
+            verify(byName(cardOf(chat, "v1"), "aiItemRemove") !== null, "the clip can be removed")
+            compare(verbs(), ["rec-start", "rec-stop"], "a second Esc queues nothing, and nothing is sent")
+        }
+
+        // The window behind must not close under an Esc pressed once more.
+        function test_a_second_escape_while_the_end_is_on_its_way_data() {
+            return [{ tag: "sent", how: "sent" }, { tag: "behind-a-poll", how: "queued" },
+                    { tag: "behind-the-start", how: "start" },
+                    { tag: "the-microphone-did-not-open", how: "failed" }]
+        }
+
+        function test_a_second_escape_while_the_end_is_on_its_way(data) {
+            failOnWarning(quiet)
+            const chat = loadChat()
+            apply(chat, view({ CanRecord: true }))
+            const pending = data.how === "start" || data.how === "failed"
+            if (pending) {
+                click(byName(chat, "aiMic"))
+                waitForRequest("rec-start")
+            } else {
+                startRecording(chat)
+                if (data.how === "queued")
+                    waitForRequest("poll:")
+            }
+            keyClick(Qt.Key_Escape)
+            keyClick(Qt.Key_Escape)
+            compare(scene.hostEscapes, 0, "before the end is answered")
+            // A start that is still unanswered is dropped, as before; a clip is kept.
+            const end = pending ? "rec-cancel" : "rec-stop"
+            if (data.how === "queued")
+                answer(view(rec(1, 0)))
+            else if (data.how === "start")
+                answer(view(rec(0, 0)))
+            else if (data.how === "failed")
+                answer(view({ CanRecord: true, VoiceNotice: "microphone" }))
+            waitForRequest(end)
+            keyClick(Qt.Key_Escape)
+            compare(scene.hostEscapes, 0, "while the end is on its way")
+            compare(verbs().filter(v => v.indexOf("rec-") === 0), ["rec-start", end])
+            answer(view({ CanRecord: true }))
+            // Nothing is on its way any more: Esc belongs to the panel again.
+            keyClick(Qt.Key_Escape)
+            compare(scene.hostEscapes, 1)
         }
 
         function test_escape_before_the_broker_answers() {
@@ -866,7 +908,7 @@ Item {
             // The next recording can still be ended.
             startRecording(chat)
             keyClick(Qt.Key_Escape)
-            tryVerify(() => verbs().indexOf("rec-cancel") !== -1, 1000, JSON.stringify(verbs()))
+            tryVerify(() => verbs().indexOf("rec-stop") !== -1, 1000, JSON.stringify(verbs()))
         }
 
         function test_lost_microphone_hides_the_button_and_says_why() {
@@ -1064,17 +1106,24 @@ Item {
             compare(verbs(), data.want)
         }
 
-        function test_destroy_keeps_the_users_choice() {
+        function test_destroy_keeps_the_users_choice_data() {
+            return [{ tag: "Huỷ", want: "rec-cancel" }, { tag: "Esc", want: "rec-stop" }]
+        }
+
+        function test_destroy_keeps_the_users_choice(data) {
             failOnWarning(quiet)
             const chat = loadChat()
             apply(chat, view({ CanRecord: true }))
             startRecording(chat)
             waitForRequest("poll:")
-            keyClick(Qt.Key_Escape)
+            if (data.tag === "Esc")
+                keyClick(Qt.Key_Escape)
+            else
+                byName(chat, "aiRecordCancel").clicked()
             chatSentinel.createObject(chat)
             loader.setSource("")
             tryCompare(scene, "destroyedChats", 1, 2000)
-            compare(verbs(), ["rec-start", "rec-cancel"], "a cancelled clip is not kept")
+            compare(verbs(), ["rec-start", data.want], "a cancelled clip is not kept, another is")
         }
 
         function test_destroy_when_idle_or_already_stopping_sends_nothing() {
@@ -1689,7 +1738,8 @@ Item {
         }
 
         function test_recording_can_always_be_ended_data() {
-            return [{ tag: "Esc", want: "rec-cancel" }, { tag: "Xong", want: "rec-stop" }]
+            return [{ tag: "Esc", want: "rec-stop" }, { tag: "Xong", want: "rec-stop" },
+                    { tag: "Huỷ", want: "rec-cancel" }]
         }
 
         function test_recording_can_always_be_ended(data) {
@@ -1706,7 +1756,7 @@ Item {
             if (data.tag === "Esc")
                 keyClick(Qt.Key_Escape)
             else
-                click(byName(chat, "aiRecordDone"))
+                click(byName(chat, data.tag === "Xong" ? "aiRecordDone" : "aiRecordCancel"))
             compare(chat.queuedCount, 9)
             drain(rec(1, 0))
             verify(verbs().indexOf(data.want) !== -1, JSON.stringify(verbs()))

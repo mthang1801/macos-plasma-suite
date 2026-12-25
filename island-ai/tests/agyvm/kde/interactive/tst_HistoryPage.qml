@@ -5237,6 +5237,57 @@ Item {
             verify(took < 800, "the time began anew: " + took + " ms")
         }
 
+        // The time left never grows, whatever the wall clock does while it counts.
+        function test_the_saved_strip_waits_though_the_clock_is_set_back() {
+            const page = openPage(5)
+            const log = watchExport(page)
+            const strip = stripPart(page)
+            strip.savedDurationMs = 400
+            page.exportState = exportOf("done", 24)
+            waitForPolish(drawnPanel)
+            // As if the clock was set back by an hour since the count began.
+            strip.savedSince += 3600000
+            mouseMove(strip, 40, strip.height / 2)
+            verify(strip.savedLeftMs <= 400, "the time left grew to " + strip.savedLeftMs + " ms")
+            mouseMove(scene, 0, 0)
+            tryVerify(() => log.close === 1, 1500)
+        }
+
+        // The stack hangs from the bottom: a download strip that goes would take
+        // "Hoàn tác" away from under the pointer.
+        function test_the_saved_strip_waits_while_the_undo_is_in_use_data() {
+            return [{ tag: "pointer" }, { tag: "focus-by-key" }]
+        }
+
+        function test_the_saved_strip_waits_while_the_undo_is_in_use(d) {
+            const page = openPage(5)
+            const log = watchExport(page)
+            const strip = stripPart(page)
+            strip.savedDurationMs = 400
+            page.showUndo(hexId(99), "Đã cất")
+            page.exportState = exportOf("done", 24)
+            waitForPolish(drawnPanel)
+            const undo = findByName(page, "aiHistoryUndoStrip")
+            compare(undo.visible, true)
+            compare(strip.visible, true)
+            const button = undo.actionAt(0)
+            if (d.tag === "pointer")
+                mouseMove(button, button.width / 2, button.height / 2)
+            else
+                button.forceActiveFocus(Qt.TabFocusReason)
+            tryCompare(page, "undoHeld", true, 500)
+            const at = button.mapToItem(page, 0, 0).y
+            wait(800)
+            compare(log.close, 0, "the download strip left under the hand")
+            compare(button.mapToItem(page, 0, 0).y, at, "Hoàn tác moved")
+            if (d.tag === "pointer")
+                mouseMove(scene, 0, 0)
+            else
+                page.focusSearch()
+            tryCompare(page, "undoHeld", false, 500)
+            tryVerify(() => log.close === 1, 1500)
+        }
+
         // A file that was saved while there was no room has not been told yet.
         function test_a_strip_never_seen_keeps_all_of_its_time() {
             const page = openPage(5)

@@ -26,7 +26,7 @@ Item {
     property bool selectManyEnabled: true
     property bool downloadEnabled: true
     property bool deleteAllEnabled: true
-    // null, or { State, Done, Total, Name, Folder } as the broker sends it.
+    // null, or { State, Done, Total, Name, Folder, Damaged } as the broker sends it.
     property var exportState: null
     property string exportFormat: "zip"
     // A property of its own, so that a test can stand in for an input method.
@@ -1799,6 +1799,8 @@ Item {
             theme: history.theme
             exportState: history.exportState
             format: history.exportFormat
+            // "Hoàn tác" stands above it and would drop away if it went.
+            held: history.undoHeld
             onCancelRequested: history.exportCancelRequested()
             onCloseRequested: history.exportCloseRequested()
             onFolderRequested: folder => history.exportFolderRequested(folder)

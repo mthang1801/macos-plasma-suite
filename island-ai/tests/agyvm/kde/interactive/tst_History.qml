@@ -3677,6 +3677,156 @@ Item {
             compare(scene.sentRequests[0], "logout")
         }
 
+        readonly property string unfinishedText: "Chưa khóa được lịch sử nên chưa đăng xuất xong. Hãy bấm Đăng xuất lại."
+
+        // The notice asks for another press on "Đăng xuất" and has the button for it.
+        function test_the_unfinished_sign_out_notice_has_its_button_data() {
+            const rows = []
+            for (const w of [366, 600])
+                for (const by of ["pointer", "key"])
+                    for (const answer of ["escape", "cancel", "confirm"])
+                        rows.push({ tag: by + "-" + answer + "-" + w, byKey: by === "key", answer: answer, w: w })
+            return rows
+        }
+        function test_the_unfinished_sign_out_notice_has_its_button(d) {
+            host.width = d.w
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            showPage(chat, "failed", 2, "", [errorRow(1, unfinishedText)])
+            compare(chat.noticeActions.length, 1)
+            compare(chat.noticeActions[0].text, "Đăng xuất")
+            compare(chat.noticeActions[0].danger, true)
+            const actions = visibleActions(chat)
+            compare(actions.length, 1)
+            const button = actions[0]
+            compare(button.text, "Đăng xuất")
+            verify(Qt.colorEqual(button.contentItem.color, chat.theme.error), "red")
+            compare(button.contentItem.truncated, false)
+            const panel = findAgentPanel(chat, [])
+            const inPanel = () => {
+                const r = button.mapToItem(panel, 0, 0, button.width, button.height)
+                return r.x >= -0.5 && r.x + r.width <= panel.width + 0.5 && r.y >= -0.5 && r.y + r.height <= panel.height + 0.5
+            }
+            verify(inPanel(), "the button is cut off")
+
+            scene.sentRequests = []
+            if (d.byKey) {
+                findByName(chat, "transcriptFocus", [], false).forceActiveFocus(Qt.TabFocusReason)
+                keyClick(Qt.Key_Tab)
+                tryCompare(button, "activeFocus", true, 500)
+                keyClick(Qt.Key_Return)
+            } else {
+                mouseClick(button)
+            }
+            waitForPolish(popupLayout)
+            wait(40)
+            compare(chat.shareNoticeMode, "signout")
+            compare(findByName(chat, "aiShareTitle", [], false).text, "Đăng xuất?")
+            // The history cannot be opened any more, so nothing advises to delete it first.
+            compare(findByName(chat, "aiShareText", [], false).text, signOutKeptText)
+            const cancel = findByName(chat, "aiShareCancel", [], false)
+            compare(cancel.activeFocus, true)
+            verify(cancel.background.border.width > 0)
+            compare(scene.sentRequests.indexOf("logout"), -1, "nothing before the answer")
+
+            if (d.answer === "confirm") {
+                if (d.byKey) {
+                    keyClick(Qt.Key_Tab)
+                    keyClick(Qt.Key_Return)
+                } else {
+                    confirmSignOut(chat)
+                }
+                tryVerify(() => scene.sentRequests.indexOf("logout") !== -1, 1000)
+                // The button goes with the page: the focus rests where it stays.
+                tryCompare(findByName(chat, "aiHeaderSettings", [], false), "activeFocus", true, 500)
+                return
+            }
+            if (d.answer === "escape")
+                keyClick(Qt.Key_Escape)
+            else if (d.byKey)
+                keyClick(Qt.Key_Return)
+            else
+                mouseClick(cancel)
+            compare(chat.shareNoticeOpen, false)
+            // Back to the button that asked, with a ring only after a key.
+            tryCompare(button, "activeFocus", true, 500)
+            compare(button.visualFocus, d.byKey || d.answer === "escape")
+            waitForPolish(popupLayout)
+            wait(40)
+            verify(inPanel(), "the button that has the focus is out of sight")
+            compare(scene.sentRequests.indexOf("logout"), -1)
+        }
+
+        // The menu asked last, or the button is gone by the time of the answer.
+        function test_the_sign_out_question_goes_back_to_the_gear_data() {
+            return [{ tag: "menu-under-the-notice", how: "menu" }, { tag: "button-then-menu", how: "both" },
+                    { tag: "page-gone", how: "gone" }]
+        }
+        function test_the_sign_out_question_goes_back_to_the_gear(d) {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            showPage(chat, "failed", 2, "", [errorRow(1, unfinishedText)])
+            if (d.how !== "menu")
+                mouseClick(visibleActions(chat)[0])
+            if (d.how === "gone")
+                showPage(chat, "ready", 3, "chat-a", question())
+            else
+                askToSignOut(chat, false)
+            compare(chat.shareNoticeMode, "signout")
+            mouseClick(findByName(chat, "aiShareCancel", [], false))
+            compare(chat.shareNoticeOpen, false)
+            tryCompare(findByName(chat, "aiHeaderSettings", [], false), "activeFocus", true, 500)
+        }
+
+        function test_the_sign_out_button_goes_with_its_notice_data() {
+            return [{ tag: "a-later-notice" }, { tag: "a-later-message" }, { tag: "the-broker-is-lost" },
+                    { tag: "signed-in-again" }, { tag: "offline" }, { tag: "closed" }]
+        }
+        function test_the_sign_out_button_goes_with_its_notice(d) {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            showPage(chat, "failed", 2, "", [errorRow(1, unfinishedText)])
+            compare(visibleActions(chat).map(b => b.text), ["Đăng xuất"])
+            // Rows that are added after the one there.
+            const more = (state, rows) => {
+                scene.queuedReplies = [{ isError: false,
+                    value: pollViewReply(state, 2, "", (1 + rows.length) + ":0", rows) }]
+                chat.pollNow()
+                tryCompare(chat, "pending", false, 2000)
+                waitForPolish(popupLayout)
+                wait(40)
+            }
+            if (d.tag === "a-later-notice")
+                more("failed", [errorRow(2, "Không đọc được trả lời.")])
+            else if (d.tag === "a-later-message")
+                more("failed", [{ ID: 2, Conversation: 1, Role: "user", Kind: "text", Text: "Sau đó" }])
+            else if (d.tag === "the-broker-is-lost")
+                chat.disconnected()
+            else if (d.tag === "signed-in-again")
+                showPage(chat, "ready", 3, "chat-a", question())
+            else
+                more(d.tag, [])
+            waitForPolish(popupLayout)
+            wait(40)
+            const panel = findAgentPanel(chat, [])
+            if (d.tag === "offline" || d.tag === "closed") {
+                compare(chat.phase, d.tag)
+                compare(panel.countText(unfinishedText), 1, "the notice is still there")
+            }
+            compare(chat.noticeActions, [])
+            compare(visibleActions(chat).filter(b => b.text === "Đăng xuất"), [])
+        }
+
+        // The button belongs to the notice and changes no strip of the dock.
+        function test_the_sign_out_button_leaves_the_strip_as_it_was() {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            showPage(chat, "ready", 2, "chat-a", [errorRow(1, unfinishedText)], { Access: "ended" })
+            compare(findByName(chat, "aiStatusStrip", [], false).text,
+                    "Phiên cũ đã kết thúc. Bạn vẫn đọc được cuộc trò chuyện này.")
+            compare(visibleActions(chat).map(b => b.text), ["Đăng xuất", "Bắt đầu cuộc mới"])
+        }
+
         function test_new_chat_while_opening_and_queued_carry() {
             const chat = loadChat(false)
             chat.transportEnabled = true

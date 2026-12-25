@@ -979,6 +979,41 @@ Item {
             mouseClick(item)
         }
 
+        // A file that may hold a key is not sent by an ordinary step.
+        function test_only_the_button_that_sends_a_secret_is_red_data() {
+            const rows = []
+            for (const mode of ["consent", "secret"])
+                for (const dark of [true, false])
+                    rows.push({ tag: mode + (dark ? "-dark" : "-light"), mode: mode, dark: dark })
+            return rows
+        }
+        function test_only_the_button_that_sends_a_secret_is_red(d) {
+            if (!d.dark)
+                applyPalette("#141c2b", "#f5f7fa", "#f5f7fa")
+            const chat = loadChat(350, false)
+            chat.transportEnabled = true
+            tryCompare(chat, "pending", false, 2000)
+            chat.openShareNotice(d.mode, { Text: "x", Items: [], Confirm: false })
+            waitForPolish(popupLayout)
+            const notice = findByName(chat, "aiShareNotice", [], false)
+            const confirm = findByName(notice, "aiShareConfirm", [], false)
+            const cancel = findByName(notice, "aiShareCancel", [], false)
+            const red = d.mode === "secret"
+            compare(chat.theme.dark, d.dark)
+            compare(confirm.destructive, red)
+            compare(confirm.primary, !red)
+            compare(colorHex(confirm.background.color), colorHex(red ? chat.theme.error : chat.theme.accent))
+            compare(colorHex(confirm.contentItem.color), colorHex(chat.theme.accentText))
+            // It starts on "Hủy", as before, and Tab goes between the two.
+            tryCompare(cancel, "activeFocus", true, 500)
+            keyClick(Qt.Key_Tab)
+            tryCompare(confirm, "activeFocus", true, 500)
+            compare(confirm.background.border.width, 2)
+            compare(colorHex(confirm.background.border.color), colorHex(chat.theme.text))
+            keyClick(Qt.Key_Tab)
+            tryCompare(cancel, "activeFocus", true, 500)
+        }
+
         function test_send_with_items_consent_and_secret() {
             failOnWarning(/TypeError|ReferenceError|QQmlVMEMetaObject|Cannot read|Cannot assign/)
             const chat = loadChat(350, false)
