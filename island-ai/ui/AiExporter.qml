@@ -1,6 +1,7 @@
 import QtCore
 import QtQuick
 import QtQuick.Dialogs as Dialogs
+import "AiBus.js" as Bus
 import "AiExport.js" as AiExport
 
 // Downloads of stored conversations: the save dialog, the requests to the broker
@@ -192,7 +193,7 @@ Item {
         if (req === "export-cancel")
             cancelFailed()
         else if (req.indexOf("export:") === 0) {
-            const lost = errName.indexOf("org.example.") !== 0
+            const lost = errName.indexOf(Bus.errorPrefix) !== 0
             if (lost)
                 accepted(req)
             fail(sent, JSON.parse(req.slice(7)).Path, lost)

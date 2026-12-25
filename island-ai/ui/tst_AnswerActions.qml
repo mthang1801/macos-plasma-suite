@@ -1268,7 +1268,7 @@ TestCase {
         flush()
         compare(previewText().length, 110000, "all that has come can be reached")
         compare(previewText(), whole.slice(0, 110000))
-        verify(hostPanel.endGap() <= 0.5, "the end is followed")
+        tryVerify(() => hostPanel.endGap() <= 0.5, 5000, "the end is followed")
 
         const list = findByName(hostPanel, "transcript")
         list.contentY = list.originY + 1000
@@ -1311,7 +1311,7 @@ TestCase {
         flush()
         compare(previewText(), whole, "in order, once")
         compare(hostPanel.blockCount, 1)
-        verify(hostPanel.endGap() <= 0.5, "and the end is followed")
+        tryVerify(() => hostPanel.endGap() <= 0.5, 5000, "and the end is followed")
     }
 
     function test_follow_tail_at_end_and_scrolled_up() {

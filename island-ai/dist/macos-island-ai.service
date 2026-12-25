@@ -1,0 +1,26 @@
+# The helper of the AI tab. It is started over D-Bus when the tab is opened and
+# has no [Install] section: nothing enables it at login. Setup replaces
+# @ISLAND_AI@ with the path of the installed program.
+[Unit]
+Description=Island AI: the helper of the AI tab
+# The helper's own starts. That it gives up on a CLI that dies three times in a
+# minute is counted inside it and starts no unit.
+StartLimitIntervalSec=120
+StartLimitBurst=5
+
+[Service]
+Type=dbus
+BusName=com.macosglass.IslandAI1
+ExecStart=@ISLAND_AI@ serve
+TimeoutStopSec=15
+KillMode=mixed
+# The helper and the CLI with it.
+MemoryHigh=640M
+MemoryMax=1G
+TasksMax=256
+CPUQuota=50%
+OOMPolicy=continue
+# The options of systemd that make namespaces or filter system calls would get
+# in the way of bubblewrap, which makes the sandbox.
+NoNewPrivileges=yes
+UMask=0077

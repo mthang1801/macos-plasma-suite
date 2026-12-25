@@ -1117,7 +1117,7 @@ Item {
                 "Chạy trong môi trường cách ly, không dùng công cụ.", "Top notice remains intact")
 
             composer.text = "Nội dung lỗi"
-            scene.queuedReplies = [{ isError: true, value: "", error: { name: "org.example.InvalidTurn" } }]
+            scene.queuedReplies = [{ isError: true, value: "", error: { name: "com.macosglass.IslandAI1.Error.InvalidTurn" } }]
             chat.submit()
             tryCompare(chat, "pending", false, 2000)
             compare(findByName(list.footerItem, "liveNoticeText", [], false).text, "Chưa thực hiện được. Hãy thử lại.", "InvalidTurn error must render in liveNoticeText")

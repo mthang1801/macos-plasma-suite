@@ -10,7 +10,8 @@ goroot=$(go env GOROOT)
 stage=$(mktemp -d /tmp/island-tests.XXXXXXXX)
 trap 'rm -r -- "$stage"' EXIT
 mkdir "$stage/src"
-find . -type f \( -name '*.go' -o -name go.mod -o -name go.sum \) -exec cp --parents -- '{}' "$stage/src" \;
+# Tests also read the tab's files and the units of dist/.
+find . -type f \( -name '*.go' -o -name go.mod -o -name go.sum -o -path './ui/*' -o -path './dist/*' \) -exec cp --parents -- '{}' "$stage/src" \;
 
 # Stage only the pinned module archives, never the developer's whole Go cache.
 cache=$(go env GOMODCACHE)/cache/download
@@ -55,7 +56,7 @@ ISLAND_HOST_CANARY=1 bwrap "${args[@]}" -- /bin/bash -eu <<'SANDBOX'
         go mod download all
         go mod verify
         go vet ./... && go vet -tags guestcycle ./internal/broker ./tests/agyvm || exit 1
-        go test -timeout=30s -coverpkg=./internal/... -coverprofile=/tmp/island.out -count=1 ./tests ./internal/mcp ./internal/attach ./internal/folders ./internal/pref ./internal/voice ./internal/history ./internal/text ./internal/broker ./internal/worker ./internal/tunnel
+        go test -timeout=30s -coverpkg=./internal/... -coverprofile=/tmp/island.out -count=1 ./tests ./internal/mcp ./internal/attach ./internal/folders ./internal/pref ./internal/voice ./internal/history ./internal/text ./internal/broker ./internal/worker ./internal/tunnel ./internal/sandbox ./cmd/island-ai ./tests/internal/trialtunnel
         go tool cover -func=/tmp/island.out | tail -1
         go test -timeout=60s -race -count=1 ./...
         CGO_ENABLED=0 go build -trimpath ./...

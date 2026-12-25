@@ -12,7 +12,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/tunnel"
+	"github.com/mthang1801/macos-plasma-suite/island-ai/tests/internal/trialtunnel"
 )
 
 // QEMU listens inside the launcher's 0700 scratch directory. Authenticate
@@ -73,14 +73,14 @@ func run(pid int, mode string) bool {
 			kind := mode
 			if mode == "kde" {
 				if i > 12 {
-					if failure := tunnel.Channel(ctx, c, "browser", say); failure != "" && i == 13 {
+					if failure := trialtunnel.Channel(ctx, c, "browser", say); failure != "" && i == 13 {
 						fmt.Println("ISLAND_ACP browser_probe=" + failure)
 					}
 					return
 				}
 				kind = "prompt"
 			}
-			if failure := tunnel.Channel(ctx, c, kind, say); failure != "" {
+			if failure := trialtunnel.Channel(ctx, c, kind, say); failure != "" {
 				first.Do(func() {
 					fmt.Println("ISLAND_ACP bridge_failure=" + failure)
 					cancel()

@@ -2,6 +2,7 @@ package broker
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
@@ -69,14 +70,15 @@ type supervisor struct {
 	done   sync.WaitGroup  // the run goroutines
 
 	state    runState
-	run      int  // the number of the last run, 0 before the first
-	ready    bool // it has been on
-	released bool // it is ending because it was not used
-	excused  bool // ending it is not a death
-	audio    bool // it takes clips
-	wanted   bool // typing or the model list asked for the next one
-	cold     bool // the last one failed: typing alone starts none
-	stopped  bool // too many deaths: only the owner starts it again
+	run      int    // the number of the last run, 0 before the first
+	ready    bool   // it has been on
+	released bool   // it is ending because it was not used
+	excused  bool   // ending it is not a death
+	audio    bool   // it takes clips
+	wanted   bool   // typing or the model list asked for the next one
+	cold     bool   // the last one failed: typing alone starts none
+	stopped  bool   // too many deaths or a locked start: only the owner starts it again
+	lock     string // the word of a locked start
 	used     time.Time
 	deaths   []time.Time
 	idle     func() // stops the timer
@@ -205,7 +207,11 @@ func (t *Broker) drive(ctx context.Context, cancel context.CancelFunc, n int) {
 	defer t.sup.done.Done()
 	defer cancel()
 	failure := "transport"
+	var refused *Refused
 	run, err := t.startWithin(ctx)
+	if errors.As(err, &refused) {
+		failure = refused.Word
+	}
 	if err == nil {
 		t.pipeMu.Lock()
 		t.pipe, t.pipeRun = run.Pipe, n
@@ -224,7 +230,7 @@ func (t *Broker) drive(ctx context.Context, cancel context.CancelFunc, n int) {
 		t.pipeMu.Unlock()
 		_ = run.Wait()
 	}
-	t.settle(failure)
+	t.settle(failure, refused)
 }
 
 // endingLocked marks the run as one that takes nothing any more.
@@ -259,8 +265,8 @@ func (t *Broker) loseLocked(n int, excused bool) {
 }
 
 // settle takes stock of a run that has ended, and starts the next one if
-// something waits for it.
-func (t *Broker) settle(failure string) {
+// something waits for it. refused is what Start said if it would not start one.
+func (t *Broker) settle(failure string, refused *Refused) {
 	t.mu.Lock()
 	s := t.sup
 	s.state = runOff
@@ -281,8 +287,13 @@ func (t *Broker) settle(failure string) {
 	said := false
 	if failed {
 		t.log("session-failed=" + failure)
-		switch failure {
-		case "quota", "sign-in", "access", "model": // the account's, not the program's
+		switch {
+		case refused != nil: // no CLI was there to die
+			said = true
+			if refused.Lock {
+				s.stopped, s.lock = true, refused.Word
+			}
+		case failure == "quota", failure == "sign-in", failure == "access", failure == "model": // the account's, not the program's
 			said = true
 		default:
 			if !s.excused {
@@ -324,8 +335,12 @@ func (t *Broker) settle(failure string) {
 		t.endLiveAnswer(t.cutAnswerNotice())
 	}
 	if said {
+		notice := residentNotice(failure)
+		if refused != nil {
+			notice = refused.Notice
+		}
 		t.mu.Lock()
-		t.appendNotice(residentNotice(failure))
+		t.appendNotice(notice)
 		t.mu.Unlock()
 	}
 }

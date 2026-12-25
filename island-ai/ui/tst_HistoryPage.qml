@@ -516,7 +516,7 @@ Item {
                     Rev: 1
                 }, "")
             } else if (d.of === "history-error") {
-                sendReply(page, verb, null, "org.example.HistoryError")
+                sendReply(page, verb, null, "com.macosglass.IslandAI1.Error.HistoryError")
             } else if (d.of === "archive" || d.of === "archive-menu") {
                 sendReply(page, verb, {
                     Rows: archiveDataset(),
@@ -1487,7 +1487,7 @@ Item {
             verify(page.historyMenuOpen)
             tc.requests = []
             page.rev = 3
-            sendReply(page, tc.requests[0], null, "org.example.HistoryError")
+            sendReply(page, tc.requests[0], null, "com.macosglass.IslandAI1.Error.HistoryError")
             waitForPolish(drawnPanel)
             verify(!page.historyMenuOpen, "historyMenu stayed open on error")
 
@@ -1575,7 +1575,7 @@ Item {
             tc.requests = []
             searchInput.text = "loi"
             tryVerify(() => tc.requests.length === 1, 400)
-            sendReply(page, tc.requests[0], null, "org.example.HistoryError")
+            sendReply(page, tc.requests[0], null, "com.macosglass.IslandAI1.Error.HistoryError")
             waitForPolish(drawnPanel)
             verify(findByName(page, "aiHistoryError").visible)
             page.clearSearch()
@@ -1725,7 +1725,7 @@ Item {
             compare(searchInput.text, "", "search text was not cleared on sign-out")
 
             // Late error while signed out must be ignored and must not stick errorStrip on re-sign-in.
-            sendReply(page, midReq, null, "org.example.InvalidAction")
+            sendReply(page, midReq, null, "com.macosglass.IslandAI1.Error.InvalidAction")
             waitForPolish(drawnPanel)
             compare(tc.requests.length, 1, "sign-out emitted extra history: request after late reply")
 
@@ -1915,7 +1915,7 @@ Item {
             waitForPolish(drawnPanel)
             lv2.contentY = lv2.originY + lv2.contentHeight - lv2.height
             tryVerify(() => tc.requests.length === 2, 500)
-            sendReply(page2, tc.requests[1], null, "org.example.HistoryError")
+            sendReply(page2, tc.requests[1], null, "com.macosglass.IslandAI1.Error.HistoryError")
             waitForPolish(drawnPanel)
             compare(page2.rowCount, 50, "next-page error must keep loaded rows")
             verify(!findByName(page2, "aiHistoryError").visible, "next-page error must not show full-page errorStrip")
@@ -2295,7 +2295,7 @@ Item {
             tryVerify(() => tc.requests.length === 2, 500)
             openMenuOn(page, lowestWholeRow(page).row)
 
-            sendReply(page, tc.requests[1], null, "org.example.HistoryError")
+            sendReply(page, tc.requests[1], null, "com.macosglass.IslandAI1.Error.HistoryError")
             waitForPolish(drawnPanel)
             const strip = findByName(page, "aiHistoryNextError")
             verify(strip !== null && strip.visible, "no retry for the further page")
@@ -2389,7 +2389,7 @@ Item {
             // Within one profile a failed reload forgets the rows, not the counts.
             sendReply(page, tc.requests[0], pageReply(makeManyRows(2, "Khác ", 200), "", 1, 3, 5), "")
             page.rev = 2
-            sendReply(page, tc.requests[1], null, "org.example.HistoryError")
+            sendReply(page, tc.requests[1], null, "com.macosglass.IslandAI1.Error.HistoryError")
             compare(page.archivedCount, 3)
             compare(page.totalCount, 5)
         }
@@ -2630,7 +2630,7 @@ Item {
                 const req = activeOpen
                 activeOpen = null
                 if (mode === "error") {
-                    page.reply(req.serial, null, "org.example.HistoryError")
+                    page.reply(req.serial, null, "com.macosglass.IslandAI1.Error.HistoryError")
                 } else if (mode === "malformed") {
                     page.reply(req.serial, { bad: true }, "")
                 } else {
@@ -3211,7 +3211,7 @@ Item {
                     after.splice(2, 1)
                 page.actionSucceeded(req, page.rev, page.rev + 1)
             } else {
-                page.actionFailed(req, "org.example.ChatBusy")
+                page.actionFailed(req, "com.macosglass.IslandAI1.Error.ChatBusy")
             }
             verify(there.activeFocus, "the reply moved the focus to " + describe(focused()))
             requests = requests.slice(-1)
@@ -3280,7 +3280,7 @@ Item {
             const log = watchPage(page)
             page.requestPin(hexId(1), true)
             page.setArchived(true)
-            page.actionFailed(log.sent[0], "org.example.ChatBusy")
+            page.actionFailed(log.sent[0], "com.macosglass.IslandAI1.Error.ChatBusy")
             compare(page.actionErrorText, "")
         }
 
@@ -3420,7 +3420,7 @@ Item {
             if (d.ok)
                 page.actionSucceeded(log.sent[0], page.rev, page.rev + 1)
             else
-                page.actionFailed(log.sent[0], "org.example.ChatBusy")
+                page.actionFailed(log.sent[0], "com.macosglass.IslandAI1.Error.ChatBusy")
             wait(1)
             compare(page.undoItem === null, d.ok)
             verify(isUsable(page, focused()), "focus is on " + describe(focused()))
@@ -3447,7 +3447,7 @@ Item {
             findByName(page, "aiHistorySearchInput").forceActiveFocus(Qt.TabFocusReason)
             requests = []
             page.rev += 1
-            sendReply(page, requests.shift(), null, "org.example.HistoryError")
+            sendReply(page, requests.shift(), null, "com.macosglass.IslandAI1.Error.HistoryError")
             compare(page.editingRowId, "")
             verify(findByName(page, "aiHistorySearchInput").activeFocus)
         }
@@ -3557,7 +3557,7 @@ Item {
             compare(log.deleted.length, 1)
             pressAll()
             compare(log.deleted.length, 1, "a delete on its way is not sent again")
-            page.actionFailed(log.sent[0], "org.example.ChatBusy")
+            page.actionFailed(log.sent[0], "com.macosglass.IslandAI1.Error.ChatBusy")
             compare(page.confirmRowId, "")
             compare(describe(focused()), "aiHistoryRow@Cuộc 2")
             pressAll()
@@ -3619,7 +3619,7 @@ Item {
                 const rows = listed(q.Archived).filter(it => it.title.indexOf(q.Search) >= 0)
                         .map(it => makeRow(it.id, it.title, "Hydrogen", "10:00", it.pinned ? "pinned" : "today", it.pinned, ""))
                 sendReply(page, req, fail ? null : { Rows: rows, Next: "", Archived: listed(true).length, Total: store.length, Rev: page.rev },
-                          fail ? "org.example.HistoryError" : "")
+                          fail ? "com.macosglass.IslandAI1.Error.HistoryError" : "")
             }
 
             // The page is closed and opened again while requests stay on their way.
@@ -3736,7 +3736,7 @@ Item {
                 const id = data.ID !== undefined ? data.ID : data.IDs[0]
                 const outcome = rand()
                 const ok = outcome >= 0.2
-                const refusal = outcome < 0.1 ? "org.example.ChatBusy" : "org.freedesktop.DBus.Error.NoReply"
+                const refusal = outcome < 0.1 ? "com.macosglass.IslandAI1.Error.ChatBusy" : "org.freedesktop.DBus.Error.NoReply"
                 if (ok) {
                     const it = store.find(x => x.id === id)
                     if (it && kind === "chat-delete") {
@@ -3767,7 +3767,7 @@ Item {
                         may.undo = data.On ? id : ""
                     if (ok && kind === "chat-delete" && before.undo === id)
                         may.undo = ""
-                    if (!ok && refusal === "org.example.ChatBusy")
+                    if (!ok && refusal === "com.macosglass.IslandAI1.Error.ChatBusy")
                         may.error = "Dừng câu trả lời trước."
                 }
                 // A strip that appears takes room: a menu goes when its row no longer fits.
@@ -4364,7 +4364,7 @@ Item {
             page.toggleAll()
             compare(page.selectingAll, true)
             tryVerify(() => requests.length === 1, 1000)
-            sendReply(page, requests.shift(), null, "org.example.HistoryError")
+            sendReply(page, requests.shift(), null, "com.macosglass.IslandAI1.Error.HistoryError")
             tryVerify(() => !page.selectingAll, 1000)
             compare(page.selectedCount, 2)
             compare(dl.enabled, true)
@@ -4406,7 +4406,7 @@ Item {
             // Failed full reload keeps existing selection.
             requests = []
             page.rev += 1
-            sendReply(page, requests.shift(), null, "org.example.HistoryError")
+            sendReply(page, requests.shift(), null, "com.macosglass.IslandAI1.Error.HistoryError")
             tryVerify(() => page.hasError, 1000)
             compare(page.selectedCount, 2)
         }
@@ -4515,9 +4515,9 @@ Item {
             compare(page.selectedCount, 2)
 
             const cases = [
-                { err: "org.example.ChatBusy", text: "Dừng câu trả lời trước." },
-                { err: "org.example.NoRoom", text: "Lịch sử đã đầy 50 MB." },
-                { err: "org.example.HistoryError", text: "Không lưu được lịch sử." },
+                { err: "com.macosglass.IslandAI1.Error.ChatBusy", text: "Dừng câu trả lời trước." },
+                { err: "com.macosglass.IslandAI1.Error.NoRoom", text: "Lịch sử đã đầy 50 MB." },
+                { err: "com.macosglass.IslandAI1.Error.HistoryError", text: "Không lưu được lịch sử." },
                 { err: "", text: "" }
             ]
             for (const c of cases) {
@@ -4526,7 +4526,7 @@ Item {
                 verify(sent.no > 0)
                 // Wrong action number is ignored.
                 const wrong = "chat-archive:" + JSON.stringify({ IDs: sent.ids, On: true, No: sent.no + 999 })
-                page.actionFailed(wrong, "org.example.NoRoom")
+                page.actionFailed(wrong, "com.macosglass.IslandAI1.Error.NoRoom")
                 compare(page.actionErrorText, "")
                 page.actionFailed(sent.req, c.err)
                 compare(page.selecting, true)
@@ -4565,7 +4565,7 @@ Item {
             keyClick(Qt.Key_Tab)
             keyClick(Qt.Key_Return)
             const del = log.deleteMany[log.deleteMany.length - 1]
-            page.actionFailed(del.req, "org.example.ChatBusy")
+            page.actionFailed(del.req, "com.macosglass.IslandAI1.Error.ChatBusy")
             compare(page.confirmingMany, false)
             compare(page.selecting, true)
             compare(page.actionErrorText, "Dừng câu trả lời trước.")
@@ -5302,7 +5302,7 @@ Item {
             const list = listOf(page)
             list.contentY = Math.max(list.originY, list.originY + list.contentHeight - list.height)
             tryVerify(() => requests.length >= 1, 1000)
-            sendReply(page, requests.pop(), null, "org.example.HistoryError")
+            sendReply(page, requests.pop(), null, "com.macosglass.IslandAI1.Error.HistoryError")
             const log = watchExport(page)
             const strip = stripPart(page)
             strip.savedDurationMs = 400
@@ -5556,7 +5556,7 @@ Item {
 
             // A refused action beside them: still room for a row.
             page.requestArchive(hexId(3), true, false)
-            page.actionFailed(log.sent[log.sent.length - 1], "org.example.ChatBusy")
+            page.actionFailed(log.sent[log.sent.length - 1], "com.macosglass.IslandAI1.Error.ChatBusy")
             compare(checkStack(page), ["aiHistoryActionError", "aiHistoryUndoStrip", "aiExportStrip"])
             verify(findByName(page, "aiHistoryBody").height >= sharedTheme.item)
             // The reloads the refused actions asked for have to end before a further page is asked for.
@@ -5568,7 +5568,7 @@ Item {
             const list = listOf(page)
             list.contentY = Math.max(list.originY, list.originY + list.contentHeight - list.height)
             tryVerify(() => requests.length >= 1, 1000)
-            sendReply(page, requests.pop(), null, "org.example.HistoryError")
+            sendReply(page, requests.pop(), null, "com.macosglass.IslandAI1.Error.HistoryError")
             compare(checkStack(page), ["aiHistoryNextError", "aiHistoryActionError", "aiHistoryUndoStrip"])
             page.retryNext()
             compare(checkStack(page), ["aiHistoryActionError", "aiHistoryUndoStrip", "aiExportStrip"])
@@ -5799,13 +5799,13 @@ Item {
                 return log.deleteAll[log.deleteAll.length - 1]
             }
             const cases = [
-                { err: "org.example.ChatBusy", text: "Dừng câu trả lời trước." },
-                { err: "org.example.HistoryError", text: "Không lưu được lịch sử." },
+                { err: "com.macosglass.IslandAI1.Error.ChatBusy", text: "Dừng câu trả lời trước." },
+                { err: "com.macosglass.IslandAI1.Error.HistoryError", text: "Không lưu được lịch sử." },
                 { err: "", text: "" }
             ]
             for (const c of cases) {
                 const sent = send()
-                page.actionFailed("chat-delete-all:" + JSON.stringify({ No: sent.no + 999 }), "org.example.NoRoom")
+                page.actionFailed("chat-delete-all:" + JSON.stringify({ No: sent.no + 999 }), "com.macosglass.IslandAI1.Error.NoRoom")
                 compare(page.confirmingAll, true)
                 compare(page.actionErrorText, "")
                 page.actionFailed(sent.req, c.err)
@@ -5961,7 +5961,7 @@ Item {
         }
 
         function test_a_late_refusal_leaves_the_focus_in_the_search_field_data() {
-            return [{ tag: "refused", err: "org.example.ChatBusy" }, { tag: "lost", err: "" }]
+            return [{ tag: "refused", err: "com.macosglass.IslandAI1.Error.ChatBusy" }, { tag: "lost", err: "" }]
         }
 
         function test_a_late_refusal_leaves_the_focus_in_the_search_field(d) {
@@ -6054,7 +6054,7 @@ Item {
             const list = listOf(page)
             list.contentY = Math.max(list.originY, list.originY + list.contentHeight - list.height)
             tryVerify(() => requests.length >= 1, 1000)
-            sendReply(page, requests.pop(), null, "org.example.HistoryError")
+            sendReply(page, requests.pop(), null, "com.macosglass.IslandAI1.Error.HistoryError")
         }
 
         function test_the_paging_error_waits_for_the_question_about_all() {
@@ -6230,7 +6230,7 @@ Item {
             compare(entryEnabled(page, "aiHistoryMenuDeleteAll"), true)
             page.rev += 1
             if (d.fails)
-                sendReply(page, requests.shift(), null, "org.example.HistoryError")
+                sendReply(page, requests.shift(), null, "com.macosglass.IslandAI1.Error.HistoryError")
             compare(page.totalCount, 4)
             compare(entryEnabled(page, "aiHistoryMenuDeleteAll"), false)
             page.beginDeleteAll(true)
@@ -6719,7 +6719,7 @@ Item {
                 search.text = "a"
             else if (d.tag === "header")
                 headerButton.forceActiveFocus(Qt.TabFocusReason)
-            sendReply(page, requests.shift(), null, "org.example.HistoryError")
+            sendReply(page, requests.shift(), null, "com.macosglass.IslandAI1.Error.HistoryError")
             waitForPolish(drawnPanel)
             if (d.tag !== "empty-search") {
                 compare(focused(), d.tag === "typed" ? search : headerButton)
@@ -6733,7 +6733,7 @@ Item {
             requests = []
             keyClick(Qt.Key_Return)
             compare(requests.length, 1)
-            sendReply(page, requests.shift(), null, "org.example.HistoryError")
+            sendReply(page, requests.shift(), null, "com.macosglass.IslandAI1.Error.HistoryError")
             waitForPolish(drawnPanel)
             compare(focused(), stripButton(page, "aiHistoryError"))
         }
@@ -7159,7 +7159,7 @@ Item {
         }
 
         function test_a_refused_action_says_so_data() {
-            return [{ tag: "refused", error: "org.example.InvalidAction" }, { tag: "other-run", error: "org.example.OtherRun" }]
+            return [{ tag: "refused", error: "com.macosglass.IslandAI1.Error.InvalidAction" }, { tag: "other-run", error: "com.macosglass.IslandAI1.Error.OtherRun" }]
         }
 
         function test_a_refused_action_says_so(d) {
@@ -7499,7 +7499,7 @@ Item {
             const page = loadPage(false, "366", { viewedChat: "" })
             const search = findByName(page, "aiHistorySearchInput")
             const fail = () => {
-                sendReply(page, requests.shift(), null, "org.example.HistoryError")
+                sendReply(page, requests.shift(), null, "com.macosglass.IslandAI1.Error.HistoryError")
                 waitForPolish(drawnPanel)
             }
             page.refresh()
@@ -7520,7 +7520,7 @@ Item {
                 while (requests.length > 1)
                     requests.shift()
                 // The first answer is still awaited; the question asked last goes after it.
-                sendReply(page, requests.shift(), null, "org.example.HistoryError")
+                sendReply(page, requests.shift(), null, "com.macosglass.IslandAI1.Error.HistoryError")
                 compare(requests.length, 1)
             }
             fail()
@@ -7536,7 +7536,7 @@ Item {
             mouseClick(button)
             compare(log.sent.length, 2)
             mouseMove(scene, 0, 0)
-            page.actionFailed(log.sent[1], "org.example.HistoryError")
+            page.actionFailed(log.sent[1], "com.macosglass.IslandAI1.Error.HistoryError")
             verify(page.undoItem !== null)
             tryVerify(() => undoTimerRuns(page), 500, "the time stands still after a click")
         }

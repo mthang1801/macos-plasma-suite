@@ -97,7 +97,7 @@ func voiceStart(t *testing.T, h *composeHarness, seconds float64) {
 
 func voiceReject(t *testing.T, h *composeHarness, verb, why string) {
 	t.Helper()
-	if _, e := h.call(t, verb); e == nil || e.Name != "org.example."+why {
+	if _, e := h.call(t, verb); e == nil || e.Name != "com.macosglass.IslandAI1.Error."+why {
 		t.Errorf("%q got %v want %s", verb, e, why)
 	}
 }

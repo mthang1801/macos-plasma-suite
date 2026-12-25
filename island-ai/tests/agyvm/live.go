@@ -133,19 +133,7 @@ func personal(ctx context.Context, addr string, args []string, mode string) int 
 		turnErr = run(turnCtx, nil)
 	}
 	if turnErr != nil || turnCtx.Err() != nil {
-		reason := "transport"
-		switch turnErr {
-		case acp.ErrSignIn:
-			reason = "sign-in"
-		case acp.ErrDenied, acp.ErrEntitlement, acp.ErrSuspended:
-			reason = "access"
-		case acp.ErrQuota:
-			reason = "quota"
-		case acp.ErrChooseModel:
-			reason = "model"
-		case acp.ErrProtocol:
-			reason = "protocol"
-		}
+		reason := worker.Failure(turnErr)
 		if turnCtx.Err() != nil {
 			reason = "timeout"
 		}

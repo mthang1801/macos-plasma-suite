@@ -619,7 +619,7 @@ Item {
             // InvalidAction keeps previous model on chip.
             applyReply(chat, { state: "ready", model: "gemini-4-helium" })
             scene.sentRequests = []
-            scene.queuedReplies = [{ isError: true, value: "", error: { name: "org.example.InvalidAction" } }]
+            scene.queuedReplies = [{ isError: true, value: "", error: { name: "com.macosglass.IslandAI1.Error.InvalidAction" } }]
             chip.forceActiveFocus()
             keyClick(Qt.Key_Space)
             tryCompare(menu, "opened", true, 500)

@@ -2575,7 +2575,7 @@ Item {
             composer.text = "Đọc tệp này"
             scene.sentRequests = []
             scene.holdReplies = true
-            scene.queuedReplies = [{ isError: true, error: { name: "org.example." + d.refusal } }]
+            scene.queuedReplies = [{ isError: true, error: { name: "com.macosglass.IslandAI1.Error." + d.refusal } }]
             mouseClick(findByName(chat, "aiSend", [], false))
             compare(scene.sentRequests.length, 1)
 
@@ -2614,7 +2614,7 @@ Item {
             showPage(chat, "ready", 1, "chat-a", question())
             const composer = findComposer(chat, [])
             composer.text = "Đọc tệp này"
-            const refused = { isError: true, error: { name: "org.example." + d.refusal } }
+            const refused = { isError: true, error: { name: "com.macosglass.IslandAI1.Error." + d.refusal } }
             scene.pollReply = { isError: false, value: pollViewReply("ready", 1, "chat-a", "1:0", null) }
             scene.sentRequests = []
             scene.holdReplies = true
@@ -2702,7 +2702,7 @@ Item {
             const at = consent.mapToItem(chat, 4, consent.height / 2)
             scene.sentRequests = []
             scene.queuedReplies = [{ isError: false, value: viewReply("ready", 1, "chat-a") },
-                                   { isError: true, error: { name: "org.example.SecretWarning" } }]
+                                   { isError: true, error: { name: "com.macosglass.IslandAI1.Error.SecretWarning" } }]
             mouseClick(chat, at.x, at.y)
             tryCompare(chat, "shareNoticeMode", "secret", 2000)
             waitForPolish(popupLayout)
@@ -2747,7 +2747,7 @@ Item {
                 chat.openShareNotice("consent", turn)
                 rest()
                 scene.queuedReplies = [{ isError: false, value: viewReply("ready", 1, "chat-a") },
-                                       { isError: true, error: { name: "org.example.SecretWarning" } }]
+                                       { isError: true, error: { name: "com.macosglass.IslandAI1.Error.SecretWarning" } }]
                 mouseClick(confirm())
                 tryCompare(chat, "shareNoticeMode", "secret", 2000)
                 scene.sentRequests = []
@@ -2811,7 +2811,7 @@ Item {
             const t = answerChat()
             const panel = findAgentPanel(t.chat, [])
             const tall = panel.height
-            t.broker.override = req => req.indexOf("answer:") === 0 ? { error: "org.example.InvalidAction" } : undefined
+            t.broker.override = req => req.indexOf("answer:") === 0 ? { error: "com.macosglass.IslandAI1.Error.InvalidAction" } : undefined
             mouseClick(answerButton(t.chat, "answerCopy"))
             tryVerify(() => t.chat.dockNoticeLines.length === 1, 1000)
             compare(t.chat.dockNoticeLines[0], "Không sao chép được.")
@@ -3620,7 +3620,7 @@ Item {
             scene.queuedReplies = [
                 { isError: false, value: viewReply("failed", 2, "", { Used: 1 }) },
                 // The broker's new view has this one row: it refuses a cursor past it.
-                { fn: req => req !== "poll:2:0:0" ? { isError: true, error: { name: "org.example.InvalidAction" } }
+                { fn: req => req !== "poll:2:0:0" ? { isError: true, error: { name: "com.macosglass.IslandAI1.Error.InvalidAction" } }
                     : { isError: false, value: pollViewReply("failed", 2, "", "1:0", [errorRow(1, lockNotice)], { Used: 1 }) } }
             ]
             verify(chat.enqueue("logout"))
@@ -5145,7 +5145,7 @@ Item {
                     log.push("  lost on the way out")
                     panel.first = true
                 } else if (!accept || how === 1) {
-                    log.push("  D-Bus org.example error")
+                    log.push("  D-Bus com.macosglass.IslandAI1 error")
                     load(AiDraft.abortTurn(st, composing))
                     settle("unknown", {})
                     // The share notice sends the same turn again after the consent.
@@ -5657,7 +5657,7 @@ Item {
             mouseClick(findByName(chat, "aiSend", [], false))
             if (d.tag === "open-chat-refused" || d.tag === "new-chat-refused") {
                 scene.queuedReplies.unshift({ isError: true, value: "",
-                                              error: { name: "org.example.InvalidAction" } })
+                                              error: { name: "com.macosglass.IslandAI1.Error.InvalidAction" } })
                 verify(d.tag === "open-chat-refused" ? chat.openChat("chat-b") : chat.newChat(false))
                 tryVerify(() => !chat.pending, 2000)
             } else {
@@ -5728,7 +5728,7 @@ Item {
             composer.text = "Xem tệp"
             scene.holdReplies = true
             scene.sentRequests = []
-            scene.queuedReplies = standInBroker(1, d.chatId, ["org.example.ConsentRequired"])
+            scene.queuedReplies = standInBroker(1, d.chatId, ["com.macosglass.IslandAI1.Error.ConsentRequired"])
             chat.submit()
             chat.composing = true
             scene.holdReplies = false
@@ -5879,7 +5879,7 @@ Item {
                 { isError: false, value: viewReply("ready", 2, "chat-b") },
                 { fn: function(req) {
                     if (req.indexOf("turn:") === 0)
-                        return { isError: true, value: "", error: { name: "org.example.InvalidTurn" } }
+                        return { isError: true, value: "", error: { name: "com.macosglass.IslandAI1.Error.InvalidTurn" } }
                     return { isError: false, value: pollViewReply("ready", 2, "chat-b", "0:0", null) }
                 } }
             ]
@@ -6283,7 +6283,7 @@ Item {
                 scene.holdReplies = true
                 scene.queuedReplies = [{ isError: false, value: historyListJson(sampleRows, { rev: 1 }) }]
             } else if (d.of === "history-error") {
-                scene.queuedReplies = [{ isError: true, value: "", error: { name: "org.example.HistoryError" } }]
+                scene.queuedReplies = [{ isError: true, value: "", error: { name: "com.macosglass.IslandAI1.Error.HistoryError" } }]
             } else if (d.of === "history-empty") {
                 scene.queuedReplies = [{ isError: false, value: historyListJson([], { rev: 1 }) }]
             } else {
@@ -6639,13 +6639,13 @@ Item {
             chat.reconnect()
             tryVerify(() => !chat.pending && chat.phase === "ready", 2000)
 
-            // org.example.HistoryError turns into page error without disconnecting chat.
-            scene.queuedReplies = [{ isError: true, value: "", error: { name: "org.example.HistoryError" } }]
+            // com.macosglass.IslandAI1.Error.HistoryError turns into page error without disconnecting chat.
+            scene.queuedReplies = [{ isError: true, value: "", error: { name: "com.macosglass.IslandAI1.Error.HistoryError" } }]
             mouseClick(findByName(chat, "aiHeaderHistory", [], false))
             tryVerify(() => collectHistoryPage(chat) !== null && collectHistoryPage(chat).hasError, 2000)
             compare(chat.phase, "ready", "HistoryError must not disconnect conversation")
 
-            // Non-org.example.* D-Bus error on history: is a page error only; it must not disconnect the tab.
+            // Non-com.macosglass.IslandAI1.Error.* D-Bus error on history: is a page error only; it must not disconnect the tab.
             scene.queuedReplies = [{ isError: true, value: "", error: { name: "org.freedesktop.DBus.Error.ServiceUnknown" } }]
             collectHistoryPage(chat).retry()
             tryVerify(() => !collectHistoryPage(chat).busy && collectHistoryPage(chat).hasError, 2000)
@@ -7204,7 +7204,7 @@ Item {
             scene.sentRequests = []
             scene.holdReplies = true
             scene.queuedReplies = [
-                { isError: true, value: "", error: { name: "org.example.InvalidAction" } },
+                { isError: true, value: "", error: { name: "com.macosglass.IslandAI1.Error.InvalidAction" } },
                 { isError: false, value: historyListJson([rows[0]], { rev: 2 }) }
             ]
             page.open(idB)
@@ -7533,7 +7533,7 @@ Item {
             tryVerify(() => collectHistoryPage(chat) !== null && collectHistoryPage(chat).rowCount === 1, 2000)
             const page = collectHistoryPage(chat)
 
-            scene.queuedReplies = [{ isError: true, value: "", error: { name: "org.example.InvalidAction" } }]
+            scene.queuedReplies = [{ isError: true, value: "", error: { name: "com.macosglass.IslandAI1.Error.InvalidAction" } }]
             page.newChatRequested()
             tryVerify(() => !chat.pending && !collectHistoryLoader(chat).active, 2000,
                 "refused chat-new must close history page")
@@ -7652,11 +7652,11 @@ Item {
                 page.newChatRequested()
                 break
             case "refused-open":
-                scene.queuedReplies = [{ isError: true, value: "", error: { name: "org.example.InvalidAction" } }]
+                scene.queuedReplies = [{ isError: true, value: "", error: { name: "com.macosglass.IslandAI1.Error.InvalidAction" } }]
                 page.open(idB)
                 break
             case "refused-new-chat":
-                scene.queuedReplies = [{ isError: true, value: "", error: { name: "org.example.InvalidAction" } }]
+                scene.queuedReplies = [{ isError: true, value: "", error: { name: "com.macosglass.IslandAI1.Error.InvalidAction" } }]
                 page.newChatRequested()
                 break
             case "sign-out":
@@ -8144,7 +8144,7 @@ Item {
             compare(page.shown.rows[0].group, "pinned")
 
             // ChatBusy leaves row untouched, drops no draft, and shows approved error words below the list.
-            nextError = "org.example.ChatBusy"
+            nextError = "com.macosglass.IslandAI1.Error.ChatBusy"
             rItems = visibleHistoryRows(page, chat)
             mouseClick(rItems[0], 40, rItems[0].height / 2, Qt.RightButton)
             tryCompare(page, "rowMenuOpen", true, 1000)
@@ -8398,7 +8398,7 @@ Item {
                     if (req.indexOf("history:") === 0) {
                         const p = JSON.parse(req.slice("history:".length))
                         if (nextFailList && p.Cursor === "p2") {
-                            const reply = replyObj.createObject(scene, { isError: true, value: "", error: ({ name: "org.example.HistoryError" }) })
+                            const reply = replyObj.createObject(scene, { isError: true, value: "", error: ({ name: "com.macosglass.IslandAI1.Error.HistoryError" }) })
                             Qt.callLater(() => reject(reply))
                             return
                         }
@@ -8438,13 +8438,13 @@ Item {
             tryVerify(() => page.nextError, 2000)
 
             // Trigger NoRoom error strip below the list; verify words.
-            nextErr = "org.example.NoRoom"
+            nextErr = "com.macosglass.IslandAI1.Error.NoRoom"
             page.requestPin(hexId(1), true)
             tryVerify(() => !chat.pending && !page.busy && page.actionErrorText !== "", 2000)
             compare(page.actionErrorText, "Lịch sử đã đầy 50 MB.")
 
             // Trigger other refusal -> "Không lưu được lịch sử."
-            nextErr = "org.example.HistoryError"
+            nextErr = "com.macosglass.IslandAI1.Error.HistoryError"
             page.requestPin(hexId(1), true)
             tryVerify(() => !chat.pending && !page.busy && page.actionErrorText === "Không lưu được lịch sử.", 2000)
 
@@ -8457,7 +8457,7 @@ Item {
             lv.forceLayout()
             tryVerify(() => page.nextError, 2000)
             // Pin fails with ChatBusy, then next page fails too; verify all 3 bottom strips stack without overlap.
-            nextErr = "org.example.ChatBusy"
+            nextErr = "com.macosglass.IslandAI1.Error.ChatBusy"
             nextFailList = true
             page.requestPin(hexId(1), true)
             tryVerify(() => !chat.pending && !page.busy && page.actionErrorText === "Dừng câu trả lời trước.", 2000)
@@ -8880,7 +8880,7 @@ Item {
             let brokerRev = 1
             let brokerRows = baseRows.slice()
             let brokerArchived = isArchiveView ? 3 : 0
-            let failNext = d.outcome === "refused" ? "org.example.ChatBusy"
+            let failNext = d.outcome === "refused" ? "com.macosglass.IslandAI1.Error.ChatBusy"
                 : d.outcome === "lost" ? "org.freedesktop.DBus.Error.NoReply" : ""
             const baseBus = chat.sessionBus
             chat.sessionBus = {
@@ -9292,7 +9292,7 @@ Item {
                 if (req.indexOf("turn:") !== 0)
                     return plain(req)
                 t.b.state = "failed"
-                return { error: "org.example.InvalidTurn" }
+                return { error: "com.macosglass.IslandAI1.Error.InvalidTurn" }
             }
             const composer = findComposer(t.chat, [])
             composer.text = d.text
@@ -9309,7 +9309,7 @@ Item {
             const t = readyChat()
             t.b.override = req => {
                 if (req.indexOf("turn:") === 0)
-                    return { error: "org.example.InvalidTurn" }
+                    return { error: "com.macosglass.IslandAI1.Error.InvalidTurn" }
                 if (req.indexOf("poll:") === 0)
                     return { value: pollViewReply("ready", 1, hexId(1), "0:0", null,
                                                   { Items: [{ ID: "7", Kind: "text", Name: "a.txt", Bytes: 4, Warn: "", Thumb: "" }] }) }
@@ -9328,7 +9328,7 @@ Item {
             const item = id => ({ ID: id, Kind: "text", Name: id + ".txt", Bytes: 4, Warn: "", Thumb: "" })
             t.b.override = req => {
                 if (req.indexOf("turn:") === 0)
-                    return JSON.parse(req.slice(5)).Items.join() === staged ? undefined : { error: "org.example.ItemsChanged" }
+                    return JSON.parse(req.slice(5)).Items.join() === staged ? undefined : { error: "com.macosglass.IslandAI1.Error.ItemsChanged" }
                 if (req.indexOf("poll:") === 0)
                     return { value: pollViewReply("ready", 1, hexId(1), "0:0", null, { Items: [item(staged)] }) }
                 return undefined
@@ -9354,7 +9354,7 @@ Item {
         function test_a_refused_request_is_followed_by_one_poll() {
             const t = readyChat()
             const plain = t.b.override
-            t.b.override = req => req === "folders" ? { error: "org.example.InvalidAction" } : plain(req)
+            t.b.override = req => req === "folders" ? { error: "com.macosglass.IslandAI1.Error.InvalidAction" } : plain(req)
             t.b.sent = []
             t.chat.enqueue("folders")
             tryVerify(() => t.b.of("poll:").length === 1 && !t.chat.pending, 2000)
@@ -9365,7 +9365,7 @@ Item {
         // Asked again at once it would be refused again, for ever.
         function test_a_refused_poll_is_not_repeated_at_once() {
             const t = readyChat()
-            t.b.override = req => req.indexOf("poll:") === 0 ? { error: "org.example.InvalidAction" } : undefined
+            t.b.override = req => req.indexOf("poll:") === 0 ? { error: "com.macosglass.IslandAI1.Error.InvalidAction" } : undefined
             t.b.sent = []
             t.chat.pollNow()
             tryCompare(t.chat, "pending", false, 2000)
@@ -9519,7 +9519,7 @@ Item {
             const chat = loadChat(false)
             const b = downloadBroker(chat)
             const page = openedHistory(chat, 5)
-            b.refuse = "org.example.ChatBusy"
+            b.refuse = "com.macosglass.IslandAI1.Error.ChatBusy"
             b.sent = []
             page.requestArchive(hexId(2), true)
             tryVerify(() => !chat.pending && b.of("poll:").length === 1, 2000)
@@ -9564,7 +9564,7 @@ Item {
 
         function test_a_waiting_deletion_is_not_lost_with_the_queue_data() {
             return [{ tag: "broker-gone", how: "gone", error: "org.freedesktop.DBus.Error.ServiceUnknown", told: true },
-                    { tag: "broker-asked-anew", how: "anew", error: "org.example.OtherRun", told: true },
+                    { tag: "broker-asked-anew", how: "anew", error: "com.macosglass.IslandAI1.Error.OtherRun", told: true },
                     // Signed out from another view: the same broker still takes it.
                     { tag: "signed-out-elsewhere", how: "closed", error: "", told: false }]
         }
@@ -9605,7 +9605,7 @@ Item {
             compare(changesSent(t.b).slice(1), [deletionRequest([2], run), deletionRequest([3], run)])
             // Their answers may come when the tab is gone.
             wait(50)
-            t.b.refuse = "org.example.OtherRun"
+            t.b.refuse = "com.macosglass.IslandAI1.Error.OtherRun"
             t.b.release("chat-delete:")
             t.b.release("chat-delete:")
             wait(50)
@@ -9648,7 +9648,7 @@ Item {
             compare(changesSent(b).length, 1, "sent as the tab was left")
             compare(AiDraft.get(hexId(2)).text, "Nháp 2", "not before the broker has done it")
             if (d.refused)
-                b.refuse = "org.example.OtherRun"
+                b.refuse = "com.macosglass.IslandAI1.Error.OtherRun"
             b.release("chat-delete")
             for (const n of [2, 3, 4])
                 compare(AiDraft.get(hexId(n)).text, d.gone.indexOf(n) === -1 ? "Nháp " + n : "", "draft " + n)
@@ -9684,7 +9684,7 @@ Item {
             t.b.view += 5
             t.b.hold = req => req.indexOf("chat-delete:") === 0 || req.indexOf("poll:") === 0
             t.chat.reconnect()
-            t.b.refuse = "org.example.OtherRun"
+            t.b.refuse = "com.macosglass.IslandAI1.Error.OtherRun"
             t.b.release("chat-delete:")
             t.b.refuse = ""
             t.b.release("poll:")
@@ -9719,7 +9719,7 @@ Item {
             }
             verify(t.chat.enqueue("logout"))
             const refuse = () => {
-                t.b.refuse = "org.example.OtherRun"
+                t.b.refuse = "com.macosglass.IslandAI1.Error.OtherRun"
                 while (t.b.waiting("chat-delete:") > 0)
                     t.b.release("chat-delete:")
                 t.b.refuse = ""
@@ -9909,7 +9909,7 @@ Item {
                     if (d.tag === "done")
                         broker.done()
                     else
-                        broker.fail(d.tag === "refused" ? "org.example.ChatBusy" : "org.freedesktop.DBus.Error.NoReply")
+                        broker.fail(d.tag === "refused" ? "com.macosglass.IslandAI1.Error.ChatBusy" : "org.freedesktop.DBus.Error.NoReply")
                     tryVerify(() => broker.held.length === 1, 2000, what + "the second request was not sent")
                     verify(broker.held[0].req.indexOf('"No"') === -1, "the broker got " + broker.held[0].req)
                     tryVerify(() => !page.busy, 2000)
@@ -9920,7 +9920,7 @@ Item {
                     expect(page.confirmRowId, second === "delete" ? target : "", "confirmation")
 
                     if (refuse)
-                        broker.fail("org.example.ChatBusy")
+                        broker.fail("com.macosglass.IslandAI1.Error.ChatBusy")
                     else
                         broker.done()
                     tryVerify(() => !chat.pending && !page.busy, 2000)
@@ -10364,10 +10364,10 @@ Item {
                 { tag: "more-without-progress", reply: bad({ Text: "", Offset: 0, More: true }) },
                 { tag: "half-a-surrogate", reply: raw('{"Text":"\\ud800","Offset":3,"More":false}') },
                 { tag: "empty-answer", reply: bad({ Text: "", Offset: 0 }) },
-                { tag: "refused", reply: { error: "org.example.InvalidAction" } },
-                { tag: "history-error", reply: { error: "org.example.HistoryError" } },
+                { tag: "refused", reply: { error: "com.macosglass.IslandAI1.Error.InvalidAction" } },
+                { tag: "history-error", reply: { error: "com.macosglass.IslandAI1.Error.HistoryError" } },
                 { tag: "lost", reply: { error: "org.freedesktop.DBus.Error.NoReply" } },
-                { tag: "second-part-refused", first: true, reply: { error: "org.example.InvalidAction" } },
+                { tag: "second-part-refused", first: true, reply: { error: "com.macosglass.IslandAI1.Error.InvalidAction" } },
                 { tag: "second-part-repeats-first", first: true, reply: raw(JSON.stringify({ Text: "đầu", Offset: 6, More: false })) }
             ]
         }
@@ -10742,9 +10742,9 @@ Item {
 
         function test_answer_rating_refused_and_lost_data() {
             return [
-                { tag: "refused", reply: { error: "org.example.InvalidAction" } },
-                { tag: "history-error", reply: { error: "org.example.HistoryError" } },
-                { tag: "no-room", reply: { error: "org.example.NoRoom" } },
+                { tag: "refused", reply: { error: "com.macosglass.IslandAI1.Error.InvalidAction" } },
+                { tag: "history-error", reply: { error: "com.macosglass.IslandAI1.Error.HistoryError" } },
+                { tag: "no-room", reply: { error: "com.macosglass.IslandAI1.Error.NoRoom" } },
                 { tag: "lost", reply: { error: "org.freedesktop.DBus.Error.NoReply" } },
                 { tag: "older-view", reply: { value: viewReply("ready", 0, hexId(1)) } },
                 { tag: "broken", broken: true, reply: { value: "{" } },
@@ -10799,7 +10799,7 @@ Item {
             press(t.chat, "answerNotUseful")
             if (d.refuse)
                 t.broker.override = req => req.indexOf("rate:") === 0 && JSON.parse(req.slice(5)).Chat === hexId(1)
-                    ? { error: "org.example.InvalidAction" } : undefined
+                    ? { error: "com.macosglass.IslandAI1.Error.InvalidAction" } : undefined
             t.broker.release("rate:")
             tryVerify(() => t.broker.waiting("rate:") === 1, 2000)
             compare(thumb(t.chat, "answerUseful"), false, "the other conversation keeps its rating")
@@ -11013,8 +11013,8 @@ Item {
             const rows = []
             const outcomes = {
                 "ok": undefined,
-                "refused": { error: "org.example.InvalidAction" },
-                "history-error": { error: "org.example.HistoryError" },
+                "refused": { error: "com.macosglass.IslandAI1.Error.InvalidAction" },
+                "history-error": { error: "com.macosglass.IslandAI1.Error.HistoryError" },
                 "lost": { error: "org.freedesktop.DBus.Error.NoReply" },
                 "broken": { value: "{" }
             }
@@ -11070,7 +11070,7 @@ Item {
                     return undefined
                 if (refusePage && req.endsWith(":2:0") && req.split(":").length === 4) {
                     refusePage = false
-                    return { error: "org.example.InvalidAction" }
+                    return { error: "com.macosglass.IslandAI1.Error.InvalidAction" }
                 }
                 return pagedReply(t.broker, d.state, req)
             }
@@ -11177,7 +11177,7 @@ Item {
             const t = answerChat()
             t.broker.hold = req => req.indexOf("chat-open:") === 0 || req.indexOf("chat-pin:") === 0
             t.broker.override = req => req === "logout" ? { value: viewReply("failed", 2, "") }
-                : (req.indexOf("poll:") === 0 ? { error: "org.example.InvalidAction" } : undefined)
+                : (req.indexOf("poll:") === 0 ? { error: "com.macosglass.IslandAI1.Error.InvalidAction" } : undefined)
             // Sign out while the opened conversation is still unread.
             verify(t.chat.openChat(hexId(2)))
             t.broker.release("chat-open:")
@@ -11195,7 +11195,7 @@ Item {
 
         function test_answer_failed_poll_after_a_write_is_not_repeated_data() {
             return [
-                { tag: "refused", reply: { error: "org.example.InvalidAction" } },
+                { tag: "refused", reply: { error: "com.macosglass.IslandAI1.Error.InvalidAction" } },
                 { tag: "broken", reply: { value: "{" } }
             ]
         }
@@ -11221,7 +11221,7 @@ Item {
                     return undefined
                 t.broker.view += 1
                 t.broker.chat = ""
-                return { error: "org.example.InvalidAction" }
+                return { error: "com.macosglass.IslandAI1.Error.InvalidAction" }
             }
             press(t.chat, "answerUseful")
             tryCompare(t.chat, "viewedChat", "", 2000, "the conversation that is gone stays on the page")
@@ -11416,7 +11416,7 @@ Item {
             const panel = findAgentPanel(t.chat, [])
             t.broker.override = req => {
                 if (req.indexOf(w.verb) === 0)
-                    return { error: "org.example.ChatBusy" }
+                    return { error: "com.macosglass.IslandAI1.Error.ChatBusy" }
                 if (req.indexOf("poll:") !== 0)
                     return undefined
                 const all = t.broker.blocks()
@@ -11444,7 +11444,7 @@ Item {
             t.broker.hold = req => false
             tryVerify(() => t.broker.of("poll:").length === 2, 2000)
             settle(t.chat)
-            t.broker.override = req => req.indexOf("chat-pin:") === 0 ? { error: "org.example.ChatBusy" } : undefined
+            t.broker.override = req => req.indexOf("chat-pin:") === 0 ? { error: "com.macosglass.IslandAI1.Error.ChatBusy" } : undefined
             writeNamed("pin").send(t)
             settle(t.chat)
             wait(100)
@@ -11923,7 +11923,7 @@ Item {
             const b = downloadBroker(chat)
             const page = openedHistory(chat, 5)
             AiDraft.set(hexId(4), "nháp 4", 0)
-            b.refuse = "org.example.ChatBusy"
+            b.refuse = "com.macosglass.IslandAI1.Error.ChatBusy"
             page.beginDeleteAll(true)
             page.confirmDeleteAll(true)
             tryCompare(page, "actionErrorText", "Dừng câu trả lời trước.", 2000)
@@ -12144,7 +12144,7 @@ Item {
         }
 
         function test_a_cancel_that_fails_gives_the_button_back_data() {
-            return [{ tag: "refused", error: "org.example.InvalidAction" },
+            return [{ tag: "refused", error: "com.macosglass.IslandAI1.Error.InvalidAction" },
                     { tag: "lost", error: "org.freedesktop.DBus.Error.NoReply" }, { tag: "never-queued", error: "" }]
         }
 
@@ -12207,7 +12207,7 @@ Item {
                 if (req.indexOf("poll:") !== 0)
                     return plain(req)
                 if (left-- > 0)
-                    return { error: "org.example.InvalidAction" }
+                    return { error: "com.macosglass.IslandAI1.Error.InvalidAction" }
                 // A transcript, so that the cursor moves.
                 const blocks = req.endsWith(":0:0") ? b.blocks() : null
                 return { value: b.withExport(pollViewReply(b.state, b.view, b.chat, "2:0", blocks, { Rev: b.rev })) }
@@ -12414,7 +12414,7 @@ Item {
         function test_a_lost_reply_gives_way_to_what_the_broker_reports_data() {
             return [{ tag: "lost-done", error: "org.freedesktop.DBus.Error.NoReply", shown: "done" },
                     // Refused: what the broker holds under that name is an older one.
-                    { tag: "refused", error: "org.example.ChatBusy", shown: "failed" }]
+                    { tag: "refused", error: "com.macosglass.IslandAI1.Error.ChatBusy", shown: "failed" }]
         }
 
         function test_a_lost_reply_gives_way_to_what_the_broker_reports(d) {
@@ -12450,7 +12450,7 @@ Item {
             b.hold = req => false
             page.requestDownloadAll()
             choosePlace(chat, "file://" + d.place)
-            b.refuse = "org.example.ChatBusy"
+            b.refuse = "com.macosglass.IslandAI1.Error.ChatBusy"
             b.release("poll:")
             tryVerify(() => exportRequests(b).length === 2 && !chat.pending, 2000)
             b.refuse = ""
@@ -12670,8 +12670,8 @@ Item {
         }
 
         function test_refused_export_shows_the_failure_strip_data() {
-            return [{ tag: "busy", name: "org.example.ChatBusy" }, { tag: "invalid", name: "org.example.InvalidAction" },
-                    { tag: "history", name: "org.example.HistoryError" }, { tag: "lost", name: "org.freedesktop.DBus.Error.NoReply" },
+            return [{ tag: "busy", name: "com.macosglass.IslandAI1.Error.ChatBusy" }, { tag: "invalid", name: "com.macosglass.IslandAI1.Error.InvalidAction" },
+                    { tag: "history", name: "com.macosglass.IslandAI1.Error.HistoryError" }, { tag: "lost", name: "org.freedesktop.DBus.Error.NoReply" },
                     { tag: "broken-state", name: "" }]
         }
 

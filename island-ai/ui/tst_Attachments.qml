@@ -935,9 +935,9 @@ Item {
 
             // ItemsChanged, FolderRejected, InvalidAction are NOT lost connection.
             const errs = [
-                { name: "org.example.ItemsChanged", want: "Danh sách tệp vừa thay đổi. Kiểm tra lại rồi gửi." },
-                { name: "org.example.FolderRejected", want: "Không thể thêm thư mục này. Hãy chọn một thư mục nhỏ hơn bên trong." },
-                { name: "org.example.InvalidAction", want: "Chưa thực hiện được. Hãy thử lại." }
+                { name: "com.macosglass.IslandAI1.Error.ItemsChanged", want: "Danh sách tệp vừa thay đổi. Kiểm tra lại rồi gửi." },
+                { name: "com.macosglass.IslandAI1.Error.FolderRejected", want: "Không thể thêm thư mục này. Hãy chọn một thư mục nhỏ hơn bên trong." },
+                { name: "com.macosglass.IslandAI1.Error.InvalidAction", want: "Chưa thực hiện được. Hãy thử lại." }
             ]
             for (let i = 0; i < errs.length; ++i) {
                 chat.phase = "ready"
@@ -957,7 +957,7 @@ Item {
 
             // InvalidTurn shows short sentence without disconnecting.
             chat.phase = "ready"
-            scene.queuedReplies = [{ isError: true, value: "", error: { name: "org.example.InvalidTurn" } }]
+            scene.queuedReplies = [{ isError: true, value: "", error: { name: "com.macosglass.IslandAI1.Error.InvalidTurn" } }]
             chat.submit()
             tryCompare(chat, "pending", false, 2000)
             compare(chat.phase, "ready", "InvalidTurn must not disconnect")
@@ -1033,7 +1033,7 @@ Item {
             scene.holdReplies = true
             scene.queuedReplies = [
                 { isError: false, value: pollReply("ready", 0, [{ ID: "c1", Kind: "text", Name: "Cấu hình.txt", Bytes: 4096, Warn: "secret", Thumb: "" }]) },
-                { isError: true, value: "", error: { name: "org.example.ConsentRequired" } }
+                { isError: true, value: "", error: { name: "com.macosglass.IslandAI1.Error.ConsentRequired" } }
             ]
             chat.pollNow()
             composer.forceActiveFocus()
@@ -1085,9 +1085,9 @@ Item {
             scene.sentRequests = []
             composer.text = "Kiểm tra giúp"
             scene.queuedReplies = [
-                { isError: true, value: "", error: { name: "org.example.ConsentRequired" } },
+                { isError: true, value: "", error: { name: "com.macosglass.IslandAI1.Error.ConsentRequired" } },
                 { isError: false, value: pollReply("ready", 0, [{ ID: "c1", Kind: "text", Name: "Cấu hình.txt", Bytes: 4096, Warn: "secret", Thumb: "" }]) },
-                { isError: true, value: "", error: { name: "org.example.SecretWarning" } }
+                { isError: true, value: "", error: { name: "com.macosglass.IslandAI1.Error.SecretWarning" } }
             ]
             chat.submit()
             tryVerify(() => findByName(chat, "aiShareNotice", [], false) !== null, 2000)
@@ -1125,7 +1125,7 @@ Item {
             stageItems(chat, [{ ID: "c2", Kind: "text", Name: "secret.txt", Bytes: 1024, Warn: "secret", Thumb: "" }])
             scene.sentRequests = []
             scene.queuedReplies = [
-                { isError: true, value: "", error: { name: "org.example.SecretWarning" } },
+                { isError: true, value: "", error: { name: "com.macosglass.IslandAI1.Error.SecretWarning" } },
                 { fn: function(req) {
                     const tok = JSON.parse(req.slice(5)).Token
                     return { isError: false, value: JSON.stringify({ State: "streaming", Model: "gemini-4-hydrogen-medium", Used: 1, Items: [], Turn: { Token: tok, State: "sent" } }) }
@@ -1156,7 +1156,7 @@ Item {
             stageItems(chat, [{ ID: "c3", Kind: "text", Name: "secret2.txt", Bytes: 1024, Warn: "secret", Thumb: "" }])
             chat.phase = "ready"
             scene.sentRequests = []
-            scene.queuedReplies = [{ isError: true, value: "", error: { name: "org.example.SecretWarning" } }]
+            scene.queuedReplies = [{ isError: true, value: "", error: { name: "com.macosglass.IslandAI1.Error.SecretWarning" } }]
             chat.submit()
             tryCompare(chat, "pending", false, 2000)
             compare(scene.sentRequests.length, 1)
@@ -1334,7 +1334,7 @@ Item {
             tryCompare(dropLoader, "active", true, 500)
             overlaySentinel.createObject(dropLoader.item)
 
-            scene.queuedReplies = [{ isError: true, value: "", error: { name: "org.example.ConsentRequired" } }]
+            scene.queuedReplies = [{ isError: true, value: "", error: { name: "com.macosglass.IslandAI1.Error.ConsentRequired" } }]
             chat.submit()
             tryVerify(() => findByName(chat, "aiShareNotice", [], false) !== null, 2000)
             overlaySentinel.createObject(findByName(chat, "aiShareNotice", [], false))

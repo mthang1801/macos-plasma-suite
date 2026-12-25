@@ -23,7 +23,7 @@ type (
 )
 
 const (
-	trialName          = "org.example.IslandTrial"
+	trialName          = "com.macosglass.IslandAI1"
 	trialLimit         = 5
 	trialInput         = worker.InputLimit
 	trialOutput        = worker.AnswerLimit
@@ -45,7 +45,7 @@ const logMark = "LOG "
 // newTrial is a broker as New makes one, with the pipe to its worker.
 func newTrial(view trialView, bus *dbus.Conn, pipe *os.File, cancel context.CancelFunc, prefDir, stageRoot string) *trial {
 	t := newBroker(view, bus, pipe, cancel, prefDir, stageRoot)
-	t.name, t.limit = trialName, trialLimit
+	t.name, t.limit, t.plain = trialName, trialLimit, "fixture"
 	t.logf = func(line string) { fmt.Println(logMark + line) }
 	return t
 }

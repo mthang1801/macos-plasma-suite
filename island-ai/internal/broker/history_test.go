@@ -49,6 +49,7 @@ type chatReply struct {
 	Turn                      struct{ Token, State, Reason string }
 	Carried                   bool
 	Lazy, Unlimited, Starting bool
+	Lock                      string
 	Recording                 *recView
 	VoiceNotice               string
 	Next, Delta               string
@@ -115,7 +116,7 @@ func (u *chatUI) callErr(req string) (chatReply, string, error) {
 		return reply, "", err
 	}
 	if derr != nil {
-		return reply, strings.TrimPrefix(derr.Name, "org.example."), nil
+		return reply, strings.TrimPrefix(derr.Name, "com.macosglass.IslandAI1.Error."), nil
 	}
 	u.mu.Lock()
 	u.replies = append(u.replies, raw)
@@ -2509,7 +2510,7 @@ func TestCallWaitsForTheHistory(t *testing.T) {
 		call, open, end, code := start(t)
 		end()
 		var failure dbus.Error
-		if _, err := answer(t, call); !errors.As(err, &failure) || failure.Name != "org.example.Ended" {
+		if _, err := answer(t, call); !errors.As(err, &failure) || failure.Name != "com.macosglass.IslandAI1.Error.Ended" {
 			t.Fatal("after the end:", err)
 		}
 		open()
@@ -2668,7 +2669,7 @@ func (u *chatUI) listRaw(query any) (string, histListReply, string) {
 	}
 	raw, derr := u.tr.Dispatch(":1.ui", "history:"+body)
 	if derr != nil {
-		return "", histListReply{}, strings.TrimPrefix(derr.Name, "org.example.")
+		return "", histListReply{}, strings.TrimPrefix(derr.Name, "com.macosglass.IslandAI1.Error.")
 	}
 	u.mu.Lock()
 	u.replies = append(u.replies, raw)
@@ -3262,7 +3263,7 @@ func TestHistoryInputValidationAndNoLeaks(t *testing.T) {
 		if err := os.Chmod(file, 0o400); err != nil {
 			t.Fatal(err)
 		}
-		if _, derr := x.tr.Dispatch(":1.ui", `chat-pin:{"ID":"`+id+`","On":true}`); derr == nil || derr.Name != "org.example.HistoryError" || len(derr.Body) != 0 {
+		if _, derr := x.tr.Dispatch(":1.ui", `chat-pin:{"ID":"`+id+`","On":true}`); derr == nil || derr.Name != "com.macosglass.IslandAI1.Error.HistoryError" || len(derr.Body) != 0 {
 			_ = os.Chmod(file, 0o600)
 			t.Fatalf("read-only pin: %v", derr)
 		}
@@ -3652,7 +3653,7 @@ func TestDeleteUnviewedDoesNotWaitForVoiceOrHoldHistMu(t *testing.T) {
 		go func() {
 			_, derr := x.tr.Dispatch(":1.ui", x.idsJSON("chat-delete:", []string{chatB}, nil))
 			if derr != nil {
-				done <- strings.TrimPrefix(derr.Name, "org.example.")
+				done <- strings.TrimPrefix(derr.Name, "com.macosglass.IslandAI1.Error.")
 			} else {
 				done <- ""
 			}
@@ -3683,7 +3684,7 @@ func TestDeleteUnviewedDoesNotWaitForVoiceOrHoldHistMu(t *testing.T) {
 		go func() {
 			_, derr := x.tr.Dispatch(":1.ui", x.idsJSON("chat-delete:", []string{chatA}, nil))
 			if derr != nil {
-				delDone <- strings.TrimPrefix(derr.Name, "org.example.")
+				delDone <- strings.TrimPrefix(derr.Name, "com.macosglass.IslandAI1.Error.")
 			} else {
 				delDone <- ""
 			}
@@ -4395,7 +4396,7 @@ func (u *chatUI) callAnswerErr(chat string, msg, offset int) (answerResp, string
 		return resp, "", err
 	}
 	if derr != nil {
-		return resp, strings.TrimPrefix(derr.Name, "org.example."), nil
+		return resp, strings.TrimPrefix(derr.Name, "com.macosglass.IslandAI1.Error."), nil
 	}
 	if err := json.Unmarshal([]byte(raw), &resp); err != nil {
 		return resp, "", fmt.Errorf("answer: %v", err)
@@ -4650,7 +4651,7 @@ func TestAnswerAndRateRefusedAndErrors(t *testing.T) {
 			}
 			for _, req := range bad {
 				_, derr := x.tr.Dispatch(":1.ui", req)
-				if derr == nil || derr.Name != "org.example.InvalidAction" || len(derr.Body) != 0 {
+				if derr == nil || derr.Name != "com.macosglass.IslandAI1.Error.InvalidAction" || len(derr.Body) != 0 {
 					t.Errorf("%.50s: got %v, want InvalidAction with empty body", req, derr)
 				}
 			}
@@ -4739,7 +4740,7 @@ func TestAnswerAndRateRefusedAndErrors(t *testing.T) {
 		t.Cleanup(func() { _ = os.Chmod(file, 0o600) })
 
 		rateReq, _ := json.Marshal(map[string]any{"Chat": chat, "Message": msg, "Value": "up"})
-		if _, derr := x.tr.Dispatch(":1.ui", "rate:"+string(rateReq)); derr == nil || derr.Name != "org.example.HistoryError" || len(derr.Body) != 0 {
+		if _, derr := x.tr.Dispatch(":1.ui", "rate:"+string(rateReq)); derr == nil || derr.Name != "com.macosglass.IslandAI1.Error.HistoryError" || len(derr.Body) != 0 {
 			t.Fatalf("read-only rate: %v", derr)
 		}
 		polled, blocks, _ := x.read()
@@ -4749,7 +4750,7 @@ func TestAnswerAndRateRefusedAndErrors(t *testing.T) {
 		if err := os.Chmod(file, 0); err != nil {
 			t.Fatal(err)
 		}
-		if _, derr := x.tr.Dispatch(":1.ui", fmt.Sprintf(`answer:{"Chat":%q,"Message":%d,"Offset":0}`, chat, msg)); derr == nil || derr.Name != "org.example.HistoryError" || len(derr.Body) != 0 {
+		if _, derr := x.tr.Dispatch(":1.ui", fmt.Sprintf(`answer:{"Chat":%q,"Message":%d,"Offset":0}`, chat, msg)); derr == nil || derr.Name != "com.macosglass.IslandAI1.Error.HistoryError" || len(derr.Body) != 0 {
 			t.Fatalf("unreadable answer: %v", derr)
 		}
 	})
@@ -4917,7 +4918,7 @@ func TestAnswerAndRateConcurrentOps(t *testing.T) {
 				if op.err != nil {
 					t.Fatalf("%s: %v", tc.name, op.err)
 				}
-				if op.raw != "" || op.derr == nil || op.derr.Name != "org.example.InvalidAction" || len(op.derr.Body) != 0 {
+				if op.raw != "" || op.derr == nil || op.derr.Name != "com.macosglass.IslandAI1.Error.InvalidAction" || len(op.derr.Body) != 0 {
 					t.Fatalf("%s during logout: raw=%q derr=%v, want empty raw and InvalidAction", tc.name, op.raw, op.derr)
 				}
 				if lo.err != nil || lo.errName != "" || lo.reply.State != "closed" || lo.reply.Chat != "" || len(lo.reply.Blocks) != 0 {
@@ -5360,7 +5361,7 @@ func (u *chatUI) export(req string) (exportAnswer, string) {
 		if len(derr.Body) != 0 {
 			u.t.Fatalf("error with a body: %v", derr.Body)
 		}
-		return out, strings.TrimPrefix(derr.Name, "org.example.")
+		return out, strings.TrimPrefix(derr.Name, "com.macosglass.IslandAI1.Error.")
 	}
 	if err := json.Unmarshal([]byte(raw), &out); err != nil {
 		u.t.Fatalf("%.20s: %v", req, err)
@@ -5763,7 +5764,7 @@ func TestExportAllowedWheneverTheListIs(t *testing.T) {
 	t.Run("no history", func(t *testing.T) {
 		h := newComposeHarness(t, "ready", 0)
 		for _, req := range []string{exportReq(map[string]any{"All": true, "Format": "zip", "Path": "/home/u/a.zip"}), "export-cancel", "export-close"} {
-			if _, derr := h.call(t, req); derr == nil || derr.Name != "org.example.InvalidAction" {
+			if _, derr := h.call(t, req); derr == nil || derr.Name != "com.macosglass.IslandAI1.Error.InvalidAction" {
 				t.Fatalf("%.14s: %v", req, derr)
 			}
 		}
@@ -6224,7 +6225,7 @@ func (u *chatUI) later(request string) chan dispatched {
 		var out dispatched
 		raw, derr := u.tr.Dispatch(":1.ui", request)
 		if derr != nil {
-			out.err = strings.TrimPrefix(derr.Name, "org.example.")
+			out.err = strings.TrimPrefix(derr.Name, "com.macosglass.IslandAI1.Error.")
 		} else if err := json.Unmarshal([]byte(raw), &out.reply); err != nil {
 			out.err = err.Error()
 		}

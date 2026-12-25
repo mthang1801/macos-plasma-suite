@@ -1804,8 +1804,8 @@ Item {
             } }
             return [
                 { tag: "sent", reply: ok, goes: true },
-                { tag: "consent", reply: { isError: true, error: { name: "org.example.ConsentRequired" } }, goes: false },
-                { tag: "secret", reply: { isError: true, error: { name: "org.example.SecretWarning" } }, goes: false }
+                { tag: "consent", reply: { isError: true, error: { name: "com.macosglass.IslandAI1.Error.ConsentRequired" } }, goes: false },
+                { tag: "secret", reply: { isError: true, error: { name: "com.macosglass.IslandAI1.Error.SecretWarning" } }, goes: false }
             ]
         }
 

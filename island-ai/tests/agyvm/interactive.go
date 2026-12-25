@@ -19,15 +19,36 @@ import (
 	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/broker"
 	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/tunnel"
 	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/worker"
+	"github.com/mthang1801/macos-plasma-suite/island-ai/tests/internal/trialtunnel"
 	"golang.org/x/sys/unix"
 )
 
 const (
-	trialName = "org.example.IslandTrial"
+	trialName = broker.Name
+	// What the scripted session, which offers no choice, calls its model.
+	plainModel = "fixture"
 	// The messages one run of the VM may send.
 	trialLimit      = 5
 	workerLineLimit = 32 << 20
 )
+
+// trialConfig is what a broker of the trial has and the desktop's does not.
+func trialConfig(c broker.Config) broker.Config {
+	c.BusName, c.Limit, c.Log = trialName, trialLimit, trialLog
+	c.PlainModel = plainModel
+	c.Note = func(answer string) string { return "saw=" + sampleMarks(answer) }
+	c.Other = smokeRequest
+	return c
+}
+
+// smokeRequest is the self test of the tab telling that its three turns with the
+// scripted session are on the page.
+func smokeRequest(request, state, model string, used int) string {
+	if request == "verified" && model == plainModel && used == 3 && state == "ready" {
+		return "smoke-pass"
+	}
+	return ""
+}
 
 // trialLog and acpLog write the lines that the host reads from the console.
 func trialLog(line string) { fmt.Println("ISLAND_TRIAL " + line) }
@@ -93,7 +114,7 @@ func interactive() int {
 		}
 		defer l.Close()
 		go tunnel.Serve(ctx, l, 4, func(parent context.Context, c net.Conn) {
-			if reason := tunnel.Channel(parent, c, "interactive", acpLog); reason != "" {
+			if reason := trialtunnel.Channel(parent, c, "interactive", acpLog); reason != "" {
 				trialLog("tunnel=" + reason)
 			}
 		})
@@ -149,14 +170,11 @@ func interactive() int {
 	trialLog("used=" + strconv.Itoa(used))
 	until, _ := ctx.Deadline()
 	var b *broker.Broker
-	b = broker.New(bus, broker.Config{
-		BusName:    trialName,
+	b = broker.New(bus, trialConfig(broker.Config{
 		StateDir:   defaultStateDir(),
 		RuntimeDir: os.Getenv("XDG_RUNTIME_DIR"),
-		Limit:      trialLimit,
 		Used:       used,
 		Until:      until,
-		Log:        trialLog,
 		Start: func(work context.Context, model, effort string) (*broker.Run, error) {
 			// The way out ends with the worker.
 			context.AfterFunc(work, cancel)
@@ -178,7 +196,7 @@ func interactive() int {
 			child.Close()
 			return &broker.Run{Pipe: pipe, Wait: cmd.Wait}, nil
 		},
-	})
+	}))
 	return b.Serve(alive)
 }
 
@@ -188,7 +206,7 @@ type smokeEcho struct{ interrupted bool }
 // The smoke run has one fixed session, whatever is asked for.
 func (smokeEcho) NewSession(context.Context) error     { return nil }
 func (smokeEcho) Resume(context.Context, string) error { return nil }
-func (smokeEcho) SessionID() string                    { return "fixture" }
+func (smokeEcho) SessionID() string                    { return plainModel }
 
 func (s smokeEcho) Prompt(_ context.Context, t acp.Turn) error {
 	if t.Text != "Kiểm tra 43" {
@@ -207,7 +225,7 @@ func echoSession() int {
 	first := true
 	budget := worker.Budget{Used: initialUsed(), Limit: trialLimit}
 	err := worker.Dialog(context.Background(), os.Stdout, os.Stdout, budget, &worker.ModelState{}, func(ctx context.Context, send func(worker.Prompter) error) error {
-		if err := json.NewEncoder(os.Stdout).Encode(worker.Event{Kind: "ready", Value: "fixture"}); err != nil {
+		if err := json.NewEncoder(os.Stdout).Encode(worker.Event{Kind: "ready", Value: plainModel}); err != nil {
 			return err
 		}
 		fake := smokeEcho{first}

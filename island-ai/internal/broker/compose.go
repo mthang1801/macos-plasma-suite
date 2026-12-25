@@ -757,7 +757,7 @@ func (t *Broker) dispatchCompose(request string) (bool, string, *dbus.Error) {
 		t.mu.Lock()
 		if !t.hasAudioCap || t.view.Recording != nil || !(composeAllowedState(t.view.State) || t.view.State == "choose") {
 			t.mu.Unlock()
-			return true, "", dbus.NewError("org.example.InvalidAction", nil)
+			return true, "", busError("InvalidAction")
 		}
 		t.checkCanRecordLocked()
 		data, _ := json.Marshal(t.copyView())
@@ -774,12 +774,12 @@ func (t *Broker) dispatchCompose(request string) (bool, string, *dbus.Error) {
 func (t *Broker) handleAttach(raw string) (string, *dbus.Error) {
 	var urls []string
 	if json.Unmarshal([]byte(raw), &urls) != nil || len(urls) == 0 || len(urls) > maxAttachURLs {
-		return "", dbus.NewError("org.example.InvalidAction", nil)
+		return "", busError("InvalidAction")
 	}
 	t.mu.Lock()
 	if !composeAllowedState(t.view.State) || t.view.Recording != nil || t.isMutatingLocked(t.chat) {
 		t.mu.Unlock()
-		return "", dbus.NewError("org.example.InvalidAction", nil)
+		return "", busError("InvalidAction")
 	}
 	t.view.VoiceNotice = ""
 	startGen, chat := t.gen, t.chat
@@ -835,14 +835,14 @@ func (t *Broker) handleAttach(raw string) (string, *dbus.Error) {
 func (t *Broker) handleMention(raw string) (string, *dbus.Error) {
 	var req struct{ Folder, Rel string }
 	if json.Unmarshal([]byte(raw), &req) != nil || req.Folder == "" || req.Rel == "" {
-		return "", dbus.NewError("org.example.InvalidAction", nil)
+		return "", busError("InvalidAction")
 	}
 	base := cleanDisplayName(path.Base(req.Rel), "file")
 	rejected := []rejectedItem{}
 	t.mu.Lock()
 	if !composeAllowedState(t.view.State) || t.view.Recording != nil || t.isMutatingLocked(t.chat) {
 		t.mu.Unlock()
-		return "", dbus.NewError("org.example.InvalidAction", nil)
+		return "", busError("InvalidAction")
 	}
 	t.view.VoiceNotice = ""
 	startGen, chat := t.gen, t.chat
@@ -878,7 +878,7 @@ func (t *Broker) handlePaste() (string, *dbus.Error) {
 	t.mu.Lock()
 	if !composeAllowedState(t.view.State) || t.view.Recording != nil || t.isMutatingLocked(t.chat) {
 		t.mu.Unlock()
-		return "", dbus.NewError("org.example.InvalidAction", nil)
+		return "", busError("InvalidAction")
 	}
 	t.view.VoiceNotice = ""
 	startGen, chat := t.gen, t.chat
@@ -928,12 +928,12 @@ func (t *Broker) handlePaste() (string, *dbus.Error) {
 
 func (t *Broker) handleDetach(id string) (string, *dbus.Error) {
 	if id == "" {
-		return "", dbus.NewError("org.example.InvalidAction", nil)
+		return "", busError("InvalidAction")
 	}
 	t.mu.Lock()
 	if !composeAllowedState(t.view.State) && t.view.State != "choose" {
 		t.mu.Unlock()
-		return "", dbus.NewError("org.example.InvalidAction", nil)
+		return "", busError("InvalidAction")
 	}
 	t.view.VoiceNotice = ""
 	var thumbPath string
@@ -967,13 +967,13 @@ func (t *Broker) handleDetach(id string) (string, *dbus.Error) {
 
 func (t *Broker) handleFind(query string) (string, *dbus.Error) {
 	if len(query) > maxQueryBytes || !utf8.ValidString(query) {
-		return "", dbus.NewError("org.example.InvalidAction", nil)
+		return "", busError("InvalidAction")
 	}
 	t.mu.Lock()
 	allowed := composeAllowedState(t.view.State) && t.view.Recording == nil
 	t.mu.Unlock()
 	if !allowed {
-		return "", dbus.NewError("org.example.InvalidAction", nil)
+		return "", busError("InvalidAction")
 	}
 	ctx, stop := context.WithTimeout(context.Background(), findTimeout)
 	matches, partial := t.folders.Search(ctx, query)
@@ -993,7 +993,7 @@ func (t *Broker) handleFind(query string) (string, *dbus.Error) {
 func (t *Broker) handleFolderAdd(raw string) (string, *dbus.Error) {
 	p, ok := parseFileURL(raw)
 	if !ok {
-		return "", dbus.NewError("org.example.InvalidAction", nil)
+		return "", busError("InvalidAction")
 	}
 	t.folderMu.Lock()
 	defer t.folderMu.Unlock()
@@ -1002,7 +1002,7 @@ func (t *Broker) handleFolderAdd(raw string) (string, *dbus.Error) {
 	allowed := composeAllowedState(t.view.State)
 	t.mu.Unlock()
 	if !allowed {
-		return "", dbus.NewError("org.example.InvalidAction", nil)
+		return "", busError("InvalidAction")
 	}
 	id, err := t.addFolderLockedFree(p)
 	if err == folders.ErrExists {
@@ -1010,7 +1010,7 @@ func (t *Broker) handleFolderAdd(raw string) (string, *dbus.Error) {
 		return string(data), nil
 	}
 	if err != nil {
-		return "", dbus.NewError("org.example.FolderRejected", nil)
+		return "", busError("FolderRejected")
 	}
 	t.mu.Lock()
 	if t.folderPaths == nil {
@@ -1037,7 +1037,7 @@ func (t *Broker) handleFolderAdd(raw string) (string, *dbus.Error) {
 
 func (t *Broker) handleFolderRemove(id string) (string, *dbus.Error) {
 	if id == "" {
-		return "", dbus.NewError("org.example.InvalidAction", nil)
+		return "", busError("InvalidAction")
 	}
 	t.folderMu.Lock()
 	defer t.folderMu.Unlock()
@@ -1046,7 +1046,7 @@ func (t *Broker) handleFolderRemove(id string) (string, *dbus.Error) {
 	allowed := composeAllowedState(t.view.State)
 	if !allowed {
 		t.mu.Unlock()
-		return "", dbus.NewError("org.example.InvalidAction", nil)
+		return "", busError("InvalidAction")
 	}
 	p, had := t.folderPaths[id]
 	delete(t.folderPaths, id)
@@ -1074,7 +1074,7 @@ func (t *Broker) handleShareAccept() (string, *dbus.Error) {
 	t.mu.Lock()
 	if !composeAllowedState(t.view.State) {
 		t.mu.Unlock()
-		return "", dbus.NewError("org.example.InvalidAction", nil)
+		return "", busError("InvalidAction")
 	}
 	t.pref.ShareAccepted = true
 	t.view.ShareAccepted = true
@@ -1093,10 +1093,10 @@ func (t *Broker) handleTurn(raw string) (string, *dbus.Error) {
 		Token, Chat string
 	}
 	if json.Unmarshal([]byte(raw), &req) != nil {
-		return "", dbus.NewError("org.example.InvalidTurn", nil)
+		return "", busError("InvalidTurn")
 	}
 	if !validToken(req.Token) {
-		return "", dbus.NewError("org.example.InvalidTurn", nil)
+		return "", busError("InvalidTurn")
 	}
 	t.mu.Lock()
 	// The page of today names no conversation.
@@ -1107,40 +1107,40 @@ func (t *Broker) handleTurn(raw string) (string, *dbus.Error) {
 	// 1. State, budget, recording lock and the conversation.
 	if !t.canSendLocked() || (named && req.Chat != t.chat) {
 		t.mu.Unlock()
-		return "", dbus.NewError("org.example.InvalidTurn", nil)
+		return "", busError("InvalidTurn")
 	}
 	// 2. Text.
 	if len(req.Items) == 0 {
 		if !worker.ValidText(req.Text) {
 			t.mu.Unlock()
-			return "", dbus.NewError("org.example.InvalidTurn", nil)
+			return "", busError("InvalidTurn")
 		}
 	} else if len(req.Text) > worker.InputLimit || !utf8.ValidString(req.Text) || strings.ContainsRune(req.Text, 0) {
 		t.mu.Unlock()
-		return "", dbus.NewError("org.example.InvalidTurn", nil)
+		return "", busError("InvalidTurn")
 	}
 	// 3. Items equal the staged list in order.
 	if len(req.Items) != len(t.staged) {
 		t.mu.Unlock()
-		return "", dbus.NewError("org.example.ItemsChanged", nil)
+		return "", busError("ItemsChanged")
 	}
 	for i, id := range req.Items {
 		if t.staged[i].meta.ID != id {
 			t.mu.Unlock()
-			return "", dbus.NewError("org.example.ItemsChanged", nil)
+			return "", busError("ItemsChanged")
 		}
 	}
 	// 4. Consent.
 	if len(t.staged) > 0 && !t.pref.ShareAccepted {
 		t.mu.Unlock()
-		return "", dbus.NewError("org.example.ConsentRequired", nil)
+		return "", busError("ConsentRequired")
 	}
 	// 5. Secret confirm.
 	if !req.Confirm {
 		for _, s := range t.staged {
 			if s.meta.Warn == "secret" {
 				t.mu.Unlock()
-				return "", dbus.NewError("org.example.SecretWarning", nil)
+				return "", busError("SecretWarning")
 			}
 		}
 	}
@@ -1299,7 +1299,7 @@ func (t *Broker) handleVoice(request string) (string, *dbus.Error) {
 		}
 		if wav == nil {
 			t.mu.Unlock()
-			return "", dbus.NewError("org.example.InvalidAction", nil)
+			return "", busError("InvalidAction")
 		}
 		t.view.VoiceNotice = ""
 		t.view.Playing = id
@@ -1320,11 +1320,11 @@ func (t *Broker) startRecording() (string, *dbus.Error) {
 	t.mu.Lock()
 	if t.view.State != "ready" && t.view.State != "idle" || !t.view.CanRecord || t.screenLocked || t.view.Recording != nil || len(t.staged) >= worker.MaxItems || t.isMutatingLocked(t.chat) {
 		t.mu.Unlock()
-		return "", dbus.NewError("org.example.InvalidAction", nil)
+		return "", busError("InvalidAction")
 	}
 	if t.stagedBytesLocked()+voice.MaxClipWAVBytes > maxTurnBytes {
 		t.mu.Unlock()
-		return "", dbus.NewError("org.example.NoRoom", nil)
+		return "", busError("NoRoom")
 	}
 	if t.sup != nil {
 		t.wantLocked() // the clip will need the CLI

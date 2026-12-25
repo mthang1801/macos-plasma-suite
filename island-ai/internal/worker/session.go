@@ -339,7 +339,7 @@ func Dialog(ctx context.Context, r io.Reader, w io.Writer, budget Budget, state 
 		reason := "protocol"
 		err := run(ctx, func(client Prompter) error {
 			err := readTurnsWithState(ctx, in, out, client, &budget, state)
-			if c, ok := client.(*acp.Client); ok && c.FailureStage() != "" {
+			if c, ok := client.(interface{ FailureStage() string }); ok && c.FailureStage() != "" {
 				reason = c.FailureStage()
 			}
 			return err

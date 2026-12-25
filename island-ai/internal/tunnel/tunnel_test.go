@@ -17,14 +17,14 @@ func TestConnectPolicy(t *testing.T) {
 			header := "CONNECT " + host + " HTTP/1.1\r\nHost: " + host + "\r\n" + agent
 			for _, extra := range []string{"", "Host: " + host + "\r\n", "Authorization: marker\r\n", "Transfer-Encoding: chunked\r\n"} {
 				r := bufio.NewReader(strings.NewReader(header + extra + "\r\n"))
-				if got := target(r, false); (got == strings.TrimSuffix(host, ":443")) != (extra == "") {
+				if got := target(r); (got == strings.TrimSuffix(host, ":443")) != (extra == "") {
 					t.Fatal("unexpected decision", host)
 				}
 			}
 		}
 	}
 	for _, host := range []string{"localhost:443", "10.1.2.3:443", "oauth2.googleapis.com:80", "accounts.google.com.attacker.test:443", "oauth2.googleapis.com@other.test:443", "storage.googleapis.com:443", "[::1]:443"} {
-		if target(bufio.NewReader(strings.NewReader("CONNECT "+host+" HTTP/1.1\r\nHost: "+host+"\r\n\r\n")), false) != "" {
+		if target(bufio.NewReader(strings.NewReader("CONNECT "+host+" HTTP/1.1\r\nHost: "+host+"\r\n\r\n"))) != "" {
 			t.Fatal("unexpected destination")
 		}
 	}
@@ -42,32 +42,17 @@ func TestNoLocalOrMixedDNS(t *testing.T) {
 	}
 }
 
-func TestOfflineChannelDoesNotDial(t *testing.T) {
-	for _, tc := range []struct{ host, want string }{
-		{"oauth2.googleapis.com", "HTTP/1.1 200 Connection Established\r\n\r\npong"},
-		{"example.invalid", "HTTP/1.1 403 Forbidden\r\n\r\n"},
-	} {
-		a, b := net.Pipe()
-		done := make(chan string, 1)
-		go func() { done <- Channel(t.Context(), a, "fixture", nil) }()
-		b.SetDeadline(time.Now().Add(time.Second))
-		fmt.Fprintf(b, "CONNECT %s:443 HTTP/1.1\r\nHost: %s:443\r\n\r\nping", tc.host, tc.host)
-		data, err := io.ReadAll(b)
-		b.Close()
-		if err != nil || string(data) != tc.want || <-done != "" {
-			t.Fatal("bridge control failed")
-		}
-	}
-}
-
-func TestBrowserScope(t *testing.T) {
-	for _, tc := range []struct {
-		host string
-		ok   bool
-	}{{"accounts.google.com", true}, {"www.gstatic.com", true}, {"accounts.google.com.invalid", false}, {"daily-cloudcode-pa.googleapis.com", false}, {"localhost", false}} {
-		r := bufio.NewReader(strings.NewReader("CONNECT " + tc.host + ":443 HTTP/1.1\r\nHost: " + tc.host + ":443\r\n\r\n"))
-		if (target(r, true) != "") != tc.ok {
-			t.Errorf("bad browser scope for %s", tc.host)
-		}
+// Refused hosts get the answer and no connection.
+func TestChannelRefusesBeforeAnyDial(t *testing.T) {
+	far := offline(t)
+	a, b := net.Pipe()
+	done := make(chan string, 1)
+	go func() { done <- Channel(t.Context(), a, func(string) { t.Error("logged") }) }()
+	b.SetDeadline(time.Now().Add(time.Second))
+	fmt.Fprint(b, "CONNECT example.invalid:443 HTTP/1.1\r\nHost: example.invalid:443\r\n\r\n")
+	data, err := io.ReadAll(b)
+	b.Close()
+	if err != nil || string(data) != Forbidden || <-done != "policy" || len(far) != 0 {
+		t.Fatal("refusal", err, string(data), len(far))
 	}
 }

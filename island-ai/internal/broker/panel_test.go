@@ -57,7 +57,7 @@ func openPanel(t *testing.T) (*trial, func(string) string) {
 	check(err == nil, "pipe: %v", err)
 	_, cancel := context.WithCancel(context.Background())
 	t.Cleanup(func() { cancel(); _ = pw.Close(); _ = pr.Close() })
-	tr := &trial{view: trialView{State: "login"}, bus: srv, pipe: pw, cancel: cancel}
+	tr := &trial{view: trialView{State: "login"}, bus: srv, pipe: pw, cancel: cancel, plain: "fixture"}
 	const objPath = dbus.ObjectPath("/Chat")
 	check(srv.Export(tr, objPath, trialName) == nil, "export trial failed")
 	obj := cli.Object(trialName, objPath)
@@ -247,7 +247,7 @@ func TestPanelWireBudget(t *testing.T) {
 }
 
 func TestPanelRejectOversizedModel(t *testing.T) {
-	tr := trial{view: trialView{State: "login"}}
+	tr := trial{view: trialView{State: "login"}, plain: "fixture"}
 	for _, id := range []string{strings.Repeat("a", 129), "gemini\nname"} {
 		if tr.event(trialEvent{Kind: "ready", Value: id}) {
 			t.Fatal("unbounded or malformed model name")

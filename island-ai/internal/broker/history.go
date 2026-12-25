@@ -77,6 +77,7 @@ type ChatView struct {
 	Lazy      bool       `json:",omitempty"` // the CLI is started when it is needed
 	Unlimited bool       `json:",omitempty"` // messages are not counted
 	Starting  bool       `json:",omitempty"` // a CLI is on its way
+	Lock      string     `json:",omitempty"` // why sending is locked until "retry"
 }
 
 // pendingTurn is an accepted text that the worker has not been given yet.
@@ -219,6 +220,9 @@ func (t *Broker) chatViewLocked() *ChatView {
 	}
 	v := &ChatView{View: t.viewNo, Chat: t.chat, Title: t.title, Rev: t.rev, Turn: t.turn, Access: t.accessLocked(), Run: t.run,
 		Lazy: t.sup != nil, Unlimited: t.limit == 0, Starting: t.sup != nil && t.sup.state == runStarting}
+	if t.sup != nil && t.sup.stopped {
+		v.Lock = t.sup.lock
+	}
 	if t.live != nil && t.live.asked != nil {
 		v.Live = t.live.asked.p.chat
 	} else if t.live != nil {
@@ -337,13 +341,13 @@ func (t *Broker) newChat(carry bool) (string, *dbus.Error) {
 	allowed := t.chatsAllowedLocked()
 	t.mu.Unlock()
 	if !allowed {
-		return "", dbus.NewError("org.example.InvalidAction", nil)
+		return "", busError("InvalidAction")
 	}
 	t.leaveView()
 	t.mu.Lock()
 	if !t.chatsAllowedLocked() {
 		t.mu.Unlock()
-		return "", dbus.NewError("org.example.InvalidAction", nil)
+		return "", busError("InvalidAction")
 	}
 	from, items, carried := t.chat, t.staged, false
 	t.switchLocked("")
@@ -366,7 +370,7 @@ func (t *Broker) newChat(carry bool) (string, *dbus.Error) {
 
 // openChat shows a stored conversation. Nothing goes to the worker.
 func (t *Broker) openChat(id string) (string, *dbus.Error) {
-	refused := dbus.NewError("org.example.InvalidAction", nil)
+	refused := busError("InvalidAction")
 	t.voiceMu.Lock()
 	defer t.voiceMu.Unlock()
 	t.histMu.Lock()
@@ -1098,15 +1102,11 @@ func (t *Broker) showAnswerLocked(lt *liveTurn, a storedAnswer, notice, kind str
 		return
 	}
 	if t.chat != lt.chat {
-		if t.hasCatalog && a.message.Text != "" {
-			t.log("saw=" + sampleMarks(a.message.Text))
-		}
+		t.noteLocked(a.message.Text)
 		return
 	}
 	t.panel.takePreview()
-	if t.hasCatalog && a.message.Text != "" { // a real session, not the fixture
-		t.log("saw=" + sampleMarks(a.message.Text))
-	}
+	t.noteLocked(a.message.Text)
 	t.panel.appendAnswer(a.message, notice, kind, a.unsaved)
 }
 
@@ -1598,7 +1598,7 @@ func (t *Broker) signOut() (string, *dbus.Error) {
 	t.mu.Lock()
 	if t.closing {
 		t.mu.Unlock()
-		return "", dbus.NewError("org.example.Ended", nil)
+		return "", busError("Ended")
 	}
 	v := &t.view
 	t.refuseLocked(t.pending, reasonCancelled)
@@ -1677,8 +1677,8 @@ type historyReply struct {
 	Export   *exportView `json:",omitempty"`
 }
 
-func invalidAction() *dbus.Error { return dbus.NewError("org.example.InvalidAction", nil) }
-func chatBusy() *dbus.Error      { return dbus.NewError("org.example.ChatBusy", nil) }
+func invalidAction() *dbus.Error { return busError("InvalidAction") }
+func chatBusy() *dbus.Error      { return busError("ChatBusy") }
 
 // historyErr maps store failures without exposing paths, IDs, titles or text.
 func historyErr(err error) *dbus.Error {
@@ -1686,9 +1686,9 @@ func historyErr(err error) *dbus.Error {
 	case errors.Is(err, history.ErrInvalid), errors.Is(err, history.ErrNotFound), errors.Is(err, history.ErrLocked):
 		return invalidAction()
 	case errors.Is(err, history.ErrFull):
-		return dbus.NewError("org.example.NoRoom", nil)
+		return busError("NoRoom")
 	default:
-		return dbus.NewError("org.example.HistoryError", nil)
+		return busError("HistoryError")
 	}
 }
 
@@ -1904,7 +1904,7 @@ func (t *Broker) listHistory(raw string) (string, *dbus.Error) {
 		data = marshal()
 	}
 	if len(data) > replyLimit {
-		return "", dbus.NewError("org.example.HistoryError", nil)
+		return "", busError("HistoryError")
 	}
 	// A sign-out may have come while the store was read again.
 	t.mu.Lock()
@@ -2137,7 +2137,7 @@ func (t *Broker) answerText(raw string) (string, *dbus.Error) {
 		data = marshalAnswerReply(res)
 	}
 	if len(data) > replyLimit {
-		return "", dbus.NewError("org.example.HistoryError", nil)
+		return "", busError("HistoryError")
 	}
 	t.mu.Lock()
 	t.copying.chat, t.copying.msg, t.copying.text = "", 0, ""
@@ -2347,7 +2347,7 @@ func (t *Broker) deleteChats(raw string, deleteAll bool) (string, *dbus.Error) {
 	run := t.run
 	t.mu.Unlock()
 	if req.Run != run {
-		return "", dbus.NewError("org.example.OtherRun", nil)
+		return "", busError("OtherRun")
 	}
 	t.histMu.Lock()
 	t.mu.Lock()

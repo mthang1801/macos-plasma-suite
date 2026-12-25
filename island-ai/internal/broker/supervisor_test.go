@@ -43,6 +43,7 @@ type cliRun struct {
 	deaf          func()             // nothing can be written to it any more
 	stall         func()             // it stops reading, and a write waits
 	hangUp        func()             // the broker reads the end of its line
+	dying         func() bool        // its end has come or been asked for
 	done          chan struct{}
 }
 
@@ -224,6 +225,7 @@ func (r *cliRig) arrive(arrived <-chan struct{}) {
 func (r *cliRig) start(work context.Context, model, effort string) (*Run, error) {
 	ctx, die := context.WithCancel(work)
 	run := &cliRun{ctx: work, model: model, effort: effort, die: die, done: make(chan struct{})}
+	run.dying = func() bool { return ctx.Err() != nil }
 	r.mu.Lock()
 	r.runs = append(r.runs, run)
 	var fail error
@@ -247,14 +249,21 @@ func (r *cliRig) start(work context.Context, model, effort string) (*Run, error)
 		return nil, err
 	}
 	pipe, child := os.NewFile(uintptr(pair[0]), "ui"), os.NewFile(uintptr(pair[1]), "worker")
+	// Through the file, never by its number: once the worker has closed it,
+	// the number is the next run's line.
+	shut := func(how int) {
+		if raw, err := child.SyscallConn(); err == nil {
+			_ = raw.Control(func(fd uintptr) { _ = unix.Shutdown(int(fd), how) })
+		}
+	}
 	var deaf atomic.Bool
 	run.deaf = func() {
 		deaf.Store(true)
-		_ = unix.Shutdown(pair[1], unix.SHUT_RD)
+		shut(unix.SHUT_RD)
 	}
 	var stalled atomic.Bool
 	run.stall = func() { stalled.Store(true) }
-	run.hangUp = func() { _ = unix.Shutdown(pair[1], unix.SHUT_WR) }
+	run.hangUp = func() { shut(unix.SHUT_WR) }
 	r.mu.Lock()
 	tough, mute := r.tough, r.mute
 	r.mu.Unlock()
@@ -271,7 +280,7 @@ func (r *cliRig) start(work context.Context, model, effort string) (*Run, error)
 	})
 	// Ending the run ends the line to it, as ending its process does.
 	if !tough {
-		context.AfterFunc(ctx, func() { _ = unix.Shutdown(pair[1], unix.SHUT_RDWR) })
+		context.AfterFunc(ctx, func() { shut(unix.SHUT_RDWR) })
 	}
 	go func() {
 		defer close(run.done)
@@ -1965,10 +1974,13 @@ func storm(t *testing.T, random *rand.Rand) {
 		*list = append(*list, v)
 	}
 	quiet := func() bool {
+		// A run that was told to die, and that the broker has not yet seen end,
+		// is not at rest: a message now would be written to it and refused.
+		dying := r.started() > 0 && r.lastRun().dying()
 		r.tr.mu.Lock()
 		defer r.tr.mu.Unlock()
 		s := r.tr.sup.state
-		return (s == runOff || s == runOn) && r.tr.pending == nil && r.tr.live == nil && r.tr.opening == nil
+		return (s == runOff || s == runOn && !dying) && r.tr.pending == nil && r.tr.live == nil && r.tr.opening == nil
 	}
 	// calm lets go of everything that is held and waits for the broker to rest.
 	calm := func() {

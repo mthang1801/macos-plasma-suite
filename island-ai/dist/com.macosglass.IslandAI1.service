@@ -1,0 +1,4 @@
+[D-BUS Service]
+Name=com.macosglass.IslandAI1
+Exec=/bin/false
+SystemdService=macos-island-ai.service

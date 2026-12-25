@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"syscall"
@@ -61,6 +62,9 @@ type Broker struct {
 	limit          int // messages a worker takes; 0 is no limit
 	until          time.Time
 	logf           func(line string)
+	note           func(answer string) string
+	other          func(request, state, model string, used int) string
+	plain          string // the model of a worker that offers no choice
 	start          func(ctx context.Context, model, effort string) (*Run, error)
 	sup            *supervisor // nil: one worker
 	bus            *dbus.Conn
@@ -166,7 +170,7 @@ func (t *Broker) Dispatch(sender dbus.Sender, request string) (string, *dbus.Err
 		return "", dbus.NewError("org.freedesktop.DBus.Error.AccessDenied", nil)
 	}
 	if !t.await() {
-		return "", dbus.NewError("org.example.Ended", nil)
+		return "", busError("Ended")
 	}
 	if handled, reply, derr := t.dispatchChat(request); handled {
 		return reply, derr
@@ -181,7 +185,7 @@ func (t *Broker) Dispatch(sender dbus.Sender, request string) (string, *dbus.Err
 		view, n, k, ok := parsePoll(strings.TrimPrefix(request, "poll:"))
 		if !ok {
 			t.mu.Unlock()
-			return "", dbus.NewError("org.example.InvalidAction", nil)
+			return "", busError("InvalidAction")
 		}
 		if t.recDone != nil {
 			t.recorder.Beat()
@@ -203,29 +207,29 @@ func (t *Broker) Dispatch(sender dbus.Sender, request string) (string, *dbus.Err
 		}
 		t.mu.Unlock()
 		if !ok {
-			return "", dbus.NewError("org.example.InvalidAction", nil)
+			return "", busError("InvalidAction")
 		}
 		return string(data), nil
 	case strings.HasPrefix(request, "model:"), strings.HasPrefix(request, "effort:"):
 		kind, val, _ := strings.Cut(request, ":")
 		if (v.State != "ready" && v.State != "choose" && v.State != "idle") || !t.hasCatalog || v.Recording != nil || t.live != nil {
 			t.mu.Unlock()
-			return "", dbus.NewError("org.example.InvalidAction", nil)
+			return "", busError("InvalidAction")
 		}
 		if kind == "model" {
 			if val == "default" {
 				if !worker.HasChoice(v.Models, worker.DefaultModel) ||
 					(worker.CurrentChoice(v.Models) == worker.DefaultModel && len(v.Efforts) > 0 && !worker.HasChoice(v.Efforts, worker.DefaultEffort)) {
 					t.mu.Unlock()
-					return "", dbus.NewError("org.example.InvalidAction", nil)
+					return "", busError("InvalidAction")
 				}
 			} else if !strings.HasPrefix(val, "gemini-") || !worker.SafeModelValue(val) || !worker.HasChoice(v.Models, val) {
 				t.mu.Unlock()
-				return "", dbus.NewError("org.example.InvalidAction", nil)
+				return "", busError("InvalidAction")
 			}
 		} else if !worker.SafeModelValue(val) || !worker.HasChoice(v.Efforts, val) {
 			t.mu.Unlock()
-			return "", dbus.NewError("org.example.InvalidAction", nil)
+			return "", busError("InvalidAction")
 		}
 		msg := worker.Message{Kind: kind, Value: val}
 		open, value, state := t.modelNeedsOpenLocked(), t.session.ACP, v.State
@@ -244,7 +248,7 @@ func (t *Broker) Dispatch(sender dbus.Sender, request string) (string, *dbus.Err
 			if !t.needLocked() {
 				t.opening = nil
 				t.mu.Unlock()
-				return "", dbus.NewError("org.example.InvalidAction", nil)
+				return "", busError("InvalidAction")
 			}
 		}
 		t.touchLocked()
@@ -282,14 +286,9 @@ func (t *Broker) Dispatch(sender dbus.Sender, request string) (string, *dbus.Err
 		return string(data), nil
 	case request == "retry" && v.State == "stopped":
 		s := t.sup
-		s.stopped, s.cold, s.deaths = false, false, nil
+		s.stopped, s.lock, s.cold, s.deaths = false, "", false, nil
 		v.State = "idle"
 		t.wantLocked()
-		data, _ := json.Marshal(t.copyView())
-		t.mu.Unlock()
-		return string(data), nil
-	case request == "verified" && v.Model == "fixture" && v.Used == 3 && v.State == "ready":
-		t.log("smoke-pass")
 		data, _ := json.Marshal(t.copyView())
 		t.mu.Unlock()
 		return string(data), nil
@@ -311,16 +310,26 @@ func (t *Broker) Dispatch(sender dbus.Sender, request string) (string, *dbus.Err
 		t.leaveOldChatLocked()
 		if !t.canSendLocked() || !worker.ValidText(text) {
 			t.mu.Unlock()
-			return "", dbus.NewError("org.example.InvalidTurn", nil)
+			return "", busError("InvalidTurn")
 		}
 		if len(t.staged) > 0 {
 			t.mu.Unlock()
-			return "", dbus.NewError("org.example.ItemsChanged", nil)
+			return "", busError("ItemsChanged")
 		}
 		return t.startTurnLocked("", text)
 	default:
+		line := ""
+		if t.other != nil {
+			line = t.other(request, v.State, v.Model, v.Used)
+		}
+		if line == "" {
+			t.mu.Unlock()
+			return "", busError("InvalidAction")
+		}
+		t.log(line)
+		data, _ := json.Marshal(t.copyView())
 		t.mu.Unlock()
-		return "", dbus.NewError("org.example.InvalidAction", nil)
+		return string(data), nil
 	}
 }
 
@@ -346,12 +355,12 @@ func (t *Broker) event(e worker.Event) bool {
 	v := &t.view
 	switch {
 	case e.Kind == "caps":
-		if v.State != "login" || v.Model == "fixture" || t.hasAudioCap || t.hasCatalog || e.Value != "audio" {
+		if v.State != "login" || t.isPlain(v.Model) || t.hasAudioCap || t.hasCatalog || e.Value != "audio" {
 			t.mu.Unlock()
 			return false
 		}
 		t.hasAudioCap = true
-	case e.Kind == "catalog" && v.Model != "fixture" && (v.State == "login" || v.State == "connecting" || v.State == "ready" || v.State == "choose"):
+	case e.Kind == "catalog" && !t.isPlain(v.Model) && (v.State == "login" || v.State == "connecting" || v.State == "ready" || v.State == "choose"):
 		ms, es, ok := validateCatalog(e.Value)
 		if !ok {
 			t.mu.Unlock()
@@ -371,7 +380,7 @@ func (t *Broker) event(e worker.Event) bool {
 				t.mu.Unlock()
 				return false
 			}
-		} else if e.Value != "fixture" || t.hasAudioCap {
+		} else if !t.isPlain(e.Value) || t.hasAudioCap {
 			t.mu.Unlock()
 			return false
 		}
@@ -529,6 +538,12 @@ type Config struct {
 	Now          func() time.Time              // nil: time.Now
 	Log          func(line string)             // fixed words only; nil: nothing is written
 	Owner        func(sender dbus.Sender) bool // who may call; nil: plasmashell
+	// What only a trial of the broker needs.
+	PlainModel string                     // a worker that offers no choice of models is ready with this; "" is none
+	Note       func(answer string) string // a line of fixed words for the log about an answer
+	// Other takes a request the broker does not know, by returning a line of
+	// fixed words for the log.
+	Other func(request, state, model string, used int) string
 	// Start starts the worker. Its ctx ends when the worker has to: at Until,
 	// at sign-out or with the broker.
 	Start func(ctx context.Context, model, effort string) (*Run, error)
@@ -549,6 +564,7 @@ func New(bus *dbus.Conn, c Config) *Broker {
 	t := newBroker(trialView{State: "login", Used: c.Used}, bus, nil, nil, c.StateDir, stageRoot)
 	t.name, t.limit, t.until, t.now = c.BusName, c.Limit, c.Until, c.Now
 	t.logf, t.ownerCheck, t.start = c.Log, c.Owner, c.Start
+	t.note, t.other, t.plain = c.Note, c.Other, c.PlainModel
 	if c.ReleaseAfter > 0 {
 		t.sup = newSupervisor(c.ReleaseAfter)
 		t.view.State = "idle"
@@ -625,6 +641,10 @@ func (t *Broker) log(line string) {
 	}
 }
 
+// What a worker says of the tools of a turn: numbers and a kind that ACP names,
+// so that nothing else of the turn can reach the log.
+var turnLine = regexp.MustCompile(`^ISLAND_ACP turn (tools=[0-9]{1,6} kind=(?:none|read|edit|delete|move|search|execute|think|fetch|other) asked=[0-9]{1,6})$`)
+
 // readWorker passes on what a worker says until its line ends or it says what
 // cannot be, which stops it. It returns why it says it failed.
 func (t *Broker) readWorker(stop context.CancelFunc, pipe io.Reader) (failure string) {
@@ -641,6 +661,9 @@ func (t *Broker) readWorker(stop context.CancelFunc, pipe io.Reader) (failure st
 				failure = strings.TrimPrefix(scanner.Text(), "ISLAND_ACP session_failure=")
 				t.log("session_failure=" + failure)
 			}
+			if counts := turnLine.FindStringSubmatch(scanner.Text()); counts != nil {
+				t.log("turn " + counts[1])
+			}
 			continue
 		}
 		var event worker.Event
@@ -650,6 +673,16 @@ func (t *Broker) readWorker(stop context.CancelFunc, pipe io.Reader) (failure st
 		}
 	}
 	return failure
+}
+
+// isPlain reports that model is that of a worker without a choice of models.
+func (t *Broker) isPlain(model string) bool { return t.plain != "" && model == t.plain }
+
+// noteLocked lets Config.Note say something of an answer of a real session.
+func (t *Broker) noteLocked(answer string) {
+	if t.note != nil && t.hasCatalog && answer != "" {
+		t.log(t.note(answer))
+	}
 }
 
 // full reports that a worker that has had used messages takes no more.

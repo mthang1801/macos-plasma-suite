@@ -2,7 +2,6 @@ package broker
 
 import (
 	"html"
-	"regexp"
 	"strings"
 	"unicode/utf8"
 
@@ -25,35 +24,7 @@ func (t *Broker) finishReply() {
 		return
 	}
 	t.panel.appendAssistantMarkdown(text)
-	if t.hasCatalog { // a real session, not the fixture
-		t.log("saw=" + sampleMarks(text))
-	}
-}
-
-var sampleMark = []struct {
-	name string
-	re   *regexp.Regexp
-}{
-	{"image", regexp.MustCompile(`(?i)\bcam\s*47\b`)},
-	{"text", regexp.MustCompile(`(?i)\bkiwi\s*58\b`)},
-	{"pdf", regexp.MustCompile(`(?i)\blam\s*82\b`)},
-	{"voice", regexp.MustCompile(`(?i)\b(36|thirty[ -]six)\b`)},
-	{"license", regexp.MustCompile(`(?i)\bvalid license\b`)},
-}
-
-// sampleMarks names the markers of our own test files found in a reply. The
-// serial trace gets these fixed labels and nothing else of the reply.
-func sampleMarks(reply string) string {
-	var found []string
-	for _, m := range sampleMark {
-		if m.re.MatchString(reply) {
-			found = append(found, m.name)
-		}
-	}
-	if found == nil {
-		return "none"
-	}
-	return strings.Join(found, ",")
+	t.noteLocked(text)
 }
 
 func (p *trialPanel) appendAssistantMarkdown(text string) {

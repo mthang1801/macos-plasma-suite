@@ -60,7 +60,7 @@ The AI tab works, but only in a VM that throws everything away. The owner wants 
 * A helper crash during the very first message of a new conversation can leave that message in a conversation of its own, and a second press then makes another.
 * Before the CLI starts, the helper looks at the free memory. If one start does not fit, it says so and starts nothing.
 * Its socket goes to `$XDG_RUNTIME_DIR/island-ai/egress/`, a folder with nothing else in it, because the sandbox sees that folder. It is made, and a stale one replaced, only after the helper owns its bus name.
-* Connections through the proxy lost their end with the 40 minutes. They get an idle limit, so that dead ones after suspend or a change of network do not fill the four places.
+* Connections through the proxy lost their end with the 40 minutes. They get an idle limit, so that dead ones after suspend or a change of network do not keep their places. There are 32 places; one more connection waits for a free one. An upstream connection that leaves sent data unanswered for 30 seconds is ended.
 * The number of answers kept in memory because the disk refused them gets a fixed limit; so far the five messages limited it.
 
 ### 2. The shared sign-in
@@ -68,6 +68,8 @@ The AI tab works, but only in a VM that throws everything away. The owner wants 
 Checked on this computer, without reading anything secret: `agy login --status` says "signed in", and "not signed in" when it cannot reach the desktop's password store. So the sign-in is **not a file**. It lies in KWallet, as Google's documentation says for Linux, and App, IDE and CLI share it there.
 
 * The sandbox gets one door to the desktop: `xdg-dbus-proxy`, which lets through the password store `org.freedesktop.secrets` and nothing else of the session bus. The official `agy` fetches its own sign-in there. Island never asks the store for anything and never sees the sign-in.
+* Only the objects of the store can be called and heard, `/org/freedesktop/secrets` and below. On Plasma the program that keeps the store has other objects on the same connection, among them its wallet interface and one that can tell it to quit. Those are closed.
+* **The door is not read-only:** through it the CLI could also create, change or delete wallet items, just as `agy` in the terminal can.
 * **What this costs:** the password store does not separate programs. Behind that door `agy` could ask for any password kept in KWallet. Every program of the owner can do that today, `agy` in the terminal included, so it is no new power on this computer, but the sandbox is weaker by this one point.
 * The CLI still gets a home of its own for conversations and settings, `$XDG_STATE_HOME/island-ai/cli/`, folders `0700`, files `0600`. Settings, rules, plugins and MCP servers of the terminal do not reach Island, and Island's do not reach the terminal. Paid credits are off in Island's settings, whatever the terminal uses.
 * The present worker demands a signed-out, almost empty home and always signs in. Both demands go. The limit of 1,024 files goes too, or a home that grows would lock the owner out.
@@ -87,7 +89,10 @@ The owner chose the newest version, so Island must notice a change by itself.
 
 * Setup stores where `agy` is, because a service does not find `~/.local/bin` by itself. At each start the helper opens that file, checks it and gives this very file to the sandbox.
 * If it differs from the last one that passed, a check runs first, in a fresh empty home, with the door to the password store closed and without a message: the sandbox holds, the CLI reads Island's settings, answers "sign-in required", and reports the expected abilities.
+* The check also sees that the CLI leaves Island's settings as they were. A version text without a number does not fail it by itself.
 * If the check fails, sending is locked and the tab says **agy 1.x.y chưa dùng được với Island**, with **Thử lại**. The history stays readable. The terminal is not affected.
+* A check that does not end in time says nothing about `agy`. Nothing is locked; the tab says **Máy đang bận, chưa kiểm tra xong agy. Thử lại sau.** and the next message checks again.
+* If an update replaces `agy` while it is being checked, the new file is opened and checked, once.
 * **The check cannot prove that the CLI obeys the ban on tools**, because that shows only in a real conversation. The sandbox covers this: it shows the CLI no file of the owner, and every permission it asks for is refused, as today.
 * What to do at a tool call is **decided after measuring**. Today a call is counted but never shown, and nobody knows whether an ordinary answer makes one; ending the turn at the first call might break ordinary chat. So the first real messages run with counting only, by number and kind, without content. If they show none, the first call ends the turn from then on, with **Đã dừng vì Gemini định dùng công cụ**. If they show some, the owner decides.
 
@@ -95,7 +100,9 @@ The owner chose the newest version, so Island must notice a change by itself.
 
 * The same sandbox as in the VM: no home, no desktop, no network of its own, and of the session bus only the password store (part 2). The way out is Island's proxy to the seven Google hosts on port 443. Private addresses are refused.
 * That is one layer fewer than in the VM, where a firewall stood behind the proxy. The proxy's own check of addresses is the only guard, so its tests are part of every step. That the sandbox has no network card is checked at each start.
-* The check at start asks for the right owner and rights of the home instead of an empty one, and works for any user ID, not only 1000.
+* The sandbox cannot use the kernel's keyrings, which bubblewrap does not separate: a filter refuses the three system calls. It also cannot make user namespaces of its own, its root is read-only, and it has a host name of its own.
+* The command line of its first process names no path of the owner. The list of mounts inside, `/proc/self/mountinfo`, still shows where the bound files and folders lie, and so the name of the owner's home folder.
+* The check at start asks for the right owner and rights of the home instead of an empty one, and works for any user ID, not only 1000. What it can put right it puts right: it opens closed folders to the owner, takes others' rights away and removes links that lead out or go round. It refuses only another user's file, or a file that also has a name outside the home.
 
 ### 6. The tab
 

@@ -252,7 +252,7 @@ Item {
             // Refused send keeps the draft.
             chat.phase = "ready"
             chat.transportEnabled = true
-            scene.queuedReplies = [{ isError: true, value: "", error: { name: "org.example.InvalidTurn" } }]
+            scene.queuedReplies = [{ isError: true, value: "", error: { name: "com.macosglass.IslandAI1.Error.InvalidTurn" } }]
             chat.submit()
             tryCompare(chat, "pending", false, 2000)
             compare(composer.text, "Xin chào", "refused send must keep composer text")
@@ -437,7 +437,7 @@ Item {
             composer.text = "Chưa gửi"
             scene.holdReplies = true
             scene.queuedReplies = [
-                { isError: true, value: "", error: { name: "org.example.InvalidTurn" } },
+                { isError: true, value: "", error: { name: "com.macosglass.IslandAI1.Error.InvalidTurn" } },
                 { isError: false, value: pollPage("ready", 1) }
             ]
             chat.submit()
@@ -689,7 +689,7 @@ Item {
             chat.transportEnabled = true
             scene.holdReplies = true
             scene.queuedReplies = [
-                { isError: true, value: "", error: { name: "org.example.InvalidTurn" } },
+                { isError: true, value: "", error: { name: "com.macosglass.IslandAI1.Error.InvalidTurn" } },
                 { isError: false, value: JSON.stringify({ State: "ready", Model: "fixture", Used: 1 }) }
             ]
             chat.dispatch("send:bad")

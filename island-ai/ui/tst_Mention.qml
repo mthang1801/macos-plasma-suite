@@ -656,7 +656,7 @@ Item {
             scene.holdReplies = true
             setDraft(composer, "@", 1)
             chat.mentionAwaitsFolder = true
-            scene.queuedReplies = [{ isError: true, value: "", error: { name: "org.example.FolderRejected" } }]
+            scene.queuedReplies = [{ isError: true, value: "", error: { name: "com.macosglass.IslandAI1.Error.FolderRejected" } }]
             chat.enqueue("folder-add:file:///")
             scene.flushOneReply()
             tryCompare(mention, "opened", true, 1000)
@@ -1014,7 +1014,7 @@ Item {
 
             // Accept dialog dispatches one folder-add:file://… and unloads FolderDialog.
             scene.sentRequests = []
-            scene.queuedReplies = [{ isError: true, value: "", error: { name: "org.example.FolderRejected" } }]
+            scene.queuedReplies = [{ isError: true, value: "", error: { name: "com.macosglass.IslandAI1.Error.FolderRejected" } }]
             mouseClick(addBtn)
             tryCompare(fdLoader, "active", true, 500)
             tryVerify(() => fdLoader.item !== null, 500)
@@ -1170,7 +1170,7 @@ Item {
             scene.sentRequests = []
             scene.queuedReplies = [
                 { isError: false, value: foldersReply(full8) },
-                { isError: true, value: "", error: { name: "org.example.FolderRejected" } }
+                { isError: true, value: "", error: { name: "com.macosglass.IslandAI1.Error.FolderRejected" } }
             ]
             chat.foldersRequested()
             tryCompare(folderPopup, "opened", true, 500)

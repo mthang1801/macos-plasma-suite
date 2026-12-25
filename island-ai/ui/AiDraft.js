@@ -179,7 +179,7 @@ function beginTurn(prev, token, text, chatId, after) {
     return result(prev, next, true)
 }
 
-// A D-Bus org.example.* error: the broker did not take the turn.
+// An error of the helper's own on D-Bus: the broker did not take the turn.
 function abortTurn(prev, composing) {
     const next = cloneState(prev)
     if (next.sent)

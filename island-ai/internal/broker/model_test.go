@@ -398,7 +398,7 @@ func TestNoSwitchWhileStreaming(t *testing.T) {
 		h.mustCall(t, "send:hello")
 		_ = readWorkerMsg(t, h.pr)
 		for _, verb := range []string{"model:gemini-4-neon", "effort:high", "model:default"} {
-			if _, derr := h.call(t, verb); derr == nil || derr.Name != "org.example.InvalidAction" {
+			if _, derr := h.call(t, verb); derr == nil || derr.Name != "com.macosglass.IslandAI1.Error.InvalidAction" {
 				t.Fatalf("%s while streaming: got %v, want InvalidAction", verb, derr)
 			}
 		}
@@ -501,14 +501,14 @@ func TestChooseStateVerbsAndModelDefault(t *testing.T) {
 
 	// turn and send refused with InvalidTurn.
 	for _, req := range []string{"send:hi", mustTurnJSON("hi", []string{rep.Items[0].ID}, false)} {
-		if _, derr := hr.call(t, req); derr == nil || derr.Name != "org.example.InvalidTurn" {
+		if _, derr := hr.call(t, req); derr == nil || derr.Name != "com.macosglass.IslandAI1.Error.InvalidTurn" {
 			t.Errorf("%s in choose: got %v, want InvalidTurn", req, derr)
 		}
 	}
 	// attach, mention, paste, find refused with InvalidAction.
 	b, _ := json.Marshal([]string{fileURL(src)})
 	for _, req := range []string{"attach:" + string(b), `mention:{"Folder":"x","Rel":"a.txt"}`, "paste", "find:a"} {
-		if _, derr := hr.call(t, req); derr == nil || derr.Name != "org.example.InvalidAction" {
+		if _, derr := hr.call(t, req); derr == nil || derr.Name != "com.macosglass.IslandAI1.Error.InvalidAction" {
 			t.Errorf("%s in choose: got %v, want InvalidAction", req, derr)
 		}
 	}
@@ -524,10 +524,10 @@ func TestChooseStateVerbsAndModelDefault(t *testing.T) {
 		t.Fatalf("cancel changed state to %s", tv.State)
 	}
 	// Unlisted value returns InvalidAction without writing to worker.
-	if _, derr := h.call(t, "model:claude-4-opus"); derr == nil || derr.Name != "org.example.InvalidAction" {
+	if _, derr := h.call(t, "model:claude-4-opus"); derr == nil || derr.Name != "com.macosglass.IslandAI1.Error.InvalidAction" {
 		t.Fatalf("unlisted model: %v", derr)
 	}
-	if _, derr := h.call(t, "effort:ultra"); derr == nil || derr.Name != "org.example.InvalidAction" {
+	if _, derr := h.call(t, "effort:ultra"); derr == nil || derr.Name != "com.macosglass.IslandAI1.Error.InvalidAction" {
 		t.Fatalf("unlisted effort: %v", derr)
 	}
 	// model:default selects Hydrogen + medium.
@@ -543,7 +543,7 @@ func TestChooseStateVerbsAndModelDefault(t *testing.T) {
 	// model:default refused when gemini-4-hydrogen is absent.
 	noHydro := `{"Models":[{"Value":"gemini-4-neon","Name":"Gemini 4 Neon","Current":true}],"Efforts":[]}`
 	hn := newModelHarness(t, "ready", 0, noHydro)
-	if _, derr := hn.call(t, "model:default"); derr == nil || derr.Name != "org.example.InvalidAction" {
+	if _, derr := hn.call(t, "model:default"); derr == nil || derr.Name != "com.macosglass.IslandAI1.Error.InvalidAction" {
 		t.Fatalf("model:default without hydrogen: %v", derr)
 	}
 	// logout works in choose.
@@ -657,7 +657,7 @@ func TestSmokeModeHasNoCatalog(t *testing.T) {
 		}
 	}
 	for _, verb := range []string{"model:default", "model:gemini-4-hydrogen", "effort:medium"} {
-		if _, derr := h.call(t, verb); derr == nil || derr.Name != "org.example.InvalidAction" {
+		if _, derr := h.call(t, verb); derr == nil || derr.Name != "com.macosglass.IslandAI1.Error.InvalidAction" {
 			t.Fatalf("smoke mode %s: got %v, want InvalidAction", verb, derr)
 		}
 	}

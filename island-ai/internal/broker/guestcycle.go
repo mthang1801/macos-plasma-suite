@@ -20,7 +20,8 @@ import (
 
 // Bare is a broker that has nothing but the bus: no history, settings or staging.
 func Bare(bus *dbus.Conn, c Config) *Broker {
-	return &Broker{view: trialView{State: "login"}, name: c.BusName, limit: c.Limit, logf: c.Log, bus: bus}
+	return &Broker{view: trialView{State: "login"}, name: c.BusName, limit: c.Limit, logf: c.Log, bus: bus,
+		note: c.Note, other: c.Other, plain: c.PlainModel}
 }
 
 // Attach gives it the line to a worker and what ends one; nil leaves what it has.
@@ -44,7 +45,7 @@ func (t *Broker) FakeAudio(record []string) {
 	t.recorder = voice.New(record, nil)
 }
 
-// FakeChoices offers what the fixture session does not: models and clips.
+// FakeChoices offers what the scripted session does not: models and clips.
 func (t *Broker) FakeChoices(models, efforts []acp.Choice) {
 	t.mu.Lock()
 	defer t.mu.Unlock()

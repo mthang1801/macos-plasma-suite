@@ -875,7 +875,7 @@ Item {
                 // Something that goes on without a worker waits behind the start.
                 verify(chat.enqueue("export-close"))
                 chat.phase = "failed"
-                refuse("org.example.FolderRejected")
+                refuse("com.macosglass.IslandAI1.Error.FolderRejected")
                 waitForRequest("export-close")
             } else {
                 answer(view({ State: "failed" }))
@@ -888,9 +888,9 @@ Item {
 
         function test_refused_starts_say_why_data() {
             return [
-                { tag: "NoRoom", error: "org.example.NoRoom",
+                { tag: "NoRoom", error: "com.macosglass.IslandAI1.Error.NoRoom",
                     text: "Nếu thêm Ghi âm.wav, tổng dung lượng của lượt này sẽ vượt quá 20 MB." },
-                { tag: "InvalidAction", error: "org.example.InvalidAction", text: "Chưa thực hiện được. Hãy thử lại." }
+                { tag: "InvalidAction", error: "com.macosglass.IslandAI1.Error.InvalidAction", text: "Chưa thực hiện được. Hãy thử lại." }
             ]
         }
 
@@ -914,9 +914,9 @@ Item {
 
         function test_refused_start_drops_the_queued_end_data() {
             return [
-                { tag: "Esc, NoRoom", error: "org.example.NoRoom" },
-                { tag: "Esc, InvalidAction", error: "org.example.InvalidAction" },
-                { tag: "hidden", error: "org.example.InvalidAction", hide: true }
+                { tag: "Esc, NoRoom", error: "com.macosglass.IslandAI1.Error.NoRoom" },
+                { tag: "Esc, InvalidAction", error: "com.macosglass.IslandAI1.Error.InvalidAction" },
+                { tag: "hidden", error: "com.macosglass.IslandAI1.Error.InvalidAction", hide: true }
             ]
         }
 
@@ -1708,7 +1708,7 @@ Item {
             const chat = loadLive()
             answer(audioPage({ CanRecord: true }))
             waitForRequest("rec-check")
-            refuse("org.example.InvalidAction")
+            refuse("com.macosglass.IslandAI1.Error.InvalidAction")
             compare(chat.phase, "ready")
             compare(noticeTexts(chat), [])
             compare(byName(chat, "aiMic").visible, true)
@@ -1806,12 +1806,12 @@ Item {
             composerOf(chat).text = "Chào"
             chat.submit()
             waitForRequest("turn:")
-            refuse("org.example.ConsentRequired")
+            refuse("com.macosglass.IslandAI1.Error.ConsentRequired")
             chat.openShareNotice("consent", { Text: "Chào", Items: [], Confirm: false })
             chat.acceptShareNotice()
             waitForRequest("share-accept")
             compare(chat.queuedCount, 1)
-            refuse("org.example.InvalidAction")
+            refuse("com.macosglass.IslandAI1.Error.InvalidAction")
             compare(chat.queuedCount, 0)
             compare(byName(chat, "aiMic").enabled, true)
             const seen = verbs()

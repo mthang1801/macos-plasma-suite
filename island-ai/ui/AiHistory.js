@@ -1,5 +1,6 @@
 .pragma library
 .import QtQuick 2.15 as Quick
+.import "AiBus.js" as Bus
 
 var serialSeq = 0
 var maxSelectIds = 1000
@@ -149,14 +150,14 @@ function actionNo(req) {
 // Broker refusals use approved texts only; lost replies show no strip.
 function actionErrorText(errName) {
     const e = String(errName || "")
-    if (e === "org.example.ChatBusy")
+    if (e === Bus.errorPrefix + "ChatBusy")
         return "Dừng câu trả lời trước."
-    if (e === "org.example.NoRoom")
+    if (e === Bus.errorPrefix + "NoRoom")
         return "Lịch sử đã đầy 50 MB."
     // Refused as asked: nothing was wrong with the store.
-    if (e === "org.example.InvalidAction" || e === "org.example.OtherRun")
+    if (e === Bus.errorPrefix + "InvalidAction" || e === Bus.errorPrefix + "OtherRun")
         return "Chưa thực hiện được. Hãy thử lại."
-    if (e.indexOf("org.example.") === 0)
+    if (e.indexOf(Bus.errorPrefix) === 0)
         return "Không lưu được lịch sử."
     return ""
 }

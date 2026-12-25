@@ -2,6 +2,7 @@ AgentPanel.qml
 AiAction.qml
 AiAnswerActions.qml
 AiAttachmentStrip.qml
+AiBus.js
 AiConfirmAction.qml
 AiDeleteAll.qml
 AiDraft.js

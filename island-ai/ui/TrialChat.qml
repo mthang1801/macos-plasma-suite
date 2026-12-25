@@ -8,6 +8,7 @@ import QtQuick.Templates as T
 import org.kde.kirigami as Kirigami
 import org.kde.kquickcontrolsaddons as KAddons
 import org.kde.plasma.workspace.dbus as DBus
+import "AiBus.js" as Bus
 import "AiDraft.js" as AiDraft
 import "AiExport.js" as AiExport
 
@@ -1670,7 +1671,7 @@ Item {
             return false
         const ok = enqueue(verb)
         if (!ok && historyOpen && historyLoader.item)
-            historyLoader.item.actionFailed(verb, "org.example.InvalidAction")
+            historyLoader.item.actionFailed(verb, Bus.errorPrefix + "InvalidAction")
         return ok
     }
 
@@ -2434,26 +2435,26 @@ Item {
                 if (call.isError) {
                     const errName = call.error && call.error.name !== undefined ? String(call.error.name) : ""
                     // The broker refused the turn, so its text was not sent.
-                    if (chat.isTurnRequest(req) && errName.indexOf("org.example.") === 0) {
+                    if (chat.isTurnRequest(req) && errName.indexOf(Bus.errorPrefix) === 0) {
                         chat.showDraft(AiDraft.applyAbortTurn(chat.composing))
                     }
                     if (chat.smoke)
                         console.warn("TRIAL_ERROR", errName)
-                    if (errName === "org.example.ConsentRequired" || errName === "org.example.SecretWarning") {
-                        chat.openShareNotice(errName === "org.example.ConsentRequired" ? "consent" : "secret", sentTurn)
+                    if (errName === Bus.errorPrefix + "ConsentRequired" || errName === Bus.errorPrefix + "SecretWarning") {
+                        chat.openShareNotice(errName === Bus.errorPrefix + "ConsentRequired" ? "consent" : "secret", sentTurn)
                         if (chat.drainQueue())
                             return
                         chat.schedulePoll()
                         return
                     }
-                    if (errName === "org.example.ItemsChanged") {
+                    if (errName === Bus.errorPrefix + "ItemsChanged") {
                         chat.showDockNotice(["Danh sách tệp vừa thay đổi. Kiểm tra lại rồi gửi."], true)
                         if (chat.drainQueue())
                             return
                         chat.schedulePoll(true)
                         return
                     }
-                    if (errName === "org.example.FolderRejected") {
+                    if (errName === Bus.errorPrefix + "FolderRejected") {
                         chat.showDockNotice(["Không thể thêm thư mục này. Hãy chọn một thư mục nhỏ hơn bên trong."], false)
                         if (folderPopup.opened) {
                             chat.folderRefused = true
@@ -2465,12 +2466,12 @@ Item {
                         chat.schedulePoll()
                         return
                     }
-                    if (req === "rec-start" && (errName === "org.example.NoRoom" || errName === "org.example.InvalidAction")) {
+                    if (req === "rec-start" && (errName === Bus.errorPrefix + "NoRoom" || errName === Bus.errorPrefix + "InvalidAction")) {
                         chat.recStartPending = false
                         // Its queued end would stop a recording that belongs to another panel.
                         chat.setQueue(chat.requestQueue.filter(r => r !== "rec-stop" && r !== "rec-cancel"))
                         chat.recEndRequested = false
-                        chat.showDockNotice([errName === "org.example.NoRoom"
+                        chat.showDockNotice([errName === Bus.errorPrefix + "NoRoom"
                             ? chat.rejectionSentence("Ghi âm.wav", "total") : "Chưa thực hiện được. Hãy thử lại."], false)
                         if (chat.micUsable)
                             micBtn.forceActiveFocus(Qt.TabFocusReason)
@@ -2482,7 +2483,7 @@ Item {
                         return
                     }
                     // Nobody asked for rec-check, so a refusal says nothing.
-                    if (req === "rec-check" && errName === "org.example.InvalidAction") {
+                    if (req === "rec-check" && errName === Bus.errorPrefix + "InvalidAction") {
                         if (chat.drainQueue())
                             return
                         chat.schedulePoll()
@@ -2516,7 +2517,7 @@ Item {
                     }
                     // While an export runs a refused poll would be sent for ever: it
                     // starts over from the beginning, once.
-                    if (errName === "org.example.InvalidAction" && isPoll && exporter.running) {
+                    if (errName === Bus.errorPrefix + "InvalidAction" && isPoll && exporter.running) {
                         if (!chat.hasHydrated) {
                             chat.protocolError()
                             return
@@ -2527,7 +2528,7 @@ Item {
                         chat.schedulePoll()
                         return
                     }
-                    if (errName === "org.example.InvalidAction") {
+                    if (errName === Bus.errorPrefix + "InvalidAction") {
                         if (req === chat.stopCommand)
                             chat.stopQueued = false
                         if (req === "share-accept" && chat.requestQueue.length > 0 && chat.requestQueue[0].indexOf("turn:") === 0) {
@@ -2548,7 +2549,7 @@ Item {
                         chat.schedulePoll(!isPoll)
                         return
                     }
-                    if (errName === "org.example.InvalidTurn") {
+                    if (errName === Bus.errorPrefix + "InvalidTurn") {
                         chat.clearDockNotice()
                         chat.note = chat.turnOutOfBounds(sentTurn)
                             ? "Chưa gửi được. Tin nhắn trống hoặc quá dài, hãy sửa rồi gửi lại."
@@ -2834,9 +2835,9 @@ Item {
 
     function serviceCall(req) {
         return {
-            service: "org.example.IslandTrial",
+            service: Bus.name,
             path: "/Chat",
-            iface: "org.example.IslandTrial",
+            iface: Bus.name,
             member: "Dispatch",
             signature: "(s)",
             // No is the history page's own number; the broker does not get it.
@@ -3325,7 +3326,7 @@ Item {
 
     DBus.DBusServiceWatcher {
         id: serviceWatcher
-        watchedService: chat.transportActive ? "org.example.IslandTrial" : ""
+        watchedService: chat.transportActive ? Bus.name : ""
     }
 
     Connections {

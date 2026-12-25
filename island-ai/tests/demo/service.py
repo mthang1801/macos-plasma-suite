@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The scripted stand-in for the Island AI service, for recording the demo.
 
-It answers the requests of the real tab (org.example.IslandTrial /Chat Dispatch)
+It answers the requests of the real tab (com.macosglass.IslandAI1 /Chat Dispatch)
 from the invented data of content.py: no account, no CLI, no network. What it
 says follows internal/broker/{broker,history,compose,panel,markdown}.go, and it
 refuses what they refuse for the requests the scenes make, so that a clip cannot
@@ -26,7 +26,7 @@ from gi.repository import GLib
 
 import content
 
-IFACE = "org.example.IslandTrial"
+IFACE = "com.macosglass.IslandAI1"
 OPENING = 0.4      # s until the worker has the message
 THINKING = 0.6     # s until the first word
 SPEED = 110        # characters of an answer in a second
@@ -302,7 +302,7 @@ class Service:
         self.items = self.items + [item]
 
     def refuse(self, name):
-        raise dbus.DBusException("", name="org.example." + name)
+        raise dbus.DBusException("", name=IFACE + ".Error." + name)
 
     def dispatch(self, req):
         verb, _, arg = req.partition(":")

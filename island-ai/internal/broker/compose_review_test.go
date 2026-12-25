@@ -62,7 +62,7 @@ func TestFolderVerbs(t *testing.T) {
 		t.Fatal("folder missing")
 	}
 	for _, p := range []string{"/", os.Getenv("HOME")} {
-		if _, err := h.call(t, "folder-add:"+fileURL(p)); err == nil || err.Name != "org.example.FolderRejected" {
+		if _, err := h.call(t, "folder-add:"+fileURL(p)); err == nil || err.Name != "com.macosglass.IslandAI1.Error.FolderRejected" {
 			t.Errorf("%v", err)
 		}
 	}

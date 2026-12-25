@@ -198,8 +198,8 @@ func TestTurnNeedsConsentOnce(t *testing.T) {
 	rep := mustAttach(t, h, src)
 	id := rep.Items[0].ID
 
-	if _, derr := h.call(t, mustTurnJSON("check", []string{id}, false)); derr == nil || derr.Name != "org.example.ConsentRequired" {
-		t.Fatalf("got %v, want org.example.ConsentRequired", derr)
+	if _, derr := h.call(t, mustTurnJSON("check", []string{id}, false)); derr == nil || derr.Name != "com.macosglass.IslandAI1.Error.ConsentRequired" {
+		t.Fatalf("got %v, want com.macosglass.IslandAI1.Error.ConsentRequired", derr)
 	}
 	if h.tr.view.Used != 0 || len(h.tr.view.Items) != 1 {
 		t.Fatalf("refusal modified state: %+v", h.tr.view)
@@ -250,8 +250,8 @@ func TestSecretNeedsConfirmEachTime(t *testing.T) {
 		t.Fatalf("expected secret warning, got %+v", rep)
 	}
 	id1 := rep.Items[0].ID
-	if _, derr := h.call(t, mustTurnJSON("check", []string{id1}, false)); derr == nil || derr.Name != "org.example.SecretWarning" {
-		t.Fatalf("first secret without confirm: got %v, want org.example.SecretWarning", derr)
+	if _, derr := h.call(t, mustTurnJSON("check", []string{id1}, false)); derr == nil || derr.Name != "com.macosglass.IslandAI1.Error.SecretWarning" {
+		t.Fatalf("first secret without confirm: got %v, want com.macosglass.IslandAI1.Error.SecretWarning", derr)
 	}
 	h.mustCall(t, mustTurnJSON("check", []string{id1}, true))
 	_ = readWorkerMsg(t, h.pr)
@@ -262,8 +262,8 @@ func TestSecretNeedsConfirmEachTime(t *testing.T) {
 	// Confirm is NOT remembered for the next secret turn.
 	rep2 := mustAttach(t, h, secretSrc)
 	id2 := rep2.Items[0].ID
-	if _, derr := h.call(t, mustTurnJSON("check2", []string{id2}, false)); derr == nil || derr.Name != "org.example.SecretWarning" {
-		t.Fatalf("second secret without confirm: got %v, want org.example.SecretWarning", derr)
+	if _, derr := h.call(t, mustTurnJSON("check2", []string{id2}, false)); derr == nil || derr.Name != "com.macosglass.IslandAI1.Error.SecretWarning" {
+		t.Fatalf("second secret without confirm: got %v, want com.macosglass.IslandAI1.Error.SecretWarning", derr)
 	}
 	h.mustCall(t, mustTurnJSON("check2", []string{id2}, true))
 	msg := readWorkerMsg(t, h.pr)
@@ -282,11 +282,11 @@ func TestTurnRejectsChangedItems(t *testing.T) {
 
 	// Exact order of checks: state/budget > text > items > consent > secret.
 	// Wrong items with empty text and empty Items fails text check first (InvalidTurn).
-	if _, derr := h.call(t, mustTurnJSON("", []string{}, false)); derr == nil || derr.Name != "org.example.InvalidTurn" {
+	if _, derr := h.call(t, mustTurnJSON("", []string{}, false)); derr == nil || derr.Name != "com.macosglass.IslandAI1.Error.InvalidTurn" {
 		t.Fatalf("empty text+items: got %v, want InvalidTurn", derr)
 	}
 	// Oversized text fails text check before items/consent/secret.
-	if _, derr := h.call(t, mustTurnJSON(strings.Repeat("x", 4097), []string{"wrong"}, false)); derr == nil || derr.Name != "org.example.InvalidTurn" {
+	if _, derr := h.call(t, mustTurnJSON(strings.Repeat("x", 4097), []string{"wrong"}, false)); derr == nil || derr.Name != "com.macosglass.IslandAI1.Error.InvalidTurn" {
 		t.Fatalf("oversized text: got %v, want InvalidTurn", derr)
 	}
 	// Wrong item order/set fails ItemsChanged before ConsentRequired and SecretWarning.
@@ -300,24 +300,24 @@ func TestTurnRejectsChangedItems(t *testing.T) {
 		{"unknown id", []string{"unknown", id2}},
 		{"empty ids", []string{}},
 	} {
-		if _, derr := h.call(t, mustTurnJSON("ok", tc.ids, false)); derr == nil || derr.Name != "org.example.ItemsChanged" {
-			t.Errorf("%s: got %v, want org.example.ItemsChanged", tc.name, derr)
+		if _, derr := h.call(t, mustTurnJSON("ok", tc.ids, false)); derr == nil || derr.Name != "com.macosglass.IslandAI1.Error.ItemsChanged" {
+			t.Errorf("%s: got %v, want com.macosglass.IslandAI1.Error.ItemsChanged", tc.name, derr)
 		}
 	}
 	// Matching items fail ConsentRequired before SecretWarning.
-	if _, derr := h.call(t, mustTurnJSON("ok", []string{id1, id2}, false)); derr == nil || derr.Name != "org.example.ConsentRequired" {
-		t.Fatalf("before consent: got %v, want org.example.ConsentRequired", derr)
+	if _, derr := h.call(t, mustTurnJSON("ok", []string{id1, id2}, false)); derr == nil || derr.Name != "com.macosglass.IslandAI1.Error.ConsentRequired" {
+		t.Fatalf("before consent: got %v, want com.macosglass.IslandAI1.Error.ConsentRequired", derr)
 	}
 	// After consent, fails SecretWarning.
 	h.mustCall(t, "share-accept")
-	if _, derr := h.call(t, mustTurnJSON("ok", []string{id1, id2}, false)); derr == nil || derr.Name != "org.example.SecretWarning" {
-		t.Fatalf("after consent: got %v, want org.example.SecretWarning", derr)
+	if _, derr := h.call(t, mustTurnJSON("ok", []string{id1, id2}, false)); derr == nil || derr.Name != "com.macosglass.IslandAI1.Error.SecretWarning" {
+		t.Fatalf("after consent: got %v, want com.macosglass.IslandAI1.Error.SecretWarning", derr)
 	}
 	// Wrong state fails state/budget before text/items.
 	h.tr.mu.Lock()
 	h.tr.view.State = "streaming"
 	h.tr.mu.Unlock()
-	if _, derr := h.call(t, mustTurnJSON(strings.Repeat("x", 4097), []string{"wrong"}, false)); derr == nil || derr.Name != "org.example.InvalidTurn" {
+	if _, derr := h.call(t, mustTurnJSON(strings.Repeat("x", 4097), []string{"wrong"}, false)); derr == nil || derr.Name != "com.macosglass.IslandAI1.Error.InvalidTurn" {
 		t.Fatalf("wrong state: got %v, want InvalidTurn", derr)
 	}
 }
@@ -346,8 +346,8 @@ func TestTextOnlyTurnNeedsNoConsent(t *testing.T) {
 	// send:<text> refuses with ItemsChanged when something is staged.
 	src := mustWriteFile(t, t.TempDir(), "x.txt", []byte("hi"))
 	mustAttach(t, h, src)
-	if _, derr := h.call(t, "send:hello"); derr == nil || derr.Name != "org.example.ItemsChanged" {
-		t.Fatalf("send: with staged item got %v, want org.example.ItemsChanged", derr)
+	if _, derr := h.call(t, "send:hello"); derr == nil || derr.Name != "com.macosglass.IslandAI1.Error.ItemsChanged" {
+		t.Fatalf("send: with staged item got %v, want com.macosglass.IslandAI1.Error.ItemsChanged", derr)
 	}
 }
 
@@ -596,7 +596,7 @@ func TestAttachValidationAndStates(t *testing.T) {
 		many[i] = fileURL(txt)
 	}
 	manyJSON, _ := json.Marshal(many)
-	if _, derr := h.call(t, "attach:"+string(manyJSON)); derr == nil || derr.Name != "org.example.InvalidAction" {
+	if _, derr := h.call(t, "attach:"+string(manyJSON)); derr == nil || derr.Name != "com.macosglass.IslandAI1.Error.InvalidAction" {
 		t.Fatalf("21 URLs: got %v, want InvalidAction", derr)
 	}
 
@@ -646,7 +646,7 @@ func TestAttachValidationAndStates(t *testing.T) {
 	for _, st := range []string{"login", "connecting", "failed", "limit", "closed"} {
 		hs := newComposeHarness(t, st, 0)
 		b, _ := json.Marshal([]string{fileURL(txt)})
-		if _, derr := hs.call(t, "attach:"+string(b)); derr == nil || derr.Name != "org.example.InvalidAction" {
+		if _, derr := hs.call(t, "attach:"+string(b)); derr == nil || derr.Name != "com.macosglass.IslandAI1.Error.InvalidAction" {
 			t.Fatalf("state %s should reject attach, got %v", st, derr)
 		}
 	}

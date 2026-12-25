@@ -169,7 +169,7 @@ func seedQAHistory(dir string, now time.Time) (err error) {
 
 // guestConfig is the broker of the trial, printing as it does.
 func guestConfig() broker.Config {
-	return broker.Config{BusName: trialName, Limit: trialLimit, Log: trialLog}
+	return trialConfig(broker.Config{})
 }
 
 // guestHistoryBroker is the broker of one cycle: the real history, and a worker

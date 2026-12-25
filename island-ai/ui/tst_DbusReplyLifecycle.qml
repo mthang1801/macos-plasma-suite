@@ -67,7 +67,7 @@ Item {
         }
 
         // Drives the real TrialChat.qml dispatch() path over the private session bus
-        // (ServiceUnknown error path; no org.example.IslandTrial service runs in $D/test)
+        // (ServiceUnknown error path; no com.macosglass.IslandAI1 service runs in $D/test)
         // and verifies pending semantics when inactive as well as Loader destruction.
         // Note: TrialChat.qml's local DBusPendingReply cannot be observed from outside
         // without adding a bus seam, because QV4 dispatches QObject methods directly
@@ -198,9 +198,9 @@ Item {
                     }
                 }
                 DBus.SessionBus.asyncCall({
-                    service: "org.example.IslandTrial",
+                    service: "com.macosglass.IslandAI1",
                     path: "/Chat",
-                    iface: "org.example.IslandTrial",
+                    iface: "com.macosglass.IslandAI1",
                     member: "Dispatch",
                     signature: "(s)",
                     arguments: ["poll:0:0"]
