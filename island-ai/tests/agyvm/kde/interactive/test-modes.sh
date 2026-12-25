@@ -28,6 +28,7 @@ has "$here/run.sh" '[[ $3 != history-check ]] || ((SECONDS < limit)) || break'
 tree=$top/tree
 mkdir -p "$tree/island-ai/tests/agyvm/kde" "$tree/island-ai/tests/baseline/render" "$tree/plasmoids" "$tree/scripts" "$top/bin" "$top/disk"
 cp -r "$repo/island-ai/tests/agyvm/kde/." "$tree/island-ai/tests/agyvm/kde/"
+cp -r "$repo/island-ai/ui" "$tree/island-ai/"
 cp -r "$repo/plasmoids/island" "$tree/plasmoids/"
 cp -r "$repo/shared" "$tree/"
 cp "$repo/scripts/sync-shared.sh" "$tree/scripts/"
@@ -84,6 +85,7 @@ for f in agy ca.pem smoke browser; do [[ -e $fixture/$f ]] || bad "no $f"; done
 has "$ui/TrialChat.qml" 'readonly property bool smoke: true'
 hasnt "$ui/TrialChat.qml" 'AiHistoryDrive'
 [[ -e $r/fetched ]] || bad 'the browser was not fetched'
+while read -r f; do [[ -f $ui/$f ]] || bad "the tab lacks $f"; done <"$repo/island-ai/ui/files.txt"
 
 pass='ISLAND_TRIAL history step=delete ok\nISLAND_TRIAL history-pass\n'
 run history history-check STATUS="$pass"
@@ -280,7 +282,7 @@ worker "$guestword" /run/island/probe history-run >"$top/follow" 2>&1 || :
 has "$top/follow" 'exit 70'
 hasnt "$top/follow" 'ISLAND_TRIAL'
 
-for f in "$here"/{run,session,network,pre-pivot}.sh "$here/../overlay-ui.sh" "$here"/../history-check/*.sh; do
+for f in "$here"/{run,session,network,pre-pivot}.sh "$repo"/island-ai/ui/*.sh "$here"/../history-check/*.sh; do
     t=syntax
     bash -n "$f" || bad "$f"
 done

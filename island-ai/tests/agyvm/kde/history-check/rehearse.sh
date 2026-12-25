@@ -13,8 +13,7 @@ repo=$(realpath "$here/../../../../..")
 stage=$(mktemp -d /var/tmp/island-rehearse.XXXXXXXX)
 trap 'rm -r -- "$stage"' EXIT
 mkdir "$stage/tab"
-cp "$here"/../interactive/*.{qml,js} "$stage/tab/"
-rm -- "$stage"/tab/tst_*.qml
+bash "$repo/island-ai/ui/copy.sh" "$stage/tab"
 cp "$repo"/plasmoids/island/contents/ui/AiResize{Model,Handles}.qml "$here/tst_Rehearsal.qml" "$stage/tab/"
 bash "$here/overlay-history.sh" "$stage/tab"
 cp -- "$runner" "$stage/runner"
@@ -30,5 +29,6 @@ timeout 180 bwrap --unshare-all --die-with-parent --new-session --clearenv --cap
     --setenv QT_QPA_PLATFORM offscreen --setenv QT_QUICK_BACKEND software \
     --setenv QT_QUICK_CONTROLS_STYLE "${STYLE:-Basic}" --setenv QT_FORCE_STDERR_LOGGING 1 \
     --setenv ISLAND_REHEARSE_TAB /stage/tab --setenv ISLAND_QMLTESTRUNNER /stage/runner \
+    --setenv ISLAND_QA_BUS 1 \
     --setenv ISLAND_DEMO_FORGET "${ISLAND_DEMO_FORGET:-0}" \
     -- /usr/bin/dbus-run-session -- /stage/broker.test -test.run '^TestHistoryRehearsal$' -test.v -test.timeout 170s

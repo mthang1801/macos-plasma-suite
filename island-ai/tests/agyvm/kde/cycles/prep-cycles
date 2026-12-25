@@ -4,7 +4,7 @@ set -euo pipefail
 usage() {
     echo "usage: $0 [--work DIR] [--qml-dir DIR] [--skip-broker] [--attach|--history] <morph|popup>" >&2
     echo "  WORK_DIR (or --work): staging directory for overlay/, guest, kernel, status" >&2
-    echo "  QML_DIR (or --qml-dir): default island-ai/tests/agyvm/kde/interactive" >&2
+    echo "  QML_DIR (or --qml-dir): a folder of the tab with its files.txt, default island-ai/ui" >&2
     echo "  --attach: attach files, record a clip and open every popup in each cycle" >&2
     echo "  --history: list 200 stored conversations and open one in each cycle" >&2
     echo "  CYCLES: positive integer cycle count (default: 6)" >&2
@@ -13,7 +13,7 @@ usage() {
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(realpath "$here/../../../../..")
 work="${WORK_DIR:-}"
-qml_dir="${QML_DIR:-$here/../interactive}"
+qml_dir="${QML_DIR:-$repo/island-ai/ui}"
 skip_broker="${SKIP_BROKER:-0}"
 attach=0
 history=0
@@ -89,7 +89,7 @@ cycles="${CYCLES:-6}"
     echo "missing plasmoid sources under $repo" >&2
     exit 1
 }
-for req in TrialChat.qml AgentPanel.qml AiDraft.js; do
+for req in TrialChat.qml AgentPanel.qml AiDraft.js files.txt; do
     [[ -f "$qml_dir/$req" ]] || {
         echo "missing $req in $qml_dir" >&2
         exit 1
@@ -120,17 +120,9 @@ ui="$fixture_dir/plasmoids/island/contents/ui"
     echo "missing AiResizeModel.qml or AiResizeHandles.qml in $ui" >&2
     exit 1
 }
-for req in TrialChat.qml AgentPanel.qml AiDraft.js; do
-    cp -- "$qml_dir/$req" "$ui/"
-done
-(
-    shopt -s nullglob
-    for f in "$qml_dir"/Ai*.{qml,js}; do
-        if [[ -f "$f" ]]; then cp -- "$f" "$ui/"; fi
-    done
-)
+bash "$repo/island-ai/ui/copy.sh" "$ui" "$qml_dir"
 
-bash "$here/../overlay-ui.sh" "$ui"
+bash "$repo/island-ai/ui/overlay-ui.sh" "$ui"
 
 sed -i "/property string activeTab:/r $here/qa-cycles" "$ui/main.qml"
 sed -i "s/readonly property int qaTotalCycles: 6/readonly property int qaTotalCycles: ${cycles}/" "$ui/main.qml"

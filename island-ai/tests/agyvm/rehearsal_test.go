@@ -25,10 +25,7 @@ func TestHistoryRehearsal(t *testing.T) {
 	if tab == "" || runner == "" {
 		t.Skip("for rehearse.sh")
 	}
-	bus, err := dbus.ConnectSessionBus()
-	if err != nil {
-		t.Fatal(err)
-	}
+	bus := testSessionBus(t)
 	defer bus.Close()
 	pair, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_CLOEXEC|unix.SOCK_NONBLOCK, 0)
 	if err != nil {

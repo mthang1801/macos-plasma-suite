@@ -6,13 +6,13 @@ usage() {
     echo "  variants (existing):   notab nostream unload plaintext staticrender prewarm resize resize-cycles" >&2
     echo "  variants (diagnostic): empty-ai renderloop-basic malloc-trim qv4-tune nodf-text lazy-panel" >&2
     echo "  WORK_DIR (or --work): staging directory for overlay/, guest, kernel, status" >&2
-    echo "  QML_DIR (or --qml-dir): default island-ai/tests/agyvm/kde/interactive" >&2
+    echo "  QML_DIR (or --qml-dir): a folder of the tab with its files.txt, default island-ai/ui" >&2
     echo "  CYCLES: positive integer cycle count (default: 6)" >&2
 }
 
 here=$(cd "$(dirname "$0")" && pwd)
 work="${WORK_DIR:-}"
-qml_dir="${QML_DIR:-$here/../interactive}"
+qml_dir="${QML_DIR:-$here/../../../../ui}"
 skip_broker="${SKIP_BROKER:-0}"
 pos=()
 

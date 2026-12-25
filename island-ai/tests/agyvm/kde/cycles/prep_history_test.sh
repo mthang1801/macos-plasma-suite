@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # prep-cycles with and without --history, no VM and no broker build. Without the
-# switch every file and line must be what BASE (default 58d38e5) makes.
+# switch every file and line must be what BASE (default d75d632) makes.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(realpath "$here/../../../../..")
-# The last commit before --history.
-base="${BASE:-58d38e5}"
-qml="$here/../interactive"
+# Its Island is patched as today's is: the layer rule of IslandMorphWindow.qml
+# came with it.
+base="${BASE:-d75d632}"
+qml="$repo/island-ai/ui"
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/prep-history.XXXXXXXX")
 trap 'rm -r -- "$tmp"' EXIT
 
@@ -17,12 +18,21 @@ fail() {
     failures=$((failures + 1))
 }
 
-old="$tmp/repo/island-ai/tests/agyvm/kde"
-mkdir -p "$old/cycles" "$old/media"
+kde=island-ai/tests/agyvm/kde
+old="$tmp/repo/$kde"
+mkdir -p "$tmp/repo"
 ln -s "$repo/plasmoids" "$repo/shared" "$repo/scripts" "$tmp/repo/"
-for f in cycles/prep-cycles cycles/guest-cycles cycles/qa-cycles overlay-ui.sh media/make-samples.sh; do
-    git -C "$repo" show "$base:island-ai/tests/agyvm/kde/$f" >"$old/$f"
-    chmod +x "$old/$f"
+# Where a file of today was before the tab moved to island-ai/ui. One with no
+# entry was not there at all.
+declare -A before=([island-ai/ui/overlay-ui.sh]=$kde/overlay-ui.sh)
+for f in "$kde"/{cycles/prep-cycles,cycles/guest-cycles,cycles/qa-cycles,media/make-samples.sh} \
+    island-ai/ui/{overlay-ui,copy}.sh; do
+    path=$f
+    git -C "$repo" cat-file -e "$base:$path" 2>/dev/null || path=${before[$f]:-}
+    [[ -n $path ]] || continue
+    mkdir -p "$tmp/repo/${path%/*}"
+    git -C "$repo" show "$base:$path" >"$tmp/repo/$path"
+    chmod +x "$tmp/repo/$path"
 done
 
 # $1 script folder, $2 name of the result, rest the arguments. Both runs use the
@@ -96,6 +106,17 @@ rc=0
 [[ $rc == 2 ]] || fail "--history --attach: exit $rc, want 2"
 grep -qF -- '--history and --attach exclude each other' "$tmp/both.out" || fail "--history --attach: $(cat "$tmp/both.out")"
 [[ ! -e "$tmp/both" ]] || fail "--history --attach wrote files"
+
+# A --qml-dir with no list stops before anything staged is touched.
+kept="$tmp/kept/overlay/fixture/plasmoids/island"
+mkdir -p "$tmp/nolist" "$kept"
+cp "$qml"/{TrialChat.qml,AgentPanel.qml,AiDraft.js} "$tmp/nolist/"
+touch "$kept/staged"
+rc=0
+"$here/prep-cycles" --work "$tmp/kept" --qml-dir "$tmp/nolist" --skip-broker morph >"$tmp/nolist.out" 2>&1 || rc=$?
+[[ $rc == 1 ]] || fail "--qml-dir without files.txt: exit $rc, want 1"
+grep -qF "missing files.txt in $tmp/nolist" "$tmp/nolist.out" || fail "--qml-dir without files.txt: $(cat "$tmp/nolist.out")"
+[[ -e $kept/staged ]] || fail "--qml-dir without files.txt: the staged files are gone"
 
 if ((failures)); then
     echo "prep_history_test: $failures failure(s)" >&2

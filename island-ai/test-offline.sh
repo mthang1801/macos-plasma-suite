@@ -54,7 +54,7 @@ ISLAND_HOST_CANARY=1 bwrap "${args[@]}" -- /bin/bash -eu <<'SANDBOX'
         go version
         go mod download all
         go mod verify
-        go vet ./...
+        go vet ./... && go vet -tags guestcycle ./internal/broker ./tests/agyvm || exit 1
         go test -timeout=30s -coverpkg=./internal/... -coverprofile=/tmp/island.out -count=1 ./tests ./internal/mcp ./internal/attach ./internal/folders ./internal/pref ./internal/voice ./internal/history ./internal/text ./internal/broker ./internal/worker ./internal/tunnel
         go tool cover -func=/tmp/island.out | tail -1
         go test -timeout=60s -race -count=1 ./...

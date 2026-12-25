@@ -4,7 +4,7 @@
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
-overlay="$here/../overlay-ui.sh"
+overlay="$here/../../../../ui/overlay-ui.sh"
 island="$here/../../../../../plasmoids/island/contents/ui"
 work=$(mktemp -d "${TMPDIR:-/tmp}/overlay-test.XXXXXXXX")
 trap 'rm -r -- "$work"' EXIT

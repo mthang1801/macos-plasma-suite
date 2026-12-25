@@ -1972,14 +1972,14 @@ Live MCP calls need a separate scope and budget. G0 remains blocked.
 ## P0.5N.1
 
 **Quick Chat geometry and contrast · 21 December 2026.** Only the
-[VM trial view](tests/agyvm/kde/interactive/TrialChat.qml) changed.
+[VM trial view](ui/TrialChat.qml) changed.
 The popup measures an outer item capped at 350 logical pixels. The trial
 reserves 150 pixels for the desktop panel, tabs, padding and shadow.
 The transcript takes the remaining space above a separately scrolling
 prompt. Paired, opaque light and dark colors keep both fields readable
 over a mismatched background.
 
-Run [the Qt Quick regression](tests/agyvm/kde/interactive/tst_TrialGeometry.qml)
+Run [the Qt Quick regression](ui/tst_TrialGeometry.qml)
 inside a disposable Fedora 43 test environment with Qt 6 Quick Test,
 the Plasma D-Bus QML module and a Qt 6 test runner. From this directory
 use a private session bus with no trial service. The test uses synthetic
@@ -1987,7 +1987,7 @@ text and requires no network, agent or login.
 
 ```bash
 QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_QUICK_CONTROLS_STYLE=Basic \
-  dbus-run-session -- qmltestrunner -input tests/agyvm/kde/interactive/tst_TrialGeometry.qml
+  dbus-run-session -- qmltestrunner -input ui/tst_TrialGeometry.qml
 python3 tests/agyvm/kde/interactive/test_morph_geometry.py
 ```
 
@@ -2019,7 +2019,7 @@ python3 tests/agyvm/kde/interactive/test_morph_geometry.py
 ## P0.5N.2
 
 **Agent panel in Quick Chat · 21 December 2026.** The interactive VM
-loads [AgentPanel.qml](tests/agyvm/kde/interactive/AgentPanel.qml) beside
+loads [AgentPanel.qml](ui/AgentPanel.qml) beside
 the composer. The screenshots below show synthetic messages rendered
 by the Qt Quick test view at 368 × 350 logical pixels.
 
@@ -2110,7 +2110,7 @@ specification is still not met in IslandPopup.
 
 ### Changes
 
-* [TrialChat.qml](tests/agyvm/kde/interactive/TrialChat.qml) issued each
+* [TrialChat.qml](ui/TrialChat.qml) issued each
   D-Bus request with the one-argument `asyncCall` and connected a closure
   that captured the reply. The reply object was never collected. A probe on
   Qt 6.10.3 collected 0 of 20 such replies after unload and `gc()`, and 20
@@ -2121,19 +2121,19 @@ specification is still not met in IslandPopup.
   `TypeError`, because `deleteLater` leaves the item reachable while its
   context is gone. The chat sets `disposed` on destruction and ignores late
   replies.
-* [AgentPanel.qml](tests/agyvm/kde/interactive/AgentPanel.qml) could fire
+* [AgentPanel.qml](ui/AgentPanel.qml) could fire
   its zero-interval `tailLayout` timer after destruction, in about 1 of 20
   Fusion 200% runs. It now stops `tailLayout` and the copy-label timer on
   destruction and refuses to restart them.
 
 ### Offline checks
 
-[tst_DbusReplyLifecycle.qml](tests/agyvm/kde/interactive/tst_DbusReplyLifecycle.qml)
+[tst_DbusReplyLifecycle.qml](ui/tst_DbusReplyLifecycle.qml)
 drives the real dispatch path. Its unload-before-reply case failed 5 of 5
 times before the fix. A separate contract case checks reply collection on
 `DBus.SessionBus` directly. It cannot observe the reply inside TrialChat,
 so the leak itself is covered by the probe and the KVM runs below.
-[tst_AgentLifecycle.qml](tests/agyvm/kde/interactive/tst_AgentLifecycle.qml)
+[tst_AgentLifecycle.qml](ui/tst_AgentLifecycle.qml)
 checks that hidden panels stop timers and polls, that 20 load and unload
 cycles destroy every panel, and that replay after reopening adds no
 duplicates. All three Qt Quick test files passed 21 of 21 cases on Qt
@@ -2189,7 +2189,7 @@ spell checking, its context menu and the system theme.
   attach button now shows `+` with the same accessible name, the sparkle is
   a 6 × 6 drawn diamond ignored by screen readers, and the new-messages
   button reads **Tin mới**.
-* [AgentPanel.qml](tests/agyvm/kde/interactive/AgentPanel.qml) chooses row
+* [AgentPanel.qml](ui/AgentPanel.qml) chooses row
   delegates with `DelegateChooser` instead of a Loader per row. User,
   notice and error rows use `Text`, so they are no longer selectable. Code,
   diff and table blocks keep selectable text and copy buttons. The
@@ -2208,7 +2208,7 @@ on collapse and releasing window resources raised the collapsed level.
 
 ### Checks
 
-[tst_AgentFootprint.qml](tests/agyvm/kde/interactive/tst_AgentFootprint.qml)
+[tst_AgentFootprint.qml](ui/tst_AgentFootprint.qml)
 checks that no visible label uses the three glyphs, that every delegate
 kind is instantiated and scanned, the row types, the cache buffer, the
 preview row bound, chunk boundaries and the 64 KiB cap, and following the

@@ -1,6 +1,6 @@
 #!/bin/bash
 # drawing.sh: measures the approved drawing in headless Firefox and writes
-# drawing.js next to this file. Needs no network.
+# drawing.js into island-ai/ui. Needs no network.
 #
 # Names in drawing.js. Selectors are inside .ap-panel; N counts from 0 in
 # document order. An element that a state does not have is left out.
@@ -826,5 +826,6 @@ if ! wait "$server"; then
     tail -n 20 "$tmp/firefox.log" >&2
     exit 1
 fi
-cp "$tmp/drawing.js" "$here/drawing.js"
-echo "drawing.sh: wrote $here/drawing.js"
+ui=$(cd "$here/../../../../ui" && pwd)
+cp "$tmp/drawing.js" "$ui/drawing.js"
+echo "drawing.sh: wrote $ui/drawing.js"

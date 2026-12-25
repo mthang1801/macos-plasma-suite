@@ -1,7 +1,7 @@
 # Recording the Island AI clips and pictures
 
 The clips in `docs/media/` show the real tab (the QML of
-`tests/agyvm/kde/interactive`) in a private headless KWin and Plasma, with its
+`ui`) in a private headless KWin and Plasma, with its
 own home and no network. The service behind it is a stand-in with invented
 conversations and answers: no account, nothing is sent anywhere. The timing of
 answers, model changes, recording and export is the stand-in's, not Gemini's.

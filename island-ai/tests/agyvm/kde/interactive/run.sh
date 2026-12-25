@@ -48,17 +48,8 @@ ui=overlay/fixture/plasmoids/island/contents/ui
     echo "missing AiResizeModel.qml or AiResizeHandles.qml in $ui" >&2
     exit 1
 }
-for req in TrialChat.qml AgentPanel.qml AiDraft.js; do
-    [[ -f "$here/$req" ]] || { echo "missing $req in $here" >&2; exit 1; }
-    cp -- "$here/$req" "$ui/"
-done
-(
-    shopt -s nullglob
-    for f in "$here"/Ai*.{qml,js}; do
-        if [[ -f "$f" ]]; then cp -- "$f" "$ui/"; fi
-    done
-)
-bash "$here/../overlay-ui.sh" "$ui"
+bash "$repo/island-ai/ui/copy.sh" "$ui"
+bash "$repo/island-ai/ui/overlay-ui.sh" "$ui"
 # Without this rule the overlay covers the file dialog.
 grep -q 'activeFocusItem === null ? LayerShell.Window.LayerBottom' "$ui/IslandMorphWindow.qml"
 open_ai_tab() {

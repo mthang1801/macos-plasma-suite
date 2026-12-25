@@ -26,14 +26,14 @@ cp -a "$repo/plasmoids" "$repo/shared" "$repo/scripts" "$tree/"
 mkdir -p "$tree/tests"
 cp -a "$repo/tests/bench" "$tree/tests/"
 cp -a "$repo/island-ai/tests/agyvm/kde" "$tree/island-ai/tests/agyvm/"
+cp -a "$repo/island-ai/ui" "$tree/island-ai/"
 cp -a "$demo" "$tree/island-ai/tests/demo"
 demo_in=$tree/island-ai/tests/demo
 
 # The tab, patched into the copy of the Island as the trial VM does it.
 ui=$tree/plasmoids/island/contents/ui
-tab=$tree/island-ai/tests/agyvm/kde/interactive
-cp "$tab/TrialChat.qml" "$tab/AgentPanel.qml" "$tab"/Ai*.js "$tab"/Ai*.qml "$ui/"
-bash "$tree/island-ai/tests/agyvm/kde/overlay-ui.sh" "$ui"
+bash "$tree/island-ai/ui/copy.sh" "$ui"
+bash "$tree/island-ai/ui/overlay-ui.sh" "$ui"
 # The probe tells the pointer where things are; it draws nothing.
 python3 - "$ui/TrialChat.qml" "$demo/Probe.qml" <<'PY'
 import sys

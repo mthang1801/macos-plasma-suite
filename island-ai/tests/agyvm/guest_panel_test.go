@@ -29,13 +29,7 @@ import (
 )
 
 func TestGuestPanel(t *testing.T) {
-	if os.Getuid() != 1000 {
-		t.Fatal("not guest")
-	}
-	c, err := dbus.ConnectSessionBus()
-	if err != nil {
-		t.Fatal(err)
-	}
+	c := testSessionBus(t)
 	defer c.Close()
 	if dir := os.Getenv("ISLAND_QA_HISTORY_DIR"); dir != "" {
 		// A signal ends it cleanly, so that the store is closed.
@@ -336,16 +330,14 @@ func TestGuestHistoryBrokerRestart(t *testing.T) {
 	if os.Getenv("ISLAND_QA_BUS") != "1" {
 		t.Skip("needs a private session bus")
 	}
+	requireTestBus(t)
 	dir := filepath.Join(t.TempDir(), "history")
 	if err := seedQAHistory(dir, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	before := storedFiles(t, dir)
 	connect := func() *dbus.Conn {
-		c, err := dbus.ConnectSessionBus()
-		if err != nil {
-			t.Fatal(err)
-		}
+		c := testSessionBus(t)
 		t.Cleanup(func() { c.Close() })
 		return c
 	}
@@ -430,6 +422,8 @@ func TestGuestHistoryCycles(t *testing.T) {
 	if tab == "" || runner == "" || cycles < 1 {
 		t.Skip("for cycles/history_test.sh")
 	}
+	// The tab in qmltestrunner uses the bus too, before any broker does.
+	requireTestBus(t)
 	dir := filepath.Join(t.TempDir(), "history")
 	if err := seedQAHistory(dir, time.Now()); err != nil {
 		t.Fatal(err)
@@ -438,10 +432,7 @@ func TestGuestHistoryCycles(t *testing.T) {
 	// Ends the broker and says which conversation it showed, with how many blocks.
 	var stop func() (string, int)
 	start := func() {
-		bus, err := dbus.ConnectSessionBus()
-		if err != nil {
-			t.Fatal(err)
-		}
+		bus := testSessionBus(t)
 		ctx, cancel := context.WithCancel(t.Context())
 		cfg := guestConfig()
 		cfg.StateDir, cfg.RuntimeDir = t.TempDir(), t.TempDir()

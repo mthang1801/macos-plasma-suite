@@ -85,6 +85,7 @@ timeout "$limit" bwrap --unshare-all --die-with-parent --new-session --clearenv 
     --setenv QT_QPA_PLATFORM offscreen --setenv QT_QUICK_BACKEND software \
     --setenv QT_QUICK_CONTROLS_STYLE "${STYLE:-Basic}" --setenv QT_FORCE_STDERR_LOGGING 1 \
     --setenv CYCLES "$cycles" --setenv ISLAND_REHEARSE_TAB /stage/tab --setenv ISLAND_QMLTESTRUNNER /stage/runner \
+    --setenv ISLAND_QA_BUS 1 \
     -- /usr/bin/dbus-run-session -- /stage/broker -test.run '^TestGuestHistoryCycles$' -test.v \
     >"$stage/out" 2>&1 || rc=$?
 grep -aE 'QA_HISTORY|Error|guest_panel_test|^(--- )?(PASS|FAIL|ok)' "$stage/out" || :

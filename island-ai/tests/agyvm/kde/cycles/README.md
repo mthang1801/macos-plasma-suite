@@ -11,7 +11,7 @@ Measures total **`plasmashell` private memory (`Private_Dirty`, fallback `Anonym
 - An `ISLAND43` guest raw disk image built by `../../../baseline/render/prepare43.sh` (used with `snapshot=on`, never modified).
 - A writable staging directory `WORK_DIR` (created per run).
 
-`prep-cycles` stages the plasmoid from this repository, copies `TrialChat.qml`, `AgentPanel.qml`, and all `Ai*.qml` and `Ai*.js` files from `../interactive/` (override with `--qml-dir` / `QML_DIR`), and builds the guest broker binary from `island-ai/tests/agyvm` using the `guestcycle` build tag (`guest_panel_test.go`, `TestGuestPanel`). It fails loudly if any of those named files is missing.
+`prep-cycles` stages the plasmoid from this repository, copies the files of the tab, as [`files.txt`](../../../../ui/files.txt) names them, from `island-ai/ui/` (override with `--qml-dir` / `QML_DIR`, a folder of the tab with a `files.txt` of its own), and builds the guest broker binary from `island-ai/tests/agyvm` using the `guestcycle` build tag (`guest_panel_test.go`, `TestGuestPanel`). It fails loudly if any of those named files is missing.
 
 ## Commands
 
@@ -119,8 +119,8 @@ All primary `cycles-verdict` values are KiB of total `plasmashell` `Private_Dirt
 
 The names `kernel`, `initrd` and `baseinit` in `WORK_DIR` belong to `vm-cycles`: it makes them from the ISO for each run, over any file of that name, and removes them (about 1 GB) when it ends, also after a failure or a signal. `status` stays.
 
-Without a VM: `./prep_history_test.sh` (without `--history` the staged files are those of `BASE=<revision>`, default `58d38e5`, the last commit without `--history`), `./vm_cycles_test.sh` (stand-in programs), and `ISLAND_QMLTESTRUNNER=<qmltestrunner> ./history_test.sh` (the driver, the tab and a broker per cycle; about 1 minute).
+Without a VM: `./prep_history_test.sh` (without `--history` the staged files are those of `BASE=<revision>`, default `d75d632`, the commit that brought the layer rule of `IslandMorphWindow.qml`), `./vm_cycles_test.sh` (stand-in programs), and `ISLAND_QMLTESTRUNNER=<qmltestrunner> ./history_test.sh` (the driver, the tab and a broker per cycle; about 1 minute).
 
 Run `./verdict_test.sh` to verify `cycles-verdict` against the synthetic fixtures in `testdata/`.
 
-Run `./overlay_test.sh` to verify that `../overlay-ui.sh`, the Island patches of `../interactive/run.sh` and `prep-cycles`, applies to this tree and stops with a message when an anchor is gone.
+Run `./overlay_test.sh` to verify that `../../../../ui/overlay-ui.sh`, the Island patches of `../interactive/run.sh` and `prep-cycles`, applies to this tree and stops with a message when an anchor is gone.
