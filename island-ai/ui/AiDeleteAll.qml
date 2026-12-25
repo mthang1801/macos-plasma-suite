@@ -6,6 +6,7 @@ Rectangle {
     objectName: "aiDeleteAll"
 
     required property AiTheme theme
+    property bool desktop: false
     property int count: 0
     readonly property int edge: theme.wide ? 12 : 8
 
@@ -57,7 +58,9 @@ Rectangle {
         x: 12
         y: title.y + title.height + 4
         width: title.width
-        text: "Gồm cả cuộc đã ghim và đã lưu trữ. Chỉ xóa bản lưu trong Island; dữ liệu ở CLI và Google có thể vẫn còn. Không thể hoàn tác."
+        text: ask.desktop
+            ? "Gồm cả cuộc đã ghim và đã lưu trữ. Xóa cả bản sao của agy trên máy này; dữ liệu ở Google có thể vẫn còn. Không thể hoàn tác."
+            : "Gồm cả cuộc đã ghim và đã lưu trữ. Chỉ xóa bản lưu trong Island; dữ liệu ở CLI và Google có thể vẫn còn. Không thể hoàn tác."
         textFormat: Text.PlainText
         wrapMode: Text.Wrap
         font.family: ask.theme.sansFamily

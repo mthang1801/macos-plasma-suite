@@ -297,6 +297,46 @@ func TestAnswerAtLimitKeepsSession(t *testing.T) {
 	}
 }
 
+// Only the client's own deadline excuses a broken exchange.
+func TestCancelGrace(t *testing.T) {
+	for _, test := range []struct {
+		name, want    string
+		partial, dies bool
+	}{
+		{"ignored", "cancelled", false, false},
+		{"ignored mid-line", "cancelled", true, false},
+		{"CLI exits", "eof", false, true},
+		{"CLI exits mid-line", "eof", true, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				r := newLongRig(t)
+				r.prompt()
+				if err := json.NewEncoder(r.send).Encode(Message{Kind: "cancel"}); err != nil {
+					t.Fatal(err)
+				}
+				r.request("session/cancel")
+				if test.partial {
+					if _, err := io.WriteString(r.stdout, `{"jsonrpc":`); err != nil {
+						t.Fatal(err)
+					}
+				}
+				time.Sleep(4 * time.Second)
+				r.quiet()
+				if test.dies {
+					r.stdout.Close()
+				}
+				ev := r.event("interrupted")
+				r.send.Close()
+				<-r.done
+				if ev.Value != test.want {
+					t.Fatalf("got %q, want %q", ev.Value, test.want)
+				}
+			})
+		})
+	}
+}
+
 // A CLI that does not stop at the limit is given up, as one that does not stop
 // when asked.
 func TestAnswerAtLimitWithoutAStop(t *testing.T) {
@@ -309,7 +349,7 @@ func TestAnswerAtLimitWithoutAStop(t *testing.T) {
 		fill(r)
 		r.request("session/cancel")
 		<-read
-		if last.Kind != "interrupted" || last.Value != "eof" {
+		if last.Kind != "interrupted" || last.Value != "cancelled" {
 			t.Fatal("the turn ended as", last)
 		}
 		r.send.Close()

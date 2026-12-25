@@ -1161,6 +1161,16 @@ func (t *Broker) handleCancel() (string, *dbus.Error) {
 		t.live.stopped = true
 	}
 	switch {
+	case t.waitingLocked():
+		// Once its session is asked for, the answer to that ends it.
+		if t.opening.run != 0 {
+			break
+		}
+		lt := t.opening.live
+		t.mu.Unlock()
+		t.step("stop-waiting")
+		t.endUnsent(lt)
+		t.mu.Lock()
 	case t.live != nil && t.live.writing:
 		t.live.cancelled = true
 	case t.view.State == "connecting":

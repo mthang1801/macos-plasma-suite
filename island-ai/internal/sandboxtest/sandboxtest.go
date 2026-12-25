@@ -380,6 +380,16 @@ func Bus(t testing.TB) string {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	// The pipe also closes if the test process dies before its cleanups run.
+	clean := exec.Command("sh", "-c", `read -r unused; rm -r -- "$1"`, "sh", dir)
+	in, err := clean.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := clean.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = in.Close(); _ = clean.Wait() })
 	config := filepath.Join(dir, "bus.conf")
 	if err := os.WriteFile(config, []byte(`<busconfig><type>session</type><listen>unix:path=`+dir+`/s</listen>
 <policy context="default"><allow send_destination="*" eavesdrop="true"/><allow eavesdrop="true"/><allow own="*"/></policy></busconfig>`), 0600); err != nil {

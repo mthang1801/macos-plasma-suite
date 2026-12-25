@@ -31,6 +31,10 @@ func (t *Broker) troubleViewLocked() trouble {
 	// after a run has got past it.
 	case d.signing && d.trouble.word == "sign-in":
 		return trouble{word: "signing-in"}
+	// The helper keeps it as a sign-out, so that "signin" is still taken. Says
+	// beside "wallet" tells the tab to offer that too.
+	case d.trouble.says == noStoreLine:
+		return trouble{word: "wallet", says: noStoreLine}
 	}
 	return d.trouble
 }
@@ -58,20 +62,29 @@ func (t *Broker) troubledLocked(failure string, refused *Refused) bool {
 	return true
 }
 
+// noStoreLine says of a CLI's sign-out that no password store is running, so it
+// may be signed in all the same.
+const noStoreLine = "KWallet đang khóa hoặc chưa chạy."
+
 // walletEvery is how often the store is asked while a run starts.
 const walletEvery = time.Second
 
-// walletLocked asks the password store whether its default collection is
-// locked. It is the only question the helper may ask of the store: it reads no
-// secret, opens no prompt and does not start a store that is not there.
-func (t *Broker) walletLocked(within context.Context) bool {
+// Ask only the daemon until a store owns the name. A failed probe proves neither state.
+func (t *Broker) walletState(within context.Context) (locked, missing bool) {
 	ctx, cancel := context.WithTimeout(within, 2*time.Second)
 	defer cancel()
+	const name = "org.freedesktop.secrets"
+	var owned bool
+	err := t.bus.BusObject().CallWithContext(ctx, "org.freedesktop.DBus.NameHasOwner", 0, name).Store(&owned)
+	if err != nil || !owned {
+		return false, err == nil
+	}
+	// The owner can go away between the two calls.
 	var v dbus.Variant
-	err := t.bus.Object("org.freedesktop.secrets", "/org/freedesktop/secrets/aliases/default").CallWithContext(ctx,
+	err = t.bus.Object(name, "/org/freedesktop/secrets/aliases/default").CallWithContext(ctx,
 		"org.freedesktop.DBus.Properties.Get", dbus.FlagNoAutoStart, "org.freedesktop.Secret.Collection", "Locked").Store(&v)
-	locked, _ := v.Value().(bool)
-	return err == nil && locked
+	locked, _ = v.Value().(bool)
+	return err == nil && locked, false
 }
 
 // watchWallet says of run n, for as long as it starts, whether the store waits
@@ -81,7 +94,7 @@ func (t *Broker) watchWallet(ctx context.Context, n int) {
 	tick := time.NewTicker(walletEvery)
 	defer tick.Stop()
 	for {
-		locked := t.walletLocked(ctx)
+		locked, _ := t.walletState(ctx)
 		t.mu.Lock()
 		starting := t.sup.run == n && t.sup.state == runStarting && !t.desk.off
 		switch {
@@ -104,7 +117,8 @@ func (t *Broker) watchWallet(ctx context.Context, n int) {
 }
 
 // blameWallet names a locked store as the reason where a run ended for one that
-// a locked store gives too.
+// a locked store gives too, and a store that is not running where the CLI says
+// it is signed out.
 func (t *Broker) blameWallet(failure string, refused *Refused) (string, *Refused) {
 	switch {
 	case t.desk == nil, t.sup.over.Err() != nil:
@@ -113,9 +127,26 @@ func (t *Broker) blameWallet(failure string, refused *Refused) (string, *Refused
 	default:
 		t.mu.Lock()
 		released := t.sup.released
+		// Where a session could not be opened, the tab was told then, and the
+		// run ends for another reason.
+		signedOut := refused == nil && (failure == "sign-in" || t.desk.trouble.word == "sign-in")
 		t.mu.Unlock()
-		if !released && t.walletLocked(context.Background()) {
+		if released {
+			break
+		}
+		locked, missing := t.walletState(context.Background())
+		switch {
+		case locked:
 			return "wallet", nil
+		case signedOut && missing:
+			t.mu.Lock()
+			if !t.desk.off {
+				t.desk.trouble = trouble{word: "sign-in", says: noStoreLine}
+			}
+			t.mu.Unlock()
+			if failure == "sign-in" { // or the words for a sign-out replace these
+				refused = &Refused{Word: "sign-in", Notice: noStoreLine}
+			}
 		}
 	}
 	return failure, refused

@@ -9,6 +9,7 @@ Item {
     objectName: "aiHistoryPage"
 
     required property AiTheme theme
+    property bool desktop: false
     property bool wide: theme ? theme.wide : false
     property int rev: 0
     // The broker run of the tab's latest view.
@@ -1246,6 +1247,7 @@ Item {
     // Ahead of the search field, so that Tab goes through it first.
     AiDeleteAll {
         id: deleteAllAsk
+        desktop: history.desktop
         visible: history.askAllActive
         width: history.width
         theme: history.theme

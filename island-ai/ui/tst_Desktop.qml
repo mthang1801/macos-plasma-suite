@@ -54,6 +54,17 @@ Item {
         }
     })
 
+    Component {
+        id: emptyPanel
+        AgentPanel {
+            id: page
+            width: 600
+            height: 500
+            theme: AiTheme { panelWidth: page.width }
+            notice: "Chạy trong môi trường cách ly, không dùng công cụ."
+        }
+    }
+
     TestCase {
         name: "Desktop"
         when: windowShown
@@ -339,11 +350,40 @@ Item {
             tryCompare(chat, "phase", "ready", 500)
         }
 
+        function test_deleteAllWords_data() {
+            return [{ tag: "desktop", desktop: true,
+                      words: "Gồm cả cuộc đã ghim và đã lưu trữ. Xóa cả bản sao của agy trên máy này; dữ liệu ở Google có thể vẫn còn. Không thể hoàn tác." },
+                    { tag: "trial", desktop: false,
+                      words: "Gồm cả cuộc đã ghim và đã lưu trữ. Chỉ xóa bản lưu trong Island; dữ liệu ở CLI và Google có thể vẫn còn. Không thể hoàn tác." }]
+        }
+
+        function test_deleteAllWords(row) {
+            scene.world = ({ Desktop: row.desktop, Rev: 1 })
+            const chat = load(first)
+            chat.openHistory()
+            tryVerify(() => !!chat.historyPage)
+            chat.historyPage.askAllActive = true
+            compare(find(chat, "aiDeleteAllText").text, row.words)
+        }
+
+        function test_walletRetry() {
+            scene.world = ({ Trouble: "wallet", Says: "KWallet đang khóa hoặc chưa chạy." })
+            const chat = load(first)
+            scene.turns = ({ retry: { State: "ready", Trouble: "", Says: "" } })
+            find(chat, "aiEmptyAction").forceActiveFocus(Qt.TabFocusReason)
+            keyClick(Qt.Key_Return)
+            tryCompare(chat, "trouble", "")
+            compare(count("retry"), 1)
+            compare(count("signin"), 0)
+            composerOf(chat).text = "câu hỏi"
+            tryVerify(() => chat.maySend())
+        }
+
         function test_disconnected() {
             scene.world = ({ State: "disconnected", View: 2 })
             const chat = load(first)
             compare(page(chat).title, "Đã ngắt kết nối")
-            compare(page(chat).text, "Cuộc trò chuyện vẫn còn trên máy. Kết nối lại để đọc và hỏi tiếp.")
+            compare(page(chat).text, "Cuộc trò chuyện vẫn còn trên máy. Kết nối lại để đọc và hỏi trong cuộc mới.")
             compare(page(chat).action, "Kết nối lại")
             compare(strip(chat), "")
             compare(chat.statusEntry.text, "Đã ngắt kết nối")
@@ -433,8 +473,17 @@ Item {
                   title: "Đang chờ mở khóa KWallet", text: "Nhập mật khẩu KWallet ở cửa sổ vừa hiện.",
                   action: "", request: "", strip: "Đang chờ mở khóa KWallet.", button: "" },
                 { tag: "wallet, locked", world: { Trouble: "wallet" },
-                  title: "KWallet đang khóa", text: "Gemini lấy phiên đăng nhập từ KWallet. Mở khóa rồi thử lại.",
-                  action: "Thử lại", request: "retry", strip: "KWallet đang khóa.", button: "Thử lại" },
+                  title: "KWallet đang khóa hoặc chưa chạy",
+                  text: "Gemini lấy phiên đăng nhập từ KWallet. Mở KWallet rồi thử lại.",
+                  action: "Thử lại", request: "retry", strip: "KWallet đang khóa hoặc chưa chạy.", button: "Thử lại" },
+                // No store is running and the CLI says it is signed out: there may
+                // be no store on this computer at all, so signing in stays open.
+                { tag: "wallet, none running",
+                  world: { Trouble: "wallet", Says: "KWallet đang khóa hoặc chưa chạy." },
+                  title: "KWallet đang khóa hoặc chưa chạy",
+                  text: "Gemini lấy phiên đăng nhập từ KWallet. Mở KWallet rồi thử lại.",
+                  action: "Thử lại", request: "retry", strip: "KWallet đang khóa hoặc chưa chạy.", button: "Thử lại",
+                  also: "Đăng nhập với Google", alsoRequest: "signin" },
                 { tag: "check", world: { State: "stopped", Lock: "check", Trouble: "check", Version: "9.9.9",
                       Says: "agy 9.9.9 chưa dùng được với Island." },
                   title: "agy 9.9.9 chưa dùng được với Island", text: "Chưa hỏi được Gemini. Bạn vẫn đọc được lịch sử.",
@@ -528,11 +577,11 @@ Item {
             tryCompare(chat, "pending", false)
             action.forceActiveFocus(Qt.TabFocusReason)
             keyClick(Qt.Key_Tab)
-            verify(other.activeFocus, "sign in first, then try again")
+            verify(other.activeFocus, "second action")
             compare(other.Accessible.name, row.also)
             verify(other.ink !== action.ink, "the quieter one")
             keyClick(Qt.Key_Space)
-            tryVerify(() => count("retry") === 1)
+            tryVerify(() => count(row.alsoRequest || "retry") === 1)
         }
 
         // The question of the gear menu, and the keys back where they were.
@@ -575,9 +624,157 @@ Item {
             tryCompare(chat, "pending", false)
             bar.actionAt(0).forceActiveFocus(Qt.TabFocusReason)
             keyClick(Qt.Key_Tab)
-            verify(other.activeFocus, "sign in first, then try again")
+            verify(other.activeFocus, "second action")
             keyClick(Qt.Key_Return)
-            tryVerify(() => count("retry") === 1)
+            tryVerify(() => count(row.alsoRequest || "retry") === 1)
+        }
+
+        function test_emptyNotice_data() {
+            const rows = []
+            for (const dark of [false, true])
+                for (const letters of [1, 1.25])
+                    for (const two of [false, true])
+                        rows.push({ tag: (dark ? "dark" : "light") + "-" + letters + "-" + (two ? "two" : "one"),
+                                    dark, letters, two })
+            return rows
+        }
+
+        function test_emptyNotice(d) {
+            failOnWarning(/Binding loop/)
+            const panel = createTemporaryObject(emptyPanel, scene)
+            panel.theme.dark = d.dark
+            const row = troubles_data().find(r => r.world.Trouble === "wallet" && !r.world.Starting && !!r.also === d.two)
+            panel.placeholderTitle = row.title
+            panel.placeholderText = row.text
+            panel.placeholderAction = { text: row.action, enabled: true, other: d.two ? { text: row.also } : null }
+            const title = findChild(panel, "aiEmptyTitle")
+            const body = findChild(panel, "aiEmptyText")
+            const action = findChild(panel, "aiEmptyAction")
+            const other = findChild(panel, "aiEmptyOther")
+            const header = findChild(panel, "transcript").headerItem
+            for (const t of [title, body, action.contentItem, other.contentItem, findChild(header, "aiTopNoticeText")])
+                t.font.pixelSize = Math.round(t.font.pixelSize * d.letters)
+            waitForPolish(panel)
+            const changes = []
+            panel.showTopNoticeChanged.connect(() => changes.push(panel.showTopNotice))
+            for (let h = 150; h <= 300; h += 10) {
+                panel.height = h
+                const ascending = []
+                for (const step of [1, -1]) {
+                    for (let w = step > 0 ? 260 : 600; w >= 260 && w <= 600; w += step) {
+                        changes.length = 0
+                        panel.width = w
+                        const initial = panel.showTopNotice
+                        action.parent.forceLayout()
+                        if (changes.length > 1 || initial !== panel.showTopNotice)
+                            fail("notice flickers at " + w + "x" + h + ": " + changes)
+                        if (step > 0)
+                            ascending[w] = panel.showTopNotice
+                        else if (panel.showTopNotice !== ascending[w])
+                            fail("width direction matters at " + w + "x" + h)
+                    }
+                }
+            }
+            panel.height = 500
+            for (let w = 260; w <= 600; ++w) {
+                panel.width = w
+                action.parent.forceLayout()
+                const need = title.implicitHeight + body.implicitHeight + action.parent.implicitHeight + 2 * panel.theme.gap
+                const threshold = need + header.naturalHeight
+                // Each height has the same decision in either direction, with one transition at most.
+                for (const step of [-1, 1]) {
+                    changes.length = 0
+                    for (let h = step < 0 ? 500 : 150; h >= 150 && h <= 500; h += step) {
+                        panel.height = h
+                        if (panel.showTopNotice !== (h >= threshold) || header.visible !== panel.showTopNotice
+                                || body.visible !== (h >= need) || !action.visible || other.visible !== d.two)
+                            fail(w + "x" + h + " step " + step + " need " + need + " threshold " + threshold
+                                 + " notice " + panel.showTopNotice + " text " + body.visible)
+                    }
+                    if (changes.length > 1)
+                        fail("notice flickers at width " + w + ": " + changes)
+                }
+            }
+        }
+
+        // Every word of the wallet's page and strip is whole at the narrowest
+        // the tab gets and at its drawn width, light and dark, also with letters
+        // a quarter larger in the same room.
+        function test_walletWordsFit_data() {
+            const rows = []
+            for (const row of troubles_data().filter(r => r.world.Trouble === "wallet" && !r.world.Starting))
+                for (const size of [[260, 350], [366, 350], [520, 350], [600, 472]])
+                    for (const look of ["light", "dark"])
+                        for (const letters of [1, 1.25])
+                            rows.push({ tag: row.tag + ", " + size[0] + ", " + look + ", x" + letters, row: row,
+                                        w: size[0], h: size[1], dark: look === "dark", letters: letters })
+            return rows
+        }
+
+        function texts(node, into, seen = new Set()) {
+            if (!node || seen.has(node) || node.visible === false)
+                return into
+            seen.add(node)
+            if (node instanceof Text && node.text.length > 0)
+                into.push(node)
+            for (const list of [node.children, node.contentItem ? [node.contentItem] : null]) {
+                for (let i = 0; list && i < list.length; ++i)
+                    texts(list[i], into, seen)
+            }
+            return into
+        }
+
+        function whole(chat, item, words, letters) {
+            for (const t of texts(item, []).filter(t => words.indexOf(t.text) !== -1))
+                t.font.pixelSize = Math.round(t.font.pixelSize * letters)
+            wait(50)
+            const shown = texts(item, []).filter(t => words.indexOf(t.text) !== -1)
+            compare(shown.map(t => t.text).sort(), words.sort(), "on screen")
+            for (const t of shown) {
+                verify(!t.truncated, "elided: " + t.text)
+                verify(t.paintedWidth <= t.width + 1, "wider than its room: " + t.text)
+                for (let p = t.parent; p && p !== chat; p = p.parent) {
+                    if (!p.clip)
+                        continue
+                    const pt = t.mapToItem(p, 0, 0)
+                    verify(pt.x >= -0.5 && pt.x + t.width <= p.width + 0.5
+                           && pt.y >= -0.5 && pt.y + t.height <= p.height + 0.5, "clipped: " + t.text)
+                }
+                const inside = t.mapToItem(item, 0, 0)
+                verify(inside.x >= -0.5 && inside.x + t.width <= item.width + 0.5, "past its box: " + t.text)
+                verify(inside.y >= -0.5 && inside.y + t.height <= item.height + 0.5, "past its height: " + t.text)
+                const at = t.mapToItem(chat, 0, 0)
+                verify(at.x >= -0.5 && at.x + t.width <= chat.width + 0.5, "past the side: " + t.text)
+                verify(at.y >= -0.5 && at.y + t.height <= chat.height + 0.5, "past the edge: " + t.text)
+            }
+        }
+
+        function test_walletWordsFit(data) {
+            const row = data.row
+            for (const blocks of [[], [{ ID: 1, Conversation: 1, Role: "user", Kind: "text", Text: "câu cũ" }]]) {
+                scene.world = Object.assign({ Chat: blocks.length ? "c1" : "", Blocks: blocks }, row.world)
+                first.width = data.w
+                first.height = data.h
+                const chat = load(first)
+                chat.palette.window = data.dark ? "#161a22" : "#f5f7fa"
+                tryCompare(chat, "trouble", "wallet")
+                if (!blocks.length) {
+                    tryVerify(() => page(chat).title === row.title, 1000, page(chat).title)
+                    wait(50)
+                    whole(chat, chat, [row.title, row.text, row.action].concat(row.also ? [row.also] : []), data.letters)
+                } else {
+                    tryVerify(() => strip(chat) === row.strip, 1000, strip(chat))
+                    wait(50)
+                    const bar = find(chat, "aiStatusStrip")
+                    const also = row.also
+                    whole(chat, bar, [row.strip, row.button].concat(also ? [also] : []), data.letters)
+                }
+                first.source = ""
+                AiDraft.clear()
+                wait(0)
+            }
+            first.width = 520
+            first.height = 500
         }
 
         // While the window is open the tab looks again by itself, and only then.

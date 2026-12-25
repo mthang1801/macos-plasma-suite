@@ -207,6 +207,7 @@ Item {
             return rows
         }
         function test_only_one_menu_is_open(d) {
+            failOnWarning(/Binding loop/)
             load(600, 472)
             open(d.first)
             open(d.second)

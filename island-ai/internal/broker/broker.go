@@ -356,8 +356,11 @@ func (t *Broker) event(e worker.Event) bool {
 		}
 	}
 	switch e.Kind {
-	case "delta", "done", "empty", "limit", "refused", "cancelled", "interrupted":
-		t.delivered(nil) // the worker answers only what it has
+	case "delta", "done", "empty", "limit", "refused", "cancelled", "interrupted", "cli-gone":
+		t.delivered(nil) // the worker answers only what it has, or passes it on
+	}
+	if e.Kind == "cli-gone" {
+		t.step("gone")
 	}
 	t.mu.Lock()
 	v := &t.view
@@ -368,7 +371,11 @@ func (t *Broker) event(e worker.Event) bool {
 			return false
 		}
 		t.hasAudioCap = true
-	case e.Kind == "catalog" && !t.isPlain(v.Model) && (v.State == "login" || v.State == "connecting" || v.State == "ready" || v.State == "choose"):
+	case e.Kind == "cli-gone" && t.sup != nil && e.Value == "":
+		if !t.workerGone {
+			then = t.cliGoneLocked()
+		}
+	case e.Kind == "catalog" && !t.isPlain(v.Model) && (v.State == "login" || v.State == "connecting" || v.State == "ready" || v.State == "choose" || t.waitingLocked()):
 		ms, es, ok := validateCatalog(e.Value)
 		if !ok {
 			t.mu.Unlock()
@@ -427,7 +434,7 @@ func (t *Broker) event(e worker.Event) bool {
 		saveModelPref = true
 		t.log("model=" + e.Value)
 		ask = t.learnLocked()
-	case e.Kind == "choose" && (v.State == "login" || v.State == "connecting") && t.hasCatalog && t.live == nil:
+	case e.Kind == "choose" && t.hasCatalog && ((v.State == "login" || v.State == "connecting") && t.live == nil || t.waitingLocked()):
 		if e.Value != "missing" && e.Value != "failed" {
 			t.mu.Unlock()
 			return false
@@ -461,7 +468,7 @@ func (t *Broker) event(e worker.Event) bool {
 			t.mu.Unlock()
 			return false
 		}
-		t.openFailedLocked(e.Value)
+		then = t.openFailedLocked(e.Value)
 	case e.Kind == "delta" && v.State == "streaming":
 		if lt := t.live; lt != nil {
 			if !utf8.ValidString(e.Value) || len(e.Value) > worker.AnswerLimit-lt.text.Len() {
@@ -469,6 +476,7 @@ func (t *Broker) event(e worker.Event) bool {
 				return false
 			}
 			lt.text.WriteString(e.Value)
+			lt.send = worker.Message{} // the CLI has it
 			if t.chat == lt.chat {
 				t.panel.preview = &lt.text
 			}

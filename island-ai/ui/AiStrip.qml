@@ -61,7 +61,7 @@ Rectangle {
     color: isShelf ? theme.raised : kind === "error" ? theme.errTint : kind === "warning" ? theme.warnTint : theme.bubble
     radius: theme.radius
     implicitHeight: isShelf ? theme.shelf : oneRow ? theme.control + 8
-        : 24 + words.height + (actionList.length > 0 ? 4 + theme.control : 0)
+        : 24 + words.height + (actionList.length > 0 ? 4 + buttons.implicitHeight : 0)
 
     // State is never shown by colour alone.
     AiGlyph {
@@ -93,8 +93,19 @@ Rectangle {
         color: strip.ink
     }
 
-    Row {
+    Grid {
         id: buttons
+        // Keep the tab order when two actions need separate lines.
+        columns: {
+            const n = strip.actionCount
+            if (strip.oneRow || n < 2)
+                return Math.max(1, n)
+            let needed = (n - 1) * spacing
+            for (const button of children)
+                needed += button.implicitWidth
+            return needed <= strip.width - 24 ? n : 1
+        }
+        horizontalItemAlignment: Grid.AlignRight
         x: strip.width - width - (strip.isShelf ? 4 : strip.oneRow ? 8 : 12)
         y: strip.oneRow ? Math.round((strip.height - height) / 2) : words.y + words.height + 4
         spacing: strip.oneRow ? 4 : 8

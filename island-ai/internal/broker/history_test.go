@@ -27,6 +27,7 @@ import (
 	"github.com/godbus/dbus/v5"
 	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/acp"
 	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/history"
+	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/sandboxtest"
 	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/voice"
 	"golang.org/x/sys/unix"
 )
@@ -2331,40 +2332,14 @@ func TestEmptiedDraftsAreForgotten(t *testing.T) {
 }
 
 // privateBus starts a bus of its own and returns how to join it.
-func privateBus(t *testing.T) func() *dbus.Conn {
+func privateBus(t *testing.T, opts ...dbus.ConnOption) func() *dbus.Conn {
 	t.Helper()
 	if _, err := exec.LookPath("dbus-daemon"); err != nil {
 		t.Skip("dbus-daemon is not installed")
 	}
-	// A socket path has to be short, which t.TempDir is not.
-	sockets, err := os.MkdirTemp("", "bus")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(sockets) })
-	// The shell stops the bus and removes the folder once its input closes, which
-	// happens also when a test run dies without running any cleanup.
-	daemon := exec.Command("sh", "-c", `dbus-daemon --session --nofork --print-address=1 --address="unix:path=$1/s" &
-exec >/dev/null; cat; kill $!; wait; rm -r -- "$1"`, "sh", sockets)
-	in, err := daemon.StdinPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	out, err := daemon.StdoutPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := daemon.Start(); err != nil {
-		t.Fatal(err)
-	}
-	// Runs before the removal of the folder.
-	t.Cleanup(func() { _ = in.Close(); _ = daemon.Wait() })
-	addr, err := bufio.NewReader(out).ReadString('\n')
-	if err != nil {
-		t.Fatal(err)
-	}
+	addr := sandboxtest.Bus(t)
 	dial := func() *dbus.Conn {
-		c, err := dbus.Connect(strings.TrimSpace(addr))
+		c, err := dbus.Connect(addr, opts...)
 		if err != nil {
 			t.Fatal(err)
 		}

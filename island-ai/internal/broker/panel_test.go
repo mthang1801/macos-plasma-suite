@@ -1,11 +1,9 @@
 package broker
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -13,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/godbus/dbus/v5"
+	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/sandboxtest"
 )
 
 type testBlock struct {
@@ -33,16 +32,7 @@ func openPanel(t *testing.T) (*trial, func(string) string) {
 			t.Fatalf(msg, args...)
 		}
 	}
-	cmd := exec.Command("dbus-daemon", "--session", "--nofork", "--print-address=1")
-	out, err := cmd.StdoutPipe()
-	if err != nil || cmd.Start() != nil {
-		t.Fatal("private dbus-daemon unavailable")
-	}
-	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
-	addr, err := bufio.NewReader(out).ReadString('\n')
-	if addr = strings.TrimSpace(addr); err != nil || addr == "" {
-		t.Fatal("private dbus address unavailable")
-	}
+	addr := sandboxtest.Bus(t)
 	t.Setenv("DBUS_SESSION_BUS_ADDRESS", addr)
 	dial := func(name string) *dbus.Conn {
 		c, err := dbus.Connect(addr)

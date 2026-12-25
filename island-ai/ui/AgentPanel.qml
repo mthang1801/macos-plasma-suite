@@ -233,12 +233,19 @@ Item {
     property string tipText: ""
     property bool tipShown: false
     readonly property bool isEmptyState: blockModel.count === 0 && !hasPreview && errorNotice.length === 0
-    // It gives way to what the empty page must show whole: its title, or its button.
+    // Measure at the available width, before the notice takes any height.
+    readonly property real columnWidth: Math.max(0, width - theme.gutter)
+    readonly property real emptyHeight: {
+        let needed = placeholderTitle.length ? emptyTitle.implicitHeight : 0
+        if (placeholderText.length)
+            needed += (needed ? theme.gap : 0) + emptyText.implicitHeight
+        if (placeholderAction)
+            needed += (needed ? theme.gap : 0) + emptyButtons.neededHeight
+        return needed
+    }
     readonly property bool showTopNotice: notice.length > 0
         && !(isEmptyState && (placeholderTitle.length > 0 || placeholderAction !== null) && height > 0
-             && transcript.headerItem
-             && height < transcript.headerItem.naturalHeight
-                + (placeholderTitle.length > 0 ? emptyTitle.implicitHeight : emptyAction.implicitHeight))
+             && transcript.headerItem && height < transcript.headerItem.naturalHeight + emptyHeight)
     property bool emptyFooterRetry: false
     property var codeHolders: []
     readonly property bool holdingCode: codeHolders.length > 0
@@ -1233,9 +1240,9 @@ Item {
 
     Item {
         id: emptyBox
-        anchors.fill: parent
-        anchors.topMargin: panel.showTopNotice && transcript.headerItem ? transcript.headerItem.height : 0
-        anchors.rightMargin: panel.theme.gutter
+        width: panel.columnWidth
+        y: panel.showTopNotice && transcript.headerItem ? transcript.headerItem.naturalHeight : 0
+        height: Math.max(0, panel.height - y)
         clip: true
         visible: panel.height > 0 && panel.isEmptyState
         // Over the transcript, which would take the presses on the button.
@@ -1269,10 +1276,8 @@ Item {
             Text {
                 id: emptyText
                 objectName: "aiEmptyText"
-                // At low height the title and the button come whole; drop this line if it would clip.
-                visible: panel.placeholderText.length > 0 && emptyBox.height >= implicitHeight
-                    + (emptyTitle.visible ? emptyTitle.implicitHeight + panel.theme.gap : 0)
-                    + (emptyAction.visible ? panel.theme.gap + emptyAction.implicitHeight : 0)
+                // Keep the title and actions when the explanation would clip.
+                visible: panel.placeholderText.length > 0 && emptyBox.height >= panel.emptyHeight
                 anchors.horizontalCenter: parent.horizontalCenter
                 width: Math.min(Math.ceil(implicitWidth), parent.width)
                 horizontalAlignment: Text.AlignHCenter
@@ -1287,10 +1292,17 @@ Item {
                 color: panel.theme.secondary
             }
 
-            Row {
+            Grid {
+                id: emptyButtons
                 visible: panel.placeholderAction !== null
                 anchors.horizontalCenter: parent.horizontalCenter
                 spacing: panel.theme.gap
+                readonly property bool stacked: !!emptyOther.entry
+                    && emptyAction.implicitWidth + spacing + emptyOther.implicitWidth > panel.columnWidth
+                readonly property real neededHeight: emptyAction.implicitHeight
+                    + (stacked ? spacing + emptyOther.implicitHeight : 0)
+                columns: emptyOther.entry && !stacked ? 2 : 1
+                horizontalItemAlignment: Grid.AlignHCenter
 
                 AiAction {
                     id: emptyAction
@@ -1394,7 +1406,7 @@ Item {
                     objectName: "aiTopNotice"
                     x: panel.theme.gap
                     y: 0
-                    width: Math.max(0, parent.width - panel.theme.gap - panel.theme.gutter)
+                    width: panel.columnWidth
                     implicitHeight: Math.max(24, topNoticeText.implicitHeight + 6)
                     height: implicitHeight
 

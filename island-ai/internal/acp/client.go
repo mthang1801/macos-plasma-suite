@@ -7,11 +7,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"os"
 	"reflect"
 	"strconv"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 	"unicode/utf8"
 )
@@ -30,6 +33,9 @@ var (
 	// The CLI ended the turn for a reason of its own; the session goes on.
 	ErrLength  = errors.New("the answer reached the model's limit")
 	ErrRefused = errors.New("the agent refused to answer")
+	// The request was not written whole because nothing reads it any more: the
+	// CLI has not got it.
+	ErrUnwritten = errors.New("the request did not reach the CLI")
 )
 
 const cancelGrace = 5 * time.Second
@@ -45,7 +51,6 @@ type Client struct {
 	quitting     sync.Once
 	turnOver     atomic.Bool // a turn has ended and no request has gone out since
 	outMu        sync.Mutex
-	out          *json.Encoder
 	writer       io.WriteCloser
 	id           int
 	auth         bool
@@ -61,16 +66,36 @@ type Client struct {
 }
 
 func (c *Client) writeFrame(v any) error {
+	_, err := c.write(v)
+	return err
+}
+
+// write sends v as one line and says how many of its bytes did not go.
+func (c *Client) write(v any) (missing int, err error) {
+	data, err := json.Marshal(v)
+	if err != nil {
+		return 0, err
+	}
+	data = append(data, '\n')
 	c.outMu.Lock()
 	defer c.outMu.Unlock()
-	return c.out.Encode(v)
+	n, err := c.writer.Write(data)
+	return len(data) - n, err
 }
 
 func New(in io.ReadCloser, out io.WriteCloser) *Client {
 	lines := bufio.NewScanner(in)
 	lines.Buffer(make([]byte, 4096), 16<<20)
+	lines.Split(func(data []byte, atEOF bool) (int, []byte, error) {
+		n, line, err := bufio.ScanLines(data, atEOF)
+		// A pipe can close mid-frame. Keep complete JSON even without its newline.
+		if atEOF && n > 0 && data[n-1] != '\n' && !json.Valid(line) {
+			return n, nil, nil
+		}
+		return n, line, err
+	})
 	return &Client{in: in, lines: lines, got: make(chan []byte), took: make(chan struct{}), quit: make(chan struct{}),
-		out: json.NewEncoder(out), writer: out}
+		writer: out}
 }
 
 // read takes the CLI's lines as they come, one at a time, until the pipe ends.
@@ -200,7 +225,11 @@ func (c *Client) call(ctx context.Context, method string, params any, result any
 		c.turnOver.Store(method == "session/prompt")
 		release()
 	}()
-	if err := c.writeFrame(map[string]any{"jsonrpc": "2.0", "id": c.id, "method": method, "params": params}); err != nil {
+	if missing, err := c.write(map[string]any{"jsonrpc": "2.0", "id": c.id, "method": method, "params": params}); err != nil {
+		// Without only its newline the CLI may have the whole request.
+		if errors.Is(err, syscall.EPIPE) && missing > 1 {
+			return fmt.Errorf("%w: %w", ErrUnwritten, err)
+		}
 		return err
 	}
 
@@ -211,6 +240,7 @@ func (c *Client) call(ctx context.Context, method string, params any, result any
 	// halt asks the CLI to stop the turn, once, and closes the pipes if it has
 	// not done so in cancelGrace.
 	var halt func()
+	var gaveUp atomic.Bool
 	if isPrompt && cancelled != nil {
 		var cancelReview context.CancelFunc
 		cancelCtx, cancelReview = context.WithCancel(ctx)
@@ -221,6 +251,7 @@ func (c *Client) call(ctx context.Context, method string, params any, result any
 			cancelled.Store(true)
 			cancelReview()
 			grace = time.AfterFunc(cancelGrace, func() {
+				gaveUp.Store(true)
 				_ = c.in.Close()
 				_ = c.writer.Close()
 			})
@@ -310,6 +341,10 @@ func (c *Client) call(ctx context.Context, method string, params any, result any
 	}
 	if ctx.Err() == nil {
 		c.failureStage = "eof"
+		// A peer EOF already read when the timer fires still counts as a death.
+		if err := c.lines.Err(); gaveUp.Load() && (errors.Is(err, os.ErrClosed) || errors.Is(err, io.ErrClosedPipe)) {
+			c.failureStage = "cancelled"
+		}
 		return ErrProtocol
 	}
 	if method == "session/prompt" && cancelSent.CompareAndSwap(false, true) {

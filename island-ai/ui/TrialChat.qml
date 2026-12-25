@@ -189,7 +189,9 @@ Item {
             return trouble === "unfinished"
                 ? spec("Chưa ngắt kết nối xong", "Chưa xóa được dữ liệu của Gemini trên máy.",
                        { action: "Xóa lại", request: "logout" })
-                : spec("Đã ngắt kết nối", "Cuộc trò chuyện vẫn còn trên máy. Kết nối lại để đọc và hỏi tiếp.",
+                : spec("Đã ngắt kết nối", desktop
+                       ? "Cuộc trò chuyện vẫn còn trên máy. Kết nối lại để đọc và hỏi trong cuộc mới."
+                       : "Cuộc trò chuyện vẫn còn trên máy. Kết nối lại để đọc và hỏi tiếp.",
                        { action: "Kết nối lại", request: "connect" })
         if (!desktop || phase !== "ready" && phase !== "stopped" && phase !== "connecting")
             return null
@@ -203,7 +205,8 @@ Item {
                 return spec("Chưa đăng nhập agy", troubleSays)
             // The owner may have signed in by now: "Thử lại" beside it asks again.
             return spec("Chưa đăng nhập agy", "Đăng nhập một lần, dùng chung với terminal và IDE.",
-                        { action: "Đăng nhập với Google", button: "Đăng nhập", request: "signin", retries: true })
+                        { action: "Đăng nhập với Google", button: "Đăng nhập", request: "signin",
+                          other: { action: "Thử lại", request: "retry" } })
         }
         case "signing-in":
             // The window may stay open; "Thử lại" asks the CLI meanwhile.
@@ -213,8 +216,13 @@ Item {
             return phase === "connecting" || starting
                 ? spec("Đang chờ mở khóa KWallet", "Nhập mật khẩu KWallet ở cửa sổ vừa hiện.",
                        Object.assign({ line: "Đang chờ mở khóa KWallet." }, waits))
-                : spec("KWallet đang khóa", "Gemini lấy phiên đăng nhập từ KWallet. Mở khóa rồi thử lại.",
-                       { line: "KWallet đang khóa." })
+                // The helper says something here only where no store is running. A computer
+                // may have none at all, so signing in stays open beside "Thử lại".
+                : spec("KWallet đang khóa hoặc chưa chạy",
+                       "Gemini lấy phiên đăng nhập từ KWallet. Mở KWallet rồi thử lại.",
+                       { line: "KWallet đang khóa hoặc chưa chạy.",
+                         other: troubleSays ? { action: "Đăng nhập với Google",
+                                                request: "signin" } : null })
         case "check":
             return spec("agy " + (troubleVersion ? troubleVersion + " " : "") + "chưa dùng được với Island",
                         "Chưa hỏi được Gemini. Bạn vẫn đọc được lịch sử.", broken)
@@ -257,8 +265,8 @@ Item {
         const t = troubleSpec
         if (t && !chatReadOnly) {
             const acts = t.request ? [{ text: t.button, primary: true, run: () => chat.troubleAct(t.request) }] : []
-            if (t.retries)
-                acts.push({ text: "Thử lại", run: () => chat.enqueue("retry") })
+            if (t.other)
+                acts.push({ text: t.other.action, run: () => chat.troubleAct(t.other.request) })
             return troubleOnPage ? null : { kind: t.kind, text: t.line, actions: acts }
         }
         if (phase === "stopped")
@@ -3668,7 +3676,8 @@ Item {
                 : chat.troubleSpec && greets && chat.troubleSpec.request
                 ? { text: chat.troubleSpec.action, enabled: !chat.pending,
                     run: () => chat.troubleAct(chat.troubleSpec.request),
-                    other: chat.troubleSpec.retries ? { text: "Thử lại", run: () => chat.enqueue("retry") } : null } : null
+                    other: chat.troubleSpec.other ? { text: chat.troubleSpec.other.action,
+                        run: () => chat.troubleAct(chat.troubleSpec.other.request) } : null } : null
         }
 
         ColumnLayout {
@@ -4729,6 +4738,7 @@ Item {
         z: 5
         sourceComponent: Component {
             AiHistory {
+                desktop: chat.desktop
                 theme: aiTheme
                 wide: aiTheme.wide
                 rev: chat.chatRev

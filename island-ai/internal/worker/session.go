@@ -32,7 +32,9 @@ const (
 	silenceLimit = 3 * time.Minute
 )
 
-// Event is a line from the worker to the broker.
+// Event is a line from the worker to the broker. Kind "cli-gone" says that the
+// CLI ended while the worker waited, and that it has not been given anything
+// sent to the worker since the last turn's end.
 type Event struct{ Kind, Value string }
 
 // Message is a line from the broker to the worker.
@@ -53,9 +55,10 @@ type Catalog struct {
 type ModelState struct {
 	Model, Effort string
 	NeedModel     bool
-	switchBroken  bool   // the last switch or open lost the connection
-	catalogSent   bool   // persists across ACP resets
-	untouched     string // a session made here that has had no turn
+	switchBroken  bool            // the last switch or open lost the connection
+	catalogSent   bool            // persists across ACP resets
+	untouched     string          // a session made here that has had no turn
+	ended         <-chan struct{} // closed once the CLI in use has ended; nil: unknown
 }
 
 // Preferred is the state for a remembered choice. What is not a safe Gemini
@@ -286,7 +289,11 @@ func (w *workerInput) fail(err error) {
 	w.mu.Unlock()
 }
 
-func (w *workerInput) next() (queuedMsg, bool, error) {
+func (w *workerInput) next() (queuedMsg, bool, error) { return w.nextUnless(nil) }
+
+// nextUnless takes a message. It gives errCLIGone instead once ended is closed,
+// also for a message that is there by then.
+func (w *workerInput) nextUnless(ended <-chan struct{}) (queuedMsg, bool, error) {
 	w.mu.Lock()
 	if w.err != nil {
 		err := w.err
@@ -295,7 +302,12 @@ func (w *workerInput) next() (queuedMsg, bool, error) {
 	}
 	w.mu.Unlock()
 
-	q, ok := <-w.queue
+	var q queuedMsg
+	ok := true
+	select {
+	case q, ok = <-w.queue:
+	case <-ended:
+	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.err != nil {
@@ -303,6 +315,11 @@ func (w *workerInput) next() (queuedMsg, bool, error) {
 	}
 	if !ok {
 		return queuedMsg{}, false, nil
+	}
+	select {
+	case <-ended:
+		return queuedMsg{}, false, errCLIGone
+	default:
 	}
 	if q.cancel != nil && w.queuedCancel == q.cancel {
 		w.queuedCancel = nil
@@ -385,7 +402,10 @@ func readTurns(ctx context.Context, in *workerInput, out *json.Encoder, client P
 
 func readTurnsWithState(ctx context.Context, in *workerInput, out *json.Encoder, client Prompter, budget *Budget, state *ModelState) error {
 	for !budget.spent() {
-		q, ok, err := in.next()
+		q, ok, err := in.nextUnless(state.ended)
+		if err == errCLIGone {
+			return gone(in, out)
+		}
 		if err != nil {
 			return err
 		}
@@ -407,6 +427,10 @@ func readTurnsWithState(ctx context.Context, in *workerInput, out *json.Encoder,
 				state.untouched = ""
 			}
 			if err := handleOpen(ctx, out, client, msg.Value, state); err != nil {
+				if state.diedOf(err) {
+					state.switchBroken = false
+					return gone(in, out)
+				}
 				return err
 			}
 			continue
@@ -439,6 +463,9 @@ func readTurnsWithState(ctx context.Context, in *workerInput, out *json.Encoder,
 			err = context.DeadlineExceeded
 		}
 		stop(nil)
+		if errors.Is(err, acp.ErrUnwritten) {
+			return gone(in, out)
+		}
 		in.finishTurn(q.cancel)
 		if qerr := in.loadErr(); qerr != nil {
 			return qerr
@@ -468,7 +495,37 @@ func readTurnsWithState(ctx context.Context, in *workerInput, out *json.Encoder,
 	return nil
 }
 
-var errSilent = errors.New("nothing came from the CLI")
+var (
+	errSilent  = errors.New("nothing came from the CLI")
+	errCLIGone = errors.New("the CLI ended while the worker waited")
+)
+
+// gone says "cli-gone" and then takes what the broker still sends, so that none
+// of its writes fails, until it ends the line. None of it is used.
+func gone(in *workerInput, out *json.Encoder) error {
+	if err := out.Encode(Event{"cli-gone", ""}); err != nil {
+		return err
+	}
+	for {
+		if _, ok, err := in.next(); !ok || err != nil {
+			return errCLIGone
+		}
+	}
+}
+
+// diedOf reports that err is that the CLI ended: the exchange broke off, and the
+// process is gone or goes at once.
+func (s *ModelState) diedOf(err error) bool {
+	if s.ended == nil || err != acp.ErrProtocol && !errors.Is(err, acp.ErrUnwritten) {
+		return false
+	}
+	select {
+	case <-s.ended:
+		return true
+	case <-time.After(time.Second):
+		return false
+	}
+}
 
 // answerWriter passes an answer on in small pieces, up to room bytes. It keeps
 // none of it.

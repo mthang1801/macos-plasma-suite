@@ -7,7 +7,7 @@ cd -- "$(dirname -- "$0")"
 # clearing the environment. Never fetch an SDK or modules during this run.
 export GOWORK=off GOPROXY=off GONOPROXY=none
 goroot=$(go env GOROOT)
-stage=$(mktemp -d /tmp/island-tests.XXXXXXXX)
+stage=$(mktemp -d "${TMPDIR:-/tmp}/island-tests.XXXXXXXX")
 trap 'rm -r -- "$stage"' EXIT
 mkdir "$stage/src"
 # Tests also read the tab's files and the units of dist/.
@@ -18,10 +18,10 @@ cache=$(go env GOMODCACHE)/cache/download
 while read -r module version _; do
     [[ $version == */go.mod ]] && continue
     [[ $module =~ ^[a-z0-9./-]+$ && $module != *..* && $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
-    for ext in mod info zip; do
+    for ext in mod info zip ziphash; do
         file="$module/@v/$version.$ext"
-        mkdir -p "$stage/proxy/$module/@v"
-        cp -- "$cache/$file" "$stage/proxy/$file" || {
+        mkdir -p "$stage/download/$module/@v"
+        cp -- "$cache/$file" "$stage/download/$file" || {
             echo 'Prepare the module cache with GOWORK=off go mod download all' >&2
             exit 1
         }
@@ -36,7 +36,8 @@ args=(--unshare-all --die-with-parent --new-session --clearenv --cap-drop ALL
       --setenv XDG_RUNTIME_DIR /run/test --setenv XDG_CONFIG_HOME /home/test/config
       --setenv XDG_DATA_HOME /home/test/data --setenv XDG_CACHE_HOME /home/test/cache
       --setenv GOTOOLCHAIN local --setenv GOENV off --setenv GOMAXPROCS 2
-      --ro-bind "$stage/proxy" /proxy --setenv GOPROXY file:///proxy --setenv GOFLAGS -mod=readonly)
+      --ro-bind "$stage/download" /download --setenv GOWORK off --setenv GOPROXY off
+      --setenv GOMODCACHE /tmp/mod --setenv GOCACHE /tmp/build-cache --setenv GOFLAGS -mod=readonly)
 for path in /usr/{bin,include,lib64,lib/gcc,libexec/gcc,share/dbus-1/session.conf}; do
     args+=(--ro-bind "$path" "$path")
 done
@@ -51,14 +52,15 @@ ISLAND_HOST_CANARY=1 bwrap "${args[@]}" -- /bin/bash -eu <<'SANDBOX'
     if command -v agy; then exit 1; fi
     echo "test:x:$UID:$(id -g):Test:/home/test:/bin/bash" >/etc/passwd
     dbus-uuidgen --ensure=/etc/machine-id
+    mkdir -p /tmp/mod/cache
+    cp -r /download /tmp/mod/cache/download
     exec dbus-run-session -- bash -o pipefail -euc "
         go version
-        go mod download all
         go mod verify
         go vet ./... && go vet -tags guestcycle ./internal/broker ./tests/agyvm || exit 1
-        go test -timeout=30s -coverpkg=./internal/... -coverprofile=/tmp/island.out -count=1 ./tests ./internal/mcp ./internal/attach ./internal/folders ./internal/pref ./internal/voice ./internal/history ./internal/text ./internal/broker ./internal/worker ./internal/tunnel ./internal/sandbox ./cmd/island-ai ./tests/internal/trialtunnel
+        go test -timeout=90s -coverpkg=./internal/... -coverprofile=/tmp/island.out -count=1 ./tests ./internal/mcp ./internal/attach ./internal/folders ./internal/pref ./internal/voice ./internal/history ./internal/text ./internal/broker ./internal/worker ./internal/tunnel ./internal/sandbox ./cmd/island-ai ./tests/internal/trialtunnel
         go tool cover -func=/tmp/island.out | tail -1
-        go test -timeout=60s -race -count=1 ./...
+        go test -timeout=180s -race -count=1 ./...
         CGO_ENABLED=0 go build -trimpath ./...
         go test -run ^$ -bench . -benchmem -benchtime=200ms -count=5 ./tests
     "

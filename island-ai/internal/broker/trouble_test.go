@@ -3,6 +3,7 @@ package broker
 import (
 	"context"
 	"errors"
+	"net"
 	"slices"
 	"sync/atomic"
 	"testing"
@@ -64,7 +65,17 @@ func (s *signer) run(ctx context.Context) error {
 	}
 }
 
+// signRig has a store that is up and unlocked: a CLI that says it is signed out
+// is then believed.
 func signRig(t *testing.T, s *signer) *cliRig {
+	t.Helper()
+	r := storelessRig(t, s)
+	newSecrets(t, r.dial)
+	return r
+}
+
+// storelessRig is a desktop's helper with no password store on its bus.
+func storelessRig(t *testing.T, s *signer) *cliRig {
 	t.Helper()
 	return newCLIRig(t, newScriptAgent(t), "", func(c *Config) { c.Desktop = &Desktop{SignIn: s.run} })
 }
@@ -268,6 +279,7 @@ func TestSignInWithACLIThatWouldNotStart(t *testing.T) {
 func TestSignedOutWhileOpening(t *testing.T) {
 	agent := newScriptAgent(t)
 	r := newCLIRig(t, agent, "", func(c *Config) { c.Desktop = &Desktop{} })
+	newSecrets(t, r.dial)
 	r.answer("một")
 	r.must("chat-new")
 	agent.fail("session/new", -32000)
@@ -428,5 +440,153 @@ func TestTheLoginHintComesFromTheCaller(t *testing.T) {
 	got := ui.state()
 	if got.State != "login" || got.Hint != "lời của máy thử" {
 		t.Fatalf("%q %q", got.State, got.Hint)
+	}
+}
+
+// With no store on the bus, a CLI that says it is signed out proves nothing: the
+// tab names the store, and says beside it that signing in is still open.
+func TestNoStoreIsNotCalledSignedOut(t *testing.T) {
+	r := storelessRig(t, newSignIn())
+	r.says = []string{signedOutLine}
+	_, token := r.send("xin")
+	got := r.turnedDown(token)
+	if got.State != "idle" || got.Trouble != "wallet" || got.Says != noStoreLine {
+		t.Fatalf("%+v", got)
+	}
+	if _, blocks, _ := r.read(); len(blocks) != 0 {
+		t.Fatalf("%+v", blocks)
+	}
+	r.call("warm")
+	if r.started() != 1 {
+		t.Fatal("typing asked the CLI again")
+	}
+}
+
+// "Thử lại" once the store has come up brings the tab back, in the same helper.
+func TestRetryOnceTheStoreIsUp(t *testing.T) {
+	r := storelessRig(t, newSignIn())
+	r.says = []string{signedOutLine}
+	_, token := r.send("xin")
+	if got := r.turnedDown(token); got.Trouble != "wallet" {
+		t.Fatalf("%+v", got)
+	}
+	wallet := newSecrets(t, r.dial)
+	r.says = nil // the CLI finds its sign-in there
+	r.must("retry")
+	got := r.until("ready", func(c chatReply) bool { return c.State == "ready" })
+	if got.Trouble != "" || got.Says != "" || r.started() != 2 || wallet.other.Load() != 0 {
+		t.Fatalf("%+v, %d starts", got, r.started())
+	}
+	r.answer("lại")
+}
+
+// A computer with no secret service at all: the owner can still sign in.
+func TestSigningInWithNoStore(t *testing.T) {
+	s := newSignIn()
+	r := storelessRig(t, s)
+	r.says = []string{signedOutLine, signedOutLine}
+	_, token := r.send("xin")
+	r.turnedDown(token)
+	if got := r.must("signin"); got.Trouble != "signing-in" || got.Says != "" {
+		t.Fatalf("%+v", got)
+	}
+	<-s.open
+	// Still signed out after the window: the same words, the same way out.
+	s.ends <- nil
+	r.until("asked again", func(c chatReply) bool { return c.Trouble == "wallet" && r.started() == 2 })
+	r.waitRun(runOff)
+	r.says = nil
+	r.must("signin")
+	<-s.open
+	s.ends <- nil
+	got := r.until("ready", func(c chatReply) bool { return c.State == "ready" })
+	if got.Trouble != "" || r.started() != 3 || s.calls.Load() != 2 {
+		t.Fatalf("%+v, %d starts, %d windows", got, r.started(), s.calls.Load())
+	}
+}
+
+// The same when the CLI says it only as a session is opened.
+func TestSignedOutWhileOpeningWithNoStore(t *testing.T) {
+	agent := newScriptAgent(t)
+	r := newCLIRig(t, agent, "", func(c *Config) { c.Desktop = &Desktop{} })
+	r.answer("một")
+	r.must("chat-new")
+	agent.fail("session/new", -32000)
+	_, token := r.send("xin")
+	r.until("refused", func(c chatReply) bool { return c.Turn.Token == token && c.Turn.State == "refused" })
+	r.waitRun(runOff)
+	if got := r.state_(); got.Trouble != "wallet" || got.Says != noStoreLine {
+		t.Fatalf("%q %q %v", got.Trouble, got.Says, r.log())
+	}
+}
+
+// A bus with no activation directories cannot start a store. Inspect even the
+// requests it would reject, from startup until the helper has settled.
+func TestAskingForAStoreStartsNone(t *testing.T) {
+	var queries, other atomic.Int32
+	dial := privateBus(t, dbus.WithOutgoingInterceptor(func(m *dbus.Message) {
+		if m.Type != dbus.TypeMethodCall {
+			return
+		}
+		if m.Headers[dbus.FieldDestination].Value() == "org.freedesktop.secrets" {
+			other.Add(1)
+		} else if len(m.Body) > 0 && m.Body[0] == "org.freedesktop.secrets" {
+			if isStoreProbe(m) {
+				queries.Add(1)
+			} else {
+				other.Add(1)
+			}
+		}
+	}))
+	r := newCLIRigOnBus(t, dial, newScriptAgent(t), "", onADesktop)
+	r.says = []string{signedOutLine}
+	_, token := r.send("xin")
+	if got := r.turnedDown(token); got.Trouble != "wallet" {
+		t.Fatalf("%+v", got)
+	}
+	r.tr.sup.done.Wait()
+	if queries.Load() == 0 || other.Load() != 0 {
+		t.Fatalf("%d probes, %d other calls", queries.Load(), other.Load())
+	}
+}
+
+func isStoreProbe(m *dbus.Message) bool {
+	return m.Headers[dbus.FieldDestination].Value() == "org.freedesktop.DBus" &&
+		m.Headers[dbus.FieldInterface].Value() == "org.freedesktop.DBus" &&
+		m.Headers[dbus.FieldMember].Value() == "NameHasOwner" &&
+		len(m.Body) == 1 && m.Body[0] == "org.freedesktop.secrets"
+}
+
+func TestBrokenBusOnlyGetsTheStoreProbe(t *testing.T) {
+	client, peer := net.Pipe()
+	peer.Close()
+	var calls []*dbus.Message
+	conn, err := dbus.NewConn(client, dbus.WithOutgoingInterceptor(func(m *dbus.Message) { calls = append(calls, m) }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	b := &Broker{bus: conn, desk: &desk{}, sup: newSupervisor(ReleaseAfter)}
+	b.blameWallet("sign-in", nil)
+	if len(calls) != 1 || !isStoreProbe(calls[0]) || b.troubleViewLocked().word == "wallet" {
+		t.Fatal(calls, b.troubleViewLocked())
+	}
+}
+
+// A question the bus does not answer says nothing about the store.
+func TestAQuestionThatFailsFindsNoMissingStore(t *testing.T) {
+	dial := privateBus(t)
+	b := &Broker{bus: dial()}
+	if _, missing := b.walletState(t.Context()); !missing {
+		t.Fatal("no store is on this bus")
+	}
+	newSecrets(t, dial)
+	if _, missing := b.walletState(t.Context()); missing {
+		t.Fatal("a store is on this bus")
+	}
+	gone := dial()
+	_ = gone.Close()
+	if _, missing := (&Broker{bus: gone}).walletState(t.Context()); missing {
+		t.Fatal("nothing answered")
 	}
 }

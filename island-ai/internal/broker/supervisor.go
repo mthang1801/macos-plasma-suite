@@ -26,7 +26,8 @@ import (
 //     loseLocked and the idle timer cancel the run and mark it ending.
 //
 // A message that waits for a run has run 0: no CLI has any part of it, so it
-// goes to the next one. One that a run was given is given up with that run.
+// goes to the next one. One that a run was given is given up with that run,
+// unless its worker says "cli-gone": then its CLI never had it (cligone.go).
 
 // ReleaseAfter is how long the CLI is kept after it was last used.
 const ReleaseAfter = 30 * time.Minute
@@ -338,7 +339,7 @@ func (t *Broker) settle(failure string, refused *Refused) {
 		t.appendNotice(modelLostNotice)
 	}
 	answering := false
-	if lt := t.live; lt != nil {
+	if lt := t.live; lt != nil && !t.waitingLocked() {
 		if lt.writing {
 			lt.gone = true
 		} else {
@@ -357,6 +358,7 @@ func (t *Broker) settle(failure string, refused *Refused) {
 	t.kickCleanLocked() // if no run follows, the home is free
 	t.mu.Unlock()
 	if answering {
+		t.delivered(nil) // a turn that waited may not be on the page yet
 		t.endLiveAnswer(t.cutAnswerNotice())
 	}
 	if failed && said && !named {
@@ -546,6 +548,10 @@ func (t *Broker) supervise(alive context.Context) int {
 func (t *Broker) runEvent(e worker.Event) (handled, ok bool) {
 	t.mu.Lock()
 	s := t.sup
+	var waited *liveTurn
+	if t.waitingLocked() {
+		waited = t.opening.live
+	}
 	switch s.state {
 	case runOn:
 		t.mu.Unlock()
@@ -556,12 +562,17 @@ func (t *Broker) runEvent(e worker.Event) (handled, ok bool) {
 		return true, true
 	}
 	ok = t.startEventLocked(e)
+	// A run that asks for a model takes no turn that waited.
+	dropped := waited != nil && t.opening == nil && t.live == waited
 	n, ask := s.run, (*worker.Message)(nil)
 	if o := t.opening; ok && s.state == runOn && o != nil && o.run == n {
 		msg := t.openMsgLocked(o.value)
 		ask = &msg
 	}
 	t.mu.Unlock()
+	if dropped {
+		t.endUnsent(waited)
+	}
 	if ask != nil {
 		t.post(n, *ask)
 	}

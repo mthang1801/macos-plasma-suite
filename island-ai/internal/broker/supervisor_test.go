@@ -81,6 +81,11 @@ type cliRig struct {
 
 func newCLIRig(t *testing.T, agent *scriptAgent, stateDir string, change ...func(*Config)) *cliRig {
 	t.Helper()
+	return newCLIRigOnBus(t, privateBus(t), agent, stateDir, change...)
+}
+
+func newCLIRigOnBus(t *testing.T, dial func() *dbus.Conn, agent *scriptAgent, stateDir string, change ...func(*Config)) *cliRig {
+	t.Helper()
 	if stateDir == "" {
 		stateDir = t.TempDir()
 	}
@@ -97,7 +102,7 @@ func newCLIRig(t *testing.T, agent *scriptAgent, stateDir string, change ...func
 	for _, f := range change {
 		f(&c)
 	}
-	r.dial = privateBus(t)
+	r.dial = dial
 	b := New(r.dial(), c)
 	opening := make(chan struct{})
 	b.turnStep = func(at string) {
@@ -1479,7 +1484,7 @@ func TestAnOldWriteErrorSparesTheNewRun(t *testing.T) {
 	r.tr.mu.Lock()
 	r.tr.live, r.tr.view.State = old, "streaming"
 	r.tr.mu.Unlock()
-	r.tr.unsentTurn(old)
+	r.tr.unsentTurn(old, 1)
 	if got := r.runState(); got != runOn || r.started() != 2 {
 		t.Fatal(got, r.started(), r.log())
 	}
