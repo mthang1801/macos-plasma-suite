@@ -99,8 +99,8 @@ func probe(outer string) (version, word string) {
 }
 
 // speak starts the CLI as a run does and opens a session, which it must refuse
-// for want of a sign-in, after having read the settings, which it must leave as
-// they are.
+// for want of a sign-in, after having read the settings, whose values it must
+// leave as they are.
 func speak() string {
 	syscall.Umask(0077)
 	if worker.WriteSettings(InnerHome) != nil {
@@ -162,11 +162,19 @@ func accessed(watch int) bool {
 	}
 }
 
-// kept reports that the settings still say what Island wrote, however they are
-// laid out.
+// kept reports that the settings still say all that Island wrote, however they
+// are laid out. A CLI may add keys of its own beside Island's; a value of
+// Island's, the permissions with all in them among them, has to be as it was.
 func kept(path string) bool {
 	data, err := os.ReadFile(path)
-	var now, ours any
-	return err == nil && json.Unmarshal(data, &now) == nil && json.Unmarshal([]byte(worker.Settings), &ours) == nil &&
-		reflect.DeepEqual(now, ours)
+	var now, ours map[string]any
+	if err != nil || json.Unmarshal(data, &now) != nil || json.Unmarshal([]byte(worker.Settings), &ours) != nil {
+		return false
+	}
+	for key, value := range ours {
+		if !reflect.DeepEqual(now[key], value) {
+			return false
+		}
+	}
+	return true
 }

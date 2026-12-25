@@ -204,8 +204,18 @@ func checkNotice(version string) string {
 	return "agy " + version + "chưa dùng được với Island."
 }
 
+// slow counts the checks of one file, told by its id with the stamp, that did
+// not end in time one after another. The supervisor starts one run at a time.
+var slow struct {
+	id    string
+	times int
+}
+
 // checked opens the CLI and checks it if it has changed. An update that comes
-// between the two is met by opening the new one, once. The caller closes agy.
+// between the two is met by opening the new one, once. A check that does not end
+// in time locks nothing, unless it is the third in a row for the same file: that
+// CLI does not answer, and each message would wait for it again. The count then
+// starts anew, for "Thử lại". The caller closes agy.
 func (h *helper) checked(ctx context.Context) (p sandbox.Paths, agy *os.File, err error) {
 	busy := &broker.Refused{Word: "timeout", Notice: busyNotice} // nothing is locked
 	for again := false; ; again = true {
@@ -229,13 +239,23 @@ func (h *helper) checked(ctx context.Context) (p sandbox.Paths, agy *os.File, er
 			agy.Close()
 			continue
 		}
+		var failed *sandbox.CheckError
+		late := errors.As(err, &failed) && failed.Word == "timeout"
+		if !late || id != slow.id {
+			slow.id, slow.times = id, 0
+		}
 		if err == nil {
 			return p, agy, nil
 		}
 		agy.Close()
-		var failed *sandbox.CheckError
+		if late {
+			if slow.times++; slow.times < 3 {
+				return p, nil, h.refuse(busy)
+			}
+			slow.times = 0
+		}
 		switch {
-		case errors.Is(err, sandbox.ErrReplaced), errors.As(err, &failed) && failed.Word == "timeout":
+		case errors.Is(err, sandbox.ErrReplaced):
 			return p, nil, h.refuse(busy)
 		case failed != nil:
 			return p, nil, h.refuse(locked("check", checkNotice(sandbox.Version(id))))

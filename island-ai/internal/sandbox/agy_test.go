@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/sandboxtest"
+	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/worker"
 )
 
 func sum(t *testing.T, file string) string {
@@ -239,5 +240,61 @@ func TestProbeRefusesAnOpenSandbox(t *testing.T) {
 		if got != "containment" {
 			t.Errorf("%s: %q", name, got)
 		}
+	}
+}
+
+// After the CLI has started, its settings must still hold all Island set. It may
+// add keys of its own beside them, as a newer one might; nothing within the
+// permissions, and no paid credits.
+func TestSettingsKept(t *testing.T) {
+	var ours map[string]any
+	if err := json.Unmarshal([]byte(worker.Settings), &ours); err != nil {
+		t.Fatal(err)
+	}
+	// with is Island's settings after change.
+	with := func(change func(s, permissions map[string]any)) string {
+		var s map[string]any
+		_ = json.Unmarshal([]byte(worker.Settings), &s)
+		change(s, s["permissions"].(map[string]any))
+		data, err := json.MarshalIndent(s, "", "  ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	for name, c := range map[string]struct {
+		settings string
+		kept     bool
+	}{
+		"as written":       {worker.Settings, true},
+		"laid out anew":    {with(func(map[string]any, map[string]any) {}), true},
+		"a key of its own": {with(func(s, _ map[string]any) { s["theme"] = "dark" }), true},
+		"keys of its own": {with(func(s, _ map[string]any) {
+			s["telemetry"], s["seen"] = map[string]any{"enabled": false}, []any{1}
+		}), true},
+		"paid credits":            {with(func(s, _ map[string]any) { s["useG1Credits"] = true }), false},
+		"no word of credits":      {with(func(s, _ map[string]any) { delete(s, "useG1Credits") }), false},
+		"another permission mode": {with(func(s, _ map[string]any) { s["toolPermission"] = "auto" }), false},
+		"another agent mode":      {with(func(s, _ map[string]any) { s["agentMode"] = "plan" }), false},
+		"no permissions":          {with(func(s, _ map[string]any) { delete(s, "permissions") }), false},
+		"something allowed":       {with(func(_, p map[string]any) { p["allow"] = []any{"command(*)"} }), false},
+		"an empty addition":       {with(func(_, p map[string]any) { p["ask"] = []any{} }), false},
+		"a rule less":             {with(func(_, p map[string]any) { p["deny"] = p["deny"].([]any)[1:] }), false},
+		"a rule more":             {with(func(_, p map[string]any) { p["deny"] = append(p["deny"].([]any), "x(*)") }), false},
+		"a rule changed":          {strings.Replace(worker.Settings, "command(*)", "command(ls)", 1), false},
+		"emptied":                 {"{}", false},
+		"not an object":           {"null", false},
+		"not JSON":                {worker.Settings + "}", false},
+	} {
+		path := filepath.Join(t.TempDir(), "settings.json")
+		if err := os.WriteFile(path, []byte(c.settings), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if got := kept(path); got != c.kept {
+			t.Errorf("%s: kept %t\n%s", name, got, c.settings)
+		}
+	}
+	if kept(filepath.Join(t.TempDir(), "none")) {
+		t.Error("no file is kept")
 	}
 }

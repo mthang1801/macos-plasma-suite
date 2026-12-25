@@ -162,6 +162,13 @@ func Verify(ctx context.Context, p Paths, last string) (id string, err error) //
 - [ ] Order: check programs (`go bwrap xdg-dbus-proxy agy konsole wl-paste pw-record`), build to a temporary folder, patch a copy of the Island, then stop the service, put everything in place, reload units and the bus configuration. A fault before "put in place" changes nothing; one after it puts the old files back.
 - [ ] `setup_test.sh` with a home, bus and `kpackagetool6` stand-in of its own: install, install again, update, a fault at each step, remove, remove twice, remove without Plasma, `install.sh island` afterwards. After `--remove`: no file, unit or bus entry left but the history.
 
+Agreed with the session that owns the installer on 25 December 2026 (one call each):
+
+- [ ] `install.sh`: a small function called once after the closing `esac` and before the last "Done!" line, only for `all` and `island`, only if the state file exists. `uninstall.sh`: directly before `case "$TARGET" in`, only for `all` and `island`.
+- [ ] Both scripts run with `set -euo pipefail`: `${XDG_STATE_HOME:-$HOME/.local/state}`, and `if ! …; then` around the call, so that a failure stops neither installation nor removal. The reason goes to stderr, because `install-suite.sh` filters stdout.
+- [ ] On this path the script calls neither `install.sh island` nor `install.sh all`, and does not build: it puts the tab back only if the installed helper is of the same version as the tab, else five tabs and the reason. A test with a stand-in that counts calls.
+- [ ] `uninstall.sh` keeps history and sign-in and says where the history is. One line for the AI tab in the `--dry-run` list of `install-suite.sh`.
+
 ### Task 9: The installed product in the VM (spec step 3)
 
 **Files:** create `island-ai/tests/agyvm/kde/installed/{run.sh,session.sh,fake-agy.go}`.

@@ -687,3 +687,50 @@ func TestSlowCheckDoesNotLock(t *testing.T) {
 	i.put(t, "")
 	i.ask(t, "lại")
 }
+
+// An agy that never answers the check is given up on at the third time in a row
+// for the same file: else every message would cost the whole wait, for ever.
+// "Thử lại" and another file count from the start.
+func TestHangingAgyLocksAtTheThird(t *testing.T) {
+	i := newIsland(t, "hang")
+	i.env = append(i.env, "ISLAND_AI_TEST_CHECK_LIMIT=500ms")
+	i.serve(t)
+	checks := 0
+	// timesOut does what starts a check and waits until it was given up.
+	timesOut := func(request string) view {
+		t.Helper()
+		if _, err := i.call(request); err != nil {
+			t.Fatal(err)
+		}
+		checks++
+		i.until(t, "no check", func() bool {
+			return strings.Count(i.log.String(), "session-failed=timeout")+strings.Count(i.log.String(), "session-failed=check") >= checks
+		})
+		return i.view(t)
+	}
+	free := func(request string) {
+		t.Helper()
+		if v := timesOut(request); v.Lock != "" {
+			t.Fatal("locked at check", checks, v.raw, "\n", i.log.String())
+		}
+	}
+	locks := func(request string) {
+		t.Helper()
+		timesOut(request)
+		i.see(t, "not locked", func(v view) bool {
+			return v.Lock == "check" && strings.Contains(v.raw, "chưa dùng được với Island.")
+		})
+	}
+	free("send:một")
+	free("send:hai")
+	i.put(t, "hang") // another file
+	free("send:ba")
+	free("send:bốn")
+	locks("send:năm")
+	free("retry")
+	free("send:sáu")
+	locks("send:bảy")
+	if n := strings.Count(i.log.String(), "check=timeout"); n != 8 {
+		t.Fatal(n, "checks\n", i.log.String())
+	}
+}

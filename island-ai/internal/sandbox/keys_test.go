@@ -1,9 +1,12 @@
 package sandbox
 
 import (
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"maps"
+	"net"
 	"os"
 	"os/exec"
 	"runtime"
@@ -11,6 +14,7 @@ import (
 	"syscall"
 	"testing"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/unix"
 )
@@ -155,6 +159,100 @@ func TestSandboxCannotReachKeyrings(t *testing.T) {
 	}
 }
 
+// algSocket makes a socket of the kernel's cryptography, through which a key of
+// a keyring can be used without any call of the keyrings.
+func algSocket() error {
+	fd, err := unix.Socket(unix.AF_ALG, unix.SOCK_SEQPACKET|unix.SOCK_CLOEXEC, 0)
+	if err == nil {
+		unix.Close(fd)
+	}
+	return err
+}
+
+func errName(err error) string {
+	var errno syscall.Errno
+	if errors.As(err, &errno) {
+		return unix.ErrnoName(errno)
+	}
+	if err != nil {
+		return err.Error()
+	}
+	return "ok"
+}
+
+// sockets tries, inside the sandbox, the ways round the filter and what the CLI
+// needs.
+func sockets() int {
+	s := map[string]string{"alg": errName(algSocket())}
+	thread := make(chan error)
+	go func() {
+		runtime.LockOSThread() // ends with the goroutine: one not used before or after
+		thread <- algSocket()
+	}()
+	s["alg in a thread"] = errName(<-thread)
+	said, err := exec.Command(Program, "alg").Output()
+	if err != nil {
+		return fail2(err)
+	}
+	s["alg in a child"] = strings.TrimSpace(string(said))
+	params := make([]byte, 120) // struct io_uring_params
+	_, _, errno := unix.Syscall(unix.SYS_IO_URING_SETUP, 1, uintptr(unsafe.Pointer(&params[0])), 0)
+	s["io_uring_setup"] = unix.ErrnoName(errno)
+	for _, c := range [][2]string{{"tcp4", "127.0.0.1:0"}, {"unix", "/tmp/socket"}} {
+		s[c[0]] = errName(talk(c[0], c[1]))
+	}
+	pair, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
+	if err == nil {
+		unix.Close(pair[0])
+		unix.Close(pair[1])
+	}
+	s["socketpair"] = errName(err)
+	s["getpid"] = errName(nil)
+	if pid, _, errno := unix.Syscall(unix.SYS_GETPID, 0, 0, 0); errno != 0 || int(pid) != os.Getpid() {
+		s["getpid"] = "wrong"
+	}
+	return fail2(json.NewEncoder(os.Stdout).Encode(s))
+}
+
+func talk(network, address string) error {
+	l, err := net.Listen(network, address)
+	if err != nil {
+		return err
+	}
+	defer l.Close()
+	c, err := net.Dial(network, l.Addr().String())
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	far, err := l.Accept()
+	if err != nil {
+		return err
+	}
+	return far.Close()
+}
+
+func TestSandboxSockets(t *testing.T) {
+	if err := algSocket(); err != nil {
+		t.Skip("NOT TESTED: this kernel has no AF_ALG: ", err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	out, err := Command(ctx, paths(t, ""), false, "sockets").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]string
+	if err := json.Unmarshal(out, &got); err != nil {
+		t.Fatal(err, string(out))
+	}
+	want := map[string]string{"alg": "EAFNOSUPPORT", "alg in a thread": "EAFNOSUPPORT", "alg in a child": "EAFNOSUPPORT",
+		"io_uring_setup": "ENOSYS", "tcp4": "ok", "unix": "ok", "socketpair": "ok", "getpid": "ok"}
+	if !maps.Equal(got, want) {
+		t.Errorf("%v, want %v", got, want)
+	}
+}
+
 // The filter itself, for what a test cannot call: other architectures' system
 // calls, which would pass a filter that only looks at numbers.
 func TestKeyFilter(t *testing.T) {
@@ -162,8 +260,11 @@ func TestKeyFilter(t *testing.T) {
 	if err != nil || len(raw)%8 != 0 {
 		t.Fatal(len(raw), err)
 	}
-	verdict := func(arch, nr uint32) uint32 {
+	verdict := func(arch, nr uint32, args ...uint64) uint32 {
 		data := make([]byte, 64)
+		for i, arg := range args {
+			binary.NativeEndian.PutUint64(data[16+8*i:], arg)
+		}
 		binary.NativeEndian.PutUint32(data[0:], nr)
 		binary.NativeEndian.PutUint32(data[4:], arch)
 		var a uint32
@@ -196,15 +297,30 @@ func TestKeyFilter(t *testing.T) {
 	}
 	const refused = unix.SECCOMP_RET_ERRNO | uint32(unix.ENOSYS)
 	native := map[string]uint32{"amd64": unix.AUDIT_ARCH_X86_64, "arm64": unix.AUDIT_ARCH_AARCH64}[runtime.GOARCH]
-	for _, nr := range []uint32{unix.SYS_ADD_KEY, unix.SYS_REQUEST_KEY, unix.SYS_KEYCTL, 0x40000000 | unix.SYS_KEYCTL, 0x40000000} {
+	for _, nr := range []uint32{unix.SYS_ADD_KEY, unix.SYS_REQUEST_KEY, unix.SYS_KEYCTL, unix.SYS_IO_URING_SETUP, 0x40000000 | unix.SYS_KEYCTL, 0x40000000 | unix.SYS_SOCKET, 0x40000000} {
 		if got := verdict(native, nr); got != refused {
 			t.Errorf("system call %#x: %#x", nr, got)
 		}
 	}
-	for _, nr := range []uint32{unix.SYS_READ, unix.SYS_OPENAT, unix.SYS_EXECVE, unix.SYS_CLONE, unix.SYS_IO_URING_SETUP, unix.SYS_KEYCTL + 1, unix.SYS_ADD_KEY - 1} {
+	for _, nr := range []uint32{unix.SYS_READ, unix.SYS_OPENAT, unix.SYS_EXECVE, unix.SYS_CLONE, unix.SYS_SOCKETPAIR, unix.SYS_GETPID, unix.SYS_KEYCTL + 1, unix.SYS_ADD_KEY - 1} {
 		if got := verdict(native, nr); got != unix.SECCOMP_RET_ALLOW {
 			t.Errorf("system call %d: %#x", nr, got)
 		}
+	}
+	// The kernel takes the low word of the family.
+	for _, family := range []uint64{unix.AF_ALG, unix.AF_ALG | 1<<32} {
+		if got := verdict(native, unix.SYS_SOCKET, family); got != unix.SECCOMP_RET_ERRNO|uint32(unix.EAFNOSUPPORT) {
+			t.Errorf("socket %#x: %#x", family, got)
+		}
+	}
+	for _, family := range []uint64{unix.AF_UNIX, unix.AF_INET, unix.AF_INET6, unix.AF_NETLINK, uint64(unix.AF_ALG) << 32} {
+		if got := verdict(native, unix.SYS_SOCKET, family); got != unix.SECCOMP_RET_ALLOW {
+			t.Errorf("socket %#x: %#x", family, got)
+		}
+	}
+	// Another call whose first argument happens to be that number.
+	if got := verdict(native, unix.SYS_READ, unix.AF_ALG); got != unix.SECCOMP_RET_ALLOW {
+		t.Errorf("read of descriptor %d: %#x", unix.AF_ALG, got)
 	}
 	for _, arch := range []uint32{unix.AUDIT_ARCH_I386, unix.AUDIT_ARCH_ARM, 0} {
 		if got := verdict(arch, unix.SYS_READ); got != unix.SECCOMP_RET_KILL_PROCESS {
