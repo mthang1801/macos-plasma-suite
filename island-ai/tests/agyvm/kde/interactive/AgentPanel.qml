@@ -828,8 +828,10 @@ Item {
         if (scrollDrag.pressed || step === 0)
             return
         // Qt puts an empty ListView back at its start when it lays out a new footer.
+        // The top notice coming back moves it too, with the end still shown: that keeps the retry.
+        // Not endGap(): the footer of the conversation just left may not have moved yet.
         if (emptyFooterRetry && blockModel.count === 0 && !transcript.moving && followTail
-                && step < 0 && transcript.contentY <= transcript.originY + 0.5) {
+                && step < 0 && transcript.contentY <= transcript.originY + 0.5 && !isExactlyAtEnd()) {
             emptyFooterRetry = false
             scheduleTailLayout()
         } else if (step < 0) {

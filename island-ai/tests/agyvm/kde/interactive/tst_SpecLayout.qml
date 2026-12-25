@@ -3108,6 +3108,36 @@ Item {
             verify(alone > 0, "the text never made way")
         }
 
+        // A note ends the empty page: the top notice that had made way comes back,
+        // and that must not cost the list its end.
+        function test_a_note_in_a_low_window_keeps_the_end_followed_data() {
+            return [{ tag: "offline page", phase: "offline" }, { tag: "ready page", phase: "ready" }]
+        }
+        function test_a_note_in_a_low_window_keeps_the_end_followed(d) {
+            failOnWarning(/Binding loop|TypeError|ReferenceError|QQmlVMEMetaObject|Cannot read|Cannot assign/)
+            host.width = 366
+            let gaveWay = 0
+            for (let h = 150; h <= 300; h += 4) {
+                loadChat(h, false)
+                loader.Layout.preferredHeight = h
+                chat.availableHeight = h
+                chat.phase = d.phase
+                waitForPolish(popupLayout)
+                waitUntilLaidOut()
+                const panel = findAgentPanel(chat, [])
+                const list = findByName(panel, "transcript", [], false)
+                if (!panel.showTopNotice)
+                    ++gaveWay
+                chat.note = "Lỗi kết nối."
+                waitForPolish(popupLayout)
+                wait(50)
+                compare(panel.followTail, true, "the end is no longer followed at " + h)
+                compare(panel.hasNewMessages, false, "Tin mới at " + h)
+                tryVerify(() => list.atYEnd, 500, "the list is not at its end at " + h)
+            }
+            verify(gaveWay > 0, "the top notice never made way")
+        }
+
         function test_short_panel_data() {
             const rows = []
             for (const [w, h] of [[366, 200], [260, 200], [366, 350]])
