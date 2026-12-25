@@ -25,13 +25,25 @@ var (
 	ErrSessionGone = errors.New("session unavailable")
 	ErrProtocol    = errors.New("invalid ACP exchange")
 	ErrCancelled   = errors.New("turn cancelled")
+	// ErrStop from Turn.Delta cancels the turn as Turn.Cancel does.
+	ErrStop = errors.New("enough of the answer")
+	// The CLI ended the turn for a reason of its own; the session goes on.
+	ErrLength  = errors.New("the answer reached the model's limit")
+	ErrRefused = errors.New("the agent refused to answer")
 )
 
 const cancelGrace = 5 * time.Second
 
 type Client struct {
-	in           io.ReadCloser
-	lines        *bufio.Scanner
+	in    io.ReadCloser
+	lines *bufio.Scanner // read's alone once it runs
+	// read hands call one line at a time: got, then took when it is used up.
+	got          chan []byte
+	took         chan struct{}
+	quit         chan struct{} // closed when nothing will take another line
+	reading      sync.Once
+	quitting     sync.Once
+	turnOver     atomic.Bool // a turn has ended and no request has gone out since
 	outMu        sync.Mutex
 	out          *json.Encoder
 	writer       io.WriteCloser
@@ -57,7 +69,40 @@ func (c *Client) writeFrame(v any) error {
 func New(in io.ReadCloser, out io.WriteCloser) *Client {
 	lines := bufio.NewScanner(in)
 	lines.Buffer(make([]byte, 4096), 16<<20)
-	return &Client{in: in, lines: lines, out: json.NewEncoder(out), writer: out}
+	return &Client{in: in, lines: lines, got: make(chan []byte), took: make(chan struct{}), quit: make(chan struct{}),
+		out: json.NewEncoder(out), writer: out}
+}
+
+// read takes the CLI's lines as they come, one at a time, until the pipe ends.
+// A session update that comes between the end of a turn and the next request
+// trails that turn: it is dropped, not left to open the next answer. ACP
+// numbers no updates, so one that the CLI sends after it has the next prompt
+// cannot be told apart.
+func (c *Client) read() {
+	defer close(c.got)
+	for c.lines.Scan() {
+		if c.turnOver.Load() && isUpdate(c.lines.Bytes()) {
+			continue
+		}
+		select {
+		case c.got <- c.lines.Bytes():
+		case <-c.quit:
+			return
+		}
+		select {
+		case <-c.took:
+		case <-c.quit:
+			return
+		}
+	}
+}
+
+func isUpdate(line []byte) bool {
+	var f struct {
+		Method string
+		ID     json.RawMessage
+	}
+	return json.Unmarshal(line, &f) == nil && f.ID == nil && f.Method == "session/update"
 }
 
 // Capabilities contains only advertised flags, never account or prompt data.
@@ -115,6 +160,10 @@ func (c *Client) call(ctx context.Context, method string, params any, result any
 				}
 			}
 			c.drop()
+			// The exchange itself broke: the pipes are no further use.
+			if failure == ErrProtocol || ctx.Err() != nil {
+				c.quitting.Do(func() { close(c.quit) })
+			}
 		}
 	}()
 	if err := ctx.Err(); err != nil {
@@ -133,6 +182,24 @@ func (c *Client) call(ctx context.Context, method string, params any, result any
 	})
 	defer func() { stop(); close(done) }()
 	c.id++
+	c.reading.Do(func() { go c.read() })
+	// held says that read waits for its line to be used up.
+	held := false
+	release := func() {
+		if held {
+			held = false
+			select {
+			case c.took <- struct{}{}:
+			case <-c.quit:
+			}
+		}
+	}
+	c.turnOver.Store(false)
+	// Before read may go on: it must know that the turn is over.
+	defer func() {
+		c.turnOver.Store(method == "session/prompt")
+		release()
+	}()
 	if err := c.writeFrame(map[string]any{"jsonrpc": "2.0", "id": c.id, "method": method, "params": params}); err != nil {
 		return err
 	}
@@ -141,53 +208,66 @@ func (c *Client) call(ctx context.Context, method string, params any, result any
 	var cancelSent atomic.Bool
 	cancelled := turn.cancelFlag
 	cancelCtx := ctx
-	var cancelReview context.CancelFunc
-	if isPrompt && turn.Cancel != nil && cancelled != nil {
+	// halt asks the CLI to stop the turn, once, and closes the pipes if it has
+	// not done so in cancelGrace.
+	var halt func()
+	if isPrompt && cancelled != nil {
+		var cancelReview context.CancelFunc
 		cancelCtx, cancelReview = context.WithCancel(ctx)
 		defer cancelReview()
+		var grace *time.Timer
+		sessionID := turn.SessionID
+		halt = sync.OnceFunc(func() {
+			cancelled.Store(true)
+			cancelReview()
+			grace = time.AfterFunc(cancelGrace, func() {
+				_ = c.in.Close()
+				_ = c.writer.Close()
+			})
+			if cancelSent.CompareAndSwap(false, true) {
+				_ = c.writeFrame(map[string]any{
+					"jsonrpc": "2.0",
+					"method":  "session/cancel",
+					"params":  map[string]string{"sessionId": sessionID},
+				})
+			}
+		})
 		cancelDone := make(chan struct{})
 		cancelExited := make(chan struct{})
-		sessionID := turn.SessionID
 		go func() {
 			defer close(cancelExited)
 			select {
-			case <-turn.Cancel:
+			case <-turn.Cancel: // nil: never
 				select {
 				case <-cancelDone:
-					return
 				default:
+					halt()
 				}
-				cancelled.Store(true)
-				cancelReview()
-				timer := time.AfterFunc(cancelGrace, func() {
-					_ = c.in.Close()
-					_ = c.writer.Close()
-				})
-				if cancelSent.CompareAndSwap(false, true) {
-					_ = c.writeFrame(map[string]any{
-						"jsonrpc": "2.0",
-						"method":  "session/cancel",
-						"params":  map[string]string{"sessionId": sessionID},
-					})
-				}
-				<-cancelDone
-				timer.Stop()
 			case <-cancelDone:
 			}
 		}()
 		defer func() {
 			close(cancelDone)
 			<-cancelExited
+			halt = nil
+			if grace != nil {
+				grace.Stop()
+			}
 		}()
 	}
 
 	var f frame
-	for ctx.Err() == nil && c.lines.Scan() {
-		if ctx.Err() != nil {
+	for ctx.Err() == nil {
+		release()
+		line, ok := <-c.got
+		if held = ok; !ok || ctx.Err() != nil {
 			break
 		}
+		if turn.Alive != nil {
+			turn.Alive()
+		}
 		f = frame{}
-		err := json.Unmarshal(c.lines.Bytes(), &f)
+		err := json.Unmarshal(line, &f)
 		if err != nil || f.Protocol != "2.0" {
 			// Text chunks use objects. Tool results use lists. Discard an
 			// entire tool notification on this shape mismatch, never use a
@@ -221,7 +301,9 @@ func (c *Client) call(ctx context.Context, method string, params any, result any
 			}
 			return ctx.Err()
 		}
-		if err := c.event(ctx, cancelCtx, turn, &f, cancelled); err != nil {
+		if err := c.event(ctx, cancelCtx, turn, &f, cancelled); err == ErrStop && halt != nil {
+			halt()
+		} else if err != nil {
 			c.failureStage = "event"
 			return err
 		}

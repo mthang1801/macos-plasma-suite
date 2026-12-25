@@ -10398,21 +10398,187 @@ Item {
             const t = answerChat()
             const piece = "a".repeat(16384)
             const key = t.broker.chat + ":2"
-            // 96 KiB is the longest text the store reads back.
-            t.broker.parts[key] = [piece, piece, piece, piece, piece, piece]
+            // 512 KiB is the longest answer the store keeps.
+            const whole = Array(32).fill(piece)
+            t.broker.parts[key] = whole
             press(t.chat, "answerCopy")
-            tryVerify(() => marked(t.chat), 3000)
-            compare(clipboard().length, 98304)
+            tryVerify(() => marked(t.chat), 10000)
+            compare(clipboard().length, 524288)
 
             setClipboard("untouched")
-            t.broker.parts[key] = [piece, piece, piece, piece, piece, piece, "a", "a"]
+            t.broker.parts[key] = whole.concat(["a", "a"])
             t.broker.sent = []
             const destroyed = scene.destroyedReplies
             press(t.chat, "answerCopy")
-            tryCompare(scene, "destroyedReplies", destroyed + 7, 3000)
+            tryCompare(scene, "destroyedReplies", destroyed + 33, 10000)
             wait(30)
-            compare(t.broker.of("answer:").length, 7)
+            compare(t.broker.of("answer:").length, 33)
             compare(clipboard(), "untouched")
+        }
+
+        // ---- An answer that became too long ----
+
+        readonly property string cutSentence: "Câu trả lời quá dài nên đã dừng."
+
+        // Two answers that were cut, the older one first.
+        function cutChat() {
+            const t = answerChat([2, 4])
+            const plain = t.broker.blocks
+            t.broker.cut = [2, 4]
+            t.broker.extra = {}
+            t.broker.more = []
+            t.broker.blocks = () => plain().map(r => t.broker.cut.indexOf(r.Message) !== -1
+                                                      ? Object.assign({}, r, { Status: "limit" }) : r)
+                                           .concat(t.broker.more)
+            t.broker.override = req => req.indexOf("poll:") !== 0 ? undefined
+                : { value: pollViewReply(t.broker.pollState || t.broker.state, t.broker.view, t.broker.chat,
+                                         t.broker.blocks().length + ":0", t.broker.blocks(), t.broker.extra) }
+            repage(t)
+            return t
+        }
+
+        // The same conversation read anew.
+        function repage(t) {
+            t.broker.view += 1
+            t.chat.pollNow()
+            tryVerify(() => t.chat.viewNo === t.broker.view && !t.chat.pending && t.chat.queuedCount === 0, 2000)
+            waitForPolish(popupLayout)
+            wait(40)
+        }
+
+        function continueButtons(chat) {
+            const found = []
+            for (let i = 0; i < 4; ++i) {
+                const b = answerButton(chat, "answerContinue", i)
+                if (b !== null)
+                    found.push(b)
+            }
+            return found
+        }
+
+        function cutNotes(chat) {
+            const found = []
+            for (let i = 0; i < 4; ++i) {
+                const b = answerButton(chat, "answerCut", i)
+                if (b !== null)
+                    found.push(b)
+            }
+            return found
+        }
+
+        function test_a_cut_answer_says_so_and_only_the_last_offers_to_go_on() {
+            const t = cutChat()
+            compare(cutNotes(t.chat).map(n => n.text), [cutSentence, cutSentence])
+            const buttons = continueButtons(t.chat)
+            compare(buttons.length, 1)
+            compare(buttons[0].text, "Tiếp tục")
+            compare(buttons[0].Accessible.name, "Tiếp tục")
+            compare(buttons[0].enabled, true)
+            const panel = findAgentPanel(t.chat, [])
+            const last = cutNotes(t.chat)[1]
+            verify(buttons[0].mapToItem(panel, 0, 0).y >= last.mapToItem(panel, 0, 0).y - buttons[0].height,
+                   "under the last answer")
+            verify(buttons[0].mapToItem(panel, 0, 0).x >= last.mapToItem(panel, 0, 0).x + last.paintedWidth,
+                   "beside the words, not over them")
+            // The answer keeps its other buttons.
+            verify(answerButton(t.chat, "answerCopy", 1) !== null)
+            // One that is not the last never offers it, whatever its status.
+            t.broker.cut = [2]
+            repage(t)
+            compare(cutNotes(t.chat).length, 1)
+            compare(continueButtons(t.chat).length, 0)
+        }
+
+        function test_continue_sends_the_words_once() {
+            const t = cutChat()
+            t.broker.hold = req => req.indexOf("turn:") === 0
+            const button = continueButtons(t.chat)[0]
+            mouseClick(button)
+            compare(button.enabled, false, "not again before the answer to the press")
+            compare(findComposer(t.chat, []).activeFocus, true, "the keyboard goes to the composer")
+            mouseClick(button)
+            button.clicked()
+            tryVerify(() => t.broker.waiting("turn:") === 1, 2000)
+            compare(t.broker.of("turn:").length, 1)
+            const sent = t.broker.body("turn:", 0)
+            compare(sent.Text, "Tiếp tục")
+            compare(sent.Items, [])
+            compare(sent.Confirm, false)
+            compare(sent.Chat, t.broker.chat)
+            compare(findComposer(t.chat, []).text, "")
+            t.broker.release("turn:")
+            t.broker.hold = req => false
+            tryCompare(t.chat, "phase", "streaming", 2000)
+            compare(continueButtons(t.chat).length, 0)
+            // The next page holds the words that were sent, and then no button is left.
+            t.broker.more = [{ ID: 5, Conversation: 1, Role: "user", Kind: "text", Text: "Tiếp tục" }]
+            t.broker.state = "ready"
+            t.chat.pollNow()
+            tryCompare(t.chat, "phase", "ready", 2000)
+            wait(40)
+            compare(continueButtons(t.chat).length, 0)
+            compare(cutNotes(t.chat).length, 2)
+            compare(findComposer(t.chat, []).text, "")
+        }
+
+        function test_no_continue_while_it_could_not_be_sent_data() {
+            return [
+                { tag: "a draft", draft: "đang viết dở" },
+                { tag: "a staged file", extra: { Items: [{ ID: "i1", Kind: "text", Name: "a.txt", Bytes: 4, Warn: "", Thumb: "" }] } },
+                { tag: "answering", state: "streaming" },
+                { tag: "no turns left", state: "limit" },
+                { tag: "interrupted", state: "interrupted" },
+                { tag: "ended", extra: { Access: "ended" } },
+                { tag: "damaged", extra: { Access: "damaged" } }
+            ]
+        }
+
+        function test_no_continue_while_it_could_not_be_sent(d) {
+            const t = cutChat()
+            const composer = findComposer(t.chat, [])
+            if (d.draft) {
+                composer.text = d.draft
+                wait(30)
+            } else {
+                t.broker.extra = d.extra || {}
+                t.broker.pollState = d.state || ""
+                if (d.state === "streaming") {
+                    t.chat.pollNow()
+                    tryCompare(t.chat, "phase", "streaming", 2000)
+                    wait(30)
+                } else {
+                    repage(t)
+                }
+            }
+            compare(continueButtons(t.chat).length, 0, d.tag)
+            // A strip may take so much room that the older answer is not drawn.
+            verify(cutNotes(t.chat).length >= 1, "the words stay")
+            compare(t.broker.of("turn:").length, 0)
+            if (d.draft) {
+                compare(composer.text, d.draft, "the draft is as it was")
+                composer.text = ""
+                wait(30)
+                compare(continueButtons(t.chat).length, 1, "back with an empty composer")
+            }
+        }
+
+        function test_continue_by_keyboard() {
+            const t = cutChat()
+            t.broker.sent = []
+            const panel = findAgentPanel(t.chat, [])
+            const button = continueButtons(t.chat)[0]
+            const rating = answerButton(t.chat, "answerNotUseful", 1)
+            rating.forceActiveFocus(Qt.TabFocusReason)
+            keyClick(Qt.Key_Tab)
+            compare(button.activeFocus, true, "Tab goes from the last button of the row to it")
+            compare(button.visualFocus, true)
+            compare(button.background.border.width > 0, true, "with a ring")
+            keyClick(Qt.Key_Backtab, Qt.ShiftModifier)
+            compare(rating.activeFocus, true)
+            keyClick(Qt.Key_Tab)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => t.broker.of("turn:").length === 1, 2000)
+            compare(t.broker.body("turn:", 0).Text, "Tiếp tục")
         }
 
         function interrupt(t, how) {
@@ -12810,6 +12976,35 @@ Item {
                            "Đã lưu a.zip. Không gồm tệp đính kèm. 1 cuộc bị hỏng một phần, có thể thiếu tin nhắn."])
             compare(findByName(strip, "aiExportStripDamaged", [], false).text,
                     "1 cuộc bị hỏng một phần, có thể thiếu tin nhắn.")
+        }
+
+        function test_what_an_export_left_out_reaches_the_strip() {
+            const chat = loadChat(false)
+            const b = downloadBroker(chat)
+            const page = openedHistory(chat, 5)
+            const strip = exportStripOf(page)
+            strip.savedDurationMs = 200
+            const said = []
+            strip.announce = text => said.push(text)
+            const done = (name, left, leftName, damaged) => {
+                const state = exportOf("done", 3, 3, name)
+                state.Left = left
+                state.LeftName = leftName
+                state.Damaged = damaged
+                b.exported = state
+                chat.pollNow()
+                tryVerify(() => page.exportState !== null && page.exportState.Name === name && !chat.pending, 2000)
+            }
+            done("a.zip", 1, "Cuộc rất dài", 0)
+            tryVerify(() => strip.visible, 1000)
+            const harm = () => findByName(strip, "aiExportStripDamaged", [], false).text
+            compare(harm(), "Chưa tải được “Cuộc rất dài” vì quá lớn.")
+            done("b.zip", 3, "Một\ncuộc", 1)
+            compare(harm(), "1 cuộc bị hỏng một phần, có thể thiếu tin nhắn. Chưa tải được “Một cuộc” và 2 cuộc khác vì quá lớn.")
+            compare(said[1], "Đã lưu b.zip. Không gồm tệp đính kèm. " + harm())
+            // It waits to be read, unlike a plain success.
+            wait(500)
+            compare(strip.visible, true)
         }
 
         // A list reply alone must start the polling.

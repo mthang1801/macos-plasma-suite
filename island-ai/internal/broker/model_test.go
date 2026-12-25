@@ -779,7 +779,7 @@ func TestCatalogFollowsAFullFirstPage(t *testing.T) {
 				More   bool
 				Models []acp.Choice
 			}
-			if err := json.Unmarshal([]byte(page), &p); err != nil || len(page) > trialOutput {
+			if err := json.Unmarshal([]byte(page), &p); err != nil || len(page) > replyLimit {
 				t.Fatalf("page of %d bytes: %v", len(page), err)
 			}
 			got += len(p.Models)

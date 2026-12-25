@@ -67,7 +67,7 @@ func TestTurnWhoseEndCannotBeWrittenIsReleased(t *testing.T) {
 			other, _ := ask(t, s, "", "b")
 			reply(t, s, other, "x")
 			closeStore(t, s)
-			filler(t, dir, Limit-onDisk(t, dir)-int64(reserve)-4<<10)
+			filler(t, dir, Limit-onDisk(t, dir)-4<<10)
 			s = open(t, dir, c)
 			chat, _ := ask(t, s, "", "hỏi")
 			path := chatPath(t, dir, chat)
@@ -84,7 +84,7 @@ func TestTurnWhoseEndCannotBeWrittenIsReleased(t *testing.T) {
 				t.Errorf("download:\n%s", got)
 			}
 			if _, _, err := s.BeginTurn(other, "m", "e", "nữa", nil); err != nil {
-				t.Errorf("its room is still held: %v", err)
+				t.Errorf("the next question: %v", err)
 			}
 		})
 	}

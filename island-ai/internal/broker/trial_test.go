@@ -26,7 +26,7 @@ const (
 	trialName          = "org.example.IslandTrial"
 	trialLimit         = 5
 	trialInput         = worker.InputLimit
-	trialOutput        = worker.OutputLimit
+	trialOutput        = worker.AnswerLimit
 	maxTurnItems       = worker.MaxItems
 	maxModelValueBytes = worker.ModelValueBytes
 	workerLineLimit    = 32 << 20

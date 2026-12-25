@@ -114,31 +114,31 @@ func (r trialReply) Prompt(_ context.Context, turn acp.Turn) error {
 }
 
 func TestTrialBoundedVietnameseStream(t *testing.T) {
-	reply := strings.Repeat("ệ", 10922) + "ok"
-	var output bytes.Buffer
-	if err := manualTurns(t.Context(), strings.NewReader(encodeSend("text")), &output, trialReply(reply)); err != nil {
-		t.Fatal(err)
-	}
-	decoder := json.NewDecoder(&output)
-	var received strings.Builder
-	for {
-		var event trialEvent
-		if err := decoder.Decode(&event); err != nil {
+	reply := strings.Repeat("ệ", AnswerLimit/3) + strings.Repeat("o", AnswerLimit%3)
+	// One byte over the limit is cut off and the turn says so; up to it, "done".
+	for _, c := range []struct{ said, end string }{{reply, "done"}, {reply + "!", "limit"}} {
+		var output bytes.Buffer
+		if err := manualTurns(t.Context(), strings.NewReader(encodeSend("text")), &output, trialReply(c.said)); err != nil {
 			t.Fatal(err)
 		}
-		if event.Kind == "done" {
-			break
+		decoder := json.NewDecoder(&output)
+		var received strings.Builder
+		for {
+			var event trialEvent
+			if err := decoder.Decode(&event); err != nil {
+				t.Fatal(err)
+			}
+			if event.Kind == c.end {
+				break
+			}
+			if event.Kind != "delta" || len(event.Value) > 4096 {
+				t.Fatal("unexpected event", event.Kind)
+			}
+			received.WriteString(event.Value)
 		}
-		if event.Kind != "delta" || len(event.Value) > 4096 {
-			t.Fatal("unexpected event")
+		if received.String() != reply {
+			t.Fatal("lost UTF-8 across chunks", received.Len())
 		}
-		received.WriteString(event.Value)
-	}
-	if received.String() != reply {
-		t.Fatal("lost UTF-8 across chunks")
-	}
-	if err := manualTurns(t.Context(), strings.NewReader(encodeSend("text")), io.Discard, trialReply(reply+"!")); err != acp.ErrProtocol {
-		t.Fatal("oversized reply accepted")
 	}
 }
 
@@ -147,9 +147,12 @@ func TestMixedACPUpdatesAndSecondPrompt(t *testing.T) {
 	const text = `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"load","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"answer"}}}}` + "\n"
 	const first = `{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}` + "\n"
 	const second = `{"jsonrpc":"2.0","id":4,"result":{"stopReason":"end_turn"}}` + "\n"
-	script := helloFrame + strings.ReplaceAll(sessionFrame, "fixture", "gemini-4-hydrogen-medium") + tool + text + first + text + second
-	var wire bytes.Buffer
-	c := acp.New(io.NopCloser(strings.NewReader(script)), nopSink{&wire})
+	script := helloFrame + strings.ReplaceAll(sessionFrame, "fixture", "gemini-4-hydrogen-medium") + tool + text + first
+	// The CLI answers the second prompt once it has it.
+	in, cli := io.Pipe()
+	wire := &askedTwice{then: func() { _, _ = io.WriteString(cli, text+second); cli.Close() }}
+	go func() { _, _ = io.WriteString(cli, script) }()
+	c := acp.New(in, nopSink{wire})
 	if err := c.Open(t.Context(), ""); err != nil {
 		t.Fatal(err)
 	}
@@ -166,6 +169,22 @@ func TestMixedACPUpdatesAndSecondPrompt(t *testing.T) {
 	if strings.Count(out, "answer") != 2 || strings.Contains(out, "private-marker") || strings.Count(wire.String(), "session/prompt") != 2 {
 		t.Fatal("wrong message isolation or turn count")
 	}
+}
+
+// askedTwice runs then, aside, when the second prompt is written.
+type askedTwice struct {
+	bytes.Buffer
+	prompts int
+	then    func()
+}
+
+func (a *askedTwice) Write(p []byte) (int, error) {
+	if bytes.Contains(p, []byte("session/prompt")) {
+		if a.prompts++; a.prompts == 2 {
+			go a.then()
+		}
+	}
+	return a.Buffer.Write(p)
 }
 
 func TestManualRestartDoesNotReplayOrResetBudget(t *testing.T) {

@@ -33,7 +33,9 @@ type Turn struct {
 	Share       bool
 	Cancel      <-chan struct{}
 	Delta       func(string) error
-	Review      func(ctx context.Context, toolID, title string) bool
+	// Alive, if set, is called for every line of the CLI during the turn.
+	Alive  func()
+	Review func(ctx context.Context, toolID, title string) bool
 }
 
 type prompt struct {
@@ -88,19 +90,25 @@ func (c *Client) Prompt(ctx context.Context, t Turn) error {
 	if err := c.call(ctx, "session/prompt", p, &reply); err != nil {
 		return err
 	}
-	if reply.StopReason != "end_turn" {
-		if reply.StopReason == "cancelled" && cancelled.Load() {
+	switch reply.StopReason {
+	case "end_turn":
+		return nil
+	case "max_tokens", "max_turn_requests", "refusal", "cancelled":
+		// A turn we have stopped is stopped, whatever else ended it.
+		if cancelled.Load() {
 			return ErrCancelled
 		}
 		switch reply.StopReason {
-		case "max_tokens", "max_turn_requests", "refusal", "cancelled":
-			c.failureStage = reply.StopReason
-		default:
-			c.failureStage = "stop-reason"
+		case "max_tokens", "max_turn_requests":
+			return ErrLength
+		case "refusal":
+			return ErrRefused
 		}
-		return ErrProtocol
+		c.failureStage = reply.StopReason // cancelled, and not by us
+	default:
+		c.failureStage = "stop-reason"
 	}
-	return nil
+	return ErrProtocol
 }
 
 func (c *Client) attachmentBlock(att Attachment) (map[string]any, bool) {

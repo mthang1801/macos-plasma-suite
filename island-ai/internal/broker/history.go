@@ -27,6 +27,9 @@ import (
 	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/worker"
 )
 
+// replyLimit caps a reply over D-Bus. It is not the cap of an answer.
+const replyLimit = 32 << 10
+
 const unsentNotice = "[Không gửi được yêu cầu.]"
 
 // What the page says when something broke. The reason code goes to the log only.
@@ -138,7 +141,7 @@ type histStore interface {
 	Delete(chats []string) error
 	DeleteAll() error
 	ExportMarkdown(ctx context.Context, chat, path string) (damaged int, err error)
-	ExportZip(ctx context.Context, chats []string, path string, progress func(done, total int)) (damaged int, err error)
+	ExportZip(ctx context.Context, chats []string, path string, progress func(done, total int)) (history.ZipReport, error)
 	LockProfile() error
 	Close() error
 }
@@ -382,7 +385,7 @@ func (t *Broker) openChat(id string) (string, *dbus.Error) {
 	t.title, t.session, t.damaged = meta.Title, session, meta.Damaged
 	t.panel = panel
 	if t.live != nil && t.live.chat == id {
-		t.panel.preview.WriteString(t.live.text.String())
+		t.panel.preview = &t.live.text
 	}
 	data, _ := json.Marshal(carryReply{trialView: t.copyView()})
 	return string(data), nil
@@ -449,6 +452,8 @@ func noText(status string) string {
 		return "Lượt bị ngắt."
 	case "stopped":
 		return "Đã dừng."
+	case "refused":
+		return "Gemini từ chối trả lời."
 	}
 	return "Gemini không trả về văn bản."
 }
@@ -477,10 +482,13 @@ func (p *trialPanel) appendAnswer(m history.Message, notice, kind, unsaved strin
 		p.number(from, m.ID)
 		last := &p.blocks[len(p.blocks)-1]
 		last.Ended, last.Millis, last.Status, last.Rating = m.At.UnixMilli(), m.Millis, m.Status, m.Rating
-	} else if len(p.blocks) > from && m.Status == "stopped" {
+	} else if len(p.blocks) > from && (m.Status == "stopped" || m.Status == "refused") {
 		p.blocks[len(p.blocks)-1].Status = m.Status
 	}
-	if text && notice != "" && m.Status != "stopped" {
+	if m.ID == 0 && m.Status == "limit" {
+		notice = cutNotice
+	}
+	if text && notice != "" && m.Status != "stopped" && m.Status != "refused" {
 		p.appendMessage("notice", kind, notice, "")
 	}
 	p.appendMessage("notice", "error", unsaved, "")
@@ -1067,7 +1075,12 @@ func (t *Broker) endLiveAnswer(notice string) {
 	}
 }
 
-// turnEnded handles "done", "empty", "cancelled" and "interrupted". The state
+// cutNotice says of an answer without a number what its status says of a stored
+// one.
+const cutNotice = "[Câu trả lời quá dài nên đã dừng.]"
+
+// turnEnded handles "done", "empty", "limit", "refused", "cancelled" and
+// "interrupted". The state
 // stays "streaming" until the answer is on disk, so no turn can start before.
 func (t *Broker) turnEnded(e worker.Event) {
 	status, notice, kind := "done", "", "text"
@@ -1076,6 +1089,10 @@ func (t *Broker) turnEnded(e worker.Event) {
 		status, notice = "empty", "[Gemini không trả về văn bản.]"
 	case "cancelled":
 		status, notice = "stopped", "[Đã dừng.]"
+	case "limit":
+		status = "limit"
+	case "refused":
+		status, notice = "refused", "[Gemini từ chối trả lời.]"
 	case "interrupted":
 		status, notice, kind = "interrupted", answerInterruptedNotice, "error"
 	}
@@ -1109,6 +1126,9 @@ func (t *Broker) finishTurnEvent(e worker.Event, status, notice, kind string) (d
 		}
 	} else {
 		t.finishReply()
+		if e.Kind == "limit" {
+			notice = cutNotice
+		}
 		if notice != "" {
 			t.panel.appendMessage("notice", kind, notice, "")
 		}
@@ -1121,6 +1141,12 @@ func (t *Broker) finishTurnEvent(e worker.Event, status, notice, kind string) (d
 	case "cancelled":
 		v.State = "ready"
 		t.log("cancelled")
+	case "limit":
+		v.State = "ready"
+		t.log(fmt.Sprintf("cut=%d", v.Used))
+	case "refused":
+		v.State = "ready"
+		t.log(fmt.Sprintf("refused=%d", v.Used))
 	default:
 		v.State = "ready"
 		t.log(fmt.Sprintf("done=%d", v.Used))
@@ -1456,6 +1482,7 @@ func (t *Broker) signOut() (string, *dbus.Error) {
 	end := t.endSessionLocked("", false)
 	t.signedOut = true
 	t.kept = nil
+	t.copying.chat, t.copying.msg, t.copying.text = "", 0, ""
 	t.cancelExportLocked()
 	*v = trialView{State: "closed", Used: v.Used, ShareAccepted: v.ShareAccepted}
 	t.hasCatalog, t.catalogDirty, t.pendingModel, t.pendingReset = false, false, false, false
@@ -1741,7 +1768,7 @@ func (t *Broker) listHistory(raw string) (string, *dbus.Error) {
 		return marshalHistoryReply(res)
 	}
 	data := marshal()
-	for len(data) > worker.OutputLimit && len(page.Rows) > 1 {
+	for len(data) > replyLimit && len(page.Rows) > 1 {
 		q.Limit = len(page.Rows) / 2
 		page, err = store.List(q)
 		if err != nil {
@@ -1749,7 +1776,7 @@ func (t *Broker) listHistory(raw string) (string, *dbus.Error) {
 		}
 		data = marshal()
 	}
-	if len(data) > worker.OutputLimit {
+	if len(data) > replyLimit {
 		return "", dbus.NewError("org.example.HistoryError", nil)
 	}
 	// A sign-out may have come while the store was read again.
@@ -1824,6 +1851,9 @@ func (t *Broker) reconcileStore(store histStore, ids []string, deleteAll, bumpRe
 	changed := bumpRev
 	for id := range gone {
 		delete(t.kept, id)
+		if t.copying.chat == id {
+			t.copying.chat, t.copying.msg, t.copying.text = "", 0, ""
+		}
 		if list, ok := t.drafts[id]; ok {
 			thumbs = append(thumbs, takeThumbs(list)...)
 			delete(t.drafts, id)
@@ -1952,7 +1982,7 @@ func (t *Broker) answerText(raw string) (string, *dbus.Error) {
 	if running != 0 && req.Message == running {
 		return "", invalidAction()
 	}
-	_, messages, err := store.Read(req.Chat)
+	text, err := t.copiedText(store, req.Chat, req.Message, req.Offset)
 	if err != nil {
 		return "", historyErr(err)
 	}
@@ -1962,26 +1992,15 @@ func (t *Broker) answerText(raw string) (string, *dbus.Error) {
 	if !allowed {
 		return "", invalidAction()
 	}
-	var text string
-	found := false
-	for _, m := range messages {
-		if m.ID == req.Message {
-			if m.Role != "assistant" {
-				return "", invalidAction()
-			}
-			text, found = m.Text, true
-			break
-		}
-	}
-	if !found || req.Offset > len(text) || (req.Offset > 0 && req.Offset < len(text) && !utf8.RuneStart(text[req.Offset])) {
+	if req.Offset > len(text) || (req.Offset > 0 && req.Offset < len(text) && !utf8.RuneStart(text[req.Offset])) {
 		return "", invalidAction()
 	}
 	rest := text[req.Offset:]
 	part := rest[:cutUTF8(rest, answerPartBytes)]
 	res := answerReply{Text: part, Offset: req.Offset + len(part), More: req.Offset+len(part) < len(text)}
 	data := marshalAnswerReply(res)
-	// Escaped control or quote bytes can expand a 16 KiB slice past worker.OutputLimit.
-	for len(data) > worker.OutputLimit && len(part) > 0 {
+	// Escaped control or quote bytes can expand a 16 KiB slice past replyLimit.
+	for len(data) > replyLimit && len(part) > 0 {
 		keep := cutUTF8(part, len(part)/2)
 		if keep <= 0 {
 			break
@@ -1990,10 +2009,38 @@ func (t *Broker) answerText(raw string) (string, *dbus.Error) {
 		res = answerReply{Text: part, Offset: req.Offset + len(part), More: true}
 		data = marshalAnswerReply(res)
 	}
-	if len(data) > worker.OutputLimit {
+	if len(data) > replyLimit {
 		return "", dbus.NewError("org.example.HistoryError", nil)
 	}
+	t.mu.Lock()
+	t.copying.chat, t.copying.msg, t.copying.text = "", 0, ""
+	if res.More && t.chatsAllowedLocked() {
+		t.copying.chat, t.copying.msg, t.copying.text = req.Chat, req.Message, text
+	}
+	t.mu.Unlock()
 	return string(data), nil
+}
+
+// copiedText is the text of a stored answer. A part after the first one takes it
+// from what the part before left, if the conversation is still there.
+func (t *Broker) copiedText(store histStore, chat string, msg, offset int) (string, error) {
+	t.mu.Lock()
+	held := t.copying
+	t.mu.Unlock()
+	if offset > 0 && held.chat == chat && held.msg == msg {
+		_, err := store.Meta(chat)
+		return held.text, err
+	}
+	_, messages, err := store.Read(chat)
+	if err != nil {
+		return "", err
+	}
+	for _, m := range messages {
+		if m.ID == msg && m.Role == "assistant" {
+			return m.Text, nil
+		}
+	}
+	return "", history.ErrInvalid
 }
 
 func (t *Broker) rateAnswer(raw string) (string, *dbus.Error) {
@@ -2294,6 +2341,10 @@ type exportView struct {
 	Done, Total  int
 	Name, Folder string
 	Damaged      int `json:",omitempty"` // conversations, said with "done" only
+	// Conversations too large for the file, and the title of one. The note in
+	// the file names them all; a reply has no room for that.
+	Left     int    `json:",omitempty"`
+	LeftName string `json:",omitempty"`
 }
 
 // exportJob is the one export, running or not yet closed. view is under mu. The
@@ -2403,9 +2454,10 @@ func (t *Broker) startExport(raw string) (string, *dbus.Error) {
 	job.total.Store(int64(total))
 	t.export = job
 	reply := t.exportReplyLocked()
-	go t.runExport(ctx, job, func() (int, error) {
+	go t.runExport(ctx, job, func() (history.ZipReport, error) {
 		if req.Format == "md" {
-			return store.ExportMarkdown(ctx, ids[0], req.Path)
+			damaged, err := store.ExportMarkdown(ctx, ids[0], req.Path)
+			return history.ZipReport{Damaged: damaged}, err
 		}
 		return store.ExportZip(ctx, ids, req.Path, func(done, total int) {
 			job.total.Store(int64(total))
@@ -2415,8 +2467,8 @@ func (t *Broker) startExport(raw string) (string, *dbus.Error) {
 	return reply, nil
 }
 
-func (t *Broker) runExport(ctx context.Context, job *exportJob, write func() (int, error)) {
-	damaged, err := write()
+func (t *Broker) runExport(ctx context.Context, job *exportJob, write func() (history.ZipReport, error)) {
+	report, err := write()
 	t.step("export-written")
 	t.mu.Lock()
 	stopped := ctx.Err() != nil // under mu, so that an accepted cancel is seen
@@ -2424,7 +2476,10 @@ func (t *Broker) runExport(ctx context.Context, job *exportJob, write func() (in
 	switch {
 	case err == nil: // the file is there, even if a stop came too late
 		job.done.Store(job.total.Load())
-		job.view.State, job.view.Damaged = exportDone, damaged
+		job.view.State, job.view.Damaged = exportDone, report.Damaged
+		if job.view.Left = len(report.Left); job.view.Left > 0 {
+			job.view.LeftName = report.Left[0]
+		}
 	case !stopped:
 		job.view.State = exportFailed
 	case t.export == job:

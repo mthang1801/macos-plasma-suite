@@ -648,7 +648,6 @@ func TestTerminalMethodDoesNotEnableBrowserLogin(t *testing.T) {
 func TestPromptFailureLabelsArePrivate(t *testing.T) {
 	for _, tc := range []struct{ response, stage string }{
 		{`{"id":4,"jsonrpc":"2.0","error":{"code":-32603,"message":"private-marker","data":"private-marker"}}`, "rpc-internal"},
-		{`{"id":4,"jsonrpc":"2.0","result":{"stopReason":"max_tokens"}}`, "max_tokens"},
 		{`{"id":4,"jsonrpc":"2.0","result":{"stopReason":"private-marker"}}`, "stop-reason"},
 		{`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"chat","update":{"sessionUpdate":"agent_message_chunk","content":[{"type":"text","text":"private-marker"}]}}}`, "frame"},
 	} {
@@ -656,6 +655,24 @@ func TestPromptFailureLabelsArePrivate(t *testing.T) {
 		err := c.Prompt(t.Context(), acp.Turn{Text: "check", Delta: func(string) error { t.Fatal("unexpected content"); return nil }})
 		if err != acp.ErrProtocol || c.FailureStage() != tc.stage {
 			t.Errorf("expected fixed stage %s, got %s, %v", tc.stage, c.FailureStage(), err)
+		}
+	}
+}
+
+// A stop reason of the CLI's own ends the turn and leaves the session usable.
+func TestPromptStopReasonsKeepTheSession(t *testing.T) {
+	for _, tc := range []struct {
+		reason string
+		want   error
+	}{{"max_tokens", acp.ErrLength}, {"max_turn_requests", acp.ErrLength}, {"refusal", acp.ErrRefused}} {
+		c := openChat(t, prompt+`<{"id":4,"jsonrpc":"2.0","result":{"stopReason":"`+tc.reason+`"}}
+`+strings.Replace(prompt, `"id":4`, `"id":5`, 1)+strings.Replace(end, `"id":4`, `"id":5`, 1))
+		turn := acp.Turn{Text: "check", Delta: func(string) error { return nil }}
+		if err := c.Prompt(t.Context(), turn); err != tc.want {
+			t.Fatalf("%s: %v", tc.reason, err)
+		}
+		if err := c.Prompt(t.Context(), turn); err != nil || c.SessionID() == "" {
+			t.Fatalf("%s: the next prompt: %v", tc.reason, err)
 		}
 	}
 }

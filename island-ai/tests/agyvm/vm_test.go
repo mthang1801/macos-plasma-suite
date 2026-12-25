@@ -26,7 +26,7 @@ type (
 	workerMsg  = worker.Message
 )
 
-const trialOutput = worker.OutputLimit
+const trialOutput = worker.AnswerLimit
 
 // manualTurns is one worker that hands every message to client.
 func manualTurns(ctx context.Context, r io.Reader, w io.Writer, client worker.Prompter) error {
@@ -124,7 +124,7 @@ func (u *demoUI) must(request string) demoReply {
 	if derr != nil {
 		u.t.Fatalf("%.40s: %s", request, derr.Name)
 	}
-	if len(raw) > trialOutput {
+	if len(raw) > 32<<10 { // a reply over D-Bus
 		u.t.Fatalf("%.20s: reply of %d bytes", request, len(raw))
 	}
 	u.replies = append(u.replies, raw)

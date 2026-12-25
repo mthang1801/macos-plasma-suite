@@ -1230,6 +1230,90 @@ TestCase {
         compare(glyphIn(findByName(backRow, "answerCopy")).name, "check")
     }
 
+    function previewText() {
+        const body = findByName(hostPanel, "previewBody")
+        let out = ""
+        for (const child of body.children) {
+            if (child.visible && typeof child.text === "string")
+                out += child.text
+        }
+        return out
+    }
+
+    // The line of the preview at the top of the view.
+    function topLine(list) {
+        const body = findByName(hostPanel, "previewBody")
+        const at = list.mapToItem(body, 20, 10)
+        const chunk = body.childAt(at.x, at.y)
+        return chunk.text.split("\n")[Math.floor((at.y - chunk.y) / theme.bodyLine)]
+    }
+
+    function test_long_streaming_answer_is_whole_and_stays_put() {
+        setupPanel(366, 350, false)
+        const lines = []
+        for (let i = 1; i <= 5500; ++i)
+            lines.push("Dòng " + i + " của câu trả lời dài")
+        const whole = lines.join("\n")
+        verify(whole.length > 130000)
+        const user = { ID: 1, Conversation: 1, Role: "user", Kind: "text", Text: "Kể dài" }
+        let k = 0
+        const stream = to => {
+            while (k < to) {
+                const piece = whole.slice(k, Math.min(to, k + 4096))
+                k += piece.length
+                hostPanel.acceptPage({ State: "streaming", Next: "1:" + k, More: false, Delta: piece, Blocks: [user] }, false)
+            }
+        }
+        stream(110000)
+        flush()
+        compare(previewText().length, 110000, "all that has come can be reached")
+        compare(previewText(), whole.slice(0, 110000))
+        verify(hostPanel.endGap() <= 0.5, "the end is followed")
+
+        const list = findByName(hostPanel, "transcript")
+        list.contentY = list.originY + 1000
+        flush()
+        compare(hostPanel.followTail, false)
+        const read = topLine(list)
+        stream(whole.length)
+        flush()
+        compare(topLine(list), read, "what is being read does not move")
+        compare(previewText(), whole)
+
+        // The formatted rows come in pages and take the preview's place at once.
+        const rows = lines.map(t => ({ ID: 2, Conversation: 1, Role: "assistant", Kind: "text", Text: t }))
+        Object.assign(rows[rows.length - 1], { Message: 2, Status: "done", Ended: todayAt(9, 0), Millis: 3000 })
+        for (let from = 0; from < rows.length; from += 160) {
+            const to = Math.min(rows.length, from + 160)
+            hostPanel.acceptPage({ State: "ready", Next: (1 + to) + ":0", More: to < rows.length, Delta: "",
+                                   Blocks: rows.slice(from, to) }, false)
+            if (from === 0) {
+                flush()
+                verify(hostPanel.hasPreview, "the preview stays until the rows are all there")
+                compare(topLine(list), read)
+            }
+        }
+        flush()
+        compare(hostPanel.hasPreview, false)
+        compare(hostPanel.blockCount, rows.length + 1)
+        compare(hostPanel.followTail, false)
+        const row = list.indexAt(list.width / 2, list.contentY + 20)
+        const line = Number(read.split(" ")[1])
+        verify(Math.abs(row - line) <= 40, "was reading line " + line + ", now at row " + row)
+
+        // The tab comes back in the middle of the answer.
+        hostPanel.clearAll()
+        for (let from = 0; from < whole.length; from += 32000) {
+            const piece = whole.slice(from, from + 32000)
+            hostPanel.acceptPage({ State: "streaming", Next: "1:" + (from + piece.length), More: from + 32000 < whole.length,
+                                   Delta: piece, Blocks: [user] }, from === 0)
+        }
+        flush()
+        compare(previewText(), whole, "in order, once")
+        compare(hostPanel.blockCount, 1)
+        verify(hostPanel.endGap() <= 0.5, "and the end is followed")
+    }
+
     function test_follow_tail_at_end_and_scrolled_up() {
         setupPanel(366, 350, false)
         const blocks = []
@@ -1458,6 +1542,27 @@ TestCase {
         page("streaming", 8, [q(1), a(2, "done"), q(3), a(4, "done"), a(5, "done"), q(6), a(7, "stopped"), q(8)])
         hostPanel.acceptPage({ State: "ready", Next: "2:0", More: false, Delta: "", Blocks: [q(11), a(12, "done")] }, true)
         compare(hostPanel.said, "")
+    }
+
+    // An answer that was cut is finished too, and says that it was cut.
+    function test_a_cut_answer_is_said_once() {
+        setupPanel(366, 350, false)
+        const cut = "Câu trả lời quá dài nên đã dừng."
+        const q = { ID: 1, Conversation: 1, Role: "user", Kind: "text", Text: "Hỏi" }
+        const a = { ID: 2, Conversation: 1, Role: "assistant", Kind: "text", Text: "Đáp",
+                    Message: 2, Ended: todayAt(14, 30), Millis: 2000, Status: "limit", Rating: "" }
+        hostPanel.acceptPage({ State: "streaming", Next: "1:0", More: false, Delta: "", Blocks: [q] }, true)
+        flush()
+        hostPanel.said = ""
+        hostPanel.acceptPage({ State: "ready", Next: "2:0", More: false, Delta: "", Blocks: [q, a] }, false)
+        flush()
+        compare(hostPanel.said, cut)
+        compare(findVisibleByName(hostPanel, "answerActions").length, 1)
+        compare(findVisibleByName(hostPanel, "answerCut").length, 1)
+        hostPanel.said = ""
+        hostPanel.acceptPage({ State: "ready", Next: "2:0", More: false, Delta: "", Blocks: [q, a] }, true)
+        flush()
+        compare(hostPanel.said, "", "not of an answer that was already there")
     }
 
     function test_a_notice_that_arrives_is_said() {

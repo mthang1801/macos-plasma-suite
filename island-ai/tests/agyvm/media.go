@@ -423,7 +423,7 @@ func runMediaPrompts(ctx context.Context, client worker.Prompter, out io.Writer,
 			Attachments: []acp.Attachment{atts[i]},
 			Share:       true,
 			Delta: func(delta string) error {
-				if len(delta) > worker.OutputLimit-reply.Len() {
+				if len(delta) > worker.AnswerLimit-reply.Len() {
 					return acp.ErrProtocol
 				}
 				reply.WriteString(delta)
@@ -469,7 +469,7 @@ func checkMediaUsage(ctx context.Context, client worker.Prompter, out io.Writer)
 	usageCtx, stop := context.WithTimeout(ctx, 35*time.Second)
 	defer stop()
 	err := client.Prompt(usageCtx, acp.Turn{Text: "/usage", Delta: func(delta string) error {
-		if len(delta) > worker.OutputLimit-reply.Len() {
+		if len(delta) > worker.AnswerLimit-reply.Len() {
 			return acp.ErrProtocol
 		}
 		reply.WriteString(delta)

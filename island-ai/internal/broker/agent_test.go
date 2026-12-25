@@ -46,6 +46,7 @@ type scriptAgent struct {
 	client   *acp.Client // of the latest worker connection
 	holds    map[string][]agentHold
 	lates    []lateUpdate
+	breaks   int // prompts to take and then fail
 	pipes    []io.Closer
 	wg       sync.WaitGroup
 	done     chan struct{}
@@ -164,6 +165,14 @@ func (a *scriptAgent) fail(method string, code int, reason ...string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.fails[method] = append(a.fails[method], agentError{code, strings.Join(reason, "")})
+}
+
+// breakPrompt makes the next prompt be taken into the session and then answered
+// with an error, which breaks the connection.
+func (a *scriptAgent) breakPrompt() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.breaks++
 }
 
 func (a *scriptAgent) current() *acp.Client {
@@ -337,7 +346,15 @@ func (c *agentConn) serve(f agentFrame, cancelled <-chan struct{}) {
 		reply(map[string]any{"configOptions": config})
 	case "session/prompt":
 		session.prompts = append(session.prompts, text.String())
+		broken := a.breaks > 0
+		if broken {
+			a.breaks--
+		}
 		a.mu.Unlock()
+		if broken {
+			refuse(-32603)
+			return
+		}
 		a.answer(text.String(), func(chunk string) {
 			c.update(f.Params.SessionID, "agent_message_chunk", chunk)
 		}, cancelled)

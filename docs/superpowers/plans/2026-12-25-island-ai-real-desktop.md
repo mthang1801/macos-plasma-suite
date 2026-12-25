@@ -87,12 +87,12 @@ Names inside the packages may stay as they are; no renaming for its own sake. Th
 
 - [ ] First: `const replyLimit = 32 << 10` in `broker` caps D-Bus replies, in the code and in the tests that compare with `OutputLimit` today. Otherwise a larger answer raises every reply, and no test turns red.
 
-- [ ] `const answerLimit = 1 << 20`, `const silenceLimit = 3 * time.Minute` in `worker`. `TestAnswerRunsPastSixtyFiveSeconds` (fake clock), `TestSilenceEndsTurnKeepsText`, `TestSuspendIsNotSilence` (silence is measured on the monotonic clock that stops in suspend, `CLOCK_MONOTONIC`), `TestAnswerAtLimitKeepsSession`: at the limit the turn ends as `limit`, the text stays, the next prompt works on the same session.
-- [ ] History: `maxText = 1 << 20`; files written before stay readable; `TestOldFileStillOpens`, `TestAnswerOfOneMiBRoundTrip`, paging never sends more than `trialPageBytes` a page.
+- [ ] `const answerLimit = 512 << 10`, `const silenceLimit = 3 * time.Minute` in `worker`. `TestAnswerRunsPastSixtyFiveSeconds` (fake clock), `TestSilenceEndsTurnKeepsText`, `TestSuspendIsNotSilence` (silence is measured on the monotonic clock that stops in suspend, `CLOCK_MONOTONIC`), `TestAnswerAtLimitKeepsSession`: at the limit the turn ends as `limit`, the text stays, the next prompt works on the same session.
+- [ ] History: `maxText = 512 << 10`; files written before stay readable; `TestOldFileStillOpens`, `TestLongestAnswerRoundTrip`, paging never sends more than `trialPageBytes` a page.
 - [ ] One conversation that is too large no longer fails a zip: it is left out and named in the strip and in the archive's note. `TestZipSkipsOversized`.
 - [ ] Tab: status `limit` shows **Câu trả lời quá dài nên đã dừng.** and a button **Tiếp tục**, which sends the text `Tiếp tục` like a typed message. No button on a stored answer that is not the last.
-- [ ] Copying a long answer works up to 1 MiB (`maxCopyBytes`).
-- [ ] Measure 32 KiB, 256 KiB, 1 MiB: time per page, frame gaps while streaming and scrolling, growth. If 1 MiB is not smooth (a gap over 100 ms while scrolling), report the largest size that is.
+- [ ] Copying a long answer works up to 512 KiB (`maxCopyBytes`).
+- [ ] Measure 32 KiB, 256 KiB, 1 MiB: time per page, frame gaps while streaming and scrolling, growth. If 1 MiB is not smooth (a gap over 100 ms while scrolling), report the largest size that is. Measured offscreen: at 1 MiB the end of the answer still holds the tab for 140 to 160 ms and grows it by 90 MiB, and no model of today writes that much in one turn, so the limit is 512 KiB.
 
 ### Task 4: Many CLI runs in one helper (spec part 1)
 

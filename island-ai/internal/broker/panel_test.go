@@ -175,7 +175,7 @@ func wireBytes(t *testing.T, records bool, question string) int {
 			raw := dispatch("poll:" + cur)
 			total += len(raw)
 			var page testResp
-			if len(raw) > trialOutput || json.Unmarshal([]byte(raw), &page) != nil || page.More && page.Next == cur {
+			if len(raw) > replyLimit || json.Unmarshal([]byte(raw), &page) != nil || page.More && page.Next == cur {
 				t.Fatal("invalid poll response")
 			}
 			if page.State == "streaming" && !strings.Contains(raw, title) {
@@ -210,7 +210,7 @@ func wireBytes(t *testing.T, records bool, question string) int {
 		total += len(dispatch("send:" + question))
 		streaming(turn)
 		poll()
-		for range trialOutput / len(chunk) {
+		for range (32 << 10) / len(chunk) { // the answer the budgets are for
 			if !tr.event(trialEvent{Kind: "delta", Value: chunk}) {
 				t.Fatal("chunk rejected")
 			}
@@ -234,7 +234,7 @@ func TestPanelWireBudget(t *testing.T) {
 		question string
 		max      int
 	}{
-		{"without history", false, "hello", 3 * trialLimit * trialOutput},
+		{"without history", false, "hello", 3 * trialLimit * replyLimit},
 		{"history", true, "hello", 720 << 10},
 		{"history and a long title", true, long, 720 << 10},
 	} {

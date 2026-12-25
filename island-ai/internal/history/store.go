@@ -32,22 +32,23 @@ var (
 	ErrDamaged  = errors.New("history: damaged")
 	ErrInvalid  = errors.New("history: invalid request")
 	ErrLocked   = errors.New("history: profile is locked")
+	// A file past what a Store writes is not read at all. It is damage too.
+	errTooLarge = fmt.Errorf("%w: too large", ErrDamaged)
 )
 
 // Limit is the room all conversations of a profile may take.
 const Limit = 50 << 20
 
 const (
-	maxText  = 32 << 10 // the longest answer the broker keeps; questions are far shorter
+	maxText  = 512 << 10 // the longest answer the broker keeps; questions are far shorter
 	maxItems = 32
 	maxName  = 512
 	maxField = 1 << 10
 	// The longest line there can be: in JSON one byte takes up to six.
 	maxLine = 6*(maxText+maxItems*maxName+2*maxField) + maxItems*64 + 1<<10
-	// Kept free for the answer of every running turn.
-	reserve = maxLine
-	// Lines that are not messages may pass Limit by this much.
-	metaRoom = 1 << 20
+	// Lines that are not messages may pass Limit by this much: a running answer
+	// may have passed it by its own line, and there is 1 MiB besides.
+	metaRoom = maxLine + 1<<20
 	// No file is written past what can be read back.
 	maxChat = Limit + 8<<20
 	maxInfo = 4 << 10
@@ -73,7 +74,7 @@ type Message struct {
 	Items  []Item
 	At     time.Time // UTC. For an answer: when it ended
 	Millis int64     // answers: how long it took
-	Status string    // answers: done, empty, stopped, interrupted
+	Status string    // answers: done, empty, stopped, interrupted, limit (too long)
 	Rating string    // answers: "", up, down
 }
 
@@ -541,12 +542,7 @@ func (s *Store) BeginTurn(chat, model, effort, text string, items []Item) (strin
 	if err != nil {
 		return "", 0, err
 	}
-	// A new question takes the place of one still open in the same chat.
-	others := len(s.running)
-	if s.running[chat] {
-		others--
-	}
-	if err := s.room(len(data), others+1, Limit); err != nil {
+	if err := s.room(len(data), Limit); err != nil {
 		return "", 0, err
 	}
 	if err := s.write(e, f, data); err != nil {
@@ -575,7 +571,7 @@ func (s *Store) create(question record) (string, int, error) {
 		}
 		data = append(data, line...)
 	}
-	if err := s.room(len(data), len(s.running)+1, Limit); err != nil {
+	if err := s.room(len(data), Limit); err != nil {
 		return "", 0, err
 	}
 	// Renamed into place, so that a conversation never exists half written.
@@ -606,7 +602,7 @@ func (s *Store) EndTurn(chat string, answer Message) (int, error) {
 		return 0, err
 	}
 	switch answer.Status {
-	case "done", "empty", "stopped", "interrupted":
+	case "done", "empty", "stopped", "interrupted", "limit", "refused":
 	default:
 		return 0, ErrInvalid
 	}
@@ -636,7 +632,7 @@ func (s *Store) EndTurn(chat string, answer Message) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	// Not held to Limit: its room was kept when the question was accepted.
+	// Not held to Limit: an answer to an accepted question is kept.
 	if err := s.write(e, f, data); err != nil {
 		return 0, err
 	}
@@ -844,7 +840,7 @@ func (s *Store) openChat(chat string, flags int) (*os.File, unix.Stat_t, error) 
 	}
 	if st.Size > maxChat {
 		f.Close()
-		return nil, st, ErrDamaged
+		return nil, st, errTooLarge
 	}
 	return f, st, nil
 }
@@ -914,10 +910,9 @@ func (s *Store) cut(e *entry, f *os.File) error {
 	return wrap(err)
 }
 
-// room refuses data that would take the conversations past most, counting the
-// answers still to come.
-func (s *Store) room(data, answers int, most int64) error {
-	if s.used+int64(data)+int64(answers)*reserve > most {
+// room refuses data that would take the conversations past most.
+func (s *Store) room(data int, most int64) error {
+	if s.used+int64(data) > most {
 		return ErrFull
 	}
 	return nil
@@ -933,7 +928,7 @@ func (s *Store) add(e *entry, f *os.File, r record) error {
 	if err != nil {
 		return err
 	}
-	if err := s.room(len(data), len(s.running), Limit+metaRoom); err != nil {
+	if err := s.room(len(data), Limit+metaRoom); err != nil {
 		return err
 	}
 	if err := s.write(e, f, data); err != nil {

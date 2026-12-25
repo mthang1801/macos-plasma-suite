@@ -13,7 +13,7 @@ import (
 
 const (
 	trialRowLimit  = 4096
-	trialPageRows  = 20
+	trialPageRows  = 160
 	trialPageBytes = 20480
 )
 
@@ -54,8 +54,10 @@ type trialPage struct {
 }
 
 type trialPanel struct {
-	blocks       []trialBlock
-	preview      strings.Builder
+	blocks []trialBlock
+	// The answer as it comes. For a turn that is recorded it is the turn's own
+	// builder, so that a long answer is held once.
+	preview      *strings.Builder
 	nextID, conv int
 }
 
@@ -67,16 +69,26 @@ func (p *trialPanel) newConversation() {
 }
 
 func (p *trialPanel) appendPreview(delta string) bool {
-	if !utf8.ValidString(delta) || len(delta) > worker.OutputLimit-p.preview.Len() {
+	if !utf8.ValidString(delta) || len(delta) > worker.AnswerLimit-len(p.previewText()) {
 		return false
+	}
+	if p.preview == nil {
+		p.preview = new(strings.Builder)
 	}
 	p.preview.WriteString(delta)
 	return true
 }
 
+func (p *trialPanel) previewText() string {
+	if p.preview == nil {
+		return ""
+	}
+	return p.preview.String()
+}
+
 func (p *trialPanel) takePreview() string {
-	s := p.preview.String()
-	p.preview.Reset()
+	s := p.previewText()
+	p.preview = nil
 	return s
 }
 
@@ -144,7 +156,7 @@ func marshalPage(res trialPage) ([]byte, error) {
 
 func (t *Broker) page(n, k int) ([]byte, bool) {
 	p := &t.panel
-	total, preview := len(p.blocks), p.preview.String()
+	total, preview := len(p.blocks), p.previewText()
 	if n < 0 || k < 0 || n > total ||
 		(n == total && (k > len(preview) || (k > 0 && k < len(preview) && !utf8.RuneStart(preview[k])))) {
 		return nil, false
@@ -171,23 +183,23 @@ func (t *Broker) page(n, k int) ([]byte, bool) {
 	}
 	res.Next, res.More = formatCursor(nextN, nextK), nextN < total || nextK < len(preview)
 	data, err := marshalPage(res)
-	if err == nil && len(data) > worker.OutputLimit && len(res.Blocks) > 0 && res.Delta != "" {
+	if err == nil && len(data) > replyLimit && len(res.Blocks) > 0 && res.Delta != "" {
 		res.Delta, res.Next, res.More = "", formatCursor(nextN, 0), true
 		data, err = marshalPage(res)
 	}
-	for err == nil && len(data) > worker.OutputLimit && len(res.Blocks) > 1 {
+	for err == nil && len(data) > replyLimit && len(res.Blocks) > 1 {
 		keep := len(res.Blocks) / 2
 		res.Blocks, res.Next, res.More = res.Blocks[:keep], formatCursor(n+keep, 0), true
 		data, err = marshalPage(res)
 	}
-	if err == nil && len(data) > worker.OutputLimit && includeCatalog && (len(res.Blocks) == 1 || (len(res.Blocks) == 0 && len(res.Delta) > 0)) {
+	if err == nil && len(data) > replyLimit && includeCatalog && (len(res.Blocks) == 1 || (len(res.Blocks) == 0 && len(res.Delta) > 0)) {
 		res.Models, res.Efforts = nil, nil
 		includeCatalog = false
 		// A new tab has no other way to get the list.
 		t.catalogDirty, res.More = true, true
 		data, err = marshalPage(res)
 	}
-	for err == nil && len(data) > worker.OutputLimit && len(res.Blocks) == 0 && len(res.Delta) > 0 {
+	for err == nil && len(data) > replyLimit && len(res.Blocks) == 0 && len(res.Delta) > 0 {
 		keep := cutUTF8(res.Delta, len(res.Delta)/2)
 		if keep <= 0 {
 			break
@@ -199,14 +211,14 @@ func (t *Broker) page(n, k int) ([]byte, bool) {
 	}
 	// The longest folder may not fit beside text: a later page has it. A page
 	// without text moves no cursor, so it has to fit as it is.
-	if err == nil && len(data) > worker.OutputLimit && res.Export != nil && (len(res.Blocks) > 0 || len(res.Delta) > 0) {
+	if err == nil && len(data) > replyLimit && res.Export != nil && (len(res.Blocks) > 0 || len(res.Delta) > 0) {
 		res.Export, res.More = nil, true
 		data, err = marshalPage(res)
 	}
-	if err == nil && len(data) <= worker.OutputLimit && includeCatalog {
+	if err == nil && len(data) <= replyLimit && includeCatalog {
 		t.catalogDirty = false
 	}
-	return data, err == nil && len(data) <= worker.OutputLimit
+	return data, err == nil && len(data) <= replyLimit
 }
 
 // parsePoll reads "<view>:<n>:<k>". The old "<n>:<k>" means the current view,

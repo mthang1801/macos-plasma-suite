@@ -11,6 +11,7 @@ Item {
     required property AiTheme theme
     signal copyRequested(int message)
     signal rateRequested(int message, string value)
+    signal continueRequested()
     property string placeholderTitle: ""
     property string placeholderText: ""
     // null, or { text, enabled, run(button) }: the button under the text of the empty page.
@@ -24,6 +25,11 @@ Item {
     property var noticeActions: []
     property int errorNoticeRow: -1
     property int dockedNoticeRow: -1
+    // Whether an answer that was cut may be asked to go on: at all, and right now.
+    property bool canContinue: false
+    property bool continueReady: false
+    // The row with the buttons of the last answer, if that answer was cut.
+    property int continueRow: -1
     property string lastErrorNotice: ""
     readonly property bool isShown: visible && Window.window !== null && Window.window.visible
     readonly property bool transcriptFocusVisible: transcriptHost.visualFocus
@@ -247,10 +253,13 @@ Item {
     property real lastContentY: 0
     property bool disposed: false
     readonly property int maxChunkChars: 2048
-    readonly property int maxPreviewChunks: 32
     readonly property int blockCount: blockModel.count
-    property var settledChunks: []
+    // The preview so far: chunks that are full, which only grow in number, and
+    // the one being filled. Nothing of a running answer is dropped.
+    property ListModel settled: ListModel {}
     property string activeChunk: ""
+    // Formatted rows of an answer that is over, waiting for its last page.
+    property var heldRows: []
     property bool needsLayoutPass: false
 
     ListModel { id: blockModel }
@@ -301,8 +310,8 @@ Item {
     }
 
     function clearPreview() {
-        if (settledChunks.length > 0)
-            settledChunks = []
+        if (settled.count > 0)
+            settled.clear()
         if (activeChunk.length > 0)
             activeChunk = ""
         hasPreview = false
@@ -374,10 +383,13 @@ Item {
     }
 
     function isFinishedStatus(status) {
-        return status === "done" || status === "stopped" || status === "interrupted"
+        return status === "done" || status === "stopped" || status === "interrupted" || status === "limit"
+            || status === "refused"
     }
 
     function headerStatusText(status) {
+        if (status === "refused")
+            return "Gemini từ chối trả lời."
         return status === "stopped" ? "Đã dừng." : (status === "interrupted" ? "Lượt bị ngắt." : "")
     }
 
@@ -724,12 +736,14 @@ Item {
         clearCodeHolds()
         blockModel.clear()
         clearPreview()
+        heldRows = []
         committedCount = 0
         previewOffset = 0
         lastMsgId = -1
         lastMsgFirstIndex = -1
         lastRowIndex = -1
         errorNoticeRow = -1
+        continueRow = -1
         lastErrorNotice = ""
         awaitedHere = false
         awaitedAfter = -1
@@ -756,7 +770,6 @@ Item {
             return
         let remaining = delta
         let cur = activeChunk
-        let chunks = null
         while (remaining.length > 0) {
             const room = maxChunkChars - cur.length
             if (room > 0) {
@@ -767,19 +780,47 @@ Item {
                     continue
                 }
             }
-            if (chunks === null)
-                chunks = settledChunks.slice()
-            chunks.push(cur)
-            if (chunks.length >= maxPreviewChunks)
-                chunks.shift()
+            settled.append({ chunk: cur })
             const cut = Math.max(1, splitPoint(remaining, maxChunkChars))
             cur = remaining.slice(0, cut)
             remaining = remaining.slice(cut)
         }
-        if (chunks !== null)
-            settledChunks = chunks
         activeChunk = cur
-        hasPreview = settledChunks.length > 0 || activeChunk.length > 0
+        hasPreview = settled.count > 0 || activeChunk.length > 0
+    }
+
+    // How far into the preview the top of the view is, from 0 to 1, or -1 if it
+    // is above the preview.
+    function previewRead() {
+        const foot = transcript.footerItem
+        if (!foot || foot.bodyHeight <= 0)
+            return -1
+        const y = transcript.contentY - foot.y - foot.bodyTop
+        return y < 0 ? -1 : Math.min(1, y / foot.bodyHeight)
+    }
+
+    // The formatted rows from "from" on have taken the preview's place: show what
+    // was being read, by the share of the answer's text. The lengths come from the
+    // page: reading thousands of rows back from the model takes too long.
+    function showRead(from, read, blocks) {
+        const lengths = blocks.map(b => b && b.Text !== undefined ? String(b.Text).length : 0)
+        let left = read * lengths.reduce((sum, n) => sum + n, 0)
+        let i = 0
+        while (i < lengths.length - 1 && left >= lengths[i])
+            left -= lengths[i++]
+        const at = from + i
+        if (at >= blockModel.count)
+            return
+        autoScrolling = true
+        transcript.forceLayout()
+        transcript.positionViewAtIndex(at, ListView.Beginning)
+        transcript.forceLayout()
+        const row = transcript.itemAtIndex(at)
+        if (row)
+            transcript.contentY = Math.min(maxContentY(),
+                transcript.contentY + row.height * left / Math.max(1, lengths[i]))
+        lastContentY = transcript.contentY
+        autoScrolling = false
     }
 
     function maxContentY() {
@@ -971,23 +1012,42 @@ Item {
             return
         if (isReplay)
             clearAll()
-        const blocks = p.Blocks || []
-        const added = next.n - committedCount
+        let blocks = p.Blocks || []
+        let added = next.n - committedCount
         // "connecting" too: a short answer may be done before the next poll.
         const awaits = (p.State === "streaming" || p.State === "connecting") && p.More !== true
-        if (added < 0 || added > blocks.length || (!added && next.k <= previewOffset)) {
+        const waiting = heldRows.length > 0 && p.More !== true
+        if (added < 0 || added > blocks.length || (!added && next.k <= previewOffset && !waiting)) {
             if (awaits)
                 awaitedAfter = lastUserId
             return
         }
+        blocks = blocks.slice(blocks.length - added)
+        // The rows of a finished answer come in pages. They take the preview's
+        // place all at once, so that nothing moves under the reader meanwhile.
+        if (added && p.More === true && !p.Delta
+                && (heldRows.length > 0 || (hasPreview && p.State !== "streaming"))) {
+            heldRows = heldRows.concat(blocks)
+            committedCount = next.n
+            previewOffset = 0
+            return
+        }
+        if (heldRows.length > 0) {
+            blocks = heldRows.concat(blocks)
+            added = blocks.length
+            heldRows = []
+        }
         let answered = false
+        let answeredCut = false
+        const read = added && hasPreview && !atTail ? previewRead() : -1
+        const firstNew = blockModel.count
         if (added) {
             clearPreview()
             previewOffset = 0
             refreshToday()
         }
 
-        for (let i = blocks.length - added; i < blocks.length; ++i) {
+        for (let i = 0; i < blocks.length; ++i) {
             const b = blocks[i]
             if (!b || typeof b !== "object")
                 continue
@@ -1054,10 +1114,17 @@ Item {
             })
             if (role === "user")
                 lastUserId = msgId
-            else if (role === "assistant" && status === "done" && awaitedAfter >= 0 && msgId > awaitedAfter) {
+            else if (role === "assistant" && (status === "done" || status === "limit")
+                     && awaitedAfter >= 0 && msgId > awaitedAfter) {
                 awaitedAfter = -1
                 answered = true
+                answeredCut = status === "limit"
             }
+            // Only the last answer: nothing said after it, in this conversation.
+            if (newConv || role === "user" || role === "assistant")
+                continueRow = -1
+            if (showActions && status === "limit")
+                continueRow = rowIndex
             if (role === "notice" && kind === "error") {
                 errorNoticeRow = rowIndex
                 lastErrorNotice = body
@@ -1079,8 +1146,8 @@ Item {
                     && status.length > 0 && blockModel.get(lastMsgFirstIndex).status !== status) {
                 blockModel.setProperty(lastMsgFirstIndex, "status", status)
             }
-            if (!firstInMsg && lastRowIndex === rowIndex - 1 && lastRowIndex >= 0
-                    && blockModel.get(lastRowIndex).showActions) {
+            // lastShowActions, not the model: a read for every row is too slow.
+            if (!firstInMsg && lastRowIndex === rowIndex - 1 && lastRowIndex >= 0 && lastShowActions) {
                 blockModel.setProperty(lastRowIndex, "showActions", false)
             }
             lastMsgId = msgId
@@ -1096,13 +1163,15 @@ Item {
         if (p.State === "streaming" && next.k > previewOffset)
             appendPreview(p.Delta)
         previewOffset = next.k
+        if (read >= 0)
+            showRead(firstNew, read, blocks)
         // After the blocks: the answers of earlier turns are not the awaited one.
         if (awaits)
             awaitedAfter = lastUserId
         if (p.More !== true)
             caughtUp = true
         if (answered && isShown)
-            say("Gemini đã trả lời xong", Accessible.Polite)
+            say(answeredCut ? "Câu trả lời quá dài nên đã dừng." : "Gemini đã trả lời xong", Accessible.Polite)
         hasNewMessages = !followTail
         scheduleTailLayout()
     }
@@ -1459,7 +1528,7 @@ Item {
                             : (model.firstInMsg ? 12
                             : (isList && model.prevKind === "list" ? 0
                             : (isList || model.prevKind === "code" || model.prevKind === "diff" || model.prevKind === "table" ? 8 : 3)))))
-                        implicitHeight: pBody.y + pBody.implicitHeight + (pActionsLoader.active ? panel.theme.unit + panel.theme.target : 0)
+                        implicitHeight: pBody.y + pBody.implicitHeight + (pActionsLoader.active ? panel.theme.unit + pActionsLoader.height : 0)
 
                         Rectangle {
                             id: pDivider
@@ -1557,7 +1626,7 @@ Item {
                             x: 0
                             y: pBody.y + pBody.implicitHeight + panel.theme.unit
                             width: active ? Math.max(0, pRow.width - panel.theme.gutter) : 0
-                            height: active ? panel.theme.target : 0
+                            height: active && item ? item.implicitHeight : 0
                             sourceComponent: AiAnswerActions {
                                 theme: panel.theme
                                 message: model.answerMsg
@@ -1567,6 +1636,10 @@ Item {
                                 ratingPending: panel.isRatingPending(model.answerMsg)
                                 copied: panel.copiedMessage === model.answerMsg
                                 todayKey: panel.todayKey
+                                cut: model.status === "limit"
+                                continuable: panel.canContinue && panel.continueRow === pRow.rowModelIndex
+                                continueReady: panel.continueReady
+                                onContinueClicked: panel.continueRequested()
                                 onCopyClicked: msg => panel.requestCopy(msg)
                                 onRateClicked: (msg, val) => panel.requestRate(msg, val)
                                 onTipChanged: (btn, text, shown, byPointer) => panel.handleTipChanged(pRow, btn, text, shown, byPointer)
@@ -1588,7 +1661,7 @@ Item {
                         readonly property Item answerActionsItem: cActionsLoader.item
                         readonly property real topGap: model.newConv ? 10 : (model.afterUser ? 12 : (index === 0 ? 0 : (model.firstInMsg ? 12 : 8)))
                         readonly property real contentTop: cRow.topGap + (model.newConv ? panel.theme.line + 4 : 0)
-                        implicitHeight: codeBox.y + codeBox.implicitHeight + (cActionsLoader.active ? panel.theme.unit + panel.theme.target : 0)
+                        implicitHeight: codeBox.y + codeBox.implicitHeight + (cActionsLoader.active ? panel.theme.unit + cActionsLoader.height : 0)
 
                         Rectangle {
                             visible: model.newConv
@@ -1812,7 +1885,7 @@ Item {
                             x: 0
                             y: codeBox.y + codeBox.implicitHeight + panel.theme.unit
                             width: active ? Math.max(0, cRow.width - panel.theme.gutter) : 0
-                            height: active ? panel.theme.target : 0
+                            height: active && item ? item.implicitHeight : 0
                             sourceComponent: AiAnswerActions {
                                 theme: panel.theme
                                 message: model.answerMsg
@@ -1822,6 +1895,10 @@ Item {
                                 ratingPending: panel.isRatingPending(model.answerMsg)
                                 copied: panel.copiedMessage === model.answerMsg
                                 todayKey: panel.todayKey
+                                cut: model.status === "limit"
+                                continuable: panel.canContinue && panel.continueRow === cRow.rowModelIndex
+                                continueReady: panel.continueReady
+                                onContinueClicked: panel.continueRequested()
                                 onCopyClicked: msg => panel.requestCopy(msg)
                                 onRateClicked: (msg, val) => panel.requestRate(msg, val)
                                 onTipChanged: (btn, text, shown, byPointer) => panel.handleTipChanged(cRow, btn, text, shown, byPointer)
@@ -1835,6 +1912,8 @@ Item {
             footer: Item {
                 id: transcriptFooter
                 width: transcript.width
+                readonly property real bodyTop: previewCol.y + previewBody.y
+                readonly property real bodyHeight: panel.hasPreview ? previewBody.height : 0
                 readonly property real previewHeight: panel.hasPreview ? previewCol.implicitHeight + (panel.blockCount > 0 ? 12 : 0) : 0
                 readonly property real noticeTopGap: liveNoticeLoader.active && (panel.blockCount > 0 || panel.hasPreview) ? 12 : 0
                 readonly property real noticeHeight: liveNoticeLoader.active ? liveNoticeLoader.implicitHeight : 0
@@ -1868,15 +1947,17 @@ Item {
                     }
 
                     Column {
+                        id: previewBody
                         objectName: "previewBody"
                         width: parent.width
                         spacing: 0
 
                         Repeater {
-                            model: panel.settledChunks
+                            model: panel.settled
                             Text {
+                                required property string chunk
                                 width: parent.width
-                                text: modelData
+                                text: chunk
                                 textFormat: Text.PlainText
                                 wrapMode: Text.Wrap
                                 font.family: panel.theme.sansFamily

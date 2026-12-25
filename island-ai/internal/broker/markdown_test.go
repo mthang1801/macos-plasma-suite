@@ -4,12 +4,14 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/worker"
 )
 
 func mdDrain(t *testing.T, dispatch func(string) string, cur string) (string, string, []testBlock) {
 	t.Helper()
 	var all []testBlock
-	for i := 0; i < 128; i++ {
+	for i := 0; i < 1024; i++ {
 		raw := dispatch("poll:" + cur)
 		if len(raw) > 32<<10 {
 			t.Fatalf("page %d > 32KiB: %d", i, len(raw))
@@ -187,18 +189,28 @@ func TestPanelListAndFallback(t *testing.T) {
 	if len(blocks) != 3 || blocks[1].Kind != "list" || blocks[2].Kind != "list" || blocks[1].Text != "one" || blocks[2].Text != "two" {
 		t.Fatalf("need a bullet per list item: %+v", blocks)
 	}
+	// More rows than one answer may make.
 	dispatch("send:many")
-	raw := strings.Repeat("# <img>\n", 500)
-	w.event(trialEvent{Kind: "delta", Value: raw})
+	raw := strings.Repeat("# <img>\n", mdMaxRows+500)
+	for _, chunk := range splitUTF8(raw, worker.InputLimit) {
+		w.event(trialEvent{Kind: "delta", Value: chunk})
+	}
 	w.event(trialEvent{Kind: "done", Value: ""})
 	_, _, blocks = mdDrain(t, dispatch, next)
-	if s, n := mdAsst(blocks); s != raw || n > 8 {
-		t.Fatalf("unbounded or lossy fallback, rows=%d", n)
-	}
+	var plain strings.Builder
+	headings := 0
 	for _, b := range blocks[1:] {
-		if b.Kind != "plain" {
-			t.Fatal("untrusted fallback must be literal")
+		switch {
+		case b.Kind == "heading" && b.Text == "&lt;img&gt;":
+			headings++
+		case b.Kind == "plain":
+			plain.WriteString(b.Text)
+		default:
+			t.Fatalf("untrusted text must be literal: %s %q", b.Kind, b.Text)
 		}
+	}
+	if headings != mdMaxRows || plain.String() != strings.Repeat("# <img>\n", 500) {
+		t.Fatalf("unbounded or lossy fallback: %d rows, %d bytes", headings, plain.Len())
 	}
 }
 

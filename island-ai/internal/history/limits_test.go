@@ -37,71 +37,133 @@ func onDisk(t *testing.T, dir string) (total int64) {
 
 var longestAnswer = Message{Text: strings.Repeat("\x01", maxText), Status: "done"}
 
-func TestEveryRunningTurnKeepsItsOwnRoom(t *testing.T) {
+// Only the question must fit. Its answer may then take the store past Limit,
+// after which no question is taken and everything else still works.
+func TestRunningAnswerMayPassTheLimit(t *testing.T) {
 	dir, c := t.TempDir(), newClock()
 	s := open(t, dir, c)
-	var chats []string
-	for range 20 {
-		chat, _ := ask(t, s, "", "một")
-		reply(t, s, chat, "hai")
-		chats = append(chats, chat)
-	}
+	chat, _ := ask(t, s, "", "một")
+	answer := reply(t, s, chat, "hai")
+	other, _ := ask(t, s, "", "ba")
+	reply(t, s, other, "bốn")
 	closeStore(t, s)
-	filler(t, dir, Limit-onDisk(t, dir)-3*int64(reserve)-20<<10)
+	big := filler(t, dir, 49<<20-onDisk(t, dir))
 	s = open(t, dir, c)
-	var running []string
-	for _, chat := range chats {
-		_, _, err := s.BeginTurn(chat, "m", "e", "nữa", nil)
-		if errors.Is(err, ErrFull) {
-			continue
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		running = append(running, chat)
+	ask(t, s, chat, "ở 49 MiB")
+	if _, err := s.EndTurn(chat, longestAnswer); err != nil {
+		t.Fatal("the answer:", err)
 	}
-	if len(running) != 3 {
-		t.Fatalf("%d turns run at once", len(running))
+	if over := onDisk(t, dir) - Limit; over <= 1<<20 {
+		t.Fatal("not past the limit:", over)
 	}
-	for _, chat := range running {
-		if _, err := s.EndTurn(chat, longestAnswer); err != nil {
-			t.Fatal(err)
+	full := func() {
+		t.Helper()
+		for _, id := range []string{chat, ""} {
+			if _, _, err := s.BeginTurn(id, "m", "e", "nữa", nil); !errors.Is(err, ErrFull) {
+				t.Fatalf("BeginTurn = %v, want ErrFull", err)
+			}
 		}
 	}
-	if used := onDisk(t, dir); used > Limit {
-		t.Fatalf("%d bytes over the limit", used-Limit)
+	changes := func() {
+		t.Helper()
+		for what, err := range map[string]error{
+			"Rename":      s.Rename(chat, "tên mới"),
+			"SetPinned":   s.SetPinned(chat, true),
+			"SetArchived": s.SetArchived([]string{chat}, true),
+			"SetSession":  s.SetSession(chat, Session{Worker: "w", ACP: "a"}),
+			"Rate":        s.Rate(chat, answer, "up"),
+		} {
+			if err != nil {
+				t.Errorf("%s when past the limit = %v", what, err)
+			}
+		}
+	}
+	full()
+	changes()
+	closeStore(t, s)
+
+	// Reopened, with a line torn by a crash at the end.
+	path := chatPath(t, dir, chat)
+	put(t, path, append(contents(t, path), `{"v":1,"seq":99,"type":"ren`...))
+	s = open(t, dir, c)
+	meta, msgs := read(t, s, chat)
+	if meta.Title != "tên mới" || !meta.Pinned || !meta.Archived || len(msgs) != 4 || msgs[3].Text != longestAnswer.Text {
+		t.Fatalf("reopened: %q %v %v, %d messages", meta.Title, meta.Pinned, meta.Archived, len(msgs))
+	}
+	full()
+	changes()
+	if err := s.Delete([]string{other}); err != nil {
+		t.Fatal("Delete:", err)
+	}
+	full()
+	if err := s.Delete([]string{big}); err != nil {
+		t.Fatal(err)
+	}
+	ask(t, s, chat, "lại hỏi được")
+}
+
+// A turn cut off by a crash at a full store is recovered.
+func TestOpenTurnOfAFullStoreIsRecovered(t *testing.T) {
+	dir, c := t.TempDir(), newClock()
+	s := open(t, dir, c)
+	chat, _ := ask(t, s, "", "một")
+	reply(t, s, chat, "hai")
+	closeStore(t, s)
+	big := filler(t, dir, Limit-onDisk(t, dir)-4<<10)
+	s = open(t, dir, c)
+	ask(t, s, chat, "hỏi")
+	closeStore(t, s)
+	filler := filepath.Join(profileDir(t, dir), "chats", big+".jsonl")
+	if err := os.Truncate(filler, Limit+2<<20); err != nil {
+		t.Fatal(err)
+	}
+	s = open(t, dir, c)
+	if _, msgs := read(t, s, chat); len(msgs) != 4 || msgs[3].Status != "interrupted" {
+		t.Fatalf("%d messages", len(msgs))
+	}
+	if err := s.Rename(chat, "tên"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Delete([]string{chat}); err != nil {
+		t.Fatal(err)
 	}
 }
 
-func TestReservedRoomIsGivenBack(t *testing.T) {
+// The question is taken when it fits, to the byte.
+func TestQuestionFitsToTheByte(t *testing.T) {
 	dir, c := t.TempDir(), newClock()
 	s := open(t, dir, c)
-	a, _ := ask(t, s, "", "a")
-	reply(t, s, a, "x")
-	b, _ := ask(t, s, "", "b")
-	reply(t, s, b, "x")
-	closeStore(t, s)
-	filler(t, dir, Limit-onDisk(t, dir)-int64(reserve)-4<<10)
-	s = open(t, dir, c)
-	full := func(chat string) {
-		t.Helper()
-		if _, _, err := s.BeginTurn(chat, "m", "e", "hỏi", nil); !errors.Is(err, ErrFull) {
-			t.Fatalf("BeginTurn = %v, want ErrFull", err)
-		}
-	}
-	ask(t, s, a, "hỏi")
-	full(b)
-	full("")
-	// A new question on the same chat replaces the old one and its room.
-	ask(t, s, a, "hỏi lại")
-	full(b)
-	reply(t, s, a, "x")
-	ask(t, s, b, "hỏi")
-	full(a)
-	if err := s.Delete([]string{b}); err != nil {
+	chat, _ := ask(t, s, "", "một")
+	reply(t, s, chat, "hai")
+	before := onDisk(t, dir)
+	if _, _, err := s.BeginTurn(chat, "m", "e", "ba", nil); err != nil {
 		t.Fatal(err)
 	}
-	ask(t, s, a, "hỏi")
+	size := onDisk(t, dir) - before
+	reply(t, s, chat, "bốn")
+	closeStore(t, s)
+	id := filler(t, dir, Limit-onDisk(t, dir)-size+1)
+	s = open(t, dir, c)
+	if _, _, err := s.BeginTurn(chat, "m", "e", "ba", nil); !errors.Is(err, ErrFull) {
+		t.Fatalf("one byte too many: %v", err)
+	}
+	if err := os.Truncate(filepath.Join(profileDir(t, dir), "chats", id+".jsonl"), Limit-(onDisk(t, dir)-fileSize(t, dir, id))-size); err != nil {
+		t.Fatal(err)
+	}
+	closeStore(t, s)
+	s = open(t, dir, c)
+	if _, _, err := s.BeginTurn(chat, "m", "e", "ba", nil); err != nil {
+		t.Fatalf("exactly enough: %v", err)
+	}
+}
+
+func fileSize(t *testing.T, dir, id string) int64 {
+	t.Helper()
+	fi, err := os.Lstat(filepath.Join(profileDir(t, dir), "chats", id+".jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fi.Size()
 }
 
 func TestMetadataPassesTheLimitByOneMiBAtMost(t *testing.T) {
@@ -110,7 +172,7 @@ func TestMetadataPassesTheLimitByOneMiBAtMost(t *testing.T) {
 	chat, _ := ask(t, s, "", "một")
 	answer := reply(t, s, chat, "hai")
 	closeStore(t, s)
-	const over = Limit + 1<<20
+	const over = Limit + metaRoom
 	filler(t, dir, over-onDisk(t, dir)-2000)
 	s = open(t, dir, c)
 	changes := []func(i int) error{
@@ -140,22 +202,6 @@ func TestMetadataPassesTheLimitByOneMiBAtMost(t *testing.T) {
 	}
 }
 
-func TestMetadataLeavesRunningTurnsTheirRoom(t *testing.T) {
-	s := open(t, t.TempDir(), newClock())
-	chat, _ := ask(t, s, "", "một")
-	s.used = Limit + 1<<20 - int64(reserve) - 10
-	if err := s.Rename(chat, "tên"); !errors.Is(err, ErrFull) {
-		t.Fatalf("Rename = %v, want ErrFull", err)
-	}
-	if _, err := s.EndTurn(chat, longestAnswer); err != nil {
-		t.Fatal(err)
-	}
-	s.used -= 1 << 20
-	if err := s.Rename(chat, "tên"); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func TestLargestInputIsAccepted(t *testing.T) {
 	dir, c := t.TempDir(), newClock()
 	s := open(t, dir, c)
@@ -177,7 +223,7 @@ func TestLargestInputIsAccepted(t *testing.T) {
 			t.Fatalf("SetSession: %v", err)
 		}
 		for _, l := range lines(contents(t, chatPath(t, dir, chat))) {
-			if len(l) > maxLine || len(l) > int(reserve) {
+			if len(l) > maxLine {
 				t.Fatalf("line of %d bytes", len(l))
 			}
 		}
@@ -653,7 +699,7 @@ func TestLimitsDoNotBindLaterTypes(t *testing.T) {
 	s := open(t, dir, c)
 	chat, _ := ask(t, s, "", "một")
 	path := chatPath(t, dir, chat)
-	long := strings.Repeat("a", 4*maxText)
+	long := strings.Repeat("a", 3*maxText+1) // past every field, two in a line
 	put(t, path, append(contents(t, path), fmt.Sprintf(
 		`{"v":1,"seq":9,"type":"later","text":%q,"value":%q}`+"\n"+`{"v":1,"seq":10,"type":"cut","title":%q}`+"\n", long, long, long)...))
 	meta, msgs := read(t, s, chat)

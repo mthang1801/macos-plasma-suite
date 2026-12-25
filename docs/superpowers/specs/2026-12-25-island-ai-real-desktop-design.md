@@ -111,10 +111,10 @@ The owner wants this as in Claude Desktop: an answer runs until it is finished o
 | | Trial | Now |
 |---|---|---|
 | Time for an answer | 65 seconds, then it is cut | No limit while something arrives. After 3 minutes without any sign from the CLI the connection counts as lost; what came is kept |
-| Length of an answer | 32 KiB, then the session breaks off | 1 MiB, only as a guard for memory and disk. What came is kept, the session goes on, and a button **Tiếp tục** asks for the rest |
+| Length of an answer | 32 KiB, then the session breaks off | 512 KiB, only as a guard for memory and disk. What came is kept, the session goes on, and a button **Tiếp tục** asks for the rest |
 | Length of a question | 4 KiB; longer text goes in as a file | stays |
 
-The history, the paging to the tab and the download must carry answers of that size. Step 2 measures drawing, scrolling and memory with answers of 32 KiB, 256 KiB and 1 MiB. If 1 MiB is not smooth, the guard is lowered to the largest size that is, and the owner is told.
+The history, the paging to the tab and the download must carry answers of that size. Step 2 measures drawing, scrolling and memory with answers of 32 KiB, 256 KiB and 1 MiB. If 1 MiB is not smooth, the guard is lowered to the largest size that is, and the owner is told. It is 512 KiB: in the offscreen test an answer of 1 MiB still held the tab for 140 to 160 ms as it ended and grew it by 90 MiB (512 KiB: under 100 ms and 50 MiB), and no model of today writes that much in one turn.
 
 ### 8. Older faults to fix first
 
@@ -164,4 +164,4 @@ Targets: no process before the first use after login; the helper alone at most 4
 
 ## Calls made by the builder
 
-1. Approach A. 2. The door to the password store with `xdg-dbus-proxy`. 3. The CLI starts on need and not when the tab opens. 4. Tool calls are counted first and stopped later. 5. Removing keeps conversations unless told otherwise, and always deletes Island's settings and CLI home, never the sign-in. 6. `install.sh` puts the tab back. 7. No real message before step 4. 8. The helper stays until logout, the CLI for 30 minutes. 9. The 3 minutes and 1 MiB of part 7.
+1. Approach A. 2. The door to the password store with `xdg-dbus-proxy`. 3. The CLI starts on need and not when the tab opens. 4. Tool calls are counted first and stopped later. 5. Removing keeps conversations unless told otherwise, and always deletes Island's settings and CLI home, never the sign-in. 6. `install.sh` puts the tab back. 7. No real message before step 4. 8. The helper stays until logout, the CLI for 30 minutes. 9. The 3 minutes and 512 KiB of part 7.

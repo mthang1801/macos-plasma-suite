@@ -26,6 +26,9 @@ const (
 	exportBufCap = 32 << 10
 	// Under the date of a file from which messages may be missing.
 	damagedMark = "> Cuộc trò chuyện này bị hỏng một phần nên có thể thiếu tin nhắn."
+	// The entry of a zip that names what is not in it.
+	leftName = "Chưa tải được.md"
+	leftHead = "# Cuộc trò chuyện chưa tải được\n\nCác cuộc sau quá lớn nên không có trong tệp này:\n\n"
 )
 
 // FileName returns a safe base name (without ".md") for saving one conversation.
@@ -109,27 +112,33 @@ func (s *Store) ExportMarkdown(ctx context.Context, chat, path string) (damaged 
 	return damaged, target.commit(ctx, s.io)
 }
 
+// ZipReport says what of a written zip is not as asked.
+type ZipReport struct {
+	Damaged int      // entries that say that messages may be missing
+	Left    []string // titles of conversations too large to be read, which are not in it
+}
+
 // ExportZip writes conversations as Markdown entries in a streamed zip at path.
 // A nil chats slice exports all conversations, including pinned and archived.
-// damaged counts the entries that say that messages may be missing.
-func (s *Store) ExportZip(ctx context.Context, chats []string, path string, progress func(done, total int)) (damaged int, err error) {
+func (s *Store) ExportZip(ctx context.Context, chats []string, path string, progress func(done, total int)) (report ZipReport, err error) {
+	var none ZipReport
 	ids, err := s.snapshotChats(chats)
 	if err != nil {
-		return 0, err
+		return none, err
 	}
 	dirPath, name, err := splitExportPath(path)
 	if err != nil {
-		return 0, err
+		return none, err
 	}
 	if err := ctx.Err(); err != nil {
-		return 0, err
+		return none, err
 	}
 	if len(ids) == 0 {
-		return 0, ErrNotFound
+		return none, ErrNotFound
 	}
 	target, err := openExportTarget(dirPath, name)
 	if err != nil {
-		return 0, err
+		return none, err
 	}
 	defer target.close()
 
@@ -141,16 +150,19 @@ func (s *Store) ExportZip(ctx context.Context, chats []string, path string, prog
 
 	for i, id := range ids {
 		if err := ctx.Err(); err != nil {
-			return 0, err
+			return none, err
 		}
-		if harmed, err := s.writeZipEntry(ctx, zw, id, seen); err != nil {
-			if !errors.Is(err, ErrNotFound) {
-				return 0, err
-			}
-		} else {
+		switch harmed, err := s.writeZipEntry(ctx, zw, id, seen); {
+		case errors.Is(err, errTooLarge):
+			// It is found so before its entry is begun.
+			report.Left = append(report.Left, s.titleOfLarge(id))
+		case errors.Is(err, ErrNotFound):
+		case err != nil:
+			return none, err
+		default:
 			written++
 			if harmed {
-				damaged++
+				report.Damaged++
 			}
 		}
 		if progress != nil {
@@ -158,18 +170,22 @@ func (s *Store) ExportZip(ctx context.Context, chats []string, path string, prog
 		}
 	}
 	if err := ctx.Err(); err != nil {
-		return 0, err
+		return none, err
 	}
-	if written == 0 {
-		return 0, ErrNotFound
+	if len(report.Left) > 0 {
+		if err := writeLeft(zw, report.Left); err != nil {
+			return none, err
+		}
+	} else if written == 0 {
+		return none, ErrNotFound
 	}
 	if err := zw.Close(); err != nil {
-		return 0, err
+		return none, err
 	}
 	if err := bw.Flush(); err != nil {
-		return 0, err
+		return none, err
 	}
-	return damaged, target.commit(ctx, s.io)
+	return report, target.commit(ctx, s.io)
 }
 
 func (s *Store) snapshotChats(chats []string) ([]string, error) {
@@ -245,6 +261,33 @@ func (s *Store) writeZipEntry(ctx context.Context, zw *zip.Writer, chat string, 
 		return false, err
 	}
 	return head.damaged, writeChatMarkdown(ctx, entry, src, head, running)
+}
+
+// titleOfLarge names a conversation that is too large to be read: by what is
+// known of it, or else by its first line, which holds the first title.
+func (s *Store) titleOfLarge(chat string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if e := s.entries[chat]; e != nil && cleanTitle(e.Title) != "" {
+		return shorten(cleanTitle(e.Title))
+	}
+	if f, err := openFile(s.chats, chat+chatSuffix, unix.O_RDONLY); err == nil {
+		defer f.Close()
+		line, err := bufio.NewReaderSize(io.LimitReader(f, maxInfo), maxInfo).ReadSlice('\n')
+		if v, ok := decode(line); err == nil && ok && v.Type == "chat" && cleanTitle(v.Title) != "" {
+			return shorten(cleanTitle(v.Title))
+		}
+	}
+	return defaultTitle
+}
+
+func writeLeft(zw *zip.Writer, titles []string) error {
+	w, err := zw.CreateHeader(&zip.FileHeader{Name: leftName, Method: zip.Deflate, Flags: zipUTF8Flag})
+	if err != nil {
+		return err
+	}
+	_, err = io.WriteString(w, leftHead+"- "+strings.Join(titles, "\n- ")+"\n")
+	return err
 }
 
 type chatHead struct {
@@ -396,6 +439,10 @@ func writeChatMarkdown(ctx context.Context, w io.Writer, src *io.SectionReader, 
 				return writeStr("\n*Đã dừng.*\n")
 			case "interrupted":
 				return writeStr("\n*Lượt bị ngắt.*\n")
+			case "refused":
+				return writeStr("\n*Gemini từ chối trả lời.*\n")
+			case "limit":
+				return writeStr("\n*Câu trả lời quá dài nên đã dừng.*\n")
 			}
 		}
 		return nil

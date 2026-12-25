@@ -122,7 +122,14 @@ type Broker struct {
 	run          string // random, set with the history and never logged
 	// Answers that could not be saved, by conversation: one per turn at most,
 	// so never more than the turns of the trial.
-	kept        map[string][]keptAnswer
+	kept map[string][]keptAnswer
+	// The answer that is being copied, part by part, so that the conversation is
+	// read once for all of them. Empty after the last part.
+	copying struct {
+		chat string
+		msg  int
+		text string
+	}
 	historyOpen chan struct{} // closed once requests can be served
 	over        <-chan struct{}
 	workerGone  bool
@@ -285,7 +292,7 @@ func (t *Broker) event(e worker.Event) bool {
 	var saveModelPref, ask bool
 	var then func()
 	switch e.Kind {
-	case "delta", "done", "empty", "cancelled", "interrupted":
+	case "delta", "done", "empty", "limit", "refused", "cancelled", "interrupted":
 		t.delivered(nil) // the worker answers only what it has
 	}
 	t.mu.Lock()
@@ -393,14 +400,15 @@ func (t *Broker) event(e worker.Event) bool {
 		t.openFailedLocked(e.Value)
 	case e.Kind == "delta" && v.State == "streaming":
 		if lt := t.live; lt != nil {
-			if !utf8.ValidString(e.Value) || len(e.Value) > worker.OutputLimit-lt.text.Len() {
+			if !utf8.ValidString(e.Value) || len(e.Value) > worker.AnswerLimit-lt.text.Len() {
 				t.mu.Unlock()
 				return false
 			}
 			lt.text.WriteString(e.Value)
-			if t.chat != lt.chat {
-				break
+			if t.chat == lt.chat {
+				t.panel.preview = &lt.text
 			}
+			break
 		}
 		if !t.panel.appendPreview(e.Value) {
 			t.mu.Unlock()
@@ -430,7 +438,7 @@ func (t *Broker) event(e worker.Event) bool {
 				v.State = "limit"
 			}
 		}
-	case (e.Kind == "cancelled" || e.Kind == "done" || e.Kind == "empty") && v.State == "streaming":
+	case (e.Kind == "cancelled" || e.Kind == "done" || e.Kind == "empty" || e.Kind == "limit" || e.Kind == "refused") && v.State == "streaming":
 		t.mu.Unlock()
 		t.turnEnded(e)
 		return true

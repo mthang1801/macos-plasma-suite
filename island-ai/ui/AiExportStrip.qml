@@ -6,7 +6,8 @@ Rectangle {
     objectName: "aiExportStrip"
 
     required property AiTheme theme
-    // null, or { State, Done, Total, Name, Folder, Damaged } as the broker sends it.
+    // null, or { State, Done, Total, Name, Folder, Damaged, Left, LeftName } as the
+    // broker sends it.
     property var exportState: null
     property string format: "zip"
 
@@ -18,7 +19,9 @@ Rectangle {
     property bool closeAsked: false
     // Conversations in the written file from which messages may be missing.
     readonly property int damagedCount: damagedIn(exportState)
-    // A saved file is told for this long, unless messages may be missing.
+    // Conversations too large for the file, which are not in it.
+    readonly property int leftCount: leftIn(exportState)
+    // A saved file is told for this long, unless something of it is missing.
     property int savedDurationMs: 6000
     property int savedLeftMs: 0
     property double savedSince: 0
@@ -26,7 +29,7 @@ Rectangle {
     property bool held: false
     // The time stands still while nobody can see the strip, under the pointer, and
     // under a focus that came by key.
-    readonly property bool savedRuns: done && damagedCount === 0 && !closeAsked
+    readonly property bool savedRuns: done && damagedCount === 0 && leftCount === 0 && !closeAsked
         && visible && Window.window !== null && Window.window.visible
         && !held && !pointer.hovered && !button.visualFocus
     // A single .md is written in a moment and there are no words for its progress.
@@ -71,6 +74,24 @@ Rectangle {
             + " bị hỏng một phần, có thể thiếu tin nhắn."
     }
 
+    function leftIn(state) {
+        return state && state.State === "done" ? Number(state.Left) || 0 : 0
+    }
+
+    function leftText() {
+        const count = leftIn(exportState)
+        if (count === 0)
+            return ""
+        const name = String(exportState.LeftName).replace(/[\u0000-\u001f\u2028\u2029]/g, " ")
+        return "Chưa tải được “" + name + "”" + (count > 1 ? " và " + (count - 1) + " cuộc khác" : "")
+            + " vì quá lớn."
+    }
+
+    // What is missing of a saved file, if anything.
+    function missingText() {
+        return [damagedText(), leftText()].filter(line => line !== "").join(" ")
+    }
+
     // Goes on with the time that is left, or keeps what is left of it.
     function countDown() {
         if (savedRuns && !savedTimer.running) {
@@ -102,7 +123,7 @@ Rectangle {
         const state = exportState ? exportState.State : ""
         if (state !== "done" && state !== "failed")
             return
-        const harm = damagedText()
+        const harm = missingText()
         announce(state !== "done" ? failedText
             : savedText() + ". Không gồm tệp đính kèm." + (harm ? " " + harm : ""))
     }
@@ -139,7 +160,7 @@ Rectangle {
         readonly property real room: Math.max(0, button.x - strip.theme.gap - x)
         x: 2 * strip.theme.gap + strip.theme.icon
         y: Math.round((strip.height - height) / 2)
-        height: words.height + (strip.done ? meta.height : 0) + (strip.damagedCount > 0 ? harm.height : 0)
+        height: words.height + (strip.done ? meta.height : 0) + (harm.visible ? harm.height : 0)
 
         Text {
             id: words
@@ -182,10 +203,10 @@ Rectangle {
         Text {
             id: harm
             objectName: "aiExportStripDamaged"
-            visible: strip.damagedCount > 0
+            visible: strip.damagedCount > 0 || strip.leftCount > 0
             y: words.height + meta.height
             width: lines.room
-            text: strip.damagedText()
+            text: strip.missingText()
             textFormat: Text.PlainText
             wrapMode: Text.Wrap
             font.family: strip.theme.sansFamily

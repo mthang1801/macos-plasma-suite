@@ -3937,6 +3937,32 @@ Item {
             compare(line.visible, false, "header line must hide again at the top")
         }
 
+        function test_refused_status_in_header() {
+            failOnWarning(/Binding loop|TypeError|ReferenceError|QQmlVMEMetaObject|Cannot read|Cannot assign/)
+            loadDrawn({ w: 366, h: 480, theme: "light" })
+            wait(30)
+            scene.holdReplies = true
+            const panel = findAgentPanel(chat, [])
+            const list = findByName(panel, "transcript", [], false)
+            chat.acceptPage({
+                State: "ready", Model: "gemini-4-hydrogen-medium", Used: 1, Next: "2:0", More: false, Delta: "",
+                Blocks: [
+                    { ID: 1, Conversation: 1, Role: "user", Kind: "text", Text: "Q1" },
+                    { ID: 2, Conversation: 1, Role: "assistant", Kind: "text", Text: "Tôi bắt đầu", Status: "refused", Message: 2 }
+                ]
+            }, true)
+            waitForPolish(popupLayout)
+            wait(40)
+            waitUntilLaidOut()
+            list.positionViewAtBeginning()
+            waitForPolish(popupLayout)
+            waitUntilLaidOut()
+            const header = findAll(list, n => n.objectName === "assistantLabel", [], [], false)[0]
+            compare(String(findByName(header, "assistantStatus", [], false).text), "Gemini từ chối trả lời.")
+            const actions = findAll(list, n => n.objectName === "answerActions", [], [], false)
+            compare(actions.length, 1, "a refused answer keeps its actions")
+        }
+
         function test_stopped_status_per_answer() {
             failOnWarning(/Binding loop|TypeError|ReferenceError|QQmlVMEMetaObject|Cannot read|Cannot assign/)
             loadDrawn({ w: 366, h: 480, theme: "light" })

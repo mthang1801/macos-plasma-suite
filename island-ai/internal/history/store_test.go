@@ -714,7 +714,7 @@ func TestFullStoreRefusesBeforeWriting(t *testing.T) {
 	path := chatPath(t, dir, chat)
 	used := int64(len(contents(t, path)))
 
-	big := filler(t, dir, Limit-used-reserve-10)
+	big := filler(t, dir, Limit-used-10)
 	s = open(t, dir, c)
 	before := contents(t, path)
 	if _, _, err := s.BeginTurn(chat, "m", "e", "hai", nil); !errors.Is(err, ErrFull) {
@@ -739,7 +739,7 @@ func TestFullStoreRefusesBeforeWriting(t *testing.T) {
 
 	// Exactly enough room is enough.
 	used = int64(len(contents(t, path)))
-	filler(t, dir, Limit-used-reserve-1000)
+	filler(t, dir, Limit-used-1000)
 	s = open(t, dir, c)
 	ask(t, s, chat, "ba")
 }

@@ -381,8 +381,8 @@ func TestExportSaysWhatIsDamaged(t *testing.T) {
 	z := filepath.Join(outDir, "three.zip")
 	missing := strings.Repeat("0", 32)
 	got, err := s.ExportZip(context.Background(), []string{ids[1], ids[0], missing, ids[4]}, z, nil)
-	if err != nil || got != 2 {
-		t.Fatalf("zip: damaged = %d, %v, want 2", got, err)
+	if err != nil || got.Damaged != 2 {
+		t.Fatalf("zip: damaged = %d, %v, want 2", got.Damaged, err)
 	}
 	var marked, whole int
 	for _, entry := range readZip(t, z) {
@@ -399,9 +399,9 @@ func TestExportSaysWhatIsDamaged(t *testing.T) {
 	// The turn that runs is not damage.
 	running, _ := ask(t, s, "", "đang chạy")
 	out := filepath.Join(outDir, "running.md")
-	got, err = s.ExportMarkdown(context.Background(), running, out)
-	if err != nil || got != 0 || strings.Contains(string(contents(t, out)), damagedLine) {
-		t.Fatalf("running: damaged = %d, %v", got, err)
+	cut, err := s.ExportMarkdown(context.Background(), running, out)
+	if err != nil || cut != 0 || strings.Contains(string(contents(t, out)), damagedLine) {
+		t.Fatalf("running: damaged = %d, %v", cut, err)
 	}
 }
 
@@ -908,9 +908,9 @@ func TestCancelLeavesNoFile(t *testing.T) {
 	dir, c := t.TempDir(), newClock()
 	s := open(t, dir, c)
 	chat1, _ := ask(t, s, "", "một")
-	reply(t, s, chat1, strings.Repeat("a", maxText))
+	reply(t, s, chat1, strings.Repeat("a", usualText))
 	chat2, _ := ask(t, s, "", "hai")
-	reply(t, s, chat2, strings.Repeat("b", maxText))
+	reply(t, s, chat2, strings.Repeat("b", usualText))
 
 	outDir := t.TempDir()
 	mdTarget := filepath.Join(outDir, "one.md")
@@ -949,7 +949,7 @@ func TestCancelLeavesNoFile(t *testing.T) {
 
 	// Cancel while writing a single large conversation (inside s.io.write).
 	largeDir := t.TempDir()
-	ids, _ := writeChats(t, largeDir, 1, 64, repeatedText(maxText))
+	ids, _ := writeChats(t, largeDir, 1, 64, repeatedText(usualText))
 	ls := open(t, largeDir, newClock())
 	ctx, cancel = context.WithCancel(context.Background())
 	realWrite := ls.io.write
@@ -1218,9 +1218,9 @@ func TestExportTornChatIgnoresTornEnd(t *testing.T) {
 	dir, c := t.TempDir(), newClock()
 	s := open(t, dir, c)
 	chat, _ := ask(t, s, "", "câu đầu")
-	reply(t, s, chat, strings.Repeat("a", maxText))
+	reply(t, s, chat, strings.Repeat("a", usualText))
 	ask(t, s, chat, "câu hai")
-	reply(t, s, chat, strings.Repeat("b", maxText))
+	reply(t, s, chat, strings.Repeat("b", usualText))
 
 	p := chatPath(t, dir, chat)
 	goodSize := int64(len(contents(t, p)))
@@ -1426,6 +1426,9 @@ func cpuTime(t *testing.T) time.Duration {
 	return time.Duration(u.Utime.Nano() + u.Stime.Nano())
 }
 
+// usualText is the size of a long answer of the usual kind, not the limit.
+const usualText = 32 << 10
+
 func TestZipStreams(t *testing.T) {
 	// Deflate is many times slower with the race detector, so the large cases
 	// are smaller there than 50 MiB. The repeated text still needs enough
@@ -1439,14 +1442,15 @@ func TestZipStreams(t *testing.T) {
 		text         func(int) func() string
 		sampleEvery  int64 // bytes of zip between two looks at the heap
 	}{
-		"50-chats-50MiB":        {repeatedChats, 32, repeatedText, 256 << 10},
-		"50-chats-50MiB-random": {randomChats, 32, randomText, 2 << 20},
-		"1-chat-16MiB":          {1, 512, repeatedText, 256 << 10},
+		"50-chats-50MiB":           {repeatedChats, 32, repeatedText, 256 << 10},
+		"50-chats-50MiB-random":    {randomChats, 32, randomText, 2 << 20},
+		"1-chat-16MiB":             {1, 512, repeatedText, 256 << 10},
+		"1-chat-16-answers-512KiB": {1, 16, func(int) func() string { return repeatedText(maxText) }, 256 << 10},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
-			_, total := writeChats(t, dir, tc.chats, tc.turns, tc.text(maxText))
+			_, total := writeChats(t, dir, tc.chats, tc.turns, tc.text(usualText))
 			s := open(t, dir, newClock())
 			out := filepath.Join(t.TempDir(), "stream.zip")
 
@@ -1747,8 +1751,8 @@ func raceEnabled() bool {
 }
 
 func BenchmarkZip50MiB(b *testing.B) {
-	b.Run("repeated", func(b *testing.B) { benchmarkZip(b, repeatedText(maxText)) })
-	b.Run("random", func(b *testing.B) { benchmarkZip(b, randomText(maxText)) })
+	b.Run("repeated", func(b *testing.B) { benchmarkZip(b, repeatedText(usualText)) })
+	b.Run("random", func(b *testing.B) { benchmarkZip(b, randomText(usualText)) })
 }
 
 func benchmarkZip(b *testing.B, text func() string) {

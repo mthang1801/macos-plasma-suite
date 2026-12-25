@@ -18,14 +18,18 @@ import (
 )
 
 const (
-	InputLimit      = 4096     // bytes of the text of a message
-	OutputLimit     = 32 << 10 // bytes of an answer
-	MaxItems        = 5        // attachments of a message
-	ModelValueBytes = 128      // of a model or effort value
+	InputLimit      = 4096      // bytes of the text of a message
+	AnswerLimit     = 512 << 10 // bytes of an answer: a guard for memory and disk
+	MaxItems        = 5         // attachments of a message
+	ModelValueBytes = 128       // of a model or effort value
 	DefaultModel    = "gemini-4-hydrogen"
 	DefaultEffort   = "medium"
 
 	workerLineLimit = 32 << 20
+
+	// A turn has no time of its own. It is given up once the CLI has sent
+	// nothing at all for this long.
+	silenceLimit = 3 * time.Minute
 )
 
 // Event is a line from the worker to the broker.
@@ -417,55 +421,90 @@ func readTurnsWithState(ctx context.Context, in *workerInput, out *json.Encoder,
 		if so, ok := client.(sessionOpener); ok && so.SessionID() == state.untouched {
 			state.untouched = ""
 		}
-		remaining := OutputLimit
-		turnCtx, stop := context.WithTimeout(ctx, 65*time.Second)
+		turnCtx, stop := context.WithCancelCause(ctx)
+		// A timer of the runtime counts the time awake only: hours of suspend
+		// are not silence. The wall clock is never read here.
+		silence := afterFunc(silenceLimit, func() { stop(errSilent) })
+		answer := answerWriter{out: out, room: AnswerLimit}
 		err = client.Prompt(turnCtx, acp.Turn{
 			Text:        msg.Text,
 			Attachments: msg.Items,
 			Share:       len(msg.Items) > 0,
 			Cancel:      q.cancel,
-			Delta: func(delta string) error {
-				if len(delta) > remaining {
-					return acp.ErrProtocol
-				}
-				remaining -= len(delta)
-				for len(delta) > 0 {
-					n := min(len(delta), 4096)
-					for n < len(delta) && n > 0 && !utf8.RuneStart(delta[n]) {
-						n--
-					}
-					if n == 0 {
-						return acp.ErrProtocol
-					}
-					if err := out.Encode(Event{"delta", delta[:n]}); err != nil {
-						return err
-					}
-					delta = delta[n:]
-				}
-				return nil
-			},
+			Alive:       func() { silence.Reset(silenceLimit) },
+			Delta:       answer.delta,
 		})
-		stop()
+		silence.Stop()
+		if err != nil && context.Cause(turnCtx) == errSilent {
+			err = context.DeadlineExceeded
+		}
+		stop(nil)
 		in.finishTurn(q.cancel)
 		if qerr := in.loadErr(); qerr != nil {
 			return qerr
 		}
-		if err == acp.ErrCancelled {
-			if err := out.Encode(Event{"cancelled", ""}); err != nil {
-				return err
-			}
-			continue
-		}
-		if err != nil {
-			return err
+		// Nothing came before the model's limit: there is nothing to continue.
+		if err == acp.ErrLength && answer.room == AnswerLimit {
+			err = nil
 		}
 		kind := "done"
-		if remaining == OutputLimit {
+		switch {
+		// The CLI may have finished before it heard that it was enough.
+		case err == acp.ErrLength || answer.full && (err == nil || err == acp.ErrCancelled || err == acp.ErrStop):
+			kind = "limit"
+		case err == acp.ErrRefused:
+			kind = "refused"
+		case err == acp.ErrCancelled:
+			kind = "cancelled"
+		case err != nil:
+			return err
+		case answer.room == AnswerLimit:
 			kind = "empty"
 		}
 		if err := out.Encode(Event{kind, ""}); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+var errSilent = errors.New("nothing came from the CLI")
+
+// answerWriter passes an answer on in small pieces, up to room bytes. It keeps
+// none of it.
+type answerWriter struct {
+	out  *json.Encoder
+	room int
+	full bool // the answer had more
+}
+
+func (a *answerWriter) delta(delta string) error {
+	if a.full {
+		return acp.ErrStop
+	}
+	if len(delta) > a.room {
+		n := a.room
+		for n > 0 && !utf8.RuneStart(delta[n]) {
+			n--
+		}
+		delta, a.full = delta[:n], true
+	}
+	a.room -= len(delta)
+	for len(delta) > 0 {
+		n := min(len(delta), 4096)
+		for n < len(delta) && n > 0 && !utf8.RuneStart(delta[n]) {
+			n--
+		}
+		if n == 0 {
+			return acp.ErrProtocol
+		}
+		if err := a.out.Encode(Event{"delta", delta[:n]}); err != nil {
+			return err
+		}
+		delta = delta[n:]
+	}
+	if a.full {
+		return acp.ErrStop
 	}
 	return nil
 }
@@ -705,3 +744,10 @@ func Connect(ctx context.Context, c *acp.Client, w io.Writer, state *ModelState,
 	}
 	return send(c)
 }
+
+type silenceTimer interface {
+	Reset(time.Duration) bool
+	Stop() bool
+}
+
+var afterFunc = func(d time.Duration, f func()) silenceTimer { return time.AfterFunc(d, f) }

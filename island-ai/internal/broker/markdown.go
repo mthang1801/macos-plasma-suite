@@ -5,10 +5,15 @@ import (
 	"regexp"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/worker"
 )
 
 const (
-	mdMaxRows  = 256
+	// The most formatted rows of one answer: the longest answer at 32 bytes a
+	// row, which ordinary text does not come near. It bounds what hostile text
+	// costs the tab.
+	mdMaxRows  = worker.AnswerLimit / 32
 	mdFontOpen = `<font face="monospace">`
 )
 
@@ -57,8 +62,13 @@ func (p *trialPanel) appendAssistantMarkdown(text string) {
 	p.nextID++
 	w := mdWriter{id: p.nextID, conv: p.conv + 1}
 	lines := strings.Split(norm, "\n")
-	for i := 0; i < len(lines) && len(w.blocks) <= mdMaxRows; {
+	for i := 0; i < len(lines); {
 		line := lines[i]
+		if len(w.blocks) >= mdMaxRows {
+			// The rest is shown as it was written.
+			w.emitPlain("plain", strings.Join(lines[i:], "\n"), "")
+			break
+		}
 		if strings.TrimSpace(line) == "" {
 			i++
 			continue
@@ -142,14 +152,12 @@ func (p *trialPanel) appendAssistantMarkdown(text string) {
 		}
 		w.flush()
 	}
-	// Retire the preview cursor even for empty markup. Preserve the
-	// original response as literal text when there are too many rows.
+	// Retire the preview cursor even for empty markup.
 	if len(w.blocks) == 0 && strings.TrimSpace(norm) == "" {
 		p.appendMessage("notice", "text", "[Gemini không trả về văn bản.]", "")
 		return
 	}
-	if len(w.blocks) == 0 || len(w.blocks) > mdMaxRows {
-		w.blocks = nil
+	if len(w.blocks) == 0 {
 		w.emitPlain("plain", norm, "")
 	}
 	p.blocks = append(p.blocks, w.blocks...)

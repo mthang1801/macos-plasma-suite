@@ -99,8 +99,8 @@ func (u *chatUI) dispatchTimed(req string) (string, *dbus.Error, error) {
 	if derr != nil {
 		return "", derr, nil
 	}
-	if len(raw) > trialOutput {
-		return "", nil, fmt.Errorf("%.20s: reply of %d bytes > %d", req, len(raw), trialOutput)
+	if len(raw) > replyLimit {
+		return "", nil, fmt.Errorf("%.20s: reply of %d bytes > %d", req, len(raw), replyLimit)
 	}
 	return raw, nil, nil
 }
@@ -1010,12 +1010,8 @@ func TestModelChangeOpensTheSessionFirst(t *testing.T) {
 
 func TestInterruptedChatReconnectsOnlyOnUserAction(t *testing.T) {
 	broken := func(a *scriptAgent) {
-		var once sync.Once
-		a.answer = func(_ string, send func(string), _ <-chan struct{}) {
-			text := "trả lời"
-			once.Do(func() { text = strings.Repeat("x", trialOutput+1) })
-			send(text)
-		}
+		a.answer = func(_ string, send func(string), _ <-chan struct{}) { send("trả lời") }
+		a.breakPrompt()
 	}
 	setup := func(t *testing.T) (*scriptAgent, *chatRig, string, string) {
 		a := newScriptAgent(t)
@@ -1386,14 +1382,7 @@ func TestIDsNeverReachRepliesOrLogs(t *testing.T) {
 	var worker string
 	output := captureVoiceOutput(t, func() {
 		a := newScriptAgent(t)
-		var once sync.Once
-		a.answer = func(text string, send func(string), _ <-chan struct{}) {
-			reply := "đáp"
-			if text == "ngắt" {
-				once.Do(func() { reply = strings.Repeat("x", trialOutput+1) })
-			}
-			send(reply)
-		}
+		a.answer = func(_ string, send func(string), _ <-chan struct{}) { send("đáp") }
 		r := newChatRig(t, a)
 		worker = r.tr.worker
 		chat := r.answered("một").Chat
@@ -1407,6 +1396,7 @@ func TestIDsNeverReachRepliesOrLogs(t *testing.T) {
 		r.must("chat-open:" + chat)
 		r.read()
 		r.must("chat-new")
+		a.breakPrompt()
 		r.turn("ngắt")
 		r.until("interrupted", func(c chatReply) bool { return c.State == "interrupted" && c.Live == "" })
 		r.must("reset")
@@ -1738,22 +1728,18 @@ func TestNothingIsSentOnceTheStoreIsClosed(t *testing.T) {
 
 func TestOldRequestsStillRecord(t *testing.T) {
 	a := newScriptAgent(t)
-	var once sync.Once
 	// The answers to "một" and "ba" wait until the reply to send has been
 	// checked: a finished answer would leave nothing streaming.
 	checked := make(chan struct{})
 	a.answer = func(text string, send func(string), _ <-chan struct{}) {
-		reply := "đáp"
-		if text == "hai" {
-			once.Do(func() { reply = strings.Repeat("x", trialOutput+1) })
-		} else {
+		if text != "hai" {
 			select {
 			case <-checked:
 			case <-a.done:
 				return
 			}
 		}
-		send(reply)
+		send("đáp")
 	}
 	r := newChatRig(t, a)
 	before := len(r.posted())
@@ -1763,6 +1749,7 @@ func TestOldRequestsStillRecord(t *testing.T) {
 	}
 	checked <- struct{}{}
 	first := r.idle().Chat
+	a.breakPrompt()
 	r.must("send:hai")
 	r.until("interrupted", func(c chatReply) bool { return c.State == "interrupted" && c.Live == "" })
 	r.must("reset")
@@ -2683,7 +2670,7 @@ func (u *chatUI) listRaw(query any) (string, histListReply, string) {
 	u.mu.Lock()
 	u.replies = append(u.replies, raw)
 	u.mu.Unlock()
-	if len(raw) > trialOutput {
+	if len(raw) > replyLimit {
 		u.t.Fatalf("history reply of %d bytes", len(raw))
 	}
 	var out histListReply
@@ -2764,8 +2751,8 @@ func TestHistoryPagesFitTheReply(t *testing.T) {
 	x.must("chat-open:" + ids[0])
 
 	raw1, p1 := x.mustList("", false, "")
-	if len(raw1) > trialOutput {
-		t.Fatalf("page 1 size %d > %d", len(raw1), trialOutput)
+	if len(raw1) > replyLimit {
+		t.Fatalf("page 1 size %d > %d", len(raw1), replyLimit)
 	}
 	if len(p1.Rows) != 50 || p1.Next == "" || p1.Total != 55 || p1.Archived != 1 {
 		t.Fatalf("page 1: len=%d next=%q total=%d archived=%d", len(p1.Rows), p1.Next, p1.Total, p1.Archived)
@@ -2859,8 +2846,8 @@ func TestHistoryRevCatalogAndLargePage(t *testing.T) {
 	for {
 		raw, p := x.mustList("", false, cursor)
 		pages++
-		if len(raw) > trialOutput {
-			t.Fatalf("page %d size %d > %d", pages, len(raw), trialOutput)
+		if len(raw) > replyLimit {
+			t.Fatalf("page %d size %d > %d", pages, len(raw), replyLimit)
 		}
 		if p.Rev != afterRen.Rev {
 			t.Fatalf("page %d Rev = %d, want %d", pages, p.Rev, afterRen.Rev)
@@ -5202,6 +5189,8 @@ type exportInfo struct {
 	Done, Total  int
 	Name, Folder string
 	Damaged      int
+	Left         int
+	LeftName     string
 }
 
 type exportAnswer struct {
@@ -5218,6 +5207,7 @@ type heldExport struct {
 	path     string
 	progress func(done, total int)
 	damaged  int // set before the result is sent
+	left     []string
 	result   chan error
 }
 
@@ -5270,8 +5260,10 @@ func (s *exportStore) ExportMarkdown(ctx context.Context, chat, path string) (in
 	return s.hold(&heldExport{ctx: ctx, format: "md", chats: []string{chat}, path: path})
 }
 
-func (s *exportStore) ExportZip(ctx context.Context, chats []string, path string, progress func(done, total int)) (int, error) {
-	return s.hold(&heldExport{ctx: ctx, format: "zip", chats: chats, path: path, progress: progress})
+func (s *exportStore) ExportZip(ctx context.Context, chats []string, path string, progress func(done, total int)) (history.ZipReport, error) {
+	held := &heldExport{ctx: ctx, format: "zip", chats: chats, path: path, progress: progress}
+	damaged, err := s.hold(held)
+	return history.ZipReport{Damaged: damaged, Left: held.left}, err
 }
 
 func (s *exportStore) LockProfile() error {
@@ -6136,7 +6128,7 @@ func TestExportReachesThePanelOnAFullEmptyPage(t *testing.T) {
 	if page.Export == nil || *page.Export != want || len(page.Items) != maxTurnItems || len(page.Models) != maxCatalogModels {
 		t.Fatalf("export %t, %d items, %d models", page.Export != nil, len(page.Items), len(page.Models))
 	}
-	t.Logf("the empty page is %d of %d bytes, catalog %d", page.size, trialOutput, len(worstCatalog(t)))
+	t.Logf("the empty page is %d of %d bytes, catalog %d", page.size, replyLimit, len(worstCatalog(t)))
 }
 
 func TestExportReachesThePanelFromEveryCursor(t *testing.T) {

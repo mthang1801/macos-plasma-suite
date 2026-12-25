@@ -155,7 +155,7 @@ func BenchmarkBeginTurnFsync(b *testing.B) {
 		b.Skip("set ISLAND_BENCH_DIR to an empty folder on a real disk")
 	}
 	question := strings.ToValidUTF8(strings.Repeat(paragraph, 40)[:4096], "")
-	answer := Message{Text: strings.ToValidUTF8(strings.Repeat(paragraph, 280)[:maxText], ""), Status: "done"}
+	answer := Message{Text: strings.ToValidUTF8(strings.Repeat(paragraph, 280)[:usualText], ""), Status: "done"}
 	for _, kind := range []string{"question", "new-chat", "answer"} {
 		b.Run(kind, func(b *testing.B) {
 			s := open(b, benchDir(b), newClock())

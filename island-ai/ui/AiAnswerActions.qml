@@ -13,16 +13,23 @@ Item {
     property bool ratingPending: false
     property bool copied: false
     property string todayKey: ""
+    // The answer became too long and was stopped, and it may be asked to go on:
+    // at all, and right now.
+    property bool cut: false
+    property bool continuable: false
+    property bool continueReady: false
 
     signal copyClicked(int message)
     signal rateClicked(int message, string value)
     signal tipChanged(Item button, string text, bool shown, bool byPointer)
     signal focusEntered(Item row)
+    signal continueClicked()
 
-    readonly property var focusButtons: [copyBtn, usefulBtn, notUsefulBtn]
+    readonly property var focusButtons: continuable ? [copyBtn, usefulBtn, notUsefulBtn, continueBtn]
+                                                    : [copyBtn, usefulBtn, notUsefulBtn]
 
-    implicitHeight: theme.target
-    height: theme.target
+    implicitHeight: cut ? 2 * theme.target + theme.unit : theme.target
+    height: implicitHeight
     Accessible.role: Accessible.Grouping
     Accessible.name: "Thao tác với câu trả lời"
 
@@ -191,6 +198,43 @@ Item {
         tipText: "Chưa hữu ích · chỉ lưu trong Island"
         Accessible.name: "Chưa hữu ích"
         onClicked: if (row.message > 0 && !row.ratingPending) row.rateClicked(row.message, row.rating === "down" ? "" : "down")
+    }
+
+    // Under the buttons of the answer, so that the words stay next to the way on.
+    Text {
+        id: cutNote
+        objectName: "answerCut"
+        visible: row.cut
+        x: row.theme.gap
+        y: row.theme.target + row.theme.unit + Math.round((row.theme.target - height) / 2)
+        width: Math.max(0, Math.min(Math.ceil(implicitWidth),
+                                    row.width - x - (continueBtn.visible ? continueBtn.width + row.theme.gap : 0)))
+        text: "Câu trả lời quá dài nên đã dừng."
+        textFormat: Text.PlainText
+        wrapMode: Text.Wrap
+        font.family: row.theme.sansFamily
+        font.pixelSize: row.theme.metaSize
+        lineHeightMode: Text.FixedHeight
+        lineHeight: row.theme.metaLine
+        color: row.theme.secondary
+    }
+
+    AiAction {
+        id: continueBtn
+        objectName: "answerContinue"
+        visible: row.cut && row.continuable
+        enabled: row.continueReady
+        x: cutNote.x + cutNote.width + row.theme.gap
+        y: row.theme.target + row.theme.unit + Math.round((row.theme.target - height) / 2)
+        height: row.theme.target
+        theme: row.theme
+        sidePadding: row.theme.gap
+        // The conversation hands the keyboard over, as for the other buttons here.
+        activeFocusOnTab: false
+        text: "Tiếp tục"
+        ink: enabled ? row.theme.accent : row.theme.disabled
+        onClicked: row.continueClicked()
+        onVisualFocusChanged: if (visualFocus) row.focusEntered(row)
     }
 
     Text {

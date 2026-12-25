@@ -95,7 +95,7 @@ Item {
             if (!node || seen.indexOf(node) !== -1)
                 return null
             seen.push(node)
-            if (typeof node.acceptPage === "function" && node.settledChunks !== undefined)
+            if (typeof node.acceptPage === "function" && node.settled !== undefined)
                 return node
             if (node.contentItem) {
                 const hit = findAgentPanel(node.contentItem, seen)
@@ -351,7 +351,7 @@ Item {
         }
 
         // (d) 100-chunk x 60-char synthetic stream (6000 chars, no newlines).
-        // With maxChunkChars=2048 (settledChunks + activeChunk), ceil(6000/2048)=3
+        // With maxChunkChars=2048 (settled chunks + activeChunk), ceil(6000/2048)=3
         // live preview rows (at most 4 created even if Repeater recreates settled items);
         // with the old 512-char ListModel, ceil(6000/512)=12 preview rows are created.
         function test_streaming_preview_row_bound() {
@@ -482,9 +482,17 @@ Item {
             verifyNoTimers()
         }
 
-        // (f) settledChunks + activeChunk preserve UTF-16 surrogates, Vietnamese NFD
-        // combining marks, and CRLF without splitting across chunk boundaries, enforce
-        // the 64 KiB cap, and clear on interruption/finalisation/reset.
+        function previewChunks(panel) {
+            const chunks = []
+            for (let i = 0; i < panel.settled.count; ++i)
+                chunks.push(panel.settled.get(i).chunk)
+            chunks.push(panel.activeChunk)
+            return chunks
+        }
+
+        // (f) the settled chunks + activeChunk preserve UTF-16 surrogates, Vietnamese NFD
+        // combining marks, and CRLF without splitting across chunk boundaries, keep
+        // all of a long answer, and clear on interruption/finalisation/reset.
         function test_preview_chunk_boundaries_and_cap() {
             host.width = 368
             loadChat(350)
@@ -496,7 +504,7 @@ Item {
             const sSurr = "a".repeat(2047) + emoji + "Z"
             panel.clearAll()
             panel.appendPreview(sSurr)
-            let chunks = panel.settledChunks.concat([panel.activeChunk])
+            let chunks = previewChunks(panel)
             compare(chunks.join(""), sSurr)
             compare(chunks.length, 2)
             compare(chunks[0].length, 2047)
@@ -506,7 +514,7 @@ Item {
             const sViet = "a".repeat(2047) + "e\u0302\u0323 tail"
             panel.clearAll()
             panel.appendPreview(sViet)
-            chunks = panel.settledChunks.concat([panel.activeChunk])
+            chunks = previewChunks(panel)
             compare(chunks.join(""), sViet)
             compare(chunks.length, 2)
             compare(chunks[0].length, 2047)
@@ -516,21 +524,20 @@ Item {
             const sCrlf = "x".repeat(2047) + "\r\nnext"
             panel.clearAll()
             panel.appendPreview(sCrlf)
-            chunks = panel.settledChunks.concat([panel.activeChunk])
+            chunks = previewChunks(panel)
             compare(chunks.join(""), sCrlf)
             compare(chunks.length, 2)
             compare(chunks[0].length, 2047)
             compare(chunks[1], "\r\nnext")
 
-            // 64 KiB cap (32 * 2048 = 65536 UTF-16 units) drops oldest chunks.
+            // Nothing is dropped, however long the answer: chunks only add up.
             panel.clearAll()
             for (let k = 0; k < 40; ++k)
                 panel.appendPreview(("[" + k + "]" + "z".repeat(2048)).slice(0, 2048))
-            chunks = panel.settledChunks.concat([panel.activeChunk])
-            const totalChars = chunks.reduce((acc, s) => acc + s.length, 0)
-            verify(panel.settledChunks.length <= 31 && totalChars <= 65536,
-                "Preview must stay <= 64 KiB (32 chunks), got " + chunks.length + " chunks / " + totalChars + " chars")
-            verify(panel.activeChunk.indexOf("[39]") === 0, "Newest chunk must remain after cap trim")
+            chunks = previewChunks(panel)
+            compare(chunks.length, 40)
+            verify(chunks[0].indexOf("[0]") === 0 && chunks[39].indexOf("[39]") === 0, "Oldest and newest chunk remain")
+            compare(chunks.join("").length, 40 * 2048)
 
             // Clear on interruption.
             chat.acceptPage({
@@ -543,7 +550,7 @@ Item {
                 Blocks: [{ ID: 1, Conversation: 1, Role: "notice", Kind: "error", Text: "interrupted", Language: "" }]
             }, false)
             compare(panel.hasPreview, false)
-            compare(panel.settledChunks.length, 0)
+            compare(panel.settled.count, 0)
             compare(panel.activeChunk, "")
             verifyNoTimers()
         }

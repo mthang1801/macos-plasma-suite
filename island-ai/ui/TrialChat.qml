@@ -64,7 +64,7 @@ Item {
     property int copyMessage: 0
     readonly property string copyFailedText: "Không sao chép được."
     // The longest text the history store reads back.
-    readonly property int maxCopyBytes: 96 << 10
+    readonly property int maxCopyBytes: 512 << 10
     readonly property bool dockActive: isShown && !historyOpen && !shareNoticeOpen
     readonly property alias historyPage: historyLoader.item
     // After a sign-out that did not finish the broker refuses both, in a state "failed".
@@ -329,6 +329,20 @@ Item {
     readonly property bool sendBlockedByPending: (pending && inFlightRequest.indexOf("poll:") !== 0 && inFlightRequest !== "rec-check") || turnInFlight
     // One unsettled turn at a time, and none while the conversation is about to change.
     readonly property bool sendLocked: sendBlockedByPending || turnUnsettled || switchQueued
+    // "Tiếp tục" goes like a typed message. It is not offered beside a draft or
+    // files that wait to be sent.
+    readonly property bool offersContinue: conversationTakes() && stagedCount === 0
+        && composer.text.trim().length === 0 && preedit.trim().length === 0
+
+    // Whether this conversation takes a message at all, and whether it takes it
+    // now. Functions: a key handler must not read a value that is about to change.
+    function conversationTakes() {
+        return dockActive && phase === "ready" && !chatReadOnly && !waitingElsewhere
+            && (chatAccess === "" || chatAccess === "open") && !recordingActive
+    }
+    function maySend() {
+        return transportActive && conversationTakes() && !morePending && !sendLocked && !composing
+    }
 
     signal foldersRequested()
     onFoldersRequested: openFolderPopup()
@@ -2675,15 +2689,25 @@ Item {
     }
 
     function submit() {
-        if (!transportActive || !dockActive || phase !== "ready" || chatReadOnly || waitingElsewhere
-                || (chatAccess !== "" && chatAccess !== "open") || morePending || sendLocked || recordingActive
-                || composing || requestQueue.length >= maxQueueSize)
+        if (!maySend() || requestQueue.length >= maxQueueSize)
             return
         if (itemsModel.count === 0 && composer.text.trim().length === 0)
             return
+        sendTurn(composer.text, stagedIds())
+    }
+
+    // Asks for the rest of an answer that was cut, as if those words were typed.
+    function continueAnswer() {
+        if (!offersContinue || !maySend() || requestQueue.length >= maxQueueSize)
+            return
+        sendTurn("Tiếp tục", [])
+        focusComposer()
+    }
+
+    function sendTurn(text, items) {
         const payload = {
-            Text: composer.text,
-            Items: stagedIds(),
+            Text: text,
+            Items: items,
             Confirm: false,
             Token: AiDraft.nextToken(),
             Chat: chat.viewedChat
@@ -3256,6 +3280,9 @@ Item {
             tipOverhang: Math.max(0, (aiComposer.visible ? dockLayout.y + aiComposer.y : mainLayout.height) - y - height)
             onCopyRequested: message => chat.copyAnswer(message)
             onRateRequested: (message, value) => chat.rateAnswer(message, value)
+            canContinue: chat.offersContinue
+            continueReady: chat.maySend()
+            onContinueRequested: chat.continueAnswer()
             // Staged files and the question before sending take the greeting's place.
             readonly property bool greets: chat.stagedCount === 0 && !chat.shareNoticeOpen
             placeholderTitle: chat.phase === "ready" && greets ? "Bạn muốn hỏi gì?" : ""
