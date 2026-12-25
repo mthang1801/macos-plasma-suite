@@ -62,8 +62,10 @@ type Broker struct {
 	until          time.Time
 	logf           func(line string)
 	start          func(ctx context.Context, model, effort string) (*Run, error)
+	sup            *supervisor // nil: one worker
 	bus            *dbus.Conn
 	pipe           *os.File
+	pipeRun        int // the run the line goes to; under pipeMu
 	cancel         context.CancelFunc
 	panel          trialPanel
 	folders        folders.Set
@@ -78,6 +80,7 @@ type Broker struct {
 	dumpCmd        []string
 	microphoneCmd  func(ctx context.Context, dump []string) string
 	lockSubscribed bool
+	watching       sync.Once // the screen lock
 	screenLocked   bool
 	voiceCtx       context.Context
 	voiceCancel    context.CancelFunc
@@ -120,9 +123,9 @@ type Broker struct {
 	heldFresh    bool   // it has had no turn
 	spent        string // had no turn, but a stored conversation may name it
 	run          string // random, set with the history and never logged
-	// Answers that could not be saved, by conversation: one per turn at most,
-	// so never more than the turns of the trial.
-	kept map[string][]keptAnswer
+	// Answers that could not be saved, by conversation; keptLimit in all.
+	kept   map[string][]keptAnswer
+	keptNo int
 	// The answer that is being copied, part by part, so that the conversation is
 	// read once for all of them. Empty after the last part.
 	copying struct {
@@ -205,7 +208,7 @@ func (t *Broker) Dispatch(sender dbus.Sender, request string) (string, *dbus.Err
 		return string(data), nil
 	case strings.HasPrefix(request, "model:"), strings.HasPrefix(request, "effort:"):
 		kind, val, _ := strings.Cut(request, ":")
-		if (v.State != "ready" && v.State != "choose") || !t.hasCatalog || v.Recording != nil {
+		if (v.State != "ready" && v.State != "choose" && v.State != "idle") || !t.hasCatalog || v.Recording != nil || t.live != nil {
 			t.mu.Unlock()
 			return "", dbus.NewError("org.example.InvalidAction", nil)
 		}
@@ -225,27 +228,65 @@ func (t *Broker) Dispatch(sender dbus.Sender, request string) (string, *dbus.Err
 			return "", dbus.NewError("org.example.InvalidAction", nil)
 		}
 		msg := worker.Message{Kind: kind, Value: val}
-		open := t.modelNeedsOpenLocked()
-		if open {
-			t.opening = &openStep{chat: t.chat, value: t.session.ACP, state: v.State, model: &msg}
+		open, value, state := t.modelNeedsOpenLocked(), t.session.ACP, v.State
+		down := t.downLocked()
+		if down { // the next run sets it on the session it opens
+			if t.accessLocked() != "open" {
+				value = ""
+			}
+			open, state = true, "ready"
 		}
+		if open {
+			t.opening = &openStep{chat: t.chat, value: value, state: state, model: &msg, run: t.runLocked()}
+		}
+		if down {
+			t.opening.run = 0
+			if !t.needLocked() {
+				t.opening = nil
+				t.mu.Unlock()
+				return "", dbus.NewError("org.example.InvalidAction", nil)
+			}
+		}
+		t.touchLocked()
 		v.State = "connecting"
 		v.ModelNotice = ""
 		t.pendingModel = true
 		data, _ := marshalViewWire(t.copyViewWireLocked(true))
-		ask := t.openMsgLocked(t.session.ACP)
+		ask, n := t.openMsgLocked(value), t.runLocked()
 		t.mu.Unlock()
 		if open {
-			go t.post(ask)
+			if !down {
+				go t.post(n, ask)
+			}
 			return string(data), nil
 		}
-		if err := t.sendWorkerMsg(msg); err != nil {
+		if err := t.sendWorkerMsg(n, msg); err != nil {
 			notice := "[Không gửi được yêu cầu đổi mô hình.]"
 			if kind == "effort" {
 				notice = "[Không gửi được yêu cầu đổi mức suy luận.]"
 			}
-			return t.failWrite(notice), nil
+			return t.failWrite(n, notice), nil
 		}
+		return string(data), nil
+	case request == "warm" && t.sup != nil: // the owner is typing
+		if composeAllowedState(v.State) && !t.sup.cold {
+			t.wantLocked()
+		}
+		data, _ := json.Marshal(t.copyView())
+		t.mu.Unlock()
+		return string(data), nil
+	case request == "models" && t.sup != nil && composeAllowedState(v.State):
+		t.wantLocked()
+		data, _ := json.Marshal(t.copyView())
+		t.mu.Unlock()
+		return string(data), nil
+	case request == "retry" && v.State == "stopped":
+		s := t.sup
+		s.stopped, s.cold, s.deaths = false, false, nil
+		v.State = "idle"
+		t.wantLocked()
+		data, _ := json.Marshal(t.copyView())
+		t.mu.Unlock()
 		return string(data), nil
 	case request == "verified" && v.Model == "fixture" && v.Used == 3 && v.State == "ready":
 		t.log("smoke-pass")
@@ -256,9 +297,10 @@ func (t *Broker) Dispatch(sender dbus.Sender, request string) (string, *dbus.Err
 		t.reconnectLocked()
 		t.startAfresh, t.noSeparator = t.hist != nil, false
 		data, _ := json.Marshal(t.copyView())
+		n := t.runLocked()
 		t.mu.Unlock()
-		if err := t.sendWorkerMsg(worker.Message{Kind: "reset"}); err != nil {
-			return t.failWrite("[Không gửi được yêu cầu đặt lại.]"), nil
+		if err := t.sendWorkerMsg(n, worker.Message{Kind: "reset"}); err != nil {
+			return t.failWrite(n, "[Không gửi được yêu cầu đặt lại.]"), nil
 		}
 		return string(data), nil
 	case request == "logout" || request == "stop":
@@ -291,6 +333,11 @@ func validSession(value string) bool {
 func (t *Broker) event(e worker.Event) bool {
 	var saveModelPref, ask bool
 	var then func()
+	if t.sup != nil {
+		if handled, ok := t.runEvent(e); handled {
+			return ok
+		}
+	}
 	switch e.Kind {
 	case "delta", "done", "empty", "limit", "refused", "cancelled", "interrupted":
 		t.delivered(nil) // the worker answers only what it has
@@ -452,7 +499,7 @@ func (t *Broker) event(e worker.Event) bool {
 	if atLimit {
 		cleanDir, cleanPaths = t.takeStageCleanupLocked()
 	}
-	open := t.openMsgLocked("")
+	open, n := t.openMsgLocked(""), t.runLocked()
 	t.mu.Unlock()
 	if saveModelPref {
 		t.savePref()
@@ -462,7 +509,7 @@ func (t *Broker) event(e worker.Event) bool {
 		removeStageFiles(cleanDir, cleanPaths)
 	}
 	if ask {
-		t.post(open)
+		t.post(n, open)
 	}
 	if then != nil {
 		then()
@@ -476,9 +523,12 @@ type Config struct {
 	StateDir, RuntimeDir string // where history and settings, and where staged files, are kept
 	Limit, Used          int    // messages a worker takes and those gone already; a Limit of 0 is no limit
 	Until                time.Time
-	Now                  func() time.Time              // nil: time.Now
-	Log                  func(line string)             // fixed words only; nil: nothing is written
-	Owner                func(sender dbus.Sender) bool // who may call; nil: plasmashell
+	// ReleaseAfter, if set, starts the worker when it is first needed and lets it
+	// go that long after its last use. 0 is one worker for the life of the broker.
+	ReleaseAfter time.Duration
+	Now          func() time.Time              // nil: time.Now
+	Log          func(line string)             // fixed words only; nil: nothing is written
+	Owner        func(sender dbus.Sender) bool // who may call; nil: plasmashell
 	// Start starts the worker. Its ctx ends when the worker has to: at Until,
 	// at sign-out or with the broker.
 	Start func(ctx context.Context, model, effort string) (*Run, error)
@@ -499,15 +549,29 @@ func New(bus *dbus.Conn, c Config) *Broker {
 	t := newBroker(trialView{State: "login", Used: c.Used}, bus, nil, nil, c.StateDir, stageRoot)
 	t.name, t.limit, t.until, t.now = c.BusName, c.Limit, c.Until, c.Now
 	t.logf, t.ownerCheck, t.start = c.Log, c.Owner, c.Start
+	if c.ReleaseAfter > 0 {
+		t.sup = newSupervisor(c.ReleaseAfter)
+		t.view.State = "idle"
+		t.hasAudioCap = true // until a run says otherwise
+	}
 	return t
 }
 
-// Serve takes the bus name, runs one worker and serves until ctx ends or the
-// user signs out; the history stays readable after the worker. It returns the
-// exit code of the program.
+// Serve takes the bus name, runs one worker, or one at a time on need if
+// Config.ReleaseAfter is set, and serves until ctx ends or the user signs out;
+// the history stays readable after the worker. It returns the exit code of the
+// program.
 func (t *Broker) Serve(ctx context.Context) int {
 	alive, quit := context.WithCancel(ctx)
 	defer quit()
+	if t.sup != nil {
+		t.quit, t.sup.over = quit, alive
+		t.WatchScreenLock()
+		defer t.cleanupStaging()
+		return t.hold(alive, t.bus, filepath.Join(t.prefDir, "island-ai", "history"), func() int {
+			return t.supervise(alive)
+		})
+	}
 	work, cancel := context.WithCancel(alive)
 	if !t.until.IsZero() {
 		work, cancel = context.WithDeadline(alive, t.until)
@@ -540,8 +604,9 @@ func SignalContext() (context.Context, context.CancelFunc) {
 	return signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 }
 
-// WatchScreenLock ends recording and playback when the screen is locked.
-func (t *Broker) WatchScreenLock() { t.subscribeScreenLock() }
+// WatchScreenLock ends recording and playback when the screen is locked. It
+// takes effect once, however often it is called.
+func (t *Broker) WatchScreenLock() { t.watching.Do(t.subscribeScreenLock) }
 
 // VoiceOnly puts a broker that has no worker into the state in which a session
 // that takes clips leaves it, for a check of the audio path alone. done removes
@@ -560,13 +625,10 @@ func (t *Broker) log(line string) {
 	}
 }
 
-// full reports that a worker that has had used messages takes no more.
-func (t *Broker) full(used int) bool { return t.limit > 0 && used >= t.limit }
-
-// serveWorker passes on what one worker says until it ends, settles what that
-// leaves and returns the exit code. The broker itself goes on.
-func (t *Broker) serveWorker(broker, work context.Context, stop context.CancelFunc, pipe io.Reader, wait func() error) int {
-	failure := "transport"
+// readWorker passes on what a worker says until its line ends or it says what
+// cannot be, which stops it. It returns why it says it failed.
+func (t *Broker) readWorker(stop context.CancelFunc, pipe io.Reader) (failure string) {
+	failure = "transport"
 	scanner := bufio.NewScanner(pipe)
 	for scanner.Scan() {
 		if strings.HasPrefix(scanner.Text(), "ISLAND_ACP ") {
@@ -587,6 +649,16 @@ func (t *Broker) serveWorker(broker, work context.Context, stop context.CancelFu
 			break
 		}
 	}
+	return failure
+}
+
+// full reports that a worker that has had used messages takes no more.
+func (t *Broker) full(used int) bool { return t.limit > 0 && used >= t.limit }
+
+// serveWorker passes on what one worker says until it ends, settles what that
+// leaves and returns the exit code. The broker itself goes on.
+func (t *Broker) serveWorker(broker, work context.Context, stop context.CancelFunc, pipe io.Reader, wait func() error) int {
+	failure := t.readWorker(stop, pipe)
 	err := wait()
 	expired := errors.Is(work.Err(), context.DeadlineExceeded)
 	stop()

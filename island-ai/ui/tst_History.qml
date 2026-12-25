@@ -6900,8 +6900,13 @@ Item {
             compare(chat.queuedCount, 0, "no history request may remain queued")
             compare(findByName(chat, "aiDeferredHistoryTimer", [], true), null, "deferredHistoryTimer must be removed")
             const timers = findTimers(chat, [], [])
-            for (let i = 0; i < timers.length; ++i)
-                verify(!timers[i].running, "no timer may keep running: " + timers[i].objectName)
+            for (let i = 0; i < timers.length; ++i) {
+                // A one-shot of no length may just have been started again.
+                if (timers[i].objectName === "tailLayout")
+                    tryCompare(timers[i], "running", false, 500)
+                else
+                    verify(!timers[i].running, "no timer may keep running: " + timers[i].objectName)
+            }
             // Destroying the tab on the tick after closeHistory(true) must not throw a null-context TypeError.
             scene.queuedReplies = [{ isError: false, value: historyListJson([historyRowObj(1, "Last", "today")], { rev: 1 }) }]
             chat.openHistory()
@@ -13138,6 +13143,704 @@ Item {
             compare(timer.interval, 250)
             exporter.apply(null)
             compare(timer.running, false, "no poll is left for an export that is gone")
+        }
+
+        // ---- A broker that starts the CLI when it is needed ----
+
+        function lazyFieldsWith(extra) {
+            const fields = { Lazy: true, Unlimited: true, Used: 0 }
+            return Object.assign(fields, extra || {})
+        }
+
+        function answered() {
+            return question([{ ID: 2, Conversation: 1, Role: "assistant", Kind: "text", Text: "Câu trả lời",
+                               Message: 2, Status: "done" }])
+        }
+
+        function lazyChat(state, blocks, extra) {
+            scene.pollReply = null
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            showPage(chat, state || "idle", 1, "chat-a", blocks || answered(), lazyFieldsWith(extra))
+            scene.sentRequests = []
+            return chat
+        }
+
+        function test_an_idle_broker_looks_ready() {
+            const chat = lazyChat()
+            compare(chat.phase, "ready")
+            compare(chat.statusEntry.text, "Sẵn sàng", "messages are not counted")
+            const composer = findComposer(chat, [])
+            composer.text = "xin chào"
+            verify(chat.maySend())
+            compare(findByName(chat, "aiStatusStrip", [], false), null)
+        }
+
+        function test_typing_asks_for_the_cli_once_in_a_while() {
+            const chat = lazyChat()
+            const composer = findComposer(chat, [])
+            const warms = () => scene.sentRequests.filter(r => r === "warm").length
+            composer.text = "   "
+            compare(warms(), 0, "nothing is written yet")
+            composer.text = "x"
+            compare(warms(), 1)
+            composer.text = "xin"
+            compare(warms(), 1, "not on every key")
+            chat.warmedAt -= 5000
+            composer.text = "xin chào"
+            compare(warms(), 2)
+            verify(!chat.pending, "Send does not wait for it")
+        }
+
+        function test_a_broker_with_one_worker_is_not_asked_to_start_it() {
+            scene.pollReply = null
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            showPage(chat, "ready", 1, "chat-a", answered())
+            scene.sentRequests = []
+            findComposer(chat, []).text = "xin chào"
+            wait(20)
+            verify(scene.sentRequests.indexOf("warm") === -1)
+            compare(chat.statusEntry.text, "1/5  ·  Sẵn sàng")
+        }
+
+        function test_a_cli_on_its_way_is_watched() {
+            const chat = lazyChat()
+            scene.queuedReplies = [{ value: viewReply("idle", 1, "chat-a", lazyFieldsWith({ Starting: true })) }]
+            findComposer(chat, []).text = "x"
+            const timer = findByName(chat, "aiPollTimer", [], true)
+            tryVerify(() => timer.running, 1000)
+            compare(timer.interval, 900)
+        }
+
+        function test_a_stopped_broker_offers_to_try_again() {
+            const chat = lazyChat()
+            const composer = findComposer(chat, [])
+            composer.text = "giữ lại"
+            showPage(chat, "stopped", 1, "chat-a", answered(), lazyFieldsWith())
+            const strip = findByName(chat, "aiStatusStrip", [], false)
+            compare(strip.text, "Gemini đã dừng nhiều lần liên tiếp.")
+            compare(composer.text, "giữ lại")
+            verify(!chat.maySend())
+            scene.sentRequests = []
+            const actions = visibleActions(chat)
+            compare(actions.map(b => b.text), ["Thử lại"])
+            actions[0].clicked()
+            tryVerify(() => scene.sentRequests.indexOf("retry") !== -1, 1000)
+        }
+
+        function test_a_message_that_no_cli_took_stays() {
+            const chat = lazyChat()
+            const composer = findComposer(chat, [])
+            composer.text = "giữ lại"
+            let token = ""
+            const refused = req => ({ value: viewReply("idle", 1, "chat-a",
+                lazyFieldsWith({ Turn: { Token: token, State: "refused", Reason: "start" } })) })
+            scene.queuedReplies = [{ fn: req => {
+                token = req === "warm" ? token : JSON.parse(req.slice(5)).Token
+                return refused(req)
+            } }]
+            chat.submit()
+            tryCompare(chat, "pending", false, 2000)
+            waitForPolish(popupLayout)
+            compare(findByName(chat, "aiStatusStrip", [], false).text,
+                    "Chưa mở được Gemini. Tin nhắn chưa được gửi và vẫn còn ở dưới.")
+            compare(composer.text, "giữ lại")
+            compare(chat.phase, "ready")
+        }
+
+        function test_the_model_chip_asks_an_idle_broker_for_the_list() {
+            const chat = lazyChat("idle", answered(), { Models: undefined, Efforts: undefined })
+            const chip = findByName(chat, "aiModelChip", [], false)
+            verify(chip.enabled)
+            chip.clicked()
+            tryVerify(() => scene.sentRequests.indexOf("models") !== -1, 1000)
+        }
+
+        function test_helper_gone_keeps_page() {
+            const chat = lazyChat()
+            const composer = findComposer(chat, [])
+            composer.text = "đang viết dở"
+            const panel = findAgentPanel(chat, [])
+            const rows = panel.committedCount
+            scene.sentRequests = []
+            chat.serviceChanged(false)
+            waitForPolish(popupLayout)
+            wait(60)
+            compare(panel.committedCount, rows)
+            compare(chat.phase, "ready")
+            compare(composer.text, "đang viết dở")
+            compare(chat.viewedChat, "chat-a")
+            // Nothing asks by itself: a call would start the helper.
+            chat.pollNow()
+            chat.schedulePoll(true)
+            wait(60)
+            compare(scene.sentRequests, [])
+            compare(findByName(chat, "aiPollTimer", [], true).running, false)
+        }
+
+        // The new helper starts with an empty new conversation.
+        function helperThatComesBack(seen, blocks) {
+            const page = blocks || answered()
+            let opened = false
+            return { fn: req => {
+                seen.push(req)
+                const chatId = opened ? "chat-a" : ""
+                if (req === "chat-open:chat-a") {
+                    opened = true
+                    return { value: viewReply("idle", 2, "chat-a", lazyFieldsWith()) }
+                }
+                if (req.indexOf("poll:") === 0)
+                    return { value: pollViewReply("idle", opened ? 2 : 1, opened ? "chat-a" : "",
+                        (opened ? page.length : 0) + ":0", opened ? page : [], lazyFieldsWith()) }
+                return { value: viewReply("connecting", opened ? 2 : 1, opened ? "chat-a" : "", lazyFieldsWith()) }
+            } }
+        }
+
+        function test_reopens_same_conversation() {
+            const chat = lazyChat()
+            const panel = findAgentPanel(chat, [])
+            const rows = panel.committedCount
+            findComposer(chat, []).text = "tiếp"
+            chat.serviceChanged(false)
+            const seen = []
+            scene.pollReply = helperThatComesBack(seen)
+            scene.queuedReplies = [scene.pollReply, scene.pollReply, scene.pollReply]
+            chat.submit()
+            tryVerify(() => seen.some(r => r.indexOf("turn:") === 0), 2000)
+            // The service appears while the calls are on their way.
+            chat.serviceChanged(true)
+            compare(seen.filter(r => r !== "warm")[0], "chat-open:chat-a", "the conversation first")
+            compare(seen.filter(r => r === "chat-open:chat-a").length, 1)
+            const turn = seen.find(r => r.indexOf("turn:") === 0)
+            compare(JSON.parse(turn.slice(5)).Chat, "chat-a")
+            tryCompare(panel, "committedCount", rows, 2000)
+            compare(chat.viewedChat, "chat-a")
+        }
+
+        function test_a_helper_that_comes_back_by_itself_gets_the_conversation_back() {
+            const chat = lazyChat()
+            const panel = findAgentPanel(chat, [])
+            const rows = panel.committedCount
+            chat.serviceChanged(false)
+            const seen = []
+            scene.pollReply = helperThatComesBack(seen)
+            scene.queuedReplies = [scene.pollReply]
+            chat.serviceChanged(true)
+            tryVerify(() => seen.length >= 2, 2000)
+            compare(seen[0], "chat-open:chat-a")
+            tryCompare(panel, "committedCount", rows, 2000)
+        }
+
+        // The broker goes before it has answered the call that carries a message.
+        function test_a_message_on_its_way_when_the_helper_goes_is_not_sent_again() {
+            const chat = lazyChat()
+            const composer = findComposer(chat, [])
+            composer.text = "đang gửi"
+            scene.holdReplies = true
+            chat.submit()
+            tryVerify(() => scene.sentRequests.some(r => r.indexOf("turn:") === 0), 2000)
+            chat.serviceChanged(false)
+            compare(composer.text, "đang gửi", "still there to send")
+            scene.holdReplies = false
+            const seen = []
+            scene.pollReply = helperThatComesBack(seen)
+            scene.queuedReplies = [scene.pollReply]
+            chat.serviceChanged(true)
+            tryVerify(() => chat.hasHydrated && !chat.pending && !chat.sendLocked, 2000)
+            wait(60)
+            compare(seen.filter(r => r.indexOf("turn:") === 0).length, 0, "the tab sends nothing by itself")
+            compare(composer.text, "đang gửi")
+            verify(chat.maySend())
+        }
+
+        // The helper goes while a message is on its way: the one that had it may
+        // have stored it.
+        function crashedWhileSending(text) {
+            const chat = lazyChat()
+            findComposer(chat, []).text = text
+            scene.holdReplies = true
+            chat.submit()
+            tryVerify(() => turnCalls() === 1, 2000)
+            chat.serviceChanged(false)
+            scene.holdReplies = false
+            return chat
+        }
+
+        function turnCalls() {
+            return scene.sentRequests.filter(r => r.indexOf("turn:") === 0).length
+        }
+
+        function storedAs(text) {
+            return answered().concat([{ ID: 3, Conversation: 1, Role: "user", Kind: "text", Text: text, Message: 3 }])
+        }
+
+        // A press on Send then only asks for the page, which decides.
+        function pressAfterCrash(chat, page) {
+            const seen = []
+            scene.pollReply = helperThatComesBack(seen, page)
+            scene.queuedReplies = [scene.pollReply]
+            verify(findByName(chat, "aiSend", [], false).enabled, "Send can be pressed")
+            chat.submit()
+            tryVerify(() => chat.hasHydrated && !chat.pending && !chat.turnUnsettled, 2000)
+            wait(60)
+            compare(seen.filter(r => r !== "warm")[0], "chat-open:chat-a")
+        }
+
+        function test_a_message_the_helper_had_stored_is_not_sent_twice() {
+            const chat = crashedWhileSending("đang gửi")
+            pressAfterCrash(chat, storedAs("đang gửi"))
+            compare(turnCalls(), 1, "the one the old helper had")
+            compare(findAgentPanel(chat, []).committedCount, 3, "it stands in the page")
+            compare(findComposer(chat, []).text, "", "and the draft is cleared")
+        }
+
+        function test_a_message_the_helper_had_not_stored_can_be_sent() {
+            const chat = crashedWhileSending("đang gửi")
+            pressAfterCrash(chat, answered())
+            compare(turnCalls(), 1, "the press sent nothing")
+            compare(findComposer(chat, []).text, "đang gửi")
+            verify(chat.maySend())
+            chat.submit()
+            tryVerify(() => turnCalls() === 2 && !chat.pending, 2000)
+            wait(60)
+            compare(turnCalls(), 2, "one for the helper that had lost it, one for the new one")
+        }
+
+        // The same words said earlier are not the lost message, and its files are
+        // named under it.
+        function test_a_lost_message_is_known_by_its_place_in_the_page() {
+            const chat = crashedWhileSending("Câu hỏi còn đọc được")
+            pressAfterCrash(chat, answered())
+            compare(findComposer(chat, []).text, "Câu hỏi còn đọc được")
+            const other = crashedWhileSending("xem tệp")
+            pressAfterCrash(other, storedAs("xem tệp\n📎 a.txt"))
+            compare(findComposer(other, []).text, "")
+        }
+
+        // A service that cannot start says nothing of a message an earlier one had.
+        function test_a_lost_message_waits_for_a_page_that_can_be_read() {
+            const chat = crashedWhileSending("đang gửi")
+            scene.queuedReplies = [cannotStart]
+            chat.submit()
+            tryVerify(() => !chat.pending && chat.dockNoticeLines.length > 0, 2000)
+            compare(chat.dockNoticeLines[0], "Island AI đang tắt.")
+            compare(findComposer(chat, []).text, "đang gửi")
+            pressAfterCrash(chat, storedAs("đang gửi"))
+            compare(turnCalls(), 1)
+            compare(findComposer(chat, []).text, "")
+        }
+
+        function test_a_lost_message_does_not_lock_another_conversation() {
+            const chat = crashedWhileSending("đang gửi")
+            const fields = lazyFieldsWith()
+            scene.pollReply = { fn: req => ({ value: pollViewReply("idle", 3, "", "0:0", [], fields) }) }
+            scene.queuedReplies = [{ value: viewReply("idle", 2, "chat-a", fields) },
+                                   { value: viewReply("idle", 3, "", fields) }]
+            verify(chat.enqueue("chat-new"))
+            tryVerify(() => chat.viewedChat === "" && chat.hasHydrated && !chat.pending, 2000)
+            findComposer(chat, []).text = "chuyện khác"
+            verify(chat.maySend())
+            chat.submit()
+            tryVerify(() => turnCalls() === 2, 2000)
+        }
+
+        // A conversation that already has the words which are then lost.
+        function saidBefore(words) {
+            return [{ ID: 1, Conversation: 1, Role: "user", Kind: "text", Text: words, Message: 1 },
+                    { ID: 2, Conversation: 1, Role: "assistant", Kind: "text", Text: "Đây", Message: 2,
+                      Status: "done" }]
+        }
+
+        // The reply to a turn that is never delivered: the helper goes first.
+        function dieOnTurn(chatId, view) {
+            return { fn: req => {
+                scene.holdReplies = true
+                return { value: viewReply("connecting", view, chatId, lazyFieldsWith()) }
+            } }
+        }
+
+        function test_a_press_that_revives_the_helper_does_not_count_earlier_words() {
+            const chat = lazyChat("idle", saidBefore("tiếp"))
+            chat.warmedAt = Date.now() // typing asks for nothing here
+            findComposer(chat, []).text = "tiếp"
+            chat.serviceChanged(false)
+            const seen = []
+            scene.pollReply = helperThatComesBack(seen, saidBefore("tiếp"))
+            scene.queuedReplies = [scene.pollReply, dieOnTurn("chat-a", 2)]
+            chat.submit()
+            tryVerify(() => turnCalls() === 1, 2000)
+            chat.serviceChanged(false)
+            scene.holdReplies = false
+            pressAfterCrash(chat, saidBefore("tiếp"))
+            compare(findComposer(chat, []).text, "tiếp", "the message was never stored")
+            compare(turnCalls(), 1)
+        }
+
+        function test_a_send_before_the_first_page_does_not_count_earlier_words() {
+            const chat = lazyChat()
+            const fields = lazyFieldsWith()
+            const page = pollViewReply("idle", 2, "chat-b", "2:0", saidBefore("tiếp"), fields)
+            scene.pollReply = { value: page }
+            scene.queuedReplies = [{ value: viewReply("idle", 2, "chat-b", fields) },
+                                   dieOnTurn("chat-b", 2)]
+            const timer = findByName(chat, "aiPollTimer", [], true)
+            verify(chat.enqueue("chat-open:chat-b"))
+            // Before the page of that conversation is asked for.
+            tryVerify(() => chat.viewedChat === "chat-b" && !chat.pending, 2000)
+            timer.stop()
+            compare(findAgentPanel(chat, []).committedCount, 0)
+            chat.warmedAt = Date.now()
+            findComposer(chat, []).text = "tiếp"
+            chat.submit()
+            tryVerify(() => turnCalls() === 1, 2000)
+            chat.serviceChanged(false)
+            scene.holdReplies = false
+            scene.queuedReplies = [{ value: viewReply("idle", 2, "chat-b", fields) }]
+            chat.submit()
+            tryVerify(() => chat.hasHydrated && !chat.pending && !chat.turnUnsettled, 2000)
+            compare(findComposer(chat, []).text, "tiếp", "the message was never stored")
+            compare(turnCalls(), 1)
+        }
+
+        // The page of the tab went "offline" before it saw the helper go.
+        function test_a_message_lost_while_the_page_was_offline_is_not_sent_twice() {
+            const chat = lazyChat()
+            findComposer(chat, []).text = "đang gửi"
+            chat.serviceOwned = true
+            scene.queuedReplies = [{ isError: true, value: "",
+                                     error: { name: "org.freedesktop.DBus.Error.NoReply" } }]
+            chat.submit()
+            tryVerify(() => turnCalls() === 1 && !chat.pending, 2000)
+            compare(chat.phase, "offline")
+            scene.pollReply = { value: pollViewReply("idle", 1, "chat-a", "3:0", storedAs("đang gửi"),
+                                                     lazyFieldsWith()) }
+            chat.serviceChanged(true)
+            tryVerify(() => chat.hasHydrated && !chat.pending && !chat.turnUnsettled, 2000)
+            compare(findComposer(chat, []).text, "")
+            compare(turnCalls(), 1)
+        }
+
+        // The helper lives and still holds the message: nothing is decided yet.
+        function test_a_slow_helper_that_still_has_the_message_keeps_it() {
+            const chat = lazyChat()
+            findComposer(chat, []).text = "đang gửi"
+            chat.serviceOwned = true
+            scene.queuedReplies = [{ isError: true, value: "",
+                                     error: { name: "org.freedesktop.DBus.Error.NoReply" } }]
+            chat.submit()
+            tryVerify(() => turnCalls() === 1 && !chat.pending, 2000)
+            const turn = JSON.parse(scene.sentRequests.find(r => r.indexOf("turn:") === 0).slice(5))
+            const holds = lazyFieldsWith({ Turn: { Token: turn.Token, State: "opening" } })
+            scene.pollReply = { value: pollViewReply("connecting", 1, "chat-a", "2:0", answered(), holds) }
+            chat.serviceChanged(true)
+            tryVerify(() => chat.hasHydrated, 2000)
+            wait(60)
+            verify(chat.turnUnsettled, "the helper still has it")
+            verify(!chat.maySend())
+            compare(findComposer(chat, []).text, "đang gửi")
+        }
+
+        // The tab is loaded anew, and the helper that had the message is gone too.
+        function test_a_message_lost_with_a_tab_loaded_anew_is_not_sent_twice() {
+            const first = lazyChat()
+            findComposer(first, []).text = "đang gửi"
+            scene.holdReplies = true
+            first.submit()
+            tryVerify(() => turnCalls() === 1, 2000)
+            scene.holdReplies = false
+            scene.sentRequests = []
+            scene.pollReply = { value: pollViewReply("idle", 1, "chat-a", "3:0", storedAs("đang gửi"),
+                                                     lazyFieldsWith()) }
+            const chat = loadChat(true)
+            tryVerify(() => chat.hasHydrated && !chat.pending && !chat.turnUnsettled, 2000)
+            compare(findComposer(chat, []).text, "")
+            compare(turnCalls(), 0)
+        }
+
+        // The tab is loaded anew while the helper lives on without the message.
+        function test_a_tab_loaded_anew_gives_back_a_message_no_helper_took() {
+            const first = lazyChat()
+            findComposer(first, []).text = "chưa đến"
+            scene.holdReplies = true
+            first.submit()
+            tryVerify(() => turnCalls() === 1, 2000)
+            scene.holdReplies = false
+            scene.pollReply = { value: pollViewReply("idle", 1, "chat-a", "2:0", answered(), lazyFieldsWith()) }
+            const chat = loadChat(true)
+            tryVerify(() => chat.hasHydrated && !chat.pending && !chat.turnUnsettled, 2000)
+            compare(findComposer(chat, []).text, "chưa đến")
+            verify(chat.maySend())
+        }
+
+        // A helper with these pages, by conversation. One that "takes" keeps a
+        // turn waiting and names it in every reply; a new one knows nothing of it.
+        function helperOf(pages, chatId, takes) {
+            let view = 1
+            let token = ""
+            return { fn: req => {
+                if (takes && req.indexOf("turn:") === 0)
+                    token = JSON.parse(req.slice(5)).Token
+                if (req.indexOf("chat-open:") === 0 || req === "chat-new") {
+                    chatId = req === "chat-new" ? "" : req.slice(10)
+                    ++view
+                }
+                const fields = lazyFieldsWith(token ? { Turn: { Token: token, State: "opening" } } : {})
+                const state = token ? "connecting" : "idle"
+                const page = pages[chatId] || []
+                return { value: req.indexOf("poll:") === 0
+                    ? pollViewReply(state, view, chatId, page.length + ":0", page, fields)
+                    : viewReply(state, view, chatId, fields) }
+            } }
+        }
+
+        function serve(helper) {
+            scene.pollReply = helper
+            scene.queuedReplies = Array(8).fill(helper)
+        }
+
+        function goTo(chat, chatId) {
+            verify(chat.enqueue(chatId ? "chat-open:" + chatId : "chat-new"))
+            tryVerify(() => chat.viewedChat === chatId && chat.hasHydrated && !chat.pending, 3000)
+            wait(60)
+        }
+
+        // "words" wait in the conversation "from" while chat-b is read, the helper
+        // goes, and the next one has these pages.
+        function lostBehindAnotherPage(from, words, pages) {
+            const first = helperOf({ "": [], "chat-a": answered(), "chat-b": pages["chat-b"] }, from, true)
+            scene.pollReply = null
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            showPage(chat, "idle", 1, from, from ? answered() : [], lazyFieldsWith())
+            serve(first)
+            chat.warmedAt = Date.now()
+            findComposer(chat, []).text = words
+            chat.submit()
+            tryVerify(() => chat.turnState === "opening", 3000)
+            goTo(chat, "chat-b")
+            chat.serviceChanged(false)
+            serve(helperOf(pages, "", false))
+            chat.serviceChanged(true)
+            tryVerify(() => chat.viewedChat === "chat-b" && chat.hasHydrated && !chat.pending, 3000)
+            wait(60)
+            return chat
+        }
+
+        function test_another_page_does_not_decide_a_lost_first_message() {
+            const chat = lostBehindAnotherPage("", "xin chào", { "chat-b": saidBefore("xin chào") })
+            goTo(chat, "")
+            compare(findComposer(chat, []).text, "xin chào", "the message was never stored")
+        }
+
+        function test_another_page_does_not_decide_a_lost_message() {
+            const other = [{ ID: 1, Conversation: 1, Role: "user", Kind: "text", Text: "tiếp", Message: 3 }]
+            const chat = lostBehindAnotherPage("chat-a", "tiếp", { "chat-a": answered(), "chat-b": other })
+            goTo(chat, "chat-a")
+            compare(findComposer(chat, []).text, "tiếp", "the message was never stored")
+        }
+
+        function test_another_page_does_not_keep_a_stored_message_as_a_draft() {
+            const chat = lostBehindAnotherPage("chat-a", "tiếp",
+                                               { "chat-a": storedAs("tiếp"), "chat-b": saidBefore("khác") })
+            goTo(chat, "chat-a")
+            compare(findComposer(chat, []).text, "", "it stands in the page")
+        }
+
+        function test_reopening_keeps_the_place_read() {
+            const chat = lazyChat("idle", longTalk())
+            const list = findByName(chat, "transcript", [], false)
+            list.contentY -= 150
+            waitForPolish(popupLayout)
+            wait(60)
+            const panel = findAgentPanel(chat, [])
+            verify(!panel.atTail, "the reader is up in the page")
+            const row = list.indexAt(1, list.contentY + 1)
+            const offset = () => list.itemAtIndex(row).mapToItem(list, 0, 0).y
+            const before = offset()
+            chat.serviceChanged(false)
+            const seen = []
+            scene.pollReply = helperThatComesBack(seen, longTalk())
+            scene.queuedReplies = [scene.pollReply]
+            chat.serviceChanged(true)
+            tryVerify(() => chat.hasHydrated && !chat.pending && panel.committedCount === longTalk().length, 2000)
+            waitForPolish(popupLayout)
+            wait(100)
+            fuzzyCompare(offset(), before, 1)
+            verify(!panel.atTail)
+        }
+
+        function test_typing_after_the_helper_went_brings_the_conversation_back() {
+            const chat = lazyChat()
+            chat.serviceChanged(false)
+            const seen = []
+            scene.pollReply = helperThatComesBack(seen)
+            scene.queuedReplies = [scene.pollReply]
+            findComposer(chat, []).text = "x"
+            tryVerify(() => seen.length >= 2, 2000)
+            compare(seen[0], "chat-open:chat-a")
+            tryCompare(findComposer(chat, []), "text", "x")
+        }
+
+        function test_opening_the_tab_again_brings_the_conversation_back() {
+            const chat = lazyChat()
+            chat.serviceChanged(false)
+            const seen = []
+            scene.pollReply = helperThatComesBack(seen)
+            scene.queuedReplies = [scene.pollReply]
+            chat.visible = false
+            wait(20)
+            compare(seen, [])
+            chat.visible = true
+            tryVerify(() => seen.length >= 2, 2000)
+            compare(seen[0], "chat-open:chat-a")
+        }
+
+        // Opening the history asks the service for its list, which starts it again.
+        function test_the_history_stays_open_while_the_conversation_comes_back() {
+            const chat = lazyChat()
+            chat.serviceChanged(false)
+            chat.openHistory()
+            verify(chat.historyOpen)
+            const seen = []
+            scene.pollReply = helperThatComesBack(seen)
+            scene.queuedReplies = [scene.pollReply]
+            chat.serviceChanged(true)
+            tryVerify(() => seen.indexOf("chat-open:chat-a") !== -1 && !chat.pending, 2000)
+            wait(40)
+            verify(chat.historyOpen, "the page the user opened is still there")
+        }
+
+        function test_files_that_went_with_the_helper_are_said_to_be_lost() {
+            const chat = lazyChat("idle", answered(), { Items: [{ ID: "i1", Kind: "text", Name: "a.txt", Bytes: 3, Warn: "", Thumb: "" }] })
+            tryCompare(chat, "stagedCount", 1)
+            chat.serviceChanged(false)
+            compare(chat.stagedCount, 0)
+            compare(chat.dockNoticeLines[0], "Dịch vụ đã tắt nên tệp đính kèm đã mất. Hãy đính kèm lại.")
+        }
+
+        readonly property var cannotStart: ({ isError: true, value: "",
+                                              error: { name: "org.freedesktop.systemd1.UnitMasked" } })
+
+        // What a stopping helper says last: the answer is cut, the conversation open.
+        function test_after_a_helper_stopped_during_an_answer_typing_brings_it_back() {
+            const cut = question([{ ID: 2, Conversation: 1, Role: "assistant", Kind: "text", Text: "Câu trả lời dở",
+                                    Message: 2, Status: "interrupted" }])
+            const chat = lazyChat("idle", cut)
+            chat.serviceChanged(false)
+            const composer = findComposer(chat, [])
+            compare(composer.readOnly, false)
+            const seen = []
+            scene.pollReply = helperThatComesBack(seen, cut)
+            scene.queuedReplies = [scene.pollReply]
+            composer.text = "tiếp"
+            tryVerify(() => seen.length >= 1, 2000)
+            compare(seen[0], "chat-open:chat-a")
+        }
+
+        function test_a_service_that_cannot_start_keeps_the_page() {
+            const chat = lazyChat()
+            const panel = findAgentPanel(chat, [])
+            const rows = panel.committedCount
+            const composer = findComposer(chat, [])
+            composer.text = "xin chào"
+            scene.queuedReplies = [cannotStart]
+            chat.submit()
+            tryVerify(() => !chat.pending && chat.dockNoticeLines.length > 0, 2000)
+            compare(chat.dockNoticeLines[0], "Island AI đang tắt.")
+            compare(chat.phase, "ready")
+            compare(panel.committedCount, rows)
+            compare(composer.text, "xin chào")
+            verify(chat.maySend(), "Send can be pressed again")
+            // And it is taken once the service starts.
+            const seen = []
+            scene.sentRequests = []
+            scene.pollReply = helperThatComesBack(seen)
+            scene.queuedReplies = [scene.pollReply, scene.pollReply]
+            chat.submit()
+            tryVerify(() => seen.some(r => r.indexOf("turn:") === 0), 2000)
+            compare(seen[0], "chat-open:chat-a")
+            compare(chat.dockNoticeLines.indexOf("Island AI đang tắt."), -1)
+        }
+
+        // A reply that does not come from a helper that lives is no sign of one
+        // that cannot start.
+        function test_a_slow_service_is_not_taken_for_one_that_cannot_start() {
+            const chat = lazyChat("idle", answered(), { Items: [{ ID: "i1", Kind: "text", Name: "a.txt", Bytes: 3, Warn: "", Thumb: "" }] })
+            tryCompare(chat, "stagedCount", 1)
+            chat.serviceOwned = true
+            chat.warmedAt = Date.now() // typing asks for nothing here
+            scene.queuedReplies = [{ isError: true, value: "", error: { name: "org.freedesktop.DBus.Error.NoReply" } }]
+            findComposer(chat, []).text = "lâu"
+            chat.submit()
+            tryVerify(() => scene.sentRequests.some(r => r.indexOf("turn:") === 0) && !chat.pending, 2000)
+            wait(40)
+            compare(chat.dockNoticeLines.indexOf("Island AI đang tắt."), -1)
+            compare(chat.dockNoticeLines.filter(l => l.indexOf("đã mất") !== -1).length, 0)
+            compare(chat.phase, "offline", "as a lost broker was always shown")
+        }
+
+        // Typing asks for the service again, not once for every key.
+        function test_typing_does_not_hammer_a_service_that_cannot_start() {
+            const chat = lazyChat()
+            chat.serviceChanged(false)
+            const composer = findComposer(chat, [])
+            scene.sentRequests = []
+            scene.queuedReplies = [cannotStart, cannotStart, cannotStart]
+            composer.text = "x"
+            tryVerify(() => !chat.pending && chat.dockNoticeLines.length > 0, 2000)
+            compare(chat.dockNoticeLines[0], "Island AI đang tắt.")
+            composer.text = "xi"
+            composer.text = "xin"
+            wait(40)
+            compare(scene.sentRequests.length, 1)
+            compare(composer.text, "xin")
+        }
+
+        function test_a_clip_that_cannot_be_taken_is_said() {
+            const chat = lazyChat()
+            const clip = { ID: "r1", Kind: "audio", Name: "Ghi âm 1.wav", Bytes: 4, Warn: "", Thumb: "", Seconds: 1 }
+            showPage(chat, "idle", 1, "chat-a", answered(), lazyFieldsWith({ Items: [clip], VoiceNotice: "audio" }))
+            compare(chat.phase, "ready")
+            compare(chat.dockNoticeLines[0], "Gemini này không nhận ghi âm. Bỏ đoạn ghi rồi gửi.")
+            chat.warmedAt = Date.now() // typing asks for nothing here
+            scene.queuedReplies = [{ fn: req => {
+                const turn = { Token: JSON.parse(req.slice(5)).Token, State: "refused", Reason: "audio" }
+                return { value: viewReply("ready", 1, "chat-a", lazyFieldsWith({ Items: [clip], Turn: turn })) }
+            } }]
+            findComposer(chat, []).text = "nghe"
+            chat.submit()
+            tryVerify(() => findByName(chat, "aiStatusStrip", [], false) !== null, 2000)
+            const strip = findByName(chat, "aiStatusStrip", [], false)
+            compare(findByName(strip, "aiStripText", [], false).text,
+                    "Gemini này không nhận ghi âm. Tin nhắn chưa được gửi và vẫn còn ở dưới.")
+        }
+
+        // The recording is offered before any CLI has started.
+        function test_an_idle_broker_offers_to_record() {
+            scene.pollReply = null
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            tryCompare(chat, "pending", false, 2000)
+            const audio = lazyFieldsWith({ Audio: true })
+            const found = lazyFieldsWith({ Audio: true, CanRecord: true })
+            scene.sentRequests = []
+            scene.queuedReplies = [{ value: pollViewReply("idle", 1, "chat-a", "1:0", answered(), audio) },
+                                   { value: viewReply("idle", 1, "chat-a", found) }]
+            chat.pollNow()
+            tryVerify(() => scene.sentRequests.indexOf("rec-check") !== -1 && !chat.pending, 2000)
+            const mic = findByName(chat, "aiMic", [], false)
+            tryCompare(mic, "enabled", true)
+        }
+
+        function test_a_broker_with_one_worker_clears_the_page_when_it_goes() {
+            scene.pollReply = null
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            showPage(chat, "ready", 1, "chat-a", answered())
+            chat.serviceChanged(false)
+            compare(chat.phase, "offline")
+            compare(findAgentPanel(chat, []).committedCount, 0)
         }
     }
 }

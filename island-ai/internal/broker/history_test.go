@@ -48,6 +48,9 @@ type chatReply struct {
 	Run                       string
 	Turn                      struct{ Token, State, Reason string }
 	Carried                   bool
+	Lazy, Unlimited, Starting bool
+	Recording                 *recView
+	VoiceNotice               string
 	Next, Delta               string
 	More                      bool
 	Blocks                    []chatBlock
@@ -3170,6 +3173,9 @@ func TestHistoryStartsNoProcess(t *testing.T) {
 	// An answer is blocked in the worker; list must not wait for it.
 	r.turn("đang chạy")
 	r.until("streaming", func(c chatReply) bool { return c.State == "streaming" })
+	// The write has returned: the agent may not have logged the prompt yet, and
+	// the "send" may not be in posted() yet.
+	eventuallyVoice(t, func() bool { return a.count("session/prompt", "") == 1 && strings.Contains(r.kinds(0), "send") })
 	before, reqs := len(r.posted()), len(a.requests())
 	_, list := r.mustList("", false, "")
 	if len(list.Rows) != 2 {

@@ -823,6 +823,32 @@ Item {
         autoScrolling = false
     }
 
+    // Where a reader who is not at the end is: a row and the way into it, or
+    // null. readFrom brings them back after the page was read anew.
+    function readingAt() {
+        if (atTail)
+            return null
+        const row = transcript.indexAt(1, transcript.contentY + 1)
+        const item = row >= 0 ? transcript.itemAtIndex(row) : null
+        return item ? { row: row, into: transcript.contentY - item.y } : null
+    }
+
+    function readFrom(place) {
+        if (!place || place.row >= blockModel.count)
+            return
+        autoScrolling = true
+        atTail = false
+        transcript.forceLayout()
+        transcript.positionViewAtIndex(place.row, ListView.Beginning)
+        transcript.forceLayout()
+        const item = transcript.itemAtIndex(place.row)
+        if (item)
+            transcript.contentY = Math.min(maxContentY(), item.y + place.into)
+        lastContentY = transcript.contentY
+        autoScrolling = false
+        atTail = endShown()
+    }
+
     function maxContentY() {
         const minY = transcript.originY - transcript.topMargin
         return Math.max(minY, transcript.originY + transcript.contentHeight + transcript.bottomMargin - transcript.height)
@@ -996,6 +1022,30 @@ Item {
         scheduleTailLayout()
     }
 
+    // The number of the last message in the page.
+    function lastAsked() {
+        let n = 0
+        for (let i = 0; i < blockModel.count; ++i)
+            n = Math.max(n, blockModel.get(i).answerMsg)
+        return n
+    }
+
+    // Whether a message of the owner's after number "after" says text, with or
+    // without names of files under it.
+    function holdsAsked(after, text) {
+        const said = new Map()
+        for (let i = 0; i < blockModel.count; ++i) {
+            const row = blockModel.get(i)
+            if (row.role === "user" && row.answerMsg > after)
+                said.set(row.answerMsg, (said.get(row.answerMsg) || "") + row.body)
+        }
+        for (const body of said.values()) {
+            if (body === text || body.startsWith(text.length > 0 ? text + "\n📎 " : "📎 "))
+                return true
+        }
+        return false
+    }
+
     // Only the offline smoke fixture checks committed response markers.
     function countText(needle) {
         if (!needle)
@@ -1038,7 +1088,7 @@ Item {
             heldRows = []
         }
         let answered = false
-        let answeredCut = false
+        let answeredWith = ""
         const read = added && hasPreview && !atTail ? previewRead() : -1
         const firstNew = blockModel.count
         if (added) {
@@ -1114,11 +1164,12 @@ Item {
             })
             if (role === "user")
                 lastUserId = msgId
-            else if (role === "assistant" && (status === "done" || status === "limit")
-                     && awaitedAfter >= 0 && msgId > awaitedAfter) {
+            // A refusal without words is a notice, not a row of the answer.
+            const ends = status === "refused" || role === "assistant" && (status === "done" || status === "limit")
+            if (ends && awaitedAfter >= 0 && msgId > awaitedAfter) {
                 awaitedAfter = -1
                 answered = true
-                answeredCut = status === "limit"
+                answeredWith = status
             }
             // Only the last answer: nothing said after it, in this conversation.
             if (newConv || role === "user" || role === "assistant")
@@ -1171,7 +1222,8 @@ Item {
         if (p.More !== true)
             caughtUp = true
         if (answered && isShown)
-            say(answeredCut ? "Câu trả lời quá dài nên đã dừng." : "Gemini đã trả lời xong", Accessible.Polite)
+            say(answeredWith === "limit" ? "Câu trả lời quá dài nên đã dừng."
+                : answeredWith === "refused" ? headerStatusText(answeredWith) : "Gemini đã trả lời xong", Accessible.Polite)
         hasNewMessages = !followTail
         scheduleTailLayout()
     }

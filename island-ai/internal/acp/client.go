@@ -506,3 +506,11 @@ func (c *Client) SignIn(ctx context.Context) error {
 	// A new login must never inherit an earlier user's chat.
 	return c.openSession(ctx, "session/new", "")
 }
+
+// Close ends a client that is finished with: its pipes are closed and its reader
+// ends, also one that holds a line nobody will take. No call may follow.
+func (c *Client) Close() {
+	c.quitting.Do(func() { close(c.quit) })
+	_ = c.in.Close()
+	_ = c.writer.Close()
+}

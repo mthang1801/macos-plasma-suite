@@ -14,7 +14,9 @@ import (
 func Session(ctx context.Context, in io.Reader, out io.Writer, args []string, state ModelState, budget Budget, ready func()) error {
 	return Dialog(ctx, in, out, budget, &state, func(ctx context.Context, send func(Prompter) error) error {
 		return Exchange(ctx, args, func(fromCLI io.ReadCloser, toCLI io.WriteCloser) error {
-			return Connect(ctx, acp.New(fromCLI, toCLI), out, &state, func(client Prompter) error {
+			c := acp.New(fromCLI, toCLI)
+			defer c.Close()
+			return Connect(ctx, c, out, &state, func(client Prompter) error {
 				if ready != nil {
 					ready()
 				}

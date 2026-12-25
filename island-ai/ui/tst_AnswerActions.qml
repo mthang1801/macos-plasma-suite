@@ -1565,6 +1565,29 @@ TestCase {
         compare(hostPanel.said, "", "not of an answer that was already there")
     }
 
+    // A refusal is an end too: with words it is an answer, without them a notice.
+    function test_a_refused_answer_is_said_once_data() {
+        return [{ tag: "with words", role: "assistant", text: "Không.", status: "refused" },
+                { tag: "without", role: "notice", text: "[Gemini từ chối trả lời.]", status: "refused" }]
+    }
+    function test_a_refused_answer_is_said_once(d) {
+        setupPanel(366, 350, false)
+        const said = "Gemini từ chối trả lời."
+        const q = { ID: 1, Conversation: 1, Role: "user", Kind: "text", Text: "Hỏi" }
+        const a = { ID: 2, Conversation: 1, Role: d.role, Kind: "text", Text: d.text,
+                    Message: 2, Ended: todayAt(14, 30), Millis: 2000, Status: d.status, Rating: "" }
+        hostPanel.acceptPage({ State: "streaming", Next: "1:0", More: false, Delta: "", Blocks: [q] }, true)
+        flush()
+        hostPanel.said = ""
+        hostPanel.acceptPage({ State: "ready", Next: "2:0", More: false, Delta: "", Blocks: [q, a] }, false)
+        flush()
+        compare(hostPanel.said, said)
+        hostPanel.said = ""
+        hostPanel.acceptPage({ State: "ready", Next: "2:0", More: false, Delta: "", Blocks: [q, a] }, true)
+        flush()
+        compare(hostPanel.said, "", "not of an answer that was already there")
+    }
+
     function test_a_notice_that_arrives_is_said() {
         setupPanel(366, 350, false)
         const q = { ID: 1, Conversation: 1, Role: "user", Kind: "text", Text: "Hỏi" }

@@ -121,6 +121,21 @@ Item {
             return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05)
         }
 
+        // The list makes the last rows of its cache buffer a frame or more later,
+        // and the height they give ends a wheel step that has not moved yet. For a
+        // list at its beginning.
+        function buffered(list) {
+            const end = list.contentY + list.height + list.cacheBuffer
+            for (let i = 0; i < list.count; ++i) {
+                const item = list.itemAtIndex(i)
+                if (!item)
+                    return false
+                if (item.y + item.height >= end)
+                    break
+            }
+            return true
+        }
+
         function test_low_screen_long_text_layout_data() {
             return [300, 368, 440].map(w => ({ tag: String(w), w: w }))
         }
@@ -154,6 +169,7 @@ Item {
             verify(v.list.contentHeight > v.list.height, "Transcript must overflow")
             // Wait for ListView to polish and render at originY (topMargin is now 0, so contentY === minY with StopAtBounds).
             v.list.positionViewAtBeginning(); waitForPolish(popupLayout); waitForPolish(v.list); waitForRendering(v.list)
+            tryVerify(() => buffered(v.list), 1000, "rows of the cache buffer")
             let y0 = v.list.originY
             mouseWheel(v.list, v.list.width / 2, v.list.height / 2, 0, -120)
             // Failed once in a suite run and never again: the message says what the list held.

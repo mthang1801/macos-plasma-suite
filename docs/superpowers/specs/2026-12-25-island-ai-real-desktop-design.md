@@ -57,6 +57,7 @@ The AI tab works, but only in a VM that throws everything away. The owner wants 
 * **New: several runs of the CLI in one helper.** Today a helper has one run, and stored conversations can be continued only within it. From now on a conversation belongs to the CLI's home, and the next message opens its session again in a new run. With a real account this was never tried; step 4 does.
 * If the session cannot be opened, the tab says that Gemini no longer has the earlier messages, as today.
 * If the helper ends while the tab is open, by a fault or a stop, the page stays as it is. The next action starts the helper and reopens that conversation. Today the page would be cleared.
+* A helper crash during the very first message of a new conversation can leave that message in a conversation of its own, and a second press then makes another.
 * Before the CLI starts, the helper looks at the free memory. If one start does not fit, it says so and starts nothing.
 * Its socket goes to `$XDG_RUNTIME_DIR/island-ai/egress/`, a folder with nothing else in it, because the sandbox sees that folder. It is made, and a stale one replaced, only after the helper owns its bus name.
 * Connections through the proxy lost their end with the 40 minutes. They get an idle limit, so that dead ones after suspend or a change of network do not fill the four places.

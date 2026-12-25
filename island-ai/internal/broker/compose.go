@@ -125,7 +125,7 @@ func defaultStageRoot() string {
 }
 
 func composeAllowedState(state string) bool {
-	return state == "ready" || state == "streaming" || state == "interrupted"
+	return state == "ready" || state == "streaming" || state == "interrupted" || state == "idle"
 }
 
 func (t *Broker) checkOwner(sender dbus.Sender) bool {
@@ -201,6 +201,7 @@ func (t *Broker) hasReadLocked(tok uint64) bool {
 }
 
 func (t *Broker) endReadLocked(tok uint64) {
+	t.touchLocked() // an attachment or a recording was at work until now
 	delete(t.reads, tok)
 	if len(t.reads) == 0 {
 		t.reads = nil
@@ -613,7 +614,9 @@ func pasteType(ctx context.Context, mime string) ([]byte, error) {
 	return data, nil
 }
 
-func (t *Broker) sendWorkerMsg(msg worker.Message) error {
+// sendWorkerMsg writes to the line of the run the message is meant for, which is
+// 0 for a broker with one worker.
+func (t *Broker) sendWorkerMsg(run int, msg worker.Message) error {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
@@ -622,7 +625,7 @@ func (t *Broker) sendWorkerMsg(msg worker.Message) error {
 	}
 	t.pipeMu.Lock()
 	defer t.pipeMu.Unlock()
-	if t.pipe == nil {
+	if t.pipe == nil || run != t.pipeRun {
 		return io.ErrClosedPipe
 	}
 	_, err := t.pipe.Write(buf.Bytes())
@@ -935,6 +938,7 @@ func (t *Broker) handleDetach(id string) (string, *dbus.Error) {
 	t.view.VoiceNotice = ""
 	var thumbPath string
 	stopPlay := false
+	t.touchLocked() // it held the CLI until now
 	for i, s := range t.staged {
 		if s.meta.ID == id {
 			thumbPath = s.thumbPath
@@ -1157,6 +1161,14 @@ func (t *Broker) handleCancel() (string, *dbus.Error) {
 	case t.live != nil && t.live.writing:
 		t.live.cancelled = true
 	case t.view.State == "connecting":
+		if o := t.opening; o != nil && t.sup != nil && o.run == 0 {
+			// No CLI has any part of it yet.
+			t.opening = nil
+			t.refuseLocked(o.turn, reasonCancelled)
+			t.pendingModel = false
+			t.view.State = t.restingLocked()
+			break
+		}
 		// The worker ignores "cancel" while it opens a session.
 		if t.pending != nil {
 			t.pending.cancelled = true
@@ -1165,10 +1177,11 @@ func (t *Broker) handleCancel() (string, *dbus.Error) {
 			t.opening.cancelled = true
 		}
 	case t.view.State == "streaming":
-		tv := t.copyView()
+		tv, n := t.copyView(), t.runLocked()
 		t.mu.Unlock()
+		t.step("cancel")
 		data, _ := json.Marshal(tv)
-		return t.sendCancel(string(data)), nil
+		return t.sendCancel(n, string(data)), nil
 	}
 	data, _ := json.Marshal(t.copyView())
 	t.mu.Unlock()
@@ -1195,7 +1208,7 @@ func (t *Broker) checkCanRecordLocked() {
 	if gen != t.gen {
 		return
 	}
-	t.view.CanRecord = ok
+	t.view.CanRecord = ok && t.hasAudioCap // a run may have said otherwise meanwhile
 	if !t.voiceChecked {
 		t.voiceChecked = true
 		if ok {
@@ -1305,13 +1318,16 @@ func (t *Broker) handleVoice(request string) (string, *dbus.Error) {
 
 func (t *Broker) startRecording() (string, *dbus.Error) {
 	t.mu.Lock()
-	if t.view.State != "ready" || !t.view.CanRecord || t.screenLocked || t.view.Recording != nil || len(t.staged) >= worker.MaxItems || t.isMutatingLocked(t.chat) {
+	if t.view.State != "ready" && t.view.State != "idle" || !t.view.CanRecord || t.screenLocked || t.view.Recording != nil || len(t.staged) >= worker.MaxItems || t.isMutatingLocked(t.chat) {
 		t.mu.Unlock()
 		return "", dbus.NewError("org.example.InvalidAction", nil)
 	}
 	if t.stagedBytesLocked()+voice.MaxClipWAVBytes > maxTurnBytes {
 		t.mu.Unlock()
 		return "", dbus.NewError("org.example.NoRoom", nil)
+	}
+	if t.sup != nil {
+		t.wantLocked() // the clip will need the CLI
 	}
 	gen := t.gen
 	readTok := t.beginReadLocked(t.chat)
@@ -1341,6 +1357,9 @@ func (t *Broker) startRecording() (string, *dbus.Error) {
 	data, _ := json.Marshal(v)
 	return string(data), nil
 }
+
+// isClip reports a recording among the staged items.
+func isClip(s internalStaged) bool { return s.att.Kind == "audio" }
 
 // Offer no recording again until rec-check finds a microphone.
 func (t *Broker) loseMicrophoneLocked() {

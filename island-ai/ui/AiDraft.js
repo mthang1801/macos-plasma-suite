@@ -7,6 +7,9 @@ var drafts = Object.create(null)
 // deferredClear, deferredRelease }. chat is "" for a new conversation, key is
 // where its draft is and view the View it was sent from. The deferred flags say
 // that a reply has reported it sent, or not sent.
+// lost: the helper that had it is gone, and the page of the conversation lostChat,
+// the turn's own, will tell; after is the number of the last message there when it
+// was sent.
 var sent = null
 // The draft of the conversation on screen, and the one the composer writes.
 // They differ only while an input method is composing.
@@ -113,8 +116,9 @@ function screenKey(st) {
     if (st.viewedChat)
         return st.viewedChat
     const turn = st.sent
+    // A lost turn of a new conversation waits on the new page, whatever its View.
     const waitingHere = turn && turn.chat === "" && !turn.deferredClear && !turn.deferredRelease
-        && turn.view === st.viewNo
+        && (turn.view === st.viewNo || turn.lost && turn.lostChat === "")
     return waitingHere ? turn.key : "new"
 }
 
@@ -138,8 +142,14 @@ function canResend(st, token) {
 }
 
 // Records the turn before any reply. Does nothing while another one is unsettled.
-function beginTurn(prev, token, text, chatId) {
+function beginTurn(prev, token, text, chatId, after) {
     const next = cloneState(prev)
+    // Another message goes while a lost one still waits for its page: that one
+    // stays a draft.
+    if (next.sent && next.sent.lost && !canResend(next, token)) {
+        mergeKeyInto(next.drafts, next.sent.key, next.sent.chat === "" ? "new" : next.sent.key)
+        next.sent = null
+    }
     if (canResend(next, token)) {
         next.sent.deferredRelease = false
     } else if (!next.sent) {
@@ -158,6 +168,9 @@ function beginTurn(prev, token, text, chatId) {
             view: next.viewNo,
             text: String(text),
             to: "",
+            after: Number(after) || 0,
+            lost: false,
+            lostChat: "",
             deferredClear: false,
             deferredRelease: false
         }
@@ -173,6 +186,40 @@ function abortTurn(prev, composing) {
         next.sent.deferredRelease = true
     settle(next, composing)
     return result(prev, next, composing)
+}
+
+// The helper is gone and no reply will say what became of the turn.
+function loseTurn(prev, composing) {
+    const next = cloneState(prev)
+    const turn = next.sent
+    if (turn && !turn.lost && !turn.deferredClear && !turn.deferredRelease) {
+        turn.lost = true
+        // Not the page on screen: another may have been opened while it waited. A
+        // first message gets its ID in the reply that says it was sent.
+        turn.lostChat = turn.chat
+    }
+    return result(prev, next, composing)
+}
+
+// The page has been read: the lost message stands in it, or it does not.
+function settleLost(prev, stored, composing) {
+    const next = cloneState(prev)
+    const turn = next.sent
+    if (turn && turn.lost) {
+        turn.lost = false
+        if (stored) {
+            turn.deferredClear = true
+            turn.to = turn.chat === "" ? turn.lostChat : turn.key
+        } else {
+            turn.deferredRelease = true
+        }
+    }
+    settle(next, composing)
+    return result(prev, next, composing)
+}
+
+function lostTurn() {
+    return sent && sent.lost && !sent.deferredClear && !sent.deferredRelease ? sent : null
 }
 
 // Pure transition deciding every draft movement from one broker reply.
@@ -203,6 +250,8 @@ function resolveDraftReply(prev, reply, req, firstReply, composing) {
     const turn = next.sent
     if (turn && !turn.deferredClear && !turn.deferredRelease) {
         const mine = Boolean(s.Turn) && String(s.Turn.Token) === turn.token
+        if (mine) // a helper that has it is there after all
+            turn.lost = false
         // A broker without a history names no turn: streaming is its yes to the turn call.
         const taken = !hasView && String(req).indexOf("turn:") === 0 && s.State === "streaming"
         const state = mine ? String(s.Turn.State) : (taken ? "sent" : "")
@@ -226,7 +275,7 @@ function resolveDraftReply(prev, reply, req, firstReply, composing) {
                 if (onView)
                     extra.refusal = s.Turn.Reason && s.Turn.Reason !== "cancelled" ? String(s.Turn.Reason) : ""
             }
-        } else if (!mine) {
+        } else if (!mine && !turn.lost) {
             // Calls are answered in order: a reply that does not name the turn proves it was not taken.
             turn.deferredRelease = true
         }
@@ -286,8 +335,16 @@ function mayResend(token) {
     return canResend(exportState(), token)
 }
 
-function applyBeginTurn(token, text, chatId) {
-    return apply(beginTurn(exportState(), token, text, chatId))
+function applyBeginTurn(token, text, chatId, after) {
+    return apply(beginTurn(exportState(), token, text, chatId, after))
+}
+
+function applyLoseTurn(composing) {
+    return apply(loseTurn(exportState(), composing))
+}
+
+function applySettleLost(stored, composing) {
+    return apply(settleLost(exportState(), stored, composing))
 }
 
 function applyAbortTurn(composing) {

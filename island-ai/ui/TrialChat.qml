@@ -28,6 +28,23 @@ Item {
     property int used: 0
     readonly property int trialLimit: 5
     property string modelName: "Gemini"
+    // The broker starts the CLI when it is needed and counts no messages.
+    property bool lazy: false
+    // Whether anything answers to the broker's name on the bus.
+    property bool serviceOwned: serviceWatcher.registered
+    property bool unlimited: false
+    property bool starting: false
+    // That broker went while the page was up. Only an action of the user asks for
+    // another one: a call would start it.
+    property bool helperGone: false
+    property real warmedAt: 0
+    readonly property string offNotice: "Island AI đang tắt."
+    readonly property string noAudioText: "Gemini này không nhận ghi âm."
+    // The next reply comes from another broker than the page does. It is taken as
+    // a first one, and closes nothing the user has opened meanwhile.
+    property bool anew: false
+    // Where the reader was when the conversation had to be read again.
+    property var keptPlace: null
     property bool autoDemo: false
 
     property bool readyFlag: false
@@ -45,6 +62,12 @@ Item {
     property string composerDraftKey: "new"
     property string pendingNewTurnKey: ""
     property bool turnUnsettled: false
+    // The helper that had the unsettled turn is gone, and whether the
+    // conversation in view is the one whose page will tell what became of it.
+    property bool turnLost: false
+    property bool lostHere: false
+    // The number of the last message in the page when Send was pressed.
+    property real askedBefore: 0
     property bool switchQueued: false
     property string chatTitle: ""
     property string liveChat: ""
@@ -148,6 +171,9 @@ Item {
             return { kind: "warning", text: "Cuộc trò chuyện này bị hỏng một phần. Bạn vẫn đọc được phần còn lại.", actions: [] }
         if (phase === "limit")
             return { kind: "warning", text: limitText, actions: [] }
+        if (phase === "stopped")
+            return { kind: "error", text: "Gemini đã dừng nhiều lần liên tiếp.",
+                     actions: [{ text: "Thử lại", primary: true, run: () => chat.enqueue("retry") }] }
         // No new conversation can be sent from here.
         if (sessionFailed)
             return pageOwed || panel.lastErrorNotice === failedText || panel.lastErrorNotice === signOutUnfinishedText ? null
@@ -162,6 +188,10 @@ Item {
             return { kind: "error", text: "Không lưu được lịch sử. Tin nhắn chưa được gửi.", actions: [] }
         if (refusedReason === "full")
             return { kind: "error", text: "Lịch sử đã đầy 50 MB. Tải xuống hoặc xóa bớt cuộc cũ rồi gửi lại.", actions: [] }
+        if (refusedReason === "start")
+            return { kind: "warning", text: "Chưa mở được Gemini. Tin nhắn chưa được gửi và vẫn còn ở dưới.", actions: [] }
+        if (refusedReason === "audio")
+            return { kind: "warning", text: noAudioText + " Tin nhắn chưa được gửi và vẫn còn ở dưới.", actions: [] }
         if (refusedReason === "worker" && !inNotice)
             return { kind: "warning", text: "Phiên cũ đã kết thúc. Bạn vẫn đọc được cuộc trò chuyện này.", actions: startNew }
         if (phase === "interrupted" && !pageOwed && (panel.errorNoticeRow < 0 || held))
@@ -247,7 +277,9 @@ Item {
     readonly property bool hasModelList: Array.isArray(modelList) && modelList.length > 0
     readonly property bool modelLocked: hasModelList && !chatReadOnly && (phase === "streaming" || phase === "connecting" || phase === "limit")
     readonly property bool modelCanOpen: !chatReadOnly && hasModelList && !recordingActive && (phase === "ready" || phase === "choose")
-    readonly property bool modelInteractive: modelCanOpen || modelLocked
+    // No CLI has said yet which models there are: pressing the chip asks for one.
+    readonly property bool modelCanLoad: lazy && !hasModelList && !chatReadOnly && phase === "ready"
+    readonly property bool modelInteractive: modelCanOpen || modelLocked || modelCanLoad
     readonly property var currentModelChoice: {
         if (!Array.isArray(modelList))
             return null
@@ -328,7 +360,9 @@ Item {
     readonly property bool turnInFlight: isTurnRequest(inFlightRequest) || turnQueued
     readonly property bool sendBlockedByPending: (pending && inFlightRequest.indexOf("poll:") !== 0 && inFlightRequest !== "rec-check") || turnInFlight
     // One unsettled turn at a time, and none while the conversation is about to change.
-    readonly property bool sendLocked: sendBlockedByPending || turnUnsettled || switchQueued
+    // A lost turn holds Send only while its page is being read.
+    readonly property bool turnHolds: turnUnsettled && !(turnLost && (helperGone || !lostHere))
+    readonly property bool sendLocked: sendBlockedByPending || turnHolds || switchQueued
     // "Tiếp tục" goes like a typed message. It is not offered beside a draft or
     // files that wait to be sent.
     readonly property bool offersContinue: conversationTakes() && stagedCount === 0
@@ -349,6 +383,8 @@ Item {
 
     readonly property var statusLabels: ({
         offline: "Mở Konsole",
+        idle: "Sẵn sàng",
+        stopped: "Đã dừng",
         login: "Đăng nhập",
         interrupted: "Bị ngắt",
         connecting: "Đang mở",
@@ -371,7 +407,7 @@ Item {
         objectName: "aiStatusMenuItem"
         status: true
         enabled: false
-        text: chat.used + "/" + chat.trialLimit + "  ·  " + (chat.statusLabels[chat.phase] || "")
+        text: (chat.unlimited ? "" : chat.used + "/" + chat.trialLimit + "  ·  ") + (chat.statusLabels[chat.phase] || "")
     }
     property AiMenuEntry askAgainEntry: AiMenuEntry {
         objectName: "aiRetryMenuItem"
@@ -400,8 +436,12 @@ Item {
 
     function acceptPage(p, isReplay) {
         if (p.State !== undefined) {
+            chat.lazy = p.Lazy === true
+            chat.unlimited = p.Unlimited === true
+            chat.starting = p.Starting === true
             // The phase first, so that the composer is not locked in between.
-            chat.phase = String(p.State)
+            // With no CLI yet, "idle" takes what "ready" takes.
+            chat.phase = p.State === "idle" ? "ready" : String(p.State)
             chat.invalidReply = false
         }
         if (p.Used !== undefined)
@@ -467,6 +507,8 @@ Item {
                 chat.showDockNotice(["Đoạn ghi quá ngắn, chưa được thêm."], false, "warn")
             } else if (notice === "microphone") {
                 chat.showDockNotice([chat.noMicNotice], false, "warn")
+            } else if (notice === "audio") {
+                chat.showDockNotice([chat.noAudioText + " Bỏ đoạn ghi rồi gửi."], false, "warn")
             }
         }
         // A button that goes away must not take the keys with it.
@@ -825,6 +867,10 @@ Item {
             closeModelMenu(false)
             if (modelLockReason.length > 0)
                 showDockNotice([modelLockReason], false, "lock")
+            return
+        }
+        if (modelCanLoad) {
+            enqueue("models")
             return
         }
         if (!modelCanOpen)
@@ -1474,6 +1520,9 @@ Item {
         chat.composerDraftKey = AiDraft.composerKey
         const turn = AiDraft.sent
         chat.turnUnsettled = turn !== null
+        const lost = AiDraft.lostTurn()
+        chat.turnLost = lost !== null
+        chat.lostHere = lost !== null && lost.lostChat === AiDraft.viewedChat
         chat.pendingNewTurnKey = (turn && turn.chat === "" && !turn.deferredClear && !turn.deferredRelease)
             ? turn.key : ""
     }
@@ -1767,6 +1816,8 @@ Item {
         const req = request === null || request === undefined ? "" : String(request)
         if (req.length === 0 || req.indexOf("poll:") === 0)
             return false
+        // The first thing the user asks of a new broker goes after the conversation.
+        revive()
         // Asked to leave the conversation, even if that then fails.
         if (isHistoryNav(req))
             sendWanted = ""
@@ -1798,7 +1849,7 @@ Item {
             return true
         }
         if (isTurnRequest(req) && (isTurnRequest(inFlightRequest) || turnQueued
-                || (turnUnsettled && !AiDraft.mayResend(turnToken(req)))))
+                || (turnHolds && !AiDraft.mayResend(turnToken(req)))))
             return false
         // Not during a recording: the poll may be the one that shows it ended by
         // itself, and the broker then forgets the clip that "rec-cancel" takes back.
@@ -1836,7 +1887,8 @@ Item {
 
     function schedulePoll(afterAction = false) {
         pollTimer.stop()
-        if (!transportActive || !isShown || phase === "closed" || phase === "offline" || pending || requestQueue.length > 0)
+        if (!transportActive || !isShown || helperGone || phase === "closed" || phase === "offline" || pending
+                || requestQueue.length > 0)
             return
         // The poll is also the heartbeat of a recording.
         if (morePending || phase === "streaming")
@@ -1847,7 +1899,7 @@ Item {
             pollTimer.interval = 40
         else if (exporter.running)
             pollTimer.interval = 250
-        else if (phase === "login" || phase === "connecting")
+        else if (phase === "login" || phase === "connecting" || starting)
             pollTimer.interval = 900
         else
             return
@@ -1855,7 +1907,7 @@ Item {
     }
 
     function pollNow() {
-        if (!transportActive || !isShown || phase === "closed" || pending)
+        if (!transportActive || !isShown || helperGone || phase === "closed" || pending)
             return
         if (requestQueue.length > 0) {
             drainQueue()
@@ -1875,6 +1927,9 @@ Item {
 
     function disconnected() {
         pollTimer.stop()
+        // A helper with the conversations on disk may have stored the message.
+        if (lazy && turnUnsettled)
+            showDraft(AiDraft.applyLoseTurn(composing))
         panel.clearAll()
         panel.awaitedNotice = ""
         AiDraft.unsaidView = 0
@@ -1910,6 +1965,110 @@ Item {
         clearQueue()
         if (note === protocolErrorNote)
             note = ""
+    }
+
+    // The service that answers on the bus came or went. A broker that starts the
+    // CLI on need has the conversations on disk: the page stays.
+    function serviceChanged(registered) {
+        if (!registered) {
+            if (lazy && phase !== "closed" && phase !== "offline")
+                helperLost()
+            else
+                disconnected()
+        } else if (helperGone) {
+            revive()
+        } else if (!lazy || !brokerConnected && !pending) {
+            reconnect()
+        }
+    }
+
+    // Page, draft and place stay. What only that broker held is gone.
+    function helperLost() {
+        pollTimer.stop()
+        helperGone = true
+        abandonCall()
+        clearQueue()
+        // No reply is coming for a message that was on its way, and the helper
+        // may have stored it: the page of the next one tells.
+        if (turnUnsettled)
+            showDraft(AiDraft.applyLoseTurn(composing))
+        phase = "ready"
+        starting = false
+        morePending = false
+        pageOwed = false
+        pollOwed = false
+        liveChat = ""
+        turnState = ""
+        refusedReason = ""
+        exporter.forget()
+        forgetVoice()
+        canRecord = false
+        AiDraft.voiceNotice = ""
+        closeMention(false)
+        closeFolderPopup(false)
+        closeModelMenu(false)
+        folderDialogLoader.active = false
+        mentionAwaitsFolder = false
+        if (itemsModel.count > 0) {
+            itemsModel.clear()
+            showDockNotice(["Dịch vụ đã tắt nên tệp đính kèm đã mất. Hãy đính kèm lại."], false, "warn")
+        }
+    }
+
+    function settleLostTurn() {
+        const turn = AiDraft.lostTurn()
+        if (turn && turn.lostChat === viewedChat)
+            showDraft(AiDraft.applySettleLost(panel.holdsAsked(turn.after, turn.text), composing))
+    }
+
+    // Asked for, the service could not be started.
+    function serviceOff() {
+        const files = itemsModel.count > 0
+        // No helper got the message of this press. One lost earlier still waits.
+        const unsent = turnUnsettled && !turnLost
+        helperLost()
+        if (unsent)
+            showDraft(AiDraft.applyAbortTurn(composing))
+        showDockNotice(files ? [offNotice, "Tệp đính kèm đã mất. Hãy đính kèm lại."] : [offNotice], false, "warn")
+    }
+
+    // The conversation in view is opened again in the broker that is asked anew.
+    function revive() {
+        if (!helperGone || disposed || !transportActive)
+            return
+        helperGone = false
+        if (dockNoticeLines[0] === offNotice)
+            clearDockNotice()
+        keptPlace = panel.readingAt()
+        clearModelCatalog()
+        anew = true
+        viewNo = 0
+        hasHydrated = false
+        cursor = "0:0"
+        if (viewedChat.length > 0)
+            enqueue("chat-open:" + viewedChat)
+        else
+            pollNow()
+    }
+
+    // Typing in a tab whose broker starts the CLI on need asks for it, beside the
+    // queue, so that nothing waits for the answer.
+    function warm() {
+        if (disposed || !transportActive || !isShown || phase !== "ready" || Date.now() - warmedAt < 5000)
+            return
+        warmedAt = Date.now()
+        if (helperGone) {
+            revive()
+            return
+        }
+        sessionBus.asyncCall(serviceCall("warm"), function(call) {
+            const s = chat && !chat.disposed && !call.isError ? chat.parseReply(call.value, false) : null
+            if (s && s.Starting === true) {
+                chat.starting = true
+                chat.schedulePoll()
+            }
+            AiDraft.release(call)
+        }, AiDraft.release)
     }
 
     // The broker stops a recording by itself when the polls end.
@@ -2054,7 +2213,11 @@ Item {
                 return null
             if (typeof tr.State !== "string" || ["opening", "sent", "refused"].indexOf(tr.State) === -1)
                 return null
-            if (tr.Reason !== undefined && ["", "history", "full", "open", "worker", "cancelled"].indexOf(tr.Reason) === -1)
+            if (tr.Reason !== undefined && ["", "history", "full", "open", "worker", "cancelled", "start", "audio"].indexOf(tr.Reason) === -1)
+                return null
+        }
+        for (const flag of [s.Lazy, s.Unlimited, s.Starting]) {
+            if (flag !== undefined && typeof flag !== "boolean")
                 return null
         }
         if (s.Audio !== undefined && typeof s.Audio !== "boolean")
@@ -2071,7 +2234,8 @@ Item {
         }
         if (s.Playing !== undefined && typeof s.Playing !== "string")
             return null
-        if (s.VoiceNotice !== undefined && s.VoiceNotice !== "" && s.VoiceNotice !== "short" && s.VoiceNotice !== "microphone")
+        if (s.VoiceNotice !== undefined && s.VoiceNotice !== "" && s.VoiceNotice !== "short" && s.VoiceNotice !== "microphone"
+                && s.VoiceNotice !== "audio")
             return null
         if (s.Items !== undefined && s.Items !== null) {
             if (!Array.isArray(s.Items))
@@ -2231,7 +2395,8 @@ Item {
         }
         if (inFlightTurn && inFlightTurn.Token) {
             const targetChat = inFlightTurn.Chat !== undefined ? String(inFlightTurn.Chat) : chat.viewedChat
-            AiDraft.applyBeginTurn(String(inFlightTurn.Token), String(inFlightTurn.Text || ""), targetChat)
+            AiDraft.applyBeginTurn(String(inFlightTurn.Token), String(inFlightTurn.Text || ""), targetChat,
+                                   chat.askedBefore)
             chat.syncDraftState()
         }
         // Named first: a nameless pending call would switch Send off and drop a press on it.
@@ -2393,7 +2558,12 @@ Item {
                         chat.schedulePoll(true)
                         return
                     }
-                    chat.disconnected()
+                    // A broker that starts the CLI on need keeps the conversations.
+                    // With an owner on the bus it is slow or broken, not switched off.
+                    if (chat.lazy && !chat.serviceOwned && errName.indexOf("org.freedesktop.") === 0)
+                        chat.serviceOff()
+                    else
+                        chat.disconnected()
                     return
                 }
                 const s = chat.parseReply(call.value, isPoll)
@@ -2411,7 +2581,7 @@ Item {
                         exporter.applyAnswer(s.Export)
                 }
                 const hasView = s.View !== undefined
-                const isFirstReply = !chat.brokerConnected
+                const isFirstReply = !chat.brokerConnected || chat.anew
                 const draftRes = AiDraft.applyReply(s, req, isFirstReply, chat.composing)
                 if (draftRes.ignored) {
                     chat.finishRate(req, false)
@@ -2437,7 +2607,7 @@ Item {
                     if (draftRes.loadComposer)
                         chat.loadDraft(draftRes.composerKey)
                 } else {
-                    const keepHistory = isDeleteChat && chat.historyOpen && hasView
+                    const keepHistory = (isDeleteChat || chat.anew) && chat.historyOpen && hasView
                     if (draftRes.viewChanged) {
                         closedHistory = !keepHistory && chat.historyOpen
                         chat.handleViewChanged(s, keepHistory)
@@ -2449,6 +2619,7 @@ Item {
                             pageReplay = true
                     }
                     if (hasView) {
+                        chat.anew = false
                         chat.brokerConnected = true
                         chat.chatTitle = s.Title !== undefined ? String(s.Title) : ""
                         chat.liveChat = s.Live !== undefined ? String(s.Live) : ""
@@ -2490,6 +2661,13 @@ Item {
                     }
                 }
                 chat.acceptPage(s, pageReplay)
+                if (isPoll && chat.hasHydrated && !chat.morePending)
+                    chat.settleLostTurn()
+                if (isPoll && chat.keptPlace && chat.hasHydrated && !chat.morePending) {
+                    const place = chat.keptPlace
+                    chat.keptPlace = null
+                    Qt.callLater(() => panel.readFrom(place))
+                }
                 if (s.Models !== undefined)
                     chat.catalogSerial = serial
                 // An export reply leaves no page to read: the end of a live turn is owed one.
@@ -2705,6 +2883,12 @@ Item {
     }
 
     function sendTurn(text, items) {
+        // The page read decides whether the lost message was stored, so that it
+        // does not go twice.
+        if (helperGone && turnLost && lostHere) {
+            revive()
+            return
+        }
         const payload = {
             Text: text,
             Items: items,
@@ -2714,11 +2898,18 @@ Item {
         }
         chat.refusedReason = ""
         clearDockNotice()
+        // Read now: a press that revives the helper clears the page before the
+        // turn goes. A conversation whose page is not there yet has no known
+        // place, and no message of it then counts as this one.
+        askedBefore = panel.lastAsked() || (viewedChat.length > 0 ? Number.MAX_SAFE_INTEGER : 0)
         enqueue("turn:" + JSON.stringify(payload))
     }
 
     Component.onCompleted: {
         AiDraft.applyFinishComposing()
+        // No reply to a call of the tab before this one will come: unless one
+        // names its turn, the page tells what became of it.
+        AiDraft.applyLoseTurn(false)
         chat.syncDraftState()
         chat.loadDraft(chat.currentDraftKey())
         draftReady = true
@@ -2873,7 +3064,10 @@ Item {
             syncDraftState()
             viewNo = drawn
             loadDraft(currentDraftKey())
-            pollNow()
+            if (helperGone)
+                revive()
+            else
+                pollNow()
         } else if (!isShown) {
             pollTimer.stop()
         }
@@ -3140,11 +3334,7 @@ Item {
         function onRegisteredChanged() {
             if (!chat.transportActive)
                 return
-            if (serviceWatcher.registered) {
-                chat.reconnect()
-            } else {
-                chat.disconnected()
-            }
+            chat.serviceChanged(serviceWatcher.registered)
         }
     }
 
@@ -3286,7 +3476,7 @@ Item {
             // Staged files and the question before sending take the greeting's place.
             readonly property bool greets: chat.stagedCount === 0 && !chat.shareNoticeOpen
             placeholderTitle: chat.phase === "ready" && greets ? "Bạn muốn hỏi gì?" : ""
-            placeholderText: chat.phase === "limit" || chat.sessionFailed ? ""
+            placeholderText: chat.phase === "limit" || chat.phase === "stopped" || chat.sessionFailed ? ""
                 : chat.phase === "ready"
                 ? (greets ? "Nhập câu hỏi hoặc thêm tệp bên dưới." : "")
                 : (chat.phase === "offline"
@@ -3730,6 +3920,8 @@ Item {
                                 const prev = chat.lastDraftText
                                 chat.lastDraftText = text
                                 AiDraft.set(chat.currentDraftKey(), text, cursorPosition)
+                                if (chat.lazy && text.trim().length > 0)
+                                    chat.warm()
                                 chat.trackSuppressedMention(prev, text)
                                 chat.updateMention(inputMethodComposing)
                             }

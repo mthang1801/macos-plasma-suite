@@ -35,6 +35,7 @@ type scriptAgent struct {
 	// Set these before the first connection.
 	noResume, noLoad bool
 	bare             bool // resume and load answer without configOptions
+	audio            bool // it takes clips
 	// answer writes one reply. cancelled closes on session/cancel.
 	answer func(text string, send func(string), cancelled <-chan struct{})
 
@@ -305,7 +306,7 @@ func (c *agentConn) serve(f agentFrame, cancelled <-chan struct{}) {
 	session := a.sessions[f.Params.SessionID]
 	switch f.Method {
 	case "initialize":
-		caps := map[string]any{"loadSession": !a.noLoad, "promptCapabilities": map[string]any{"image": true}}
+		caps := map[string]any{"loadSession": !a.noLoad, "promptCapabilities": map[string]any{"image": true, "audio": a.audio}}
 		if !a.noResume {
 			caps["sessionCapabilities"] = map[string]any{"resume": map[string]any{}, "close": map[string]any{}}
 		}
@@ -376,6 +377,7 @@ func (a *scriptAgent) run(ctx context.Context, in io.Reader, out io.Writer, used
 	state := &modelState{}
 	return dialogWithState(ctx, in, out, used, state, func(ctx context.Context, send func(prompter) error) error {
 		c := a.connect()
+		defer c.Close()
 		a.mu.Lock()
 		a.client = c
 		a.mu.Unlock()
@@ -518,5 +520,25 @@ func (w *scriptWorker) wait() error {
 	case <-time.After(5 * time.Second):
 		w.t.Fatal("worker did not end")
 		return nil
+	}
+}
+
+// model is what a session is set to.
+func (a *scriptAgent) model(session string) string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if s := a.sessions[session]; s != nil {
+		return s.model
+	}
+	return ""
+}
+
+// forget loses every session, as a removed home of the CLI does.
+func (a *scriptAgent) forget() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for id, s := range a.sessions { // under another name, so no ID comes again
+		delete(a.sessions, id)
+		a.sessions["forgotten-"+id] = s
 	}
 }

@@ -51,6 +51,8 @@ const (
 	reasonOpen      = "open"
 	reasonWorker    = "worker"
 	reasonCancelled = "cancelled"
+	reasonStart     = "start" // no CLI could be started for it
+	reasonAudio     = "audio" // the CLI takes no clips
 
 	maxToken = 64
 )
@@ -64,14 +66,17 @@ type turnStatus struct {
 // ChatView is what every reply says about the conversations.
 // Empty fields are left out: the answer is polled many times a second.
 type ChatView struct {
-	View   int        `json:",omitempty"`
-	Chat   string     `json:",omitempty"`
-	Title  string     `json:",omitempty"`
-	Live   string     `json:",omitempty"`
-	Access string     `json:",omitempty"`
-	Rev    int        `json:",omitempty"`
-	Turn   turnStatus `json:",omitzero"`
-	Run    string     `json:",omitempty"` // names this broker run to a deletion
+	View      int        `json:",omitempty"`
+	Chat      string     `json:",omitempty"`
+	Title     string     `json:",omitempty"`
+	Live      string     `json:",omitempty"`
+	Access    string     `json:",omitempty"`
+	Rev       int        `json:",omitempty"`
+	Turn      turnStatus `json:",omitzero"`
+	Run       string     `json:",omitempty"` // names this broker run to a deletion
+	Lazy      bool       `json:",omitempty"` // the CLI is started when it is needed
+	Unlimited bool       `json:",omitempty"` // messages are not counted
+	Starting  bool       `json:",omitempty"` // a CLI is on its way
 }
 
 // pendingTurn is an accepted text that the worker has not been given yet.
@@ -83,6 +88,7 @@ type pendingTurn struct {
 	session     history.Session // as stored with chat
 	cancelled   bool
 	gen         uint64
+	run         int // the run that was given it, 0 while it waits for one
 }
 
 // openStep is an "open" the worker has not answered yet. With neither a turn
@@ -95,6 +101,7 @@ type openStep struct {
 	turn      *pendingTurn
 	model     *worker.Message
 	cancelled bool
+	run       int // the run that was asked, 0 while it waits for one
 }
 
 // liveTurn collects the answer, whatever is viewed meanwhile.
@@ -103,9 +110,11 @@ type liveTurn struct {
 	msg       int // the question; the answer is stored as the next number
 	text      strings.Builder
 	started   time.Time
+	run       int    // the run it was written to
 	writing   bool   // the worker may not have the message yet
 	cancelled bool   // "cancel" came during the write
 	notice    string // to show after the answer
+	gone      bool   // the run that had it is over
 	asked     *askedTurn
 }
 
@@ -122,6 +131,7 @@ type askedTurn struct {
 type keptAnswer struct {
 	message               history.Message
 	notice, kind, unsaved string
+	no                    int // the order they were kept in
 }
 
 // histStore is the subset of *history.Store used by the broker.
@@ -150,9 +160,17 @@ type histStore interface {
 // the first request. If it fails nothing can be sent.
 func (t *Broker) openHistory(dir string, now func() time.Time) {
 	store, err := history.Open(dir, now)
+	// One worker has a home of its own; runs that follow each other share one.
+	worker := rand.Text()
+	if t.sup != nil {
+		var kept bool
+		if worker, kept = cliID(t.prefDir); !kept {
+			t.log("cli-id=unavailable")
+		}
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.records, t.histDir, t.now, t.worker = true, dir, now, rand.Text()
+	t.records, t.histDir, t.now, t.worker = true, dir, now, worker
 	t.viewNo = 1 // never 0, which a reply leaves out
 	var run [16]byte
 	_, _ = rand.Read(run[:]) // does not fail
@@ -184,7 +202,9 @@ func (t *Broker) accessLocked() string {
 		return "damaged"
 	// The CLI session lived in the home of a worker that is gone, or it was never
 	// noted. A new session would know nothing of what is on the page.
-	case t.workerGone, t.session.Worker != t.worker, t.session.ACP == "":
+	// A broker with many runs opens the conversation again after it is gone, and
+	// one without a session has had no turn there.
+	case t.sup == nil && (t.workerGone || t.session.ACP == ""), t.session.Worker != t.worker:
 		return "ended"
 	case t.resumeFailed:
 		return "failed"
@@ -197,7 +217,8 @@ func (t *Broker) chatViewLocked() *ChatView {
 	if !t.records {
 		return nil
 	}
-	v := &ChatView{View: t.viewNo, Chat: t.chat, Title: t.title, Rev: t.rev, Turn: t.turn, Access: t.accessLocked(), Run: t.run}
+	v := &ChatView{View: t.viewNo, Chat: t.chat, Title: t.title, Rev: t.rev, Turn: t.turn, Access: t.accessLocked(), Run: t.run,
+		Lazy: t.sup != nil, Unlimited: t.limit == 0, Starting: t.sup != nil && t.sup.state == runStarting}
 	if t.live != nil && t.live.asked != nil {
 		v.Live = t.live.asked.p.chat
 	} else if t.live != nil {
@@ -338,7 +359,7 @@ func (t *Broker) newChat(carry bool) (string, *dbus.Error) {
 	data, _ := json.Marshal(carryReply{trialView: t.copyView(), Carried: carried})
 	t.mu.Unlock()
 	if reconnect {
-		go t.post(worker.Message{Kind: "reset"})
+		go t.post(0, worker.Message{Kind: "reset"}) // one worker only: run 0
 	}
 	return string(data), nil
 }
@@ -498,8 +519,8 @@ func (p *trialPanel) appendAnswer(m history.Message, notice, kind, unsaved strin
 
 // canSendLocked: one answer at a time, and only into a session that can go on.
 func (t *Broker) canSendLocked() bool {
-	return !t.workerGone && t.view.State == "ready" && !t.full(t.view.Used) && t.view.Recording == nil &&
-		t.pending == nil && t.accessLocked() == "open" && !t.isMutatingLocked(t.chat)
+	return !t.workerGone && (t.view.State == "ready" || t.view.State == "idle") && !t.full(t.view.Used) && t.view.Recording == nil &&
+		t.pending == nil && t.live == nil && t.accessLocked() == "open" && !t.isMutatingLocked(t.chat)
 }
 
 func (t *Broker) isMutatingLocked(chat string) bool {
@@ -585,17 +606,32 @@ func (t *Broker) startTurnLocked(token, text string) (string, *dbus.Error) {
 		t.refuseLocked(p, reasonHistory)
 		reply = t.replyLocked()
 		t.mu.Unlock()
-	case t.records && t.needsOpenLocked(p.session):
+	case t.records && t.downLocked():
+		// The session is opened by the run that becomes ready.
 		t.opening = &openStep{chat: p.chat, value: p.session.ACP, state: "ready", turn: p}
+		if !t.needLocked() {
+			t.opening = nil
+			t.refuseLocked(p, reasonStart)
+		}
+		reply = t.replyLocked()
+		t.mu.Unlock()
+	case t.records && t.needsOpenLocked(p.session):
+		p.run = t.runLocked()
+		t.opening = &openStep{chat: p.chat, value: p.session.ACP, state: "ready", turn: p, run: p.run}
+		t.touchLocked()
 		reply = t.replyLocked()
 		ask := t.openMsgLocked(p.session.ACP)
 		t.mu.Unlock()
-		go t.post(ask)
+		go t.post(p.run, ask)
 	case t.records && token != "":
+		p.run = t.runLocked()
+		t.touchLocked()
 		reply = t.replyLocked()
 		t.mu.Unlock()
 		go t.runTurn(p)
 	default:
+		p.run = t.runLocked()
+		t.touchLocked()
 		t.mu.Unlock()
 		reply = t.runTurn(p)
 	}
@@ -613,7 +649,7 @@ func (t *Broker) refuseLocked(p *pendingTurn, reason string) {
 	t.pending = nil
 	t.turn = turnStatus{p.token, turnRefused, reason}
 	if t.view.State == "connecting" {
-		t.view.State = "ready"
+		t.view.State = t.restingLocked()
 	}
 	// The page of today does not read Turn.
 	if p.token == "" {
@@ -632,8 +668,11 @@ func (t *Broker) refusePendingLocked(p *pendingTurn) bool {
 	case t.pending != p:
 	case p.cancelled:
 		t.refuseLocked(p, reasonCancelled)
-	case p.gen != t.gen || t.view.State != "connecting" || t.workerGone:
+	case p.gen != t.gen || t.view.State != "connecting" || t.workerGone || t.lostLocked(p):
 		t.refuseLocked(p, reasonWorker)
+	// Its worker would end on a clip it cannot take.
+	case t.sup != nil && !t.hasAudioCap && slices.ContainsFunc(t.stagedLocked(p.ids, false), isClip):
+		t.refuseLocked(p, reasonAudio)
 	default:
 		return true
 	}
@@ -791,7 +830,7 @@ func (t *Broker) runTurn(p *pendingTurn) string {
 
 	t.mu.Lock()
 	// "cancel", sign-out or the end of the worker may have come during the write.
-	if t.pending != p || p.cancelled || p.gen != t.gen || v.State != "connecting" || t.workerGone {
+	if t.pending != p || p.cancelled || p.gen != t.gen || v.State != "connecting" || t.workerGone || t.lostLocked(p) {
 		reason := reasonWorker
 		if p.cancelled {
 			reason = reasonCancelled
@@ -811,6 +850,8 @@ func (t *Broker) runTurn(p *pendingTurn) string {
 		asked: &askedTurn{p: p, title: title, question: question, session: session, recorded: store != nil}}
 	t.live = lt
 	t.log(fmt.Sprintf("reserved=%d", v.Used+1))
+	lt.run = t.runLocked()
+	n := lt.run
 	t.mu.Unlock()
 	unlockHistory()
 
@@ -818,7 +859,7 @@ func (t *Broker) runTurn(p *pendingTurn) string {
 	for i, s := range items {
 		atts[i] = s.att
 	}
-	if err := t.sendWorkerMsg(worker.Message{Kind: "send", Text: p.text, Items: atts}); err != nil {
+	if err := t.sendWorkerMsg(n, worker.Message{Kind: "send", Text: p.text, Items: atts}); err != nil {
 		return t.unsentTurn(lt)
 	}
 	t.step("wrote")
@@ -874,7 +915,7 @@ func (t *Broker) delivered(wrote *liveTurn) {
 		thumbs = takeThumbs(t.stagedLocked(q.p.ids, true))
 		v := &t.view
 		v.Used++
-		if v.State == "connecting" { // the worker may have ended meanwhile
+		if v.State == "connecting" && !lt.gone { // the worker may have ended meanwhile
 			v.State = "streaming"
 		}
 		t.turn = turnStatus{Token: q.p.token, State: turnSent}
@@ -897,8 +938,12 @@ func (t *Broker) abandonTurn(p *pendingTurn, chat, title string, session history
 		answer.ID = id
 	}
 	// The worker never got it, so the session stays free for another one.
-	kept := p.session
-	if session != p.session && t.hist.SetSession(chat, p.session) != nil {
+	back := p.session
+	if t.sup != nil && p.chat == "" { // a new conversation stays open to a first message
+		back = history.Session{Worker: t.worker}
+	}
+	kept := back
+	if session != back && t.hist.SetSession(chat, back) != nil {
 		kept = session // it cannot be taken back, so no other conversation gets it
 		t.spendSession(session.ACP)
 	}
@@ -928,7 +973,7 @@ func (t *Broker) unsentTurn(lt *liveTurn) string {
 		t.mu.Unlock()
 		t.histMu.Unlock()
 		if answered {
-			t.failWrite(unsentNotice)
+			t.failWrite(lt.run, unsentNotice)
 			t.writtenTurn(lt) // the answer was left to the writer
 		}
 		t.mu.Lock()
@@ -944,13 +989,21 @@ func (t *Broker) unsentTurn(lt *liveTurn) string {
 	if q.recorded {
 		t.rev++
 	}
-	then := t.endSessionLocked(unsentNotice, true)
-	if t.view.State == "connecting" { // an expected end came first
-		t.view.State = "ready"
+	then := func() {}
+	if t.sup != nil { // the run is of no use, the broker goes on
+		t.loseLocked(q.p.run, false)
+		t.appendNotice(unsentNotice)
+	} else {
+		then = t.endSessionLocked(unsentNotice, true)
 	}
-	t.appendNotice(lt.notice) // the end came first and left its notice here
-	if t.cancel != nil {
-		t.cancel()
+	if t.view.State == "connecting" { // an expected end came first
+		t.view.State = t.restingLocked()
+	}
+	if t.sup == nil {
+		t.appendNotice(lt.notice) // the end came first and left its notice here
+		if t.cancel != nil {
+			t.cancel()
+		}
 	}
 	store := t.hist
 	t.mu.Unlock()
@@ -973,17 +1026,20 @@ func (t *Broker) writtenTurn(lt *liveTurn) {
 		return
 	}
 	// The end of the worker left the answer to the writer.
-	if t.view.State != "streaming" {
+	if t.view.State != "streaming" || lt.gone {
 		notice := lt.notice
+		if lt.gone {
+			notice = t.cutAnswerNotice()
+		}
 		t.mu.Unlock()
 		t.step("written")
 		t.endLiveAnswer(notice)
 		return
 	}
-	cancel := lt.cancelled
+	cancel, n := lt.cancelled, lt.run
 	t.mu.Unlock()
 	if cancel {
-		t.sendCancel("")
+		t.sendCancel(n, "")
 	}
 }
 
@@ -1031,7 +1087,12 @@ func (t *Broker) showAnswerLocked(lt *liveTurn, a storedAnswer, notice, kind str
 		if t.kept == nil {
 			t.kept = map[string][]keptAnswer{}
 		}
+		t.keptNo++
+		k.no = t.keptNo
 		t.kept[lt.chat] = append(t.kept[lt.chat], k)
+		if t.dropKeptLocked() {
+			defer t.appendNotice(keptDroppedNotice) // after the answer
+		}
 	}
 	if t.view.State == "closed" {
 		return
@@ -1047,6 +1108,24 @@ func (t *Broker) showAnswerLocked(lt *liveTurn, a storedAnswer, notice, kind str
 		t.log("saw=" + sampleMarks(a.message.Text))
 	}
 	t.panel.appendAnswer(a.message, notice, kind, a.unsaved)
+}
+
+// dropKeptLocked forgets the oldest answer kept in memory if there are too many.
+func (t *Broker) dropKeptLocked() bool {
+	total, oldest := 0, ""
+	for chat, list := range t.kept { // each list is in the order it grew
+		total += len(list)
+		if oldest == "" || list[0].no < t.kept[oldest][0].no {
+			oldest = chat
+		}
+	}
+	if total <= keptLimit {
+		return false
+	}
+	if t.kept[oldest] = t.kept[oldest][1:]; len(t.kept[oldest]) == 0 {
+		delete(t.kept, oldest)
+	}
+	return true
 }
 
 // endLiveAnswer stores a running answer as interrupted and shows the notice
@@ -1065,8 +1144,11 @@ func (t *Broker) endLiveAnswer(notice string) {
 	defer t.mu.Unlock()
 	if lt != nil && t.live == lt {
 		t.showAnswerLocked(lt, a, "", "text")
-		if t.view.State == "streaming" {
+		switch {
+		case t.sup == nil && t.view.State == "streaming":
 			t.view.State = "failed"
+		case t.sup != nil && (t.view.State == "streaming" || t.view.State == "connecting" && t.pending == nil):
+			t.view.State = t.restingLocked()
 		}
 	}
 	// After a sign-out the page says only how the sign-out went.
@@ -1094,7 +1176,7 @@ func (t *Broker) turnEnded(e worker.Event) {
 	case "refused":
 		status, notice = "refused", "[Gemini từ chối trả lời.]"
 	case "interrupted":
-		status, notice, kind = "interrupted", answerInterruptedNotice, "error"
+		status, notice, kind = "interrupted", t.cutAnswerNotice(), "error"
 	}
 	dir, paths, atLimit := t.finishTurnEvent(e, status, notice, kind)
 	// Not under histMu: the voice lock comes first.
@@ -1121,10 +1203,12 @@ func (t *Broker) finishTurnEvent(e worker.Event, status, notice, kind string) (d
 			return
 		}
 		t.showAnswerLocked(lt, a, notice, kind)
+		t.touchLocked()
 		if v.State != "streaming" {
 			return
 		}
 	} else {
+		t.touchLocked()
 		t.finishReply()
 		if e.Kind == "limit" {
 			notice = cutNotice
@@ -1138,6 +1222,9 @@ func (t *Broker) finishTurnEvent(e worker.Event, status, notice, kind string) (d
 		v.State = "interrupted"
 		t.held, t.heldFresh = "", false
 		t.log("interrupted=" + e.Value)
+		if t.sup != nil { // the next message starts another run
+			t.loseLocked(t.sup.run, true)
+		}
 	case "cancelled":
 		v.State = "ready"
 		t.log("cancelled")
@@ -1167,6 +1254,9 @@ func (t *Broker) openMsgLocked(value string) worker.Message {
 
 // spendSession keeps a session that never had a turn to its own conversation.
 func (t *Broker) spendSession(acp string) {
+	if acp == "" {
+		return
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.spent = acp
@@ -1176,15 +1266,20 @@ func (t *Broker) spendSession(acp string) {
 }
 
 // post writes to the worker and gives the session up if that fails.
-func (t *Broker) post(msg worker.Message) {
-	if t.sendWorkerMsg(msg) != nil {
-		t.failWrite(unsentNotice)
+func (t *Broker) post(run int, msg worker.Message) {
+	if t.sendWorkerMsg(run, msg) != nil {
+		t.failWrite(run, unsentNotice)
 	}
 }
 
+// lostLocked reports that the run p was given to is no longer there.
+func (t *Broker) lostLocked(p *pendingTurn) bool {
+	return t.sup != nil && (t.sup.state != runOn || p.run != t.sup.run)
+}
+
 // sendCancel asks the worker to stop the answer and returns the reply.
-func (t *Broker) sendCancel(reply string) string {
-	if t.sendWorkerMsg(worker.Message{Kind: "cancel"}) == nil {
+func (t *Broker) sendCancel(run int, reply string) string {
+	if t.sendWorkerMsg(run, worker.Message{Kind: "cancel"}) == nil {
 		return reply
 	}
 	t.mu.Lock()
@@ -1195,13 +1290,14 @@ func (t *Broker) sendCancel(reply string) string {
 	if last {
 		return reply
 	}
-	return t.failWrite(unsentNotice)
+	return t.failWrite(run, unsentNotice)
 }
 
 // learnLocked asks which session a new CLI process has, so that the turns can be
 // stored with it. It costs the CLI nothing. The caller posts the message.
 func (t *Broker) learnLocked() (ask bool) {
-	if t.hist == nil || t.held != "" || t.view.State != "ready" {
+	// A broker with many runs opens a session when a turn needs one.
+	if t.sup != nil || t.hist == nil || t.held != "" || t.view.State != "ready" {
 		return false
 	}
 	t.opening = &openStep{state: "ready"}
@@ -1235,7 +1331,8 @@ func (t *Broker) openedLocked(session string) (then func()) {
 	switch {
 	case o.model != nil && !o.cancelled:
 		// The choice of the user settles a pending "choose".
-		return func() { t.post(*o.model) }
+		n := t.runLocked()
+		return func() { t.post(n, *o.model) }
 	case o.model != nil:
 		t.pendingModel = false
 		t.view.State = o.state
@@ -1257,13 +1354,26 @@ func (t *Broker) openedLocked(session string) (then func()) {
 func (t *Broker) openFailedLocked(reason string) {
 	o := t.opening
 	t.opening = nil
-	t.refuseLocked(o.turn, reasonOpen)
+	later := t.sup != nil && reason == "quota" // the conversation is not at fault
+	why := reasonOpen
+	if later {
+		why = reasonStart
+	}
+	t.refuseLocked(o.turn, why)
 	t.pendingModel = false
 	t.log("open-failed=" + reason)
 	if reason == "sign-in" { // the worker has no session and waits for "reset"
 		t.held, t.heldFresh = "", false
 		t.view.State = "interrupted"
-		t.appendNotice(sessionInterruptedNotice)
+		if t.sup == nil {
+			t.appendNotice(sessionInterruptedNotice)
+		} else {
+			t.appendNotice(signInNotice)
+		}
+		if t.sup != nil { // which only another run gives
+			t.sup.cold = true
+			t.loseLocked(t.sup.run, true)
+		}
 		return
 	}
 	// The worker still has the session it had before.
@@ -1271,7 +1381,10 @@ func (t *Broker) openFailedLocked(reason string) {
 	if o.model != nil {
 		t.view.ModelNotice = "failed"
 	}
-	if o.chat != "" && t.chat == o.chat {
+	if later {
+		t.appendNotice(quotaNotice)
+	}
+	if o.chat != "" && t.chat == o.chat && !later {
 		t.resumeFailed = true
 	}
 }
@@ -1283,12 +1396,20 @@ func (t *Broker) openInterruptedLocked(reason string) {
 	t.pendingModel = false
 	t.held, t.heldFresh = "", false
 	t.view.State = "interrupted"
-	if o.model != nil {
+	switch {
+	case o.model != nil && t.sup != nil:
+		t.appendNotice(modelLostNotice)
+	case o.model != nil:
 		t.appendNotice(modelNotChangedNotice)
-	} else {
+	case t.sup != nil && (t.chat == "" || t.accessLocked() == "open"): // another run takes it
+		t.appendNotice(resendNotice)
+	default:
 		t.appendNotice(sessionInterruptedNotice)
 	}
 	t.log("interrupted=" + reason)
+	if t.sup != nil {
+		t.loseLocked(t.sup.run, true)
+	}
 }
 
 // ---- The end of the worker and of the broker ----
@@ -1362,10 +1483,16 @@ func (t *Broker) failSession(reason string) {
 func (t *Broker) workerEnded() { t.endSession("", true) }
 
 // failWrite gives up a worker that cannot be written to and returns the view.
-func (t *Broker) failWrite(notice string) string {
+func (t *Broker) failWrite(run int, notice string) string {
 	t.mu.Lock()
-	then := t.endSessionLocked(notice, true)
-	if t.cancel != nil {
+	then := func() {}
+	if t.sup != nil {
+		// A run that is over already has been dealt with.
+		if run == t.sup.run && (t.sup.state == runOn || t.sup.state == runStarting) {
+			t.loseLocked(run, false)
+			t.appendNotice(notice)
+		}
+	} else if then = t.endSessionLocked(notice, true); t.cancel != nil {
 		t.cancel()
 	}
 	t.mu.Unlock()
@@ -2473,6 +2600,7 @@ func (t *Broker) runExport(ctx context.Context, job *exportJob, write func() (hi
 	t.mu.Lock()
 	stopped := ctx.Err() != nil // under mu, so that an accepted cancel is seen
 	job.cancel()
+	t.touchLocked()
 	switch {
 	case err == nil: // the file is there, even if a stop came too late
 		job.done.Store(job.total.Load())

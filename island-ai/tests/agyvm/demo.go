@@ -250,9 +250,9 @@ func (a *demoAgent) connect() (*acp.Client, func()) {
 		_ = agentOut.Close()
 		_ = agentIn.Close()
 	}()
-	return acp.New(clientIn, clientOut), func() {
-		_ = clientOut.Close()
-		_ = clientIn.Close()
+	client := acp.New(clientIn, clientOut)
+	return client, func() {
+		client.Close()
 		<-done
 	}
 }
