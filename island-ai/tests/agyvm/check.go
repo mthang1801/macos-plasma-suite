@@ -74,6 +74,13 @@ func check() int {
 			return 11
 		}
 		return 0
+	case "demo":
+		// The broker reads the kernel word too. No other way leads here.
+		cmdline, _ := os.ReadFile("/proc/cmdline")
+		if !hasDemoArg(string(cmdline)) {
+			return 9
+		}
+		return demoSession(kernelWord(string(cmdline), "island.forget=1"))
 	case "version":
 		args = append(args, "--version")
 	case "tools", "acp", "auth", "fresh", "login", "prompt", "manual", "media":

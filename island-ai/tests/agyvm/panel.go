@@ -19,6 +19,12 @@ const (
 type trialBlock struct {
 	ID, Conversation           int
 	Role, Kind, Text, Language string
+	Message                    int `json:",omitempty"` // as stored, for rating
+	// The last block of a finished answer.
+	Ended  int64  `json:",omitempty"` // Unix ms
+	Millis int64  `json:",omitempty"`
+	Status string `json:",omitempty"`
+	Rating string `json:",omitempty"`
 }
 
 type trialViewWire struct {
@@ -34,6 +40,7 @@ type trialViewWire struct {
 	Recording     *recView      `json:",omitempty"`
 	Playing       string        `json:",omitempty"`
 	VoiceNotice   string        `json:",omitempty"`
+	*ChatView
 }
 
 type trialPage struct {
@@ -42,6 +49,7 @@ type trialPage struct {
 	More   bool
 	Blocks []trialBlock
 	Delta  string
+	Export *exportView `json:",omitempty"`
 }
 
 type trialPanel struct {
@@ -100,6 +108,7 @@ func (t *trial) copyViewWireLocked(includeCatalog bool) trialViewWire {
 		Recording:     v.Recording,
 		Playing:       v.Playing,
 		VoiceNotice:   v.VoiceNotice,
+		ChatView:      v.ChatView,
 	}
 	if includeCatalog && t.hasCatalog {
 		ms := make([]acp.Choice, len(t.view.Models))
@@ -150,7 +159,7 @@ func (t *trial) page(n, k int) ([]byte, bool) {
 		textBytes += len(p.blocks[nextN].Text)
 	}
 	includeCatalog := t.hasCatalog && ((n == 0 && k == 0) || t.catalogDirty)
-	res := trialPage{trialViewWire: t.copyViewWireLocked(includeCatalog)}
+	res := trialPage{trialViewWire: t.copyViewWireLocked(includeCatalog), Export: t.exportViewLocked()}
 	if nextN > n {
 		res.Blocks = p.blocks[n:nextN]
 	}
@@ -187,10 +196,32 @@ func (t *trial) page(n, k int) ([]byte, bool) {
 		res.Next, res.More = formatCursor(nextN, nextK), true
 		data, err = marshalPage(res)
 	}
+	// The longest folder may not fit beside text: a later page has it. A page
+	// without text moves no cursor, so it has to fit as it is.
+	if err == nil && len(data) > trialOutput && res.Export != nil && (len(res.Blocks) > 0 || len(res.Delta) > 0) {
+		res.Export, res.More = nil, true
+		data, err = marshalPage(res)
+	}
 	if err == nil && len(data) <= trialOutput && includeCatalog {
 		t.catalogDirty = false
 	}
 	return data, err == nil && len(data) <= trialOutput
+}
+
+// parsePoll reads "<view>:<n>:<k>". The old "<n>:<k>" means the current view,
+// given as -1.
+func parsePoll(raw string) (view, n, k int, ok bool) {
+	view = -1
+	if strings.Count(raw, ":") == 2 {
+		first, rest, _ := strings.Cut(raw, ":")
+		number, err := strconv.ParseUint(first, 10, strconv.IntSize-1)
+		if err != nil {
+			return 0, 0, 0, false
+		}
+		view, raw = int(number), rest
+	}
+	n, k, ok = parseCursor(raw)
+	return view, n, k, ok
 }
 
 func formatCursor(n, k int) string { return strconv.Itoa(n) + ":" + strconv.Itoa(k) }

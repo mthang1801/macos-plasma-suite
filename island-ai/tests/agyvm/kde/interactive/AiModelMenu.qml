@@ -1,19 +1,17 @@
 import QtQuick
-import QtQuick.Controls as C
 import QtQuick.Layouts
 
-C.Popup {
+AiPopup {
     id: popup
     objectName: "aiModelMenu"
 
-    required property QtObject theme
-    property bool compact: true
-    property real maxWidth: 346
-    property real maxHeight: 237
-    property real bottomOffset: 0
     property var modelList: []
     property var effortList: []
     property bool missingNotice: false
+    // Said here too: the menu lies over the dock's notice.
+    property string failedNotice: ""
+    readonly property string warningText: failedNotice.length > 0 ? failedNotice
+        : missingNotice ? "Cần chọn lại mô hình." : ""
     property string focusZone: "model" // "model" | "effort" | "reset"
     property int focusedModelIndex: 0
     property int focusedEffortIndex: 0
@@ -27,139 +25,68 @@ C.Popup {
     readonly property int modelCount: Array.isArray(modelList) ? modelList.length : 0
     readonly property int effortCount: Array.isArray(effortList) ? effortList.length : 0
     readonly property bool hasEfforts: effortCount > 0
-    readonly property int capRows: compact ? 3 : 7
-    readonly property bool isCatalogue: modelCount > capRows
-    readonly property real rowHeight: 26
-    readonly property real headerHeight: 22
-    readonly property real statusHeight: 30
+    readonly property int capRows: theme.wide ? 7 : 3
+    readonly property real rowHeight: theme.control
+    readonly property real headerHeight: 24
+    readonly property real statusHeight: warningText.length === 0 ? 0 : Math.max(30, warning.implicitHeight + 8)
     readonly property real effortGap: 4
-    readonly property real resetGap: 6
-    readonly property real dividerHeight: 1
-    readonly property real dividerPad: 4
-    readonly property real padTotal: 14 // 2 * (1 px border + 6 px padding)
-    readonly property real targetWidth: isCatalogue
-        ? (compact ? maxWidth : Math.min(420, maxWidth))
-        : Math.min(268, maxWidth)
-    readonly property real innerWidth: Math.max(0, width - padTotal)
-    readonly property real effortsWidth: Math.min(254, innerWidth)
-    readonly property var effortLayout: computeEffortRows(effortList, effortsWidth)
+    readonly property real resetGap: 8
+    readonly property var effortLayout: computeEffortRows(effortList, innerWidth)
     readonly property var effortRows: effortLayout.rows
     readonly property var flatEfforts: effortLayout.flat
     readonly property real effortsHeight: effortRows.length === 0
         ? 0
         : (effortRows.length * rowHeight + (effortRows.length - 1) * effortGap)
-    readonly property real capListHeight: compact ? 78 : 182
-    readonly property real fixedChrome: padTotal
-        + (missingNotice ? statusHeight : 0)
+    readonly property real fixedChrome: statusHeight
         + headerHeight
         + (hasEfforts ? (headerHeight + effortsHeight) : 0)
-        + resetGap + dividerHeight + dividerPad + rowHeight
-    // Whole rows only: a cut row would touch the header.
-    readonly property real listViewHeight: rowHeight * Math.max(0, Math.min(modelCount, Math.floor(Math.min(capListHeight, maxHeight - fixedChrome) / rowHeight)))
+        + resetGap + rowHeight
+    // Whole rows only: a cut row would touch the header. Where not even one fits, the menu scrolls.
+    readonly property real listViewHeight: rowHeight * Math.max(Math.min(1, modelCount), Math.min(modelCount, capRows,
+        Math.floor((room - topPadding - bottomPadding - fixedChrome) / rowHeight)))
     readonly property bool hasOverflow: modelCount * rowHeight > listViewHeight + 0.5
-    readonly property real bodyHeight: (missingNotice ? statusHeight : 0)
-        + headerHeight
-        + listViewHeight
-        + (hasEfforts ? (headerHeight + effortsHeight) : 0)
-        + resetGap + dividerHeight + dividerPad + rowHeight
 
-    focus: true
-    modal: false
-    enter: null
-    // Empty, not null: org.kde.desktop reads popup.exit.running.
-    exit: Transition {}
-    width: targetWidth
-    x: isCatalogue
-        ? (compact ? 0 : Math.min(45, Math.max(0, maxWidth - width)))
-        : Math.min(compact ? 42 : 45, Math.max(0, maxWidth - width))
-    y: -height - 6 - bottomOffset
-    implicitHeight: bodyHeight + padTotal
-    height: implicitHeight
-    // 1 px border and 6 px padding. org.kde.desktop sets each side itself.
-    padding: 7
-    topPadding: 7
-    bottomPadding: 7
-    leftPadding: 7
-    rightPadding: 7
-    topInset: 0
-    bottomInset: 0
-    leftInset: 0
-    rightInset: 0
-    closePolicy: C.Popup.CloseOnEscape | C.Popup.CloseOnPressOutsideParent
-
-    background: Rectangle {
-        radius: 14
-        color: popup.theme.card
-        border.width: 1
-        border.color: popup.theme.line
-    }
+    menuWidth: theme.menu
+    bodyHeight: fixedChrome + listViewHeight
 
     FontMetrics {
-        id: normalMetrics
-        font.pixelSize: 13
+        id: effortMetrics
+        font.family: popup.theme.sansFamily
+        font.pixelSize: popup.theme.metaSize
+        font.weight: Font.Medium
     }
 
-    FontMetrics {
-        id: boldMetrics
-        font.pixelSize: 13
-        font.bold: true
-    }
-
+    // Four equal columns, as drawn; a longer name takes more than one.
     function computeEffortRows(list, rowWidth) {
         if (!Array.isArray(list) || list.length === 0 || rowWidth <= 0)
             return { rows: [], flat: [] }
         const gap = popup.effortGap
-        const base = Math.max(0, (rowWidth - 2 * gap) / 3)
+        const column = Math.max(0, (rowWidth - 3 * gap) / 4)
         const rows = []
-        let cur = []
-        let curSum = 0
+        const flat = []
+        let used = 4
         for (let i = 0; i < list.length; ++i) {
             const raw = list[i] || {}
             const name = String(raw.Name !== undefined ? raw.Name : "")
-            const value = String(raw.Value !== undefined ? raw.Value : "")
-            const current = Boolean(raw.Current)
-            const m = current ? boldMetrics : normalMetrics
-            const natural = Math.ceil(m.advanceWidth(name)) + (current ? 20 : 0) + 8
-            const need = Math.min(rowWidth, Math.max(base, natural))
-            if (cur.length > 0 && (cur.length >= 3 || curSum + gap + need > rowWidth + 0.5)) {
-                rows.push(cur)
-                cur = []
-                curSum = 0
+            // Room for the check mark in every cell, so that choosing one moves nothing.
+            const natural = Math.ceil(effortMetrics.advanceWidth(name)) + 20
+            const span = Math.max(1, Math.min(4, Math.ceil((natural + gap) / (column + gap))))
+            if (used + span > 4) {
+                rows.push([])
+                used = 0
             }
-            curSum += (cur.length > 0 ? gap : 0) + need
-            cur.push({
+            const cell = {
                 index: i,
-                value: value,
+                value: String(raw.Value !== undefined ? raw.Value : ""),
                 name: name,
-                current: current,
-                need: need,
-                row: rows.length,
-                col: cur.length
-            })
-        }
-        if (cur.length > 0)
-            rows.push(cur)
-
-        const flat = []
-        for (let r = 0; r < rows.length; ++r) {
-            const row = rows[r]
-            let totalNeed = gap * Math.max(0, row.length - 1)
-            for (let c = 0; c < row.length; ++c)
-                totalNeed += row[c].need
-            const extra = Math.max(0, rowWidth - totalNeed)
-            const eachExtra = row.length > 0 ? extra / row.length : 0
-            let cx = 0
-            for (let c = 0; c < row.length; ++c) {
-                const cell = row[c]
-                const cw = c === row.length - 1
-                    ? Math.max(0, rowWidth - cx)
-                    : Math.floor(cell.need + eachExtra)
-                cell.x = cx
-                cell.y = r * (popup.rowHeight + gap)
-                cell.width = cw
-                cx += cw + gap
-                flat.push(cell)
+                current: Boolean(raw.Current),
+                x: used * (column + gap),
+                row: rows.length - 1,
+                width: span * column + (span - 1) * gap
             }
+            used += span
+            rows[rows.length - 1].push(cell)
+            flat.push(cell)
         }
         return { rows: rows, flat: flat }
     }
@@ -183,6 +110,8 @@ C.Popup {
     function ensureModelVisible(index) {
         if (modelCount === 0 || index < 0 || index >= modelCount)
             return
+        // The rows change height with the panel's width and are not yet moved.
+        modelListView.forceLayout()
         modelListView.positionViewAtIndex(index, ListView.Contain)
         modelListView.forceLayout()
     }
@@ -371,9 +300,37 @@ C.Popup {
         }
     }
 
+    function revealFocused() {
+        keyboard = true
+        if (focusZone === "model") {
+            reveal(modelListView.parent)
+        } else if (focusZone === "effort") {
+            for (let i = 0; i < effortCells.count; ++i) {
+                if (effortCells.itemAt(i).modelData.index === focusedEffortIndex)
+                    reveal(effortCells.itemAt(i))
+            }
+        } else {
+            reveal(resetRow)
+        }
+    }
+
+    function sayMark() {
+        if (!opened || !keyboard)
+            return
+        if (focusZone === "reset") {
+            say("Đặt lại mặc định")
+            return
+        }
+        const model = focusZone === "model"
+        const index = model ? focusedModelIndex : focusedEffortIndex
+        const choice = (model ? modelList : effortList)[index]
+        if (choice)
+            say(String(choice.Name) + ", " + (index + 1) + "/" + (model ? modelCount : effortCount))
+    }
+
     onOpened: {
         resetFocusToCurrent()
-        keyHost.forceActiveFocus()
+        sayMark()
     }
 
     onClosed: {
@@ -381,358 +338,308 @@ C.Popup {
             closedByUser()
     }
 
-    contentItem: Item {
-        id: keyHost
-        focus: true
-        implicitWidth: popup.innerWidth
-        implicitHeight: popup.bodyHeight
-
-        Keys.onUpPressed: event => {
+    onKeyPressed: event => {
+        if (event.key === Qt.Key_Up)
+            moveVertical(-1)
+        else if (event.key === Qt.Key_Down)
+            moveVertical(1)
+        else if (event.key === Qt.Key_Left)
+            moveHorizontal(-1)
+        else if (event.key === Qt.Key_Right)
+            moveHorizontal(1)
+        else if (event.key === Qt.Key_Tab)
+            moveLinear(1)
+        else if (event.key === Qt.Key_Backtab)
+            moveLinear(-1)
+        else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
             event.accepted = true
-            popup.moveVertical(-1)
+            activateFocused()
+            return
+        } else {
+            return
         }
-        Keys.onDownPressed: event => {
-            event.accepted = true
-            popup.moveVertical(1)
-        }
-        Keys.onLeftPressed: event => {
-            event.accepted = true
-            popup.moveHorizontal(-1)
-        }
-        Keys.onRightPressed: event => {
-            event.accepted = true
-            popup.moveHorizontal(1)
-        }
-        Keys.onTabPressed: event => {
-            event.accepted = true
-            popup.moveLinear(1)
-        }
-        Keys.onBacktabPressed: event => {
-            event.accepted = true
-            popup.moveLinear(-1)
-        }
-        Keys.onReturnPressed: event => {
-            event.accepted = true
-            popup.activateFocused()
-        }
-        Keys.onEnterPressed: event => {
-            event.accepted = true
-            popup.activateFocused()
-        }
-        Keys.onSpacePressed: event => {
-            event.accepted = true
-            popup.activateFocused()
-        }
-        Keys.onEscapePressed: event => {
-            event.accepted = true
-            popup.close()
+        event.accepted = true
+        revealFocused()
+        sayMark()
+    }
+
+    // Warning row for state choose: the model is missing, or the change failed.
+    // Placed by hand: its height comes from the text, so the text's width cannot.
+    Item {
+        visible: popup.warningText.length > 0
+        width: parent.width
+        height: popup.statusHeight
+
+        AiGlyph {
+            x: 8
+            anchors.verticalCenter: parent.verticalCenter
+            width: 16
+            height: 16
+            name: "warning"
+            color: popup.theme.warning
         }
 
-        // Warning row for state choose + missing.
-        RowLayout {
-            id: missingRow
-            visible: popup.missingNotice
-            x: 10
-            y: 0
-            width: Math.max(0, parent.width - 20)
-            height: popup.statusHeight
-            spacing: 8
-
-            AiGlyph {
-                Layout.preferredWidth: 18
-                Layout.preferredHeight: 18
-                Layout.alignment: Qt.AlignVCenter
-                name: "warn"
-                color: popup.theme.accent
-            }
-
-            Text {
-                Layout.fillWidth: true
-                Layout.alignment: Qt.AlignVCenter
-                text: "Cần chọn lại mô hình."
-                textFormat: Text.PlainText
-                elide: Text.ElideRight
-                maximumLineCount: 1
-                font.pixelSize: 13
-                lineHeightMode: Text.FixedHeight
-                lineHeight: 18
-                color: popup.theme.fg
-            }
+        Text {
+            id: warning
+            x: 32
+            width: Math.max(0, parent.width - x - 8)
+            anchors.verticalCenter: parent.verticalCenter
+            text: popup.warningText
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
+            elide: Text.ElideRight
+            maximumLineCount: 3
+            font.family: popup.theme.sansFamily
+            font.pixelSize: popup.theme.metaSize
+            color: popup.theme.text
         }
+    }
 
-        // "Mô hình" header with optional count when overflowing.
-        RowLayout {
-            id: modelHeader
-            x: 10
-            y: popup.missingNotice ? popup.statusHeight : 0
-            width: Math.max(0, parent.width - 20)
-            height: popup.headerHeight
-            spacing: 8
+    Text {
+        id: modelHeader
+        objectName: "aiModelLabel"
+        y: popup.statusHeight
+        width: parent.width
+        height: popup.headerHeight
+        leftPadding: 8
+        rightPadding: 8
+        text: "Mô hình"
+        textFormat: Text.PlainText
+        elide: Text.ElideRight
+        verticalAlignment: Text.AlignVCenter
+        font.family: popup.theme.sansFamily
+        font.pixelSize: popup.theme.metaSize
+        font.weight: Font.DemiBold
+        color: popup.theme.secondary
+    }
 
-            Text {
-                Layout.fillWidth: true
-                Layout.alignment: Qt.AlignVCenter
-                text: "Mô hình"
-                textFormat: Text.PlainText
-                font.pixelSize: 13
-                font.weight: Font.DemiBold
-                lineHeightMode: Text.FixedHeight
-                lineHeight: 18
-                color: popup.theme.sub
-            }
+    // Scrolling model list.
+    Item {
+        id: listFrame
+        y: modelHeader.y + popup.headerHeight
+        width: parent.width
+        height: popup.listViewHeight
 
-            Text {
-                visible: popup.hasOverflow
-                Layout.alignment: Qt.AlignVCenter
-                text: popup.modelCount + " mục"
-                textFormat: Text.PlainText
-                font.pixelSize: 13
-                font.features: ({ "tnum": 1 })
-                lineHeightMode: Text.FixedHeight
-                lineHeight: 18
-                color: popup.theme.sub
-            }
-        }
+        ListView {
+            id: modelListView
+            objectName: "aiModelList"
+            width: Math.max(0, parent.width - (popup.hasOverflow ? 8 : 0))
+            height: parent.height
+            clip: true
+            activeFocusOnTab: false
+            boundsBehavior: Flickable.StopAtBounds
+            interactive: contentHeight > height + 0.5
+            model: popup.modelList
 
-        // Scrolling model list.
-        Item {
-            id: listFrame
-            x: 0
-            y: modelHeader.y + popup.headerHeight
-            width: parent.width
-            height: popup.listViewHeight
+            delegate: Rectangle {
+                id: rowRect
+                objectName: "aiModelRow"
+                required property var modelData
+                required property int index
+                readonly property bool isCurrent: Boolean(modelData && modelData.Current === true)
+                readonly property bool isFocused: popup.focusZone === "model" && popup.focusedModelIndex === index
 
-            ListView {
-                id: modelListView
-                objectName: "aiModelList"
-                x: 0
-                y: 0
-                width: Math.max(0, parent.width - (popup.hasOverflow ? 8 : 0))
-                height: parent.height
-                clip: true
-                activeFocusOnTab: false
-                boundsBehavior: Flickable.StopAtBounds
-                interactive: contentHeight > height + 0.5
-                model: popup.modelList
+                width: modelListView.width
+                height: popup.rowHeight
+                // The software renderer ignores an empty clip and draws a row just past the edge.
+                opacity: y < modelListView.contentY + modelListView.height && y + height > modelListView.contentY ? 1 : 0
+                radius: popup.theme.button
+                Accessible.role: Accessible.RadioButton
+                Accessible.name: modelData && modelData.Name !== undefined ? String(modelData.Name) : ""
+                Accessible.checkable: true
+                Accessible.checked: isCurrent
+                Accessible.onPressAction: popup.chooseModel(index)
+                color: isCurrent ? popup.theme.bubble
+                    : isFocused || (popup.pointerMoved && rowMouse.containsMouse) ? popup.theme.hover : "transparent"
+                border.width: popup.keyboard && isFocused ? popup.theme.focus : 0
+                border.color: popup.theme.accent
 
-                delegate: Rectangle {
-                    id: rowRect
-                    objectName: "aiModelRow"
-                    required property var modelData
-                    required property int index
-                    readonly property bool isCurrent: Boolean(modelData && modelData.Current === true)
-                    readonly property bool isFocused: popup.focusZone === "model" && popup.focusedModelIndex === index
+                RowLayout {
+                    anchors.fill: parent
+                    anchors.leftMargin: 8
+                    anchors.rightMargin: 8
+                    spacing: 8
 
-                    width: modelListView.width
-                    height: popup.rowHeight
-                    // The software renderer ignores an empty clip and draws a row just past the edge.
-                    opacity: y < modelListView.contentY + modelListView.height && y + height > modelListView.contentY ? 1 : 0
-                    radius: 10
-                    color: (isFocused || rowMouse.containsMouse) ? popup.theme.bg : "transparent"
-                    border.width: isFocused ? 2 : 0
-                    border.color: popup.theme.accent
-
-                    RowLayout {
-                        anchors.fill: parent
-                        anchors.leftMargin: 10
-                        anchors.rightMargin: 10
-                        spacing: 8
-
-                        Text {
-                            Layout.fillWidth: true
-                            Layout.minimumWidth: 0
-                            Layout.alignment: Qt.AlignVCenter
-                            text: rowRect.modelData && rowRect.modelData.Name !== undefined ? String(rowRect.modelData.Name) : ""
-                            textFormat: Text.PlainText
-                            elide: Text.ElideRight
-                            maximumLineCount: 1
-                            font.pixelSize: 13
-                            font.bold: rowRect.isCurrent
-                            lineHeightMode: Text.FixedHeight
-                            lineHeight: 18
-                            color: rowRect.isCurrent ? popup.theme.accent : popup.theme.fg
-                        }
-
-                        AiGlyph {
-                            visible: rowRect.isCurrent
-                            Layout.preferredWidth: 16
-                            Layout.preferredHeight: 16
-                            Layout.alignment: Qt.AlignVCenter
-                            width: 16
-                            height: 16
-                            name: "check"
-                            color: popup.theme.accent
-                        }
+                    Text {
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        Layout.alignment: Qt.AlignVCenter
+                        text: rowRect.modelData && rowRect.modelData.Name !== undefined ? String(rowRect.modelData.Name) : ""
+                        textFormat: Text.PlainText
+                        elide: Text.ElideRight
+                        maximumLineCount: 1
+                        font.family: popup.theme.sansFamily
+                        font.pixelSize: popup.theme.labelSize
+                        font.weight: Font.Medium
+                        color: rowRect.isCurrent ? popup.theme.accent : popup.theme.text
                     }
 
-                    MouseArea {
-                        id: rowMouse
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        onClicked: popup.chooseModel(rowRect.index)
+                    AiGlyph {
+                        visible: rowRect.isCurrent
+                        Layout.preferredWidth: 16
+                        Layout.preferredHeight: 16
+                        Layout.alignment: Qt.AlignVCenter
+                        width: 16
+                        name: "check"
+                        color: popup.theme.accent
                     }
                 }
+
+                MouseArea {
+                    id: rowMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    onClicked: popup.chooseModel(rowRect.index)
+                }
             }
+        }
+
+        Rectangle {
+            id: vTrack
+            visible: popup.hasOverflow
+            x: parent.width - 4
+            width: 4
+            height: parent.height
+            radius: 2
+            color: popup.theme.hairline
 
             Rectangle {
-                id: vTrack
-                visible: popup.hasOverflow
-                x: parent.width - 4
-                y: 0
+                readonly property real ratio: modelListView.contentHeight > 0
+                    ? Math.min(1, modelListView.height / modelListView.contentHeight)
+                    : 1
+                readonly property real maxY: Math.max(0, vTrack.height - height)
+                readonly property real scrollRange: Math.max(1, modelListView.contentHeight - modelListView.height)
                 width: 4
-                height: parent.height
-                radius: 3
-                color: popup.theme.bg
+                height: Math.min(vTrack.height, Math.max(16, Math.round(vTrack.height * ratio)))
+                y: Math.round(maxY * Math.max(0, Math.min(1, modelListView.contentY / scrollRange)))
+                radius: 2
+                color: popup.theme.outline
+            }
+        }
+    }
 
-                Rectangle {
-                    readonly property real ratio: modelListView.contentHeight > 0
-                        ? Math.min(1, modelListView.height / modelListView.contentHeight)
-                        : 1
-                    readonly property real maxY: Math.max(0, vTrack.height - height)
-                    readonly property real scrollRange: Math.max(1, modelListView.contentHeight - modelListView.height)
-                    width: 4
-                    height: Math.max(16, Math.round(vTrack.height * ratio))
-                    y: Math.round(maxY * Math.max(0, Math.min(1, modelListView.contentY / scrollRange)))
-                    radius: 3
-                    color: popup.theme.line
+    // "Mức suy luận" section (hidden when Efforts is empty).
+    Text {
+        id: effortHeader
+        objectName: "aiEffortLabel"
+        visible: popup.hasEfforts
+        y: listFrame.y + listFrame.height
+        width: parent.width
+        height: popup.hasEfforts ? popup.headerHeight : 0
+        leftPadding: 8
+        rightPadding: 8
+        text: "Mức suy luận"
+        textFormat: Text.PlainText
+        elide: Text.ElideRight
+        verticalAlignment: Text.AlignVCenter
+        font.family: popup.theme.sansFamily
+        font.pixelSize: popup.theme.metaSize
+        font.weight: Font.DemiBold
+        color: popup.theme.secondary
+    }
+
+    Item {
+        id: effortGrid
+        visible: popup.hasEfforts
+        y: effortHeader.y + effortHeader.height
+        width: parent.width
+        height: popup.hasEfforts ? popup.effortsHeight : 0
+
+        Repeater {
+            id: effortCells
+            model: popup.hasEfforts ? popup.flatEfforts : []
+
+            delegate: Rectangle {
+                id: cellRect
+                objectName: "aiEffortCell"
+                required property var modelData
+                readonly property bool isCurrent: Boolean(modelData.current)
+                readonly property bool isFocused: popup.focusZone === "effort" && popup.focusedEffortIndex === modelData.index
+
+                x: modelData.x
+                y: modelData.row * (popup.rowHeight + popup.effortGap)
+                width: modelData.width
+                height: popup.rowHeight
+                radius: popup.theme.button
+                Accessible.role: Accessible.RadioButton
+                Accessible.name: String(modelData.name)
+                Accessible.checkable: true
+                Accessible.checked: isCurrent
+                Accessible.onPressAction: popup.chooseEffort(modelData.index)
+                color: isCurrent ? popup.theme.bubble
+                    : isFocused || (popup.pointerMoved && cellMouse.containsMouse) ? popup.theme.hover : "transparent"
+                border.width: popup.keyboard && isFocused ? popup.theme.focus : 0
+                border.color: popup.theme.accent
+
+                Row {
+                    anchors.centerIn: parent
+                    spacing: 4
+
+                    AiGlyph {
+                        anchors.verticalCenter: parent.verticalCenter
+                        visible: cellRect.isCurrent
+                        name: "check"
+                        width: popup.theme.icon
+                        color: popup.theme.accent
+                    }
+                    Text {
+                        objectName: "aiEffortName"
+                        width: Math.min(implicitWidth, cellRect.width - (cellRect.isCurrent ? popup.theme.icon + 4 : 0))
+                        text: cellRect.modelData.name
+                        textFormat: Text.PlainText
+                        elide: Text.ElideRight
+                        maximumLineCount: 1
+                        font.family: popup.theme.sansFamily
+                        font.pixelSize: popup.theme.metaSize
+                        font.weight: Font.Medium
+                        color: cellRect.isCurrent ? popup.theme.accent : popup.theme.text
+                    }
+                }
+
+                MouseArea {
+                    id: cellMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    onClicked: popup.chooseEffort(cellRect.modelData.index)
                 }
             }
         }
+    }
 
-        // "Mức suy luận" section (hidden when Efforts is empty).
+    Rectangle {
+        id: resetRow
+        objectName: "aiModelReset"
+        readonly property bool isFocused: popup.focusZone === "reset"
+        Accessible.role: Accessible.Button
+        Accessible.name: "Đặt lại mặc định"
+        Accessible.onPressAction: popup.chooseDefault()
+        y: effortGrid.y + effortGrid.height + popup.resetGap
+        width: parent.width
+        height: popup.rowHeight
+        radius: popup.theme.button
+        color: isFocused || (popup.pointerMoved && resetMouse.containsMouse) ? popup.theme.hover : "transparent"
+        border.width: popup.keyboard && isFocused ? popup.theme.focus : 0
+        border.color: popup.theme.accent
+
         Text {
-            id: effortHeader
-            visible: popup.hasEfforts
-            x: 10
-            y: listFrame.y + listFrame.height
-            width: Math.max(0, parent.width - 20)
-            height: popup.hasEfforts ? popup.headerHeight : 0
-            text: "Mức suy luận"
+            x: 8
+            width: Math.max(0, parent.width - 16)
+            anchors.verticalCenter: parent.verticalCenter
+            text: "Đặt lại mặc định"
             textFormat: Text.PlainText
-            font.pixelSize: 13
-            font.weight: Font.DemiBold
-            lineHeightMode: Text.FixedHeight
-            lineHeight: 18
-            verticalAlignment: Text.AlignVCenter
-            color: popup.theme.sub
+            elide: Text.ElideRight
+            maximumLineCount: 1
+            font.family: popup.theme.sansFamily
+            font.pixelSize: popup.theme.labelSize
+            font.weight: Font.Medium
+            color: popup.theme.accent
         }
 
-        Item {
-            id: effortGrid
-            visible: popup.hasEfforts
-            x: 0
-            y: effortHeader.y + (popup.hasEfforts ? popup.headerHeight : 0)
-            width: popup.effortsWidth
-            height: popup.hasEfforts ? popup.effortsHeight : 0
-
-            Repeater {
-                model: popup.hasEfforts ? popup.flatEfforts : []
-
-                delegate: Rectangle {
-                    id: cellRect
-                    objectName: "aiEffortCell"
-                    required property var modelData
-                    readonly property bool isCurrent: Boolean(modelData.current)
-                    readonly property bool isFocused: popup.focusZone === "effort" && popup.focusedEffortIndex === modelData.index
-
-                    x: modelData.x
-                    y: modelData.y
-                    width: modelData.width
-                    height: popup.rowHeight
-                    radius: 10
-                    color: (isFocused || cellMouse.containsMouse) ? popup.theme.bg : "transparent"
-                    border.width: isFocused ? 2 : 0
-                    border.color: popup.theme.accent
-
-                    Item {
-                        anchors.centerIn: parent
-                        readonly property real leadW: cellRect.isCurrent ? 20 : 0
-                        readonly property real maxLabelW: Math.max(0, cellRect.width - 8 - leadW)
-                        readonly property real labelW: Math.min(Math.ceil(cellLabel.implicitWidth), maxLabelW)
-                        width: leadW + labelW
-                        height: parent.height
-
-                        AiGlyph {
-                            id: cellCheck
-                            visible: cellRect.isCurrent
-                            x: 0
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: 16
-                            height: 16
-                            name: "check"
-                            color: popup.theme.accent
-                        }
-
-                        Text {
-                            id: cellLabel
-                            x: cellRect.isCurrent ? 20 : 0
-                            width: parent.labelW
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: cellRect.modelData.name
-                            textFormat: Text.PlainText
-                            elide: Text.ElideRight
-                            maximumLineCount: 1
-                            font.pixelSize: 13
-                            font.bold: cellRect.isCurrent
-                            lineHeightMode: Text.FixedHeight
-                            lineHeight: 18
-                            color: cellRect.isCurrent ? popup.theme.accent : popup.theme.fg
-                        }
-                    }
-
-                    MouseArea {
-                        id: cellMouse
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        onClicked: popup.chooseEffort(cellRect.modelData.index)
-                    }
-                }
-            }
-        }
-
-        // Divider + "Đặt lại mặc định" footer.
-        Rectangle {
-            id: resetDivider
-            x: 0
-            y: effortGrid.y + (popup.hasEfforts ? popup.effortsHeight : 0) + popup.resetGap
-            width: parent.width
-            height: 1
-            color: popup.theme.line
-        }
-
-        Rectangle {
-            id: resetRow
-            objectName: "aiModelReset"
-            readonly property bool isFocused: popup.focusZone === "reset"
-            x: 0
-            y: resetDivider.y + popup.dividerHeight + popup.dividerPad
-            width: parent.width
-            height: popup.rowHeight
-            radius: 10
-            color: (isFocused || resetMouse.containsMouse) ? popup.theme.bg : "transparent"
-            border.width: isFocused ? 2 : 0
-            border.color: popup.theme.accent
-
-            Text {
-                x: 10
-                width: Math.max(0, parent.width - 20)
-                anchors.verticalCenter: parent.verticalCenter
-                text: "Đặt lại mặc định"
-                textFormat: Text.PlainText
-                elide: Text.ElideRight
-                maximumLineCount: 1
-                font.pixelSize: 13
-                lineHeightMode: Text.FixedHeight
-                lineHeight: 18
-                color: popup.theme.fg
-            }
-
-            MouseArea {
-                id: resetMouse
-                anchors.fill: parent
-                hoverEnabled: true
-                onClicked: popup.chooseDefault()
-            }
+        MouseArea {
+            id: resetMouse
+            anchors.fill: parent
+            hoverEnabled: true
+            onClicked: popup.chooseDefault()
         }
     }
 }

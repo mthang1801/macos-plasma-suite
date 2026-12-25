@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/godbus/dbus/v5"
@@ -136,7 +138,7 @@ func TestTrialIncrementalPollContract(t *testing.T) {
 	r, bs, d, _ = drain(r.Next)
 	hasErr := false
 	for _, b := range bs {
-		hasErr = hasErr || (b.Kind == "error" && strings.Contains(b.Text, "timeout") && b.ID != u2ID)
+		hasErr = hasErr || (b.Kind == "error" && b.Text == textAnswerInterrupted && b.ID != u2ID)
 	}
 	check(r.State == "interrupted" && d == "" && hasErr, "interrupted: %q %q %+v", r.State, d, bs)
 	status("reset", "connecting", 2)
@@ -153,8 +155,18 @@ func TestTrialIncrementalPollContract(t *testing.T) {
 
 // Bound the total serialized response volume through Dispatch. Each synthetic
 // reply is 32 KiB, split over 128 polls, followed by its finalized blocks.
-func TestPanelWireBudget(t *testing.T) {
+// wireBytes counts the replies of five full turns polled chunk by chunk. A
+// broker with a history also names the conversation in every reply.
+func wireBytes(t *testing.T, records bool, question string) int {
+	t.Helper()
 	tr, dispatch := openPanel(t)
+	title := ""
+	if records {
+		tr.openHistory(filepath.Join(t.TempDir(), "history"), time.Now)
+		t.Cleanup(func() { tr.closeHistory() })
+		quoted, _ := json.Marshal(question)
+		title = `"Title":` + string(quoted)
+	}
 	cur := "0:0"
 	total := 0
 	poll := func() {
@@ -166,15 +178,37 @@ func TestPanelWireBudget(t *testing.T) {
 			if len(raw) > trialOutput || json.Unmarshal([]byte(raw), &page) != nil || page.More && page.Next == cur {
 				t.Fatal("invalid poll response")
 			}
+			if page.State == "streaming" && !strings.Contains(raw, title) {
+				t.Fatal("no title in", raw)
+			}
 			cur = page.Next
 			if !page.More {
 				return
 			}
 		}
 	}
+	// With a history the message is stored before the turn starts.
+	streaming := func(turn int) {
+		t.Helper()
+		if records && turn == 0 && !tr.event(trialEvent{"opened", "sess"}) {
+			t.Fatal("session rejected")
+		}
+		for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+			tr.mu.Lock()
+			ok := tr.view.State == "streaming"
+			tr.mu.Unlock()
+			if ok {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("the turn never started")
+			}
+		}
+	}
 	chunk := strings.Repeat("x", 256)
 	for turn := 0; turn < trialLimit; turn++ {
-		total += len(dispatch("send:hello"))
+		total += len(dispatch("send:" + question))
+		streaming(turn)
 		poll()
 		for range trialOutput / len(chunk) {
 			if !tr.event(trialEvent{"delta", chunk}) {
@@ -188,8 +222,27 @@ func TestPanelWireBudget(t *testing.T) {
 		poll()
 	}
 	t.Logf("JSON responses over %d turns: %d bytes", trialLimit, total)
-	if total > 3*trialLimit*trialOutput {
-		t.Fatal("transcript replayed during streaming")
+	return total
+}
+
+func TestPanelWireBudget(t *testing.T) {
+	// 80 letters of three bytes each, the longest a Vietnamese title can be.
+	long := strings.Repeat("ệ", 80)
+	for _, c := range []struct {
+		name     string
+		records  bool
+		question string
+		max      int
+	}{
+		{"without history", false, "hello", 3 * trialLimit * trialOutput},
+		{"history", true, "hello", 720 << 10},
+		{"history and a long title", true, long, 720 << 10},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if total := wireBytes(t, c.records, c.question); total > c.max {
+				t.Fatalf("%d bytes, over %d: transcript replayed during streaming", total, c.max)
+			}
+		})
 	}
 }
 

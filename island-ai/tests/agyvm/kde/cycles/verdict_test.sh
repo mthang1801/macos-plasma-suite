@@ -248,6 +248,30 @@ check_fixture "attach-unchecked.status" \
     "exact:attach_incomplete_cycles=5" \
     "exact:staging_missing=7"
 
+# With --history every cycle must list all 200, open the row menu and show a conversation.
+check_fixture "history-ok.status" \
+    "verdict=PASS" \
+    "" \
+    "verdict_metric=Private_Dirty" \
+    "absent"
+
+check_fixture "history-incomplete.status" \
+    "verdict=FAIL (history_incomplete)" \
+    "" \
+    "verdict_metric=Private_Dirty" \
+    "absent" \
+    "" \
+    "exact:history_incomplete_cycles=3,5,7,8,9,11"
+
+# A damaged serial line can lose HISTORY_MODE: the cycle lines say it too.
+check_fixture "history-unmarked.status" \
+    "verdict=FAIL (history_incomplete)" \
+    "" \
+    "verdict_metric=Private_Dirty" \
+    "absent" \
+    "" \
+    "exact:history_incomplete_cycles=3,5,7,8,9,11"
+
 # Window fallback boundaries (N<10, N<12, 12<=N<20, N=20).
 check_fixture "plateau-over-warn.status" \
     "verdict=PASS" \
@@ -288,6 +312,36 @@ check_fixture "plateau-over-warn.status" \
     "exact:verdict_slope_window=10..20" \
     "exact:verdict_last10_window=11..20" \
     "exact:slope_limit_kib_per_cycle=128"
+
+check_fixture "qa-timeout.status" \
+    "verdict=FAIL (panel_timeout)" \
+    "" \
+    "verdict_metric=Private_Dirty" \
+    "absent"
+
+check_fixture "type-error.status" \
+    "verdict=FAIL (script_error)" \
+    "" \
+    "verdict_metric=Private_Dirty" \
+    "absent"
+
+check_fixture "reference-error.status" \
+    "verdict=FAIL (script_error)" \
+    "" \
+    "verdict_metric=Private_Dirty" \
+    "absent"
+
+check_fixture "broker-fail.status" \
+    "verdict=FAIL (broker_test_failed)" \
+    "" \
+    "verdict_metric=Private_Dirty" \
+    "absent"
+
+check_fixture "finished-fail.status" \
+    "verdict=FAIL (run_failed)" \
+    "" \
+    "verdict_metric=Private_Dirty" \
+    "absent"
 
 if ((failures > 0)); then
     echo "VERDICT_TEST FAIL ($failures mismatch(es))"

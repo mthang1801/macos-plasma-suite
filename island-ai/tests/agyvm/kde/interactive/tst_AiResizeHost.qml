@@ -824,7 +824,7 @@ Item {
             }
 
             mouseClick(copyBtn, copyBtn.width / 2, copyBtn.height / 2)
-            tryCompare(copyBtn, "text", "Đã chép", 350)
+            tryCompare(copyBtn, "text", "Đã sao chép", 350)
 
             const composer = findComposer(chat)
             mouseClick(composer, 4, composer.height / 2)

@@ -1,0 +1,5 @@
+# Sourced by the guest script of a run prepared with prep-cycles --history,
+# before the panel is added. The folder stays while the broker is started again.
+export ISLAND_QA_HISTORY_DIR="$broker_dir/history"
+echo HISTORY_MODE
+./broker -test.run '^TestSeedGuestHistory$' -test.v 2>&1 | grep -E 'ISLAND_QA|FAIL|PASS'

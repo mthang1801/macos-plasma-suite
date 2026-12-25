@@ -49,6 +49,11 @@ $1 == "SESSION" && $2 ~ /^[0-9]+$/ {
     if ($0 !~ / locked=no( |$)/) locked_at[c] = 1
     if ($0 !~ / dpms=On( |$)/) blank_at[c] = 1
 }
+# What no memory figure shows: the run itself went wrong.
+/QA_PANEL timeout/ { panel_timeout = 1 }
+/TypeError|ReferenceError/ { script_error = 1 }
+/^[ \t]*--- FAIL:|^FAIL([ \t]|$)/ { broker_failed = 1 }
+/^FINISHED FAIL/ { run_failed = 1 }
 $1 == "ATTACH_MODE" { attach = 1 }
 $1 == "STAGING" && $2 ~ /^[0-9]+$/ && $3 ~ /^files=[0-9]+$/ {
     has_staging[$2 + 0] = 1
@@ -58,6 +63,13 @@ $1 == "STAGING" && $2 ~ /^[0-9]+$/ && $3 ~ /^files=[0-9]+$/ {
     s = $0
     sub(/.*QA_ATTACH /, "", s)
     if (s ~ / items=5 popups=5 left=0 /) attached_at[s + 0] = 1
+}
+$1 == "HISTORY_MODE" { history = 1 }
+/QA_HISTORY [0-9]+ / {
+    history = 1
+    s = $0
+    sub(/.*QA_HISTORY /, "", s)
+    if (s ~ /^[0-9]+ rows=200 blocks=[1-9][0-9]* menu=1 left=0$/) shown_at[s + 0] = 1
 }
 $1 == "PSS_BASE" && NF >= 2 && $2 ~ /^[0-9]+$/ {
     pss_base = $2 + 0
@@ -430,6 +442,23 @@ END {
             fail = 1
         }
     }
+
+    if (history) {
+        history_miss = ""
+        for (c = 1; c <= N; c++) {
+            if (!shown_at[c]) history_miss = history_miss (history_miss == "" ? "" : ",") c
+        }
+        if (history_miss != "") {
+            printf "history_incomplete_cycles=%s\n", history_miss
+            reasons = reasons " history_incomplete"
+            fail = 1
+        }
+    }
+
+    if (panel_timeout) { reasons = reasons " panel_timeout"; fail = 1 }
+    if (script_error) { reasons = reasons " script_error"; fail = 1 }
+    if (broker_failed) { reasons = reasons " broker_test_failed"; fail = 1 }
+    if (run_failed) { reasons = reasons " run_failed"; fail = 1 }
 
     if (fail) {
         printf "verdict=FAIL (%s)\n", substr(reasons, 2)

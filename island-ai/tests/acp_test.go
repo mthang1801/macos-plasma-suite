@@ -1336,3 +1336,271 @@ func TestFailedSwitchBlocksSending(t *testing.T) {
 		}
 	})
 }
+
+var resumeReady = strings.Replace(ready, `"loadSession":true`, `"loadSession":true,"sessionCapabilities":{"resume":{},"close":{}}`, 1)
+
+func sessionRequest(id int, method, session string) string {
+	return fmt.Sprintf(`>{"jsonrpc":"2.0","id":%d,"method":"session/%s","params":{"sessionId":%q,"cwd":"/workspace","mcpServers":[]}}
+`, id, method, session)
+}
+
+func result(id int, body string) string {
+	return fmt.Sprintf(`<{"jsonrpc":"2.0","id":%d,"result":%s}
+`, id, body)
+}
+
+const configResult = `{"configOptions":[` + models + `]}`
+
+func setRequest(id int, session string) string {
+	return fmt.Sprintf(`>{"jsonrpc":"2.0","id":%d,"method":"session/set_config_option","params":{"sessionId":%q,"configId":"model-picker","value":"gemini-4-hydrogen-medium"}}
+`, id, session)
+}
+
+var hydrogenResult = `{"configOptions":[` + strings.Replace(models, `"currentValue":"gemini-4-neon-high"`, `"currentValue":"gemini-4-hydrogen-medium"`, 1) + `]}`
+
+func promptRequest(id int, session string) string {
+	return fmt.Sprintf(`>{"jsonrpc":"2.0","id":%d,"method":"session/prompt","params":{"sessionId":%q,"prompt":[{"type":"text","text":"check"}]}}
+`, id, session)
+}
+
+func update(session, text string) string {
+	return fmt.Sprintf(`<{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":%q,"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":%q}}}}
+`, session, text)
+}
+
+const endTurn = `{"stopReason":"end_turn"}`
+
+func TestResumeSendsNoPromptAndKeepsID(t *testing.T) {
+	c := worker(t, resumeReady+sessionRequest(3, "resume", "old")+result(3, configResult))
+	if err := c.Open(t.Context(), ""); err != nil {
+		t.Fatal(err)
+	}
+	if !c.Capabilities().Resume || c.SessionID() != "chat" {
+		t.Fatal("resume not advertised or no session")
+	}
+	if err := c.Resume(t.Context(), "old"); err != nil {
+		t.Fatal(err)
+	}
+	if c.SessionID() != "old" {
+		t.Fatal("session ID not kept")
+	}
+}
+
+func TestResumeFallsBackToLoadAndDropsReplay(t *testing.T) {
+	const tool = `<{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"old","update":{"sessionUpdate":"tool_call_update","content":[{"type":"content"}]}}}
+`
+	c := worker(t, ready+sessionRequest(3, "load", "old")+update("old", "replayed")+tool+result(3, configResult)+
+		setRequest(4, "old")+result(4, hydrogenResult)+promptRequest(5, "old")+update("old", "live")+result(5, endTurn))
+	if err := c.Open(t.Context(), ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Resume(t.Context(), "old"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Select(t.Context(), ""); err != nil {
+		t.Fatal(err)
+	}
+	var got strings.Builder
+	if err := c.Prompt(t.Context(), acp.Turn{Text: "check", Delta: func(s string) error { got.WriteString(s); return nil }}); err != nil {
+		t.Fatal(err)
+	}
+	if got.String() != "live" {
+		t.Fatalf("answer = %q", got.String())
+	}
+	neither := worker(t, strings.Replace(ready, `"loadSession":true`, `"loadSession":false`, 1))
+	if err := neither.Open(t.Context(), ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := neither.Resume(t.Context(), "old"); err != acp.ErrSessionGone || neither.SessionID() != "chat" {
+		t.Fatalf("unsupported resume: %v", err)
+	}
+}
+
+func TestUnknownSessionLeavesTheConnectionUsable(t *testing.T) {
+	chosen := resumeReady + setRequest(3, "chat") + result(3, hydrogenResult) + sessionRequest(4, "resume", "old")
+	refused := func(code int) string {
+		return fmt.Sprintf(`<{"jsonrpc":"2.0","id":4,"error":{"code":%d,"message":"private"}}
+`, code)
+	}
+	open := func(t *testing.T, c *acp.Client, want error) {
+		t.Helper()
+		if err := c.Open(t.Context(), ""); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.Select(t.Context(), ""); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.Resume(t.Context(), "old"); err != want {
+			t.Fatalf("resume: got %v, want %v", err, want)
+		}
+		if c.SessionID() != "chat" || len(c.Models()) != 2 {
+			t.Fatal("a refused resume lost the session in use or its models")
+		}
+	}
+	t.Run("new session", func(t *testing.T) {
+		c := worker(t, chosen+refused(-32002)+`>{"jsonrpc":"2.0","id":5,"method":"session/new","params":{"cwd":"/workspace","mcpServers":[]}}
+`+result(5, `{"sessionId":"next",`+configResult[1:])+setRequest(6, "next")+result(6, hydrogenResult)+promptRequest(7, "next")+result(7, endTurn))
+		open(t, c, acp.ErrSessionGone)
+		if err := c.NewSession(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.Prompt(t.Context(), acp.Turn{Text: "check"}); err != acp.ErrChooseModel {
+			t.Fatalf("a new session needs its model again: %v", err)
+		}
+		if _, err := c.Select(t.Context(), ""); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.Prompt(t.Context(), acp.Turn{Text: "check"}); err != nil || c.SessionID() != "next" {
+			t.Fatal(err)
+		}
+	})
+	for code, want := range map[int]error{-32002: acp.ErrSessionGone, 429: acp.ErrQuota, 403: acp.ErrDenied} {
+		t.Run(fmt.Sprint("previous session ", code), func(t *testing.T) {
+			c := worker(t, chosen+refused(code)+promptRequest(5, "chat")+result(5, endTurn))
+			open(t, c, want)
+			if err := c.Prompt(t.Context(), acp.Turn{Text: "check"}); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestResumeWithoutConfigKeepsTheKnownModels(t *testing.T) {
+	c := worker(t, resumeReady+setRequest(3, "chat")+result(3, hydrogenResult)+
+		sessionRequest(4, "resume", "old")+result(4, `{}`)+
+		setRequest(5, "old")+result(5, hydrogenResult)+promptRequest(6, "old")+result(6, endTurn))
+	if err := c.Open(t.Context(), ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Select(t.Context(), ""); err != nil {
+		t.Fatal(err)
+	}
+	want := c.Models()
+	if err := c.Resume(t.Context(), "old"); err != nil {
+		t.Fatal(err)
+	}
+	for i := range want {
+		want[i].Current = false
+	}
+	if !reflect.DeepEqual(c.Models(), want) || len(c.Efforts()) != 0 {
+		t.Fatalf("models = %#v, efforts = %#v", c.Models(), c.Efforts())
+	}
+	if err := c.SetEffort(t.Context(), "medium"); err != acp.ErrChooseModel {
+		t.Fatalf("effort without a current model: %v", err)
+	}
+	if err := c.Prompt(t.Context(), acp.Turn{Text: "check"}); err != acp.ErrChooseModel {
+		t.Fatalf("prompt before the model is set again: %v", err)
+	}
+	// The same value as the previous session: it must still be sent.
+	if err := c.SetModel(t.Context(), "gemini-4-hydrogen"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Prompt(t.Context(), acp.Turn{Text: "check"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// openOn opens a client on a list of model options, the first of them current.
+func openOn(t *testing.T, current string, script string, values ...string) *acp.Client {
+	t.Helper()
+	options := make([]string, len(values))
+	for i, v := range values {
+		options[i] = fmt.Sprintf(`{"value":%q}`, v)
+	}
+	config := fmt.Sprintf(`{"id":"model-picker","type":"select","category":"model","currentValue":%q,"options":[%s]}`, current, strings.Join(options, ","))
+	c := worker(t, strings.Replace(resumeReady, models, config, 1)+script)
+	if err := c.Open(t.Context(), ""); err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func TestBareResumeNeverSelectsForTheUser(t *testing.T) {
+	for _, previous := range []string{"gemini-4-neon-high", "gemini-4-neon-medium"} {
+		t.Run(previous, func(t *testing.T) {
+			// The transcript allows no request after the resume.
+			c := openOn(t, previous, sessionRequest(3, "resume", "old")+result(3, `{}`), previous, "gemini-4-carbon-low")
+			if err := c.Resume(t.Context(), "old"); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := c.Select(t.Context(), ""); got != "" || err != acp.ErrChooseModel {
+				t.Fatalf("selected %q: %v", got, err)
+			}
+		})
+	}
+}
+
+func TestDefaultWithoutMediumSendsNothing(t *testing.T) {
+	c := openOn(t, "gemini-4-neon-high", "", "gemini-4-neon-high", "gemini-4-hydrogen")
+	if got, err := c.Select(t.Context(), ""); got != "" || err != acp.ErrChooseModel {
+		t.Fatalf("selected %q: %v", got, err)
+	}
+}
+
+func dropped(t *testing.T, c *acp.Client) {
+	t.Helper()
+	if c.SessionID() != "" || len(c.Models()) != 0 {
+		t.Fatal("kept the previous session or its models")
+	}
+	if err := c.Prompt(t.Context(), acp.Turn{Text: "check"}); err != acp.ErrChooseModel {
+		t.Fatalf("prompt: %v", err)
+	}
+}
+
+func TestWrongSessionInAReplyDropsTheSession(t *testing.T) {
+	const newSession = `>{"jsonrpc":"2.0","id":4,"method":"session/new","params":{"cwd":"/workspace","mcpServers":[]}}
+`
+	chosen := resumeReady + setRequest(3, "chat") + result(3, hydrogenResult)
+	for name, tc := range map[string]struct {
+		script string
+		open   func(*acp.Client) error
+	}{
+		"other on resume": {chosen + sessionRequest(4, "resume", "old") + result(4, `{"sessionId":"other"}`),
+			func(c *acp.Client) error { return c.Resume(t.Context(), "old") }},
+		"none on new": {chosen + newSession + result(4, configResult),
+			func(c *acp.Client) error { return c.NewSession(t.Context()) }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := worker(t, tc.script)
+			if err := c.Open(t.Context(), ""); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := c.Select(t.Context(), ""); err != nil {
+				t.Fatal(err)
+			}
+			if err := tc.open(c); err != acp.ErrProtocol || c.FailureStage() != "result" {
+				t.Fatalf("got %v at %q", err, c.FailureStage())
+			}
+			dropped(t, c)
+		})
+	}
+	t.Run("none at first open", func(t *testing.T) {
+		c := worker(t, initOK+newChat+result(2, configResult))
+		if err := c.Open(t.Context(), ""); err != acp.ErrProtocol {
+			t.Fatal(err)
+		}
+		if err := c.SignIn(t.Context()); err != acp.ErrSignIn {
+			t.Fatalf("sign-in after a broken reply: %v", err)
+		}
+	})
+}
+
+func TestRefusedAccountDropsTheSession(t *testing.T) {
+	chosen := resumeReady + setRequest(3, "chat") + result(3, hydrogenResult)
+	for reason, want := range map[string]error{"TOS_VIOLATION": acp.ErrSuspended, "NOT_ENTITLED": acp.ErrEntitlement} {
+		t.Run(reason, func(t *testing.T) {
+			c := worker(t, chosen+sessionRequest(4, "resume", "old")+fmt.Sprintf(`<{"jsonrpc":"2.0","id":4,"error":{"code":403,"message":"private","data":{"reason":%q}}}
+`, reason))
+			if err := c.Open(t.Context(), ""); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := c.Select(t.Context(), ""); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.Resume(t.Context(), "old"); err != want {
+				t.Fatal(err)
+			}
+			dropped(t, c)
+		})
+	}
+}

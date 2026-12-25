@@ -6,8 +6,10 @@ import QtQuick.Shapes
 import QtQuick.Templates as T
 
 import org.kde.kirigami as Kirigami
+import org.kde.kquickcontrolsaddons as KAddons
 import org.kde.plasma.workspace.dbus as DBus
 import "AiDraft.js" as AiDraft
+import "AiExport.js" as AiExport
 
 Item {
     id: chat
@@ -19,6 +21,7 @@ Item {
     property bool transportEnabled: true
     property var sessionBus: DBus.SessionBus
     readonly property string protocolErrorNote: "Phản hồi từ dịch vụ không hợp lệ."
+    readonly property int maxTurnBytes: 4096
     property bool pending: false
     property string phase: "offline"
     property string note: ""
@@ -35,8 +38,141 @@ Item {
     // The tab was shown and no page has said yet whether to look for a microphone.
     property bool recCheckOwed: false
     property string cursor: "0:0"
+    property bool brokerConnected: false
+    property int viewNo: 0
+    property string viewedChat: ""
+    property string shownDraftKey: "new"
+    property string composerDraftKey: "new"
+    property string pendingNewTurnKey: ""
+    property bool turnUnsettled: false
+    property bool switchQueued: false
+    property string chatTitle: ""
+    property string liveChat: ""
+    property string chatAccess: ""
+    property int chatRev: 0
+    // The broker run of the latest view. A deletion names that of the list it was asked of.
+    property string chatRun: ""
+    // A refused deletion that the next page has still to show.
+    property bool refusalUnsaid: false
+    readonly property string actionRefusedText: "Chưa thực hiện được. Hãy thử lại."
+    property string turnState: ""
+    property string refusedReason: ""
+    property bool historyOpen: false
+    property int historyCallToken: 0
+    property int copyCallToken: 0
+    // The answer whose copy the page is still waiting to hear about.
+    property int copyMessage: 0
+    readonly property string copyFailedText: "Không sao chép được."
+    // The longest text the history store reads back.
+    readonly property int maxCopyBytes: 96 << 10
+    readonly property bool dockActive: isShown && !historyOpen && !shareNoticeOpen
+    readonly property alias historyPage: historyLoader.item
+    // After a sign-out that did not finish the broker refuses both, in a state "failed".
+    readonly property bool chatsAllowed: phase !== "offline" && phase !== "login" && phase !== "closed"
+        && panel.lastErrorNotice !== signOutUnfinishedText
+    readonly property bool historyAllowed: transportActive && brokerConnected && chatsAllowed && note !== protocolErrorNote
+        && inFlightRequest !== "logout" && requestQueue.indexOf("logout") === -1
+    onHistoryAllowedChanged: {
+        if (historyAllowed)
+            return
+        // A reload of the tab also passes here, with nothing left to clear.
+        if (!disposed)
+            exporter.clear()
+        dropCopy()
+        if (historyOpen)
+            closeHistory(false)
+    }
+    readonly property bool showingChatTitle: viewedChat.length > 0 && chatTitle.length > 0
+    readonly property bool chatReadOnly: chatAccess === "ended" || chatAccess === "damaged" || chatAccess === "failed"
+    // "failed" after an unreadable reply is the page's own: the next good one undoes it.
+    property bool invalidReply: false
+    readonly property bool sessionFailed: phase === "failed" && !invalidReply
+    readonly property bool composerLocked: chatReadOnly || phase === "limit" || phase === "interrupted" || sessionFailed
+    // Nothing can change the model or the review mode here.
+    readonly property bool sessionStopped: phase === "limit" || phase === "failed" || phase === "interrupted"
+    onComposerLockedChanged: {
+        const keepCursor = composer.cursorPosition
+        const prevUpdating = updatingAccess
+        updatingAccess = true
+        composer.readOnly = composerLocked
+        // Qt's TextEdit moves the cursor to the end when readOnly toggles.
+        composer.cursorPosition = Math.min(keepCursor, composer.text.length)
+        updatingAccess = prevUpdating
+    }
+    readonly property bool liveTurnActive: phase === "connecting" || phase === "streaming"
+    readonly property bool openingTurn: phase === "connecting" && turnState === "opening"
+    property bool stripHadFocus: false
+    property int prevStripActions: 0
+    // A new waiting conversation has no ID yet (Live == ""), so its token key identifies it.
+    readonly property bool waitingElsewhere: {
+        if (!liveTurnActive)
+            return false
+        if (liveChat.length > 0)
+            return liveChat !== viewedChat
+        if (phase !== "connecting" || turnState !== "opening")
+            return false
+        if (viewedChat.length > 0)
+            return true
+        return pendingNewTurnKey.length > 0 && pendingNewTurnKey !== shownDraftKey
+    }
+    readonly property var waitingStripSpec: {
+        if (!waitingElsewhere)
+            return null
+        const acts = []
+        if (liveChat.length > 0)
+            acts.push({ text: "Quay lại", run: () => chat.openChat(chat.liveChat) })
+        acts.push({ text: "Dừng", danger: true, run: () => chat.requestStop() })
+        return { kind: "info", text: "Gemini đang trả lời ở cuộc khác", actions: acts }
+    }
+    readonly property string limitText: "Đã dùng hết " + trialLimit + "/" + trialLimit + " lượt thử. Bạn vẫn đọc được lịch sử."
+    readonly property string failedText: "Phiên Gemini đã dừng. Đóng và mở lại bản dùng thử để hỏi tiếp."
+    // The broker's notice after a sign-out that did not finish. It asks for another
+    // press on "Đăng xuất", which "Đóng và mở lại" under it would contradict.
+    readonly property string signOutUnfinishedText: "Chưa khóa được lịch sử nên chưa đăng xuất xong. Hãy bấm Đăng xuất lại."
+    readonly property string interruptedText: "Phiên bị ngắt. Bắt đầu cuộc mới để hỏi tiếp."
+    // The broker's last notice carries the button while the session is interrupted.
+    readonly property var noticeActions: phase !== "interrupted" ? []
+        : [{ text: "Bắt đầu cuộc mới", primary: true, run: () => { chat.newChat(true); chat.focusComposer() } }]
+    readonly property var stripSpec: {
+        const startNew = [{ text: "Bắt đầu cuộc mới", primary: true, run: () => chat.newChat(true) }]
+        const inNotice = noticeActions.length > 0 && panel.errorNoticeRow >= 0
+        // The dock shows this one whether or not the conversation holds the broker's notice of it.
+        const interrupted = { kind: "error", text: interruptedText, actions: noticeActions, docked: true }
+        const held = inNotice && !pageOwed && panel.lastErrorNotice === interruptedText
+        if (chatAccess === "damaged")
+            return { kind: "warning", text: "Cuộc trò chuyện này bị hỏng một phần. Bạn vẫn đọc được phần còn lại.", actions: [] }
+        if (phase === "limit")
+            return { kind: "warning", text: limitText, actions: [] }
+        // No new conversation can be sent from here.
+        if (sessionFailed)
+            return pageOwed || panel.lastErrorNotice === failedText || panel.lastErrorNotice === signOutUnfinishedText ? null
+                : { kind: "error", text: failedText, actions: [] }
+        if (chatAccess === "ended")
+            return held ? interrupted : inNotice ? waitingStripSpec
+                : { kind: "warning", text: "Phiên cũ đã kết thúc. Bạn vẫn đọc được cuộc trò chuyện này.", actions: startNew }
+        if (chatAccess === "failed" || refusedReason === "open")
+            return { kind: "error", text: "Không tiếp tục được phiên này. Tin nhắn chưa được gửi và vẫn còn ở dưới.",
+                     actions: inNotice ? [] : startNew }
+        if (refusedReason === "history")
+            return { kind: "error", text: "Không lưu được lịch sử. Tin nhắn chưa được gửi.", actions: [] }
+        if (refusedReason === "full")
+            return { kind: "error", text: "Lịch sử đã đầy 50 MiB. Tải xuống hoặc xóa bớt cuộc cũ rồi gửi lại.", actions: [] }
+        if (refusedReason === "worker" && !inNotice)
+            return { kind: "warning", text: "Phiên cũ đã kết thúc. Bạn vẫn đọc được cuộc trò chuyện này.", actions: startNew }
+        if (phase === "interrupted" && !pageOwed && (panel.errorNoticeRow < 0 || held))
+            return interrupted
+        return waitingStripSpec
+    }
     property bool morePending: false
     property bool hasHydrated: false
+    // The page is not read to its end: a change of View emptied it (opening a
+    // conversation brings no page), or the last poll said there is more.
+    property bool pageOwed: false
+    // A change overtook a poll: what that one was to read is still to be read.
+    property bool pollOwed: false
+    // The callSerial of the answer that gave the model list, or of when the list
+    // was given up: an older answer does not set it.
+    property int catalogSerial: 0
     readonly property string stopCommand: smoke ? "stop" : "cancel"
     readonly property int maxQueueSize: 8
     property var requestQueue: []
@@ -44,11 +180,38 @@ Item {
     readonly property int queuedCount: requestQueue.length
     property string inFlightRequest: ""
     property bool draftReady: false
+    // A property of its own, so that a test can stand in for an input method.
+    property bool composing: composer.inputMethodComposing
+    property string preedit: composer.preeditText
+    // What Send was pressed on: a picture of the screen, or "stop".
+    property string pressedOn: ""
+    // The picture of a click made while an input method holds a word. It goes
+    // when that ends, if the screen then still shows the same.
+    property string sendWanted: ""
+    onChatAccessChanged: sendWanted = ""
+    onComposingChanged: {
+        if (!draftReady || disposed || composing)
+            return
+        chat.showDraft(AiDraft.applyFinishComposing())
+        const wanted = sendWanted
+        sendWanted = ""
+        if (wanted && dockActive && wanted === screenPicture())
+            submit()
+    }
+
+    function showDraft(res) {
+        chat.syncDraftState()
+        if (res.loadComposer)
+            chat.loadDraft(res.composerKey)
+    }
+    property bool updatingAccess: false
     property bool stopQueued: false
     property int callSerial: 0
     property bool turnQueued: false
     property var inFlightTurn: null
     property var pendingShareTurn: null
+    // The turn that may no longer ask to send its files: a sign-out was asked after its Send.
+    property string revokedToken: ""
     property string shareNoticeMode: ""
     readonly property bool shareNoticeOpen: shareNoticeMode.length > 0
     property var dockNoticeLines: []
@@ -70,11 +233,11 @@ Item {
     property bool recStartPending: false
     property bool recEndRequested: false
     readonly property bool recordingActive: recording || recStartPending
-    readonly property bool micUsable: canRecord && phase === "ready" && stagedCount < 5
-        && !sendBlockedByPending && queuedCount === 0 && !recordingActive && !shareNoticeOpen
+    readonly property bool micUsable: dockActive && !chatReadOnly && canRecord && phase === "ready" && stagedCount < 5
+        && !sendBlockedByPending && queuedCount === 0 && !recordingActive
     readonly property bool hasModelList: Array.isArray(modelList) && modelList.length > 0
-    readonly property bool modelLocked: hasModelList && (phase === "streaming" || phase === "connecting" || phase === "limit")
-    readonly property bool modelCanOpen: hasModelList && !recordingActive && (phase === "ready" || phase === "choose")
+    readonly property bool modelLocked: hasModelList && !chatReadOnly && (phase === "streaming" || phase === "connecting" || phase === "limit")
+    readonly property bool modelCanOpen: !chatReadOnly && hasModelList && !recordingActive && (phase === "ready" || phase === "choose")
     readonly property bool modelInteractive: modelCanOpen || modelLocked
     readonly property var currentModelChoice: {
         if (!Array.isArray(modelList))
@@ -94,15 +257,17 @@ Item {
         }
         return null
     }
-    readonly property string chipModelText: {
+    readonly property string chipFullModelText: {
         if (phase === "choose")
             return "Chọn mô hình"
-        if (!hasModelList)
+        if (!hasModelList || !currentModelChoice)
             return modelName
-        if (!currentModelChoice)
-            return modelName
-        const raw = String(currentModelChoice.Name)
-        return raw.indexOf("Gemini 4 ") === 0 ? raw.slice(9) : raw
+        return String(currentModelChoice.Name)
+    }
+    readonly property string chipModelText: {
+        if (phase === "choose" || !hasModelList || !currentModelChoice)
+            return chipFullModelText
+        return shortModelName(chipFullModelText)
     }
     readonly property string chipEffortText: {
         if (phase === "choose")
@@ -111,6 +276,7 @@ Item {
             return "Medium"
         return currentEffortChoice ? String(currentEffortChoice.Name) : ""
     }
+    readonly property string chipTooltipText: chipFullModelText + (chipEffortText.length > 0 ? (" · " + chipEffortText) : "")
     readonly property string modelLockReason: {
         if (phase === "streaming")
             return "Chờ Gemini trả lời xong để đổi mô hình."
@@ -120,20 +286,11 @@ Item {
             return "Đã đủ " + trialLimit + " lượt, không thể đổi mô hình."
         return ""
     }
-    readonly property string chipAccessibleName: {
-        if (phase === "choose")
-            return "Chọn mô hình"
-        if (modelLocked) {
-            if (phase === "streaming")
-                return "Khoá mô hình khi đang trả lời"
-            if (phase === "connecting")
-                return "Khoá mô hình khi đang mở"
-            return "Khoá mô hình khi đã đủ lượt"
-        }
-        return chipModelText + (chipEffortText.length > 0 ? (" · " + chipEffortText) : "")
-    }
+    readonly property bool chipLocked: modelLocked || chatReadOnly || phase === "connecting" || sessionStopped
+    // The model stays in the name; why it cannot change is the description.
+    readonly property string chipAccessibleName: phase === "choose" ? "Chọn mô hình"
+        : chipLocked ? chipTooltipText + ", đã khóa" : chipTooltipText
     property bool dragActive: false
-    property bool attachSuppressFocus: false
     property int pendingFocusIndex: -1
     property bool mentionOpen: false
     property int mentionStart: -1
@@ -155,13 +312,14 @@ Item {
     property string pendingFolderFocus: ""
     property int pendingFolderRemoveIndex: -1
     readonly property int stagedCount: itemsModel.count
-    readonly property bool canAttach: !recordingActive && !shareNoticeOpen && (phase === "ready" || phase === "streaming" || phase === "interrupted")
+    readonly property bool canAttach: dockActive && !chatReadOnly && !recordingActive && (phase === "ready" || phase === "streaming")
     readonly property bool folderDialogOpen: folderDialogLoader.item !== null && folderDialogLoader.item.visible === true
     readonly property bool fileDialogOpen: (fileDialogLoader.item !== null && fileDialogLoader.item.visible === true)
-        || folderDialogOpen
-    readonly property bool hideModelSpark: width < 400
+        || folderDialogOpen || exporter.dialogOpen
     readonly property bool turnInFlight: isTurnRequest(inFlightRequest) || turnQueued
     readonly property bool sendBlockedByPending: (pending && inFlightRequest.indexOf("poll:") !== 0 && inFlightRequest !== "rec-check") || turnInFlight
+    // One unsettled turn at a time, and none while the conversation is about to change.
+    readonly property bool sendLocked: sendBlockedByPending || turnUnsettled || switchQueued
 
     signal foldersRequested()
     onFoldersRequested: openFolderPopup()
@@ -179,45 +337,50 @@ Item {
         closed: "Đã kết thúc"
     })
 
-    readonly property alias theme: paletteTokens
+    readonly property alias theme: aiTheme
     readonly property bool compact: width <= 400
     readonly property bool narrow: width <= 260
 
-    QtObject {
-        id: paletteTokens
-        readonly property bool dark: chat.palette.window.hslLightness < 0.5
-        readonly property color bg: dark ? "#191e27" : "#f8fafc"
-        readonly property color fg: dark ? "#f5f7fc" : "#182230"
-        readonly property color sub: dark ? "#c4cedf" : "#425267"
-        readonly property color card: dark ? "#272f3c" : "#e6ecf4"
-        readonly property color accent: dark ? "#96e8da" : "#006351"
-        readonly property color line: dark ? "#8492a6" : "#68768a"
-        readonly property color accentText: bg
+    // An unreadable reply stops the polls: asking again is the way out. A bool,
+    // so that the menu keeps its rows while the note and the phase change.
+    readonly property bool asksAgain: phase === "failed" && (invalidReply || note === protocolErrorNote)
+    property AiMenuEntry statusEntry: AiMenuEntry {
+        objectName: "aiStatusMenuItem"
+        status: true
+        enabled: false
+        text: chat.used + "/" + chat.trialLimit + "  ·  " + (chat.statusLabels[chat.phase] || "")
+    }
+    property AiMenuEntry askAgainEntry: AiMenuEntry {
+        objectName: "aiRetryMenuItem"
+        text: "Thử lại"
+        enabled: !chat.pending
+        onTriggered: chat.pollNow()
+    }
+    property AiMenuEntry sessionEntry: AiMenuEntry {
+        objectName: chat.phase === "offline" ? "aiRetryMenuItem" : "aiLogoutMenuItem"
+        text: chat.phase === "offline" ? "Thử lại" : "Đăng xuất"
+        enabled: chat.phase === "offline" ? !chat.pending : chat.phase !== "closed"
+        onTriggered: {
+            if (chat.phase === "offline") {
+                if (!chat.pending)
+                    chat.reconnect()
+            } else if (chat.phase !== "closed")
+                chat.openShareNotice("signout", null)
+        }
+    }
 
-        // Mapped onto the mockup palette for AgentPanel.qml until Task 3 and TrialChat composer until Task 2.
-        readonly property color field: bg
-        readonly property color button: card
-        readonly property color border: line
-        readonly property color text: fg
-        readonly property color muted: sub
-        readonly property color sparkle: accent
-        readonly property color chipBg: card
-        readonly property color chipBorder: line
-        readonly property color userBubble: card
-        readonly property color userBorder: line
-        readonly property color codeSurface: card
-        readonly property color codeHeader: card
-        readonly property color codeBorder: line
-        readonly property color diffSurface: card
-        readonly property color noticeSurface: card
-        readonly property color errorSurface: card
-        readonly property color errorBorder: line
-        readonly property color errorText: fg
+    AiTheme {
+        id: aiTheme
+        dark: chat.palette.window.hslLightness < 0.5
+        panelWidth: chat.width
     }
 
     function acceptPage(p, isReplay) {
-        if (p.State !== undefined)
+        if (p.State !== undefined) {
+            // The phase first, so that the composer is not locked in between.
             chat.phase = String(p.State)
+            chat.invalidReply = false
+        }
         if (p.Used !== undefined)
             chat.used = Number(p.Used)
         if (p.Model !== undefined)
@@ -234,11 +397,8 @@ Item {
             const wasOpen = modelMenu.opened || modelMenu.visible
             closeModelMenu(wasOpen)
             if (!chat.modelFailedDismissed) {
-                const failedName = chat.requestedModelName
-                    || (chat.currentModelChoice ? String(chat.currentModelChoice.Name) : "")
-                    || "mô hình đã chọn"
                 chat.showingModelFailed = true
-                chat.showDockNotice(["Không đổi được sang " + chat.shortName(failedName) + ". Hãy chọn lại mô hình."], false, "warn")
+                chat.showDockNotice([chat.modelFailedText()], false, "warn")
             }
         } else if (chat.phase === "ready") {
             chat.requestedModelName = ""
@@ -303,12 +463,12 @@ Item {
     }
 
     function focusComposer() {
-        if (!disposed && isShown && !shareNoticeOpen)
+        if (!disposed && dockActive)
             composer.forceActiveFocus()
     }
 
     function focusRecorder() {
-        if (!disposed && isShown && recording && !recEndRequested)
+        if (!disposed && dockActive && recording && !recEndRequested)
             recorder.focusInitial()
     }
 
@@ -354,17 +514,7 @@ Item {
     }
 
     function closeRecordingRivals() {
-        closeMention(false)
-        closeFolderPopup(false)
-        closeModelMenu(false)
-        if (attachMenu.visible || attachMenu.opened) {
-            attachSuppressFocus = true
-            attachMenu.close()
-        }
-        if (settingsMenu.visible || settingsMenu.opened)
-            settingsMenu.close()
-        if (reviewModeBox.popup.visible || reviewModeBox.popup.opened)
-            reviewModeBox.popup.close()
+        closeMenus(null)
     }
 
     // One click, one verb, however long the answer takes.
@@ -386,13 +536,33 @@ Item {
         return out
     }
 
+    // The broker sends a changed model list once, so an overtaken poll still counts for it.
+    function takeModelList(call, serial) {
+        if (serial <= catalogSerial || call.isError)
+            return
+        const s = parseReply(call.value, true)
+        if (!s || s.Models === undefined || s.Efforts === undefined)
+            return
+        catalogSerial = serial
+        modelList = cloneChoices(s.Models)
+        effortList = cloneChoices(s.Efforts)
+    }
+
     function clearModelCatalog() {
+        catalogSerial = callSerial
         modelList = []
         effortList = []
         modelNotice = ""
         requestedModelName = ""
         modelFailedDismissed = false
         showingModelFailed = false
+    }
+
+    function modelFailedText() {
+        const name = requestedModelName
+            || (currentModelChoice ? String(currentModelChoice.Name) : "")
+            || "mô hình đã chọn"
+        return "Không đổi được sang " + shortName(name) + ". Hãy chọn lại mô hình."
     }
 
     function defaultModelDisplayName() {
@@ -405,26 +575,233 @@ Item {
         return "Gemini 4 Hydrogen"
     }
 
+    // One menu at a time in the tab.
+    function closeMenus(except) {
+        if (except !== mentionPopup)
+            closeMention(false)
+        if (except !== folderPopup)
+            closeFolderPopup(false)
+        if (except !== modelMenu)
+            closeModelMenu(false)
+        for (const menu of [headerRow.settingsMenu, attachMenu, reviewModeBox.popup]) {
+            if (menu !== except && (menu.visible || menu.opened))
+                menu.close()
+        }
+        if (historyLoader.item && except !== historyLoader.item.historyMenuItem && except !== historyLoader.item.rowMenuItem)
+            historyLoader.item.closeMenus()
+    }
+
+    function openHistory() {
+        if (disposed || !historyAllowed || !dockActive)
+            return
+        sendWanted = ""
+        dropCopy()
+        dragActive = false
+        fileDialogLoader.active = false
+        folderDialogLoader.active = false
+        mentionAwaitsFolder = false
+        closeMenus(null)
+        historyOpen = true
+        endRecording("rec-stop")
+        if (historyLoader.item)
+            historyLoader.item.focusSearch()
+    }
+
+    function closeHistory(restoreFocus) {
+        const wasOpen = historyOpen
+        historyCallToken += 1
+        if (historyLoader.item)
+            historyLoader.item.closeMenus()
+        historyLoader.focus = false
+        historyOpen = false
+        if (wasOpen && !disposed)
+            Qt.callLater(() => {
+                if (!chat || chat.disposed || !chat.dockActive)
+                    return
+                // Where the history button is off, the settings hold the way on.
+                const target = headerRow.historyButton.enabled ? headerRow.historyButton : headerRow.settingsButton
+                if (restoreFocus) {
+                    target.forceActiveFocus(Qt.ShortcutFocusReason)
+                    return
+                }
+                const win = chat.Window.window
+                const cur = win ? win.activeFocusItem : null
+                if (chat.isAncestorOrSelf(cur) || cur === mainLayout || cur === historyLoader || !cur.visible)
+                    target.forceActiveFocus(Qt.ShortcutFocusReason)
+            })
+    }
+
+    function focusAfterHistoryClose() {
+        if (disposed || !dockActive)
+            return
+        if (composerLocked)
+            panel.focusTranscript()
+        else
+            composer.forceActiveFocus(Qt.TabFocusReason)
+    }
+
+    function answerHistory(serial, data, error) {
+        if (serial && historyLoader.item && !disposed)
+            historyLoader.item.reply(serial, data, error)
+    }
+
+    // List calls stay off the turn queue: read-only, single slot, answered once.
+    function requestHistory(serial, verb) {
+        const req = String(verb || "")
+        if (disposed || !historyAllowed || !isShown || !historyOpen || !isHistoryList(req)) {
+            answerHistory(serial, null, "unavailable")
+            return false
+        }
+        const token = ++historyCallToken
+        const exportsAsked = exporter.generation
+        let settled = false
+        function received(call) {
+            try {
+                if (settled || !chat || chat.disposed || token !== chat.historyCallToken)
+                    return
+                settled = true
+                if (!chat.historyOpen || !chat.isShown)
+                    return
+                if (!chat.historyAllowed) {
+                    chat.answerHistory(serial, null, "unavailable")
+                    return
+                }
+                if (call.isError) {
+                    const errName = call.error && call.error.name !== undefined ? String(call.error.name) : ""
+                    chat.answerHistory(serial, null, errName || "error")
+                    return
+                }
+                const list = chat.parseReply(call.value, false, true)
+                if (list && exportsAsked === exporter.generation)
+                    exporter.apply(list.Export)
+                chat.answerHistory(serial, list, list ? "" : "malformed")
+            } finally {
+                if (call)
+                    call.destroy()
+            }
+        }
+        sessionBus.asyncCall(serviceCall(req), received, received)
+        return true
+    }
+
+    // Reads the stored answer part by part, beside the queue: nothing waits for it.
+    function copyFailed() {
+        if (!disposed && isShown)
+            showDockNotice([copyFailedText], false)
+    }
+
+    function copyAnswer(message) {
+        dropCopy()
+        if (dockNoticeLines.length === 1 && dockNoticeLines[0] === copyFailedText)
+            clearDockNotice()
+        if (disposed || !historyAllowed || !isShown || viewedChat.length === 0) {
+            panel.copyDone(message, false)
+            copyFailed()
+            return
+        }
+        copyMessage = message
+        copyPart({ token: copyCallToken, chat: viewedChat, message: message, offset: 0, text: "" })
+    }
+
+    function dropCopy() {
+        copyCallToken += 1
+        const message = copyMessage
+        copyMessage = 0
+        if (message > 0 && !disposed)
+            panel.copyDone(message, false)
+    }
+
+    function copyPart(job) {
+        let settled = false
+        function received(call) {
+            try {
+                if (settled || !chat || chat.disposed || job.token !== chat.copyCallToken)
+                    return
+                settled = true
+                const part = call.isError ? null : chat.parseAnswerPart(call.value, job.offset)
+                if (part) {
+                    job.text += part.Text
+                    job.offset = part.Offset
+                    if (part.More) {
+                        chat.copyPart(job)
+                        return
+                    }
+                }
+                chat.copyMessage = 0
+                // Only answers with text have the button, so an empty one is wrong too.
+                const copied = part !== null && job.text.length > 0 && chat.writeClipboard(job.text)
+                panel.copyDone(job.message, copied)
+                if (!copied)
+                    chat.copyFailed()
+            } finally {
+                if (call)
+                    call.destroy()
+            }
+        }
+        const ask = { Chat: job.chat, Message: job.message, Offset: job.offset }
+        sessionBus.asyncCall(serviceCall("answer:" + JSON.stringify(ask)), received, received)
+    }
+
+    // null unless the part follows on from offset, which counts UTF-8 bytes.
+    function parseAnswerPart(raw, offset) {
+        let s
+        let bytes
+        try {
+            s = JSON.parse(String(raw))
+            if (!s || typeof s.Text !== "string" || typeof s.More !== "boolean")
+                return null
+            // Throws on half a surrogate pair.
+            bytes = encodeURIComponent(s.Text).replace(/%../g, "x").length
+        } catch (e) {
+            return null
+        }
+        if (s.Offset !== offset + bytes || s.Offset > maxCopyBytes || (s.More && bytes === 0))
+            return null
+        return s
+    }
+
+    function writeClipboard(text) {
+        clipboardLoader.active = true
+        const board = clipboardLoader.item
+        if (board)
+            board.content = text
+        clipboardLoader.active = false
+        return board !== null
+    }
+
+    function rateAnswer(message, value) {
+        if (disposed || !historyAllowed || viewedChat.length === 0
+                || !enqueue("rate:" + JSON.stringify({ Chat: viewedChat, Message: message, Value: value })))
+            panel.rateDone(message, false)
+    }
+
+    // Tells the page how a rating ended. Message numbers repeat in every conversation.
+    function finishRate(req, ok) {
+        if (disposed || !isRate(req))
+            return
+        const asked = JSON.parse(req.slice(5))
+        if (asked.Chat !== viewedChat)
+            return
+        if (ok)
+            panel.rateDone(asked.Message, true, asked.Value)
+        else
+            panel.rateDone(asked.Message, false)
+    }
+
     function closeModelMenu(restoreFocus) {
         modelMenu.closeSilently()
-        if (restoreFocus && !disposed && isShown && modelInteractive)
-            modelChip.forceActiveFocus()
+        if (restoreFocus && !disposed && dockActive && modelInteractive)
+            modelChip.forceActiveFocus(modelMenu.keyboard ? Qt.ShortcutFocusReason : Qt.OtherFocusReason)
     }
 
     function activateModelChip() {
-        if (disposed)
+        if (disposed || !dockActive)
             return
-        closeMention(false)
-        closeFolderPopup(false)
-        if (attachMenu.visible || attachMenu.opened) {
-            attachSuppressFocus = true
-            attachMenu.close()
-        }
-        if (settingsMenu.visible || settingsMenu.opened)
-            settingsMenu.close()
+        closeMenus(modelMenu)
         if (modelLocked) {
             closeModelMenu(false)
-            showDockNotice([modelLockReason], false, "lock")
+            if (modelLockReason.length > 0)
+                showDockNotice([modelLockReason], false, "lock")
             return
         }
         if (!modelCanOpen)
@@ -439,33 +816,48 @@ Item {
         // After a failure the old model is still marked. Choosing it again must leave this state.
         if (!transportActive || !modelCanOpen || (isCurrent && phase !== "choose"))
             return
-        requestedModelName = String(name)
-        modelFailedDismissed = false
-        showingModelFailed = false
-        clearDockNotice()
-        enqueue("model:" + String(value))
+        if (enqueue("model:" + String(value))) {
+            requestedModelName = String(name)
+            modelFailedDismissed = false
+            showingModelFailed = false
+            chat.refusedReason = ""
+            clearDockNotice()
+        }
     }
 
     function chooseEffort(value, name, isCurrent) {
         // After a failure the old model is still marked. Choosing it again must leave this state.
         if (!transportActive || !modelCanOpen || (isCurrent && phase !== "choose"))
             return
-        const curName = currentModelChoice ? String(currentModelChoice.Name) : ""
-        requestedModelName = curName ? (curName + " · " + String(name)) : String(name)
-        modelFailedDismissed = false
-        showingModelFailed = false
-        clearDockNotice()
-        enqueue("effort:" + String(value))
+        if (enqueue("effort:" + String(value))) {
+            const curName = currentModelChoice ? String(currentModelChoice.Name) : ""
+            requestedModelName = curName ? (curName + " · " + String(name)) : String(name)
+            modelFailedDismissed = false
+            showingModelFailed = false
+            chat.refusedReason = ""
+            clearDockNotice()
+        }
     }
 
     function chooseDefaultModel() {
         if (!transportActive || !modelCanOpen)
             return
-        requestedModelName = defaultModelDisplayName()
-        modelFailedDismissed = false
-        showingModelFailed = false
-        clearDockNotice()
-        enqueue("model:default")
+        if (enqueue("model:default")) {
+            requestedModelName = defaultModelDisplayName()
+            modelFailedDismissed = false
+            showingModelFailed = false
+            chat.refusedReason = ""
+            clearDockNotice()
+        }
+    }
+
+    // "" for anything but a readable "turn:" request.
+    function turnToken(req) {
+        try {
+            return req.indexOf("turn:") === 0 ? String(JSON.parse(req.slice(5)).Token || "") : ""
+        } catch (e) {
+            return ""
+        }
     }
 
     function isTurnRequest(req) {
@@ -537,7 +929,20 @@ Item {
         }
         // The notice asks about the items it was opened with.
         if ((removedAny || addedAny) && chat.shareNoticeOpen)
-            chat.closeShareNotice(false)
+            chat.dropFileQuestion()
+    }
+
+    // Empty, or over the broker's limit of bytes; anything else it refuses is not the words.
+    function turnOutOfBounds(turn) {
+        if (!turn)
+            return false
+        const text = String(turn.Text || "")
+        let bytes = 0
+        for (const c of text) {
+            const p = c.codePointAt(0)
+            bytes += p < 0x80 ? 1 : p < 0x800 ? 2 : p < 0x10000 ? 3 : 4
+        }
+        return bytes > maxTurnBytes || (!(turn.Items && turn.Items.length) && text.trim() === "")
     }
 
     function stagedIds() {
@@ -615,13 +1020,11 @@ Item {
             return []
         const all = rejected.slice(0, 3).map(r => rejectionSentence(String(r.Name), String(r.Reason)))
         // Keep one text line of the composer. Word wrap wastes part of a line.
-        const room = mainLayout.height > 0
-            ? mainLayout.height - headerRow.implicitHeight - 2 * mainLayout.spacing - dockLayout.spacing
-                - (attachStrip.visible ? attachStrip.implicitHeight + dockLayout.spacing : 0)
-                - composerScroll.composerChromeHeight - composerScroll.minLineHeight - 18
-            : 1000
+        const free = dockLayout.room - dockLayout.composerMin - dockLayout.spacing
+        const cards = itemsModel.count > 0 && free >= aiTheme.card ? aiTheme.card + dockLayout.spacing : 0
+        const room = mainLayout.height > 0 ? free - cards - 16 : 1000
         const height = lines => lines.reduce((sum, t) =>
-            sum + 6 + 18 * Math.min(3, Math.ceil(noticeMetrics.advanceWidth(t) / (0.85 * Math.max(60, dockLayout.width - 52)))), -6)
+            sum + 6 + aiTheme.labelLine * Math.min(3, Math.ceil(noticeMetrics.advanceWidth(t) / (0.85 * Math.max(60, dockLayout.width - 48)))), -6)
         for (let shown = all.length; ; --shown) {
             const left = rejected.length - shown
             const lines = all.slice(0, shown)
@@ -633,51 +1036,83 @@ Item {
     }
 
     function openShareNotice(mode, turnObj) {
+        // Nothing takes the place of the sign-out question: Send asks again.
+        if (shareNoticeMode === "signout" && mode !== "signout")
+            return
+        if (turnObj && turnObj.Token && turnObj.Token === revokedToken)
+            return
+        chat.closeHistory(false)
         closeMention(false)
         closeFolderPopup(false)
         closeModelMenu(false)
         if (attachMenu.visible || attachMenu.opened) {
-            attachSuppressFocus = true
             attachMenu.close()
         }
-        if (settingsMenu.visible || settingsMenu.opened)
-            settingsMenu.close()
+        if (headerRow.settingsMenu.visible || headerRow.settingsMenu.opened)
+            headerRow.settingsMenu.close()
         clearDockNotice()
+        // The question takes the recorder's place; the clip is kept, as on leaving the tab.
+        if (mode === "signout") {
+            const queued = requestQueue.find(isTurnRequest)
+            if (inFlightTurn || queued)
+                revokedToken = inFlightTurn ? String(inFlightTurn.Token || "") : turnToken(queued)
+            // Nor does a Send that still waits for the input method.
+            sendWanted = ""
+            endRecording("rec-stop")
+        }
         pendingShareTurn = turnObj ? {
             Text: String(turnObj.Text),
             Items: Array.isArray(turnObj.Items) ? turnObj.Items.slice() : [],
-            Confirm: false
+            Confirm: false,
+            Token: turnObj.Token !== undefined ? String(turnObj.Token) : "",
+            Chat: turnObj.Chat !== undefined ? String(turnObj.Chat) : chat.viewedChat
         } : null
         shareNoticeMode = mode
     }
 
-    function closeShareNotice(restoreFocus) {
-        const wasOpen = shareNoticeMode.length > 0
+    function dropFileQuestion() {
+        if (shareNoticeMode !== "signout")
+            closeShareNotice(false)
+    }
+
+    // byKey matters for the question before sign-out only, which the settings menu asked.
+    function closeShareNotice(restoreFocus, byKey) {
+        const mode = shareNoticeMode
         shareNoticeMode = ""
         pendingShareTurn = null
-        if (wasOpen && restoreFocus && !disposed && isShown)
+        if (mode.length === 0 || !restoreFocus || disposed || !dockActive)
+            return
+        if (mode === "signout")
+            headerRow.settingsButton.forceActiveFocus(byKey ? Qt.ShortcutFocusReason : Qt.OtherFocusReason)
+        else
             composer.forceActiveFocus()
     }
 
-    function acceptShareNotice() {
+    function acceptShareNotice(byKey) {
         const mode = shareNoticeMode
         const turn = pendingShareTurn
-        closeShareNotice(false)
+        closeShareNotice(mode === "signout", byKey)
+        if (mode === "signout") {
+            if (transportActive && phase !== "closed")
+                enqueue("logout")
+            return
+        }
         if (!turn || !transportActive)
             return
+        const out = {
+            Text: turn.Text,
+            Items: turn.Items,
+            Confirm: mode === "secret"
+        }
+        if (turn.Token) {
+            out.Token = turn.Token
+            out.Chat = turn.Chat
+        }
         if (mode === "consent") {
             enqueue("share-accept")
-            enqueue("turn:" + JSON.stringify({
-                Text: turn.Text,
-                Items: turn.Items,
-                Confirm: false
-            }))
+            enqueue("turn:" + JSON.stringify(out))
         } else if (mode === "secret") {
-            enqueue("turn:" + JSON.stringify({
-                Text: turn.Text,
-                Items: turn.Items,
-                Confirm: true
-            }))
+            enqueue("turn:" + JSON.stringify(out))
         }
     }
 
@@ -714,7 +1149,7 @@ Item {
         if (!transportActive || disposed)
             return
         if (shareNoticeOpen)
-            closeShareNotice(false)
+            dropFileQuestion()
         clearDockNotice()
         pendingFocusIndex = index
         const req = "detach:" + String(itemId)
@@ -841,7 +1276,7 @@ Item {
         if (!draftReady || disposed || pickingMention)
             return
         mentionPopup.composing = Boolean(composing)
-        if (!canAttach || !transportActive || !isShown || shareNoticeOpen || folderPopup.opened || attachMenu.opened || modelMenu.opened) {
+        if (!canAttach || !transportActive || folderPopup.opened || attachMenu.opened || modelMenu.opened) {
             if (mentionOpen)
                 closeMention(false)
             return
@@ -884,6 +1319,9 @@ Item {
     // The dialogs leave the composer usable, so either can be asked for while one
     // is open. Only a new dialog is sure to come to the front.
     function openFolderDialog(forMention) {
+        if (disposed || !dockActive)
+            return
+        exporter.closeDialog()
         fileDialogLoader.active = false
         folderDialogLoader.active = false
         mentionAwaitsFolder = forMention
@@ -891,6 +1329,9 @@ Item {
     }
 
     function openFileDialog() {
+        if (disposed || !dockActive)
+            return
+        exporter.closeDialog()
         folderDialogLoader.active = false
         mentionAwaitsFolder = false
         fileDialogLoader.active = false
@@ -901,7 +1342,8 @@ Item {
         if (!mentionAwaitsFolder)
             return
         mentionAwaitsFolder = false
-        composer.forceActiveFocus()
+        if (!disposed && dockActive)
+            composer.forceActiveFocus()
         closeMention(false) // what is shown was searched without the new folder
         updateMention(composer.inputMethodComposing)
     }
@@ -939,8 +1381,7 @@ Item {
         if (start >= 0 && end >= start && end <= composer.text.length && composer.text.charAt(start) === "@") {
             composer.remove(start, end)
             composer.cursorPosition = start
-            AiDraft.text = composer.text
-            AiDraft.cursor = composer.cursorPosition
+            AiDraft.set(chat.currentDraftKey(), composer.text, composer.cursorPosition)
             lastDraftText = composer.text
         }
         pickingMention = false
@@ -950,14 +1391,7 @@ Item {
     function openFolderPopup() {
         if (disposed || !canAttach)
             return
-        closeMention(false)
-        closeModelMenu(false)
-        if (attachMenu.visible || attachMenu.opened) {
-            attachSuppressFocus = true
-            attachMenu.close()
-        }
-        if (settingsMenu.visible || settingsMenu.opened)
-            settingsMenu.close()
+        closeMenus(folderPopup)
         folderRefused = false
         pendingFolderFocus = "initial"
         pendingFolderRemoveIndex = -1
@@ -976,7 +1410,7 @@ Item {
         pendingFolderFocus = ""
         pendingFolderRemoveIndex = -1
         folderPopup.closeSilently()
-        if (restoreFocus && !disposed && isShown)
+        if (restoreFocus && !disposed && dockActive)
             attachBtn.forceActiveFocus()
     }
 
@@ -988,27 +1422,254 @@ Item {
             })
     }
 
-    function clearDraft() {
+    function currentDraftKey() {
+        return chat.composerDraftKey
+    }
+
+    function syncDraftState() {
+        chat.viewNo = AiDraft.viewNo
+        chat.viewedChat = AiDraft.viewedChat
+        chat.shownDraftKey = AiDraft.shownKey
+        chat.composerDraftKey = AiDraft.composerKey
+        const turn = AiDraft.sent
+        chat.turnUnsettled = turn !== null
+        chat.pendingNewTurnKey = (turn && turn.chat === "" && !turn.deferredClear && !turn.deferredRelease)
+            ? turn.key : ""
+    }
+
+    // Drop the shared "Gemini" prefix (with optional version) before eliding the end.
+    function shortModelName(name) {
+        const raw = String(name || "")
+        const stripped = raw.replace(/^Gemini(?:\s+\d+(?:\.\d+)*)?\s+/, "")
+        return stripped.length > 0 ? stripped : raw
+    }
+
+    function isAncestorOrSelf(item) {
+        if (!item)
+            return true
+        for (let p = chat; p; p = p.parent) {
+            if (item === p)
+                return true
+        }
+        return false
+    }
+
+    function restoreFocusFromStrip() {
+        if (disposed || !dockActive)
+            return
+        const win = Window.window
+        const cur = win ? win.activeFocusItem : null
+        if (isAncestorOrSelf(cur))
+            chat.focusComposer()
+    }
+
+    function setChatAccess(next) {
+        chat.chatAccess = String(next || "")
+    }
+
+    function loadDraft(key) {
+        const d = AiDraft.get(key)
+        const targetCursor = Math.min(d.cursor, d.text.length)
+        // Setting the same again would drop the selection and the scroll position.
+        if (composer.text === d.text && composer.cursorPosition === targetCursor)
+            return
+        const wasReady = draftReady
+        draftReady = false
+        suppressedMentionPos = -1
+        closeMention(false)
+        composer.text = d.text
+        composer.cursorPosition = targetCursor
+        lastDraftText = composer.text
+        draftReady = wasReady
+    }
+
+    function clearDraft(key) {
+        const target = key !== undefined ? AiDraft.draftKey(key) : currentDraftKey()
+        AiDraft.drop(target)
+        if (target === currentDraftKey()) {
+            const wasReady = draftReady
+            draftReady = false
+            suppressedMentionPos = -1
+            lastDraftText = ""
+            closeMention(false)
+            composer.clear()
+            draftReady = wasReady
+        }
+    }
+
+    function clearAllDrafts() {
+        AiDraft.clearAll()
+        syncDraftState()
+        chat.chatTitle = ""
+        chat.liveChat = ""
+        chat.chatAccess = ""
+        chat.chatRev = 0
+        chat.turnState = ""
+        chat.refusedReason = ""
+        const wasReady = draftReady
+        draftReady = false
         suppressedMentionPos = -1
         lastDraftText = ""
         closeMention(false)
         composer.clear()
-        AiDraft.clear()
+        draftReady = wasReady
+    }
+
+    function resetReviewMode() {
+        reviewModeBox.currentIndex = 0
+        chat.autoDemo = false
+    }
+
+    function isHistoryNav(req) {
+        return typeof req === "string" && (req.indexOf("chat-open:") === 0 || req === "chat-new" || req === "chat-carry")
+    }
+
+    function isHistoryList(req) {
+        return typeof req === "string" && req.indexOf("history:") === 0
+    }
+
+    function isHistoryAction(req) {
+        return typeof req === "string" && /^(chat-rename:|chat-pin:|chat-archive:|chat-delete:|chat-delete-all(:|$))/.test(req)
+    }
+
+    function isDeletion(req) {
+        return typeof req === "string" && /^(chat-delete:|chat-delete-all(:|$))/.test(req)
+    }
+
+    // What the user confirmed is never dropped without a word. A new page clears the
+    // notices, so one that is still to come says it again.
+    function tellRefusedDeletion() {
+        refusalUnsaid = pending || !brokerConnected && phase !== "closed"
+        showDockNotice([actionRefusedText], false)
+    }
+
+    // A confirmed deletion does not wait, nor go away with the queue: the broker
+    // takes it in any order around a sign-out and refuses one meant for another run.
+    function sendDeletions() {
+        if (!requestQueue.some(isDeletion))
+            return
+        const waiting = requestQueue.filter(isDeletion)
+        setQueue(requestQueue.filter(r => !isDeletion(r)))
+        for (const req of waiting) {
+            const done = AiDraft.deletionSent(chat, req)
+            sessionBus.asyncCall(serviceCall(req), done, done)
+        }
+    }
+
+    function isExport(req) {
+        return typeof req === "string" && /^export(:|-cancel$|-close$)/.test(req)
+    }
+
+    // What a failed worker leaves possible.
+    function worksWithoutWorker(req) {
+        return isHistoryNav(req) || isHistoryChange(req) || isExport(req) || req === "logout"
+    }
+
+    function enqueueHistoryAction(verb) {
+        if (disposed || !transportActive || !historyAllowed)
+            return false
+        const ok = enqueue(verb)
+        if (!ok && historyOpen && historyLoader.item)
+            historyLoader.item.actionFailed(verb, "org.example.InvalidAction")
+        return ok
+    }
+
+    function isRate(req) {
+        return typeof req === "string" && req.indexOf("rate:") === 0
+    }
+
+    // What changes the stored history: queued, kept and dropped alike.
+    function isHistoryChange(req) {
+        return isHistoryAction(req) || isRate(req)
+    }
+
+    function openChat(id) {
+        if (disposed || !transportActive || !chatsAllowed)
+            return false
+        const chatId = String(id || "")
+        if (chatId.length === 0)
+            return false
+        closeMenus(null)
+        closeShareNotice(false)
+        clearDockNotice()
+        chat.refusedReason = ""
+        return enqueue("chat-open:" + chatId)
+    }
+
+    function newChat(carry) {
+        if (disposed || !transportActive || !chatsAllowed)
+            return false
+        closeMenus(null)
+        closeShareNotice(false)
+        clearDockNotice()
+        const verb = carry ? "chat-carry" : "chat-new"
+        if (inFlightRequest === verb || requestQueue.indexOf(verb) !== -1)
+            return false
+        chat.refusedReason = ""
+        return enqueue(verb)
+    }
+
+    // One place handles non-draft resets when moving to another broker view.
+    function handleViewChanged(s, keepHistory) {
+        if (!keepHistory)
+            closeHistory(false)
+        dropCopy()
+        panel.clearAll()
+        // A history page that stays keeps its menu and the focus in it.
+        closeMenus(keepHistory && historyLoader.item ? historyLoader.item.rowMenuItem : null)
+        dropFileQuestion()
+        clearDockNotice()
+        modelFailedDismissed = false
+        dragActive = false
+        fileDialogLoader.active = false
+        folderDialogLoader.active = false
+        mentionAwaitsFolder = false
+        pendingFolderFocus = ""
+        pendingFolderRemoveIndex = -1
+        pendingFocusIndex = -1
+        if (s.Items === undefined || s.Items === null)
+            itemsModel.clear()
+        cursor = "0:0"
+        hasHydrated = false
+        pageOwed = true
+        morePending = false
+        refusedReason = ""
+        resetReviewMode()
+    }
+
+    function pollRequest() {
+        const c = hasHydrated ? cursor : "0:0"
+        return chat.viewNo > 0 ? ("poll:" + chat.viewNo + ":" + c) : ("poll:" + c)
+    }
+
+    function parsePollView(req) {
+        if (req.indexOf("poll:") !== 0)
+            return -1
+        const parts = req.slice(5).split(":")
+        return parts.length === 3 ? Number(parts[0]) : -1
     }
 
     // The only way the queue changes, so nothing read from it can fall behind.
     function setQueue(list) {
         requestQueue = list
         turnQueued = list.some(isTurnRequest)
+        switchQueued = list.some(isHistoryNav)
     }
 
-    // Leaving the tab drops what is queued, but not a sign-out.
-    function sendQueuedLogout() {
-        if (requestQueue.indexOf("logout") !== -1)
-            sessionBus.asyncCall(serviceCall("logout"), AiDraft.release, AiDraft.release)
+    // Leaving the tab drops what is queued, but not a sign-out or the stop of an export.
+    function sendOwed() {
+        for (const req of requestQueue) {
+            if (req === "logout" || req === "export-cancel") {
+                const done = req === "logout" ? AiDraft.signOutSent(AiDraft.release) : AiDraft.release
+                sessionBus.asyncCall(serviceCall(req), done, done)
+            }
+        }
     }
 
     function clearQueue() {
+        sendDeletions()
+        for (const req of requestQueue)
+            finishRate(req, false)
         setQueue([])
         stopQueued = false
         // What was only queued will never be answered.
@@ -1021,9 +1682,17 @@ Item {
     function drainQueue() {
         if (disposed || !transportActive || pending || requestQueue.length === 0)
             return false
-        if (phase === "offline" || phase === "closed" || phase === "failed") {
+        if (phase === "offline" || phase === "closed") {
             clearQueue()
             return false
+        }
+        if (phase === "failed") {
+            const kept = requestQueue.filter(r => worksWithoutWorker(r))
+            if (kept.length === 0) {
+                clearQueue()
+                return false
+            }
+            setQueue(kept)
         }
         const next = requestQueue[0]
         setQueue(requestQueue.slice(1))
@@ -1031,9 +1700,15 @@ Item {
         return true
     }
 
-    // These read files or search, for seconds at worst. Stop and sign-out do not wait for them.
+    // These read files, search or change history, for seconds at worst. Stop and sign-out do not wait for them.
     function isSlow(req) {
-        return /^(attach:|mention:|find:|folder-add:|paste$)/.test(req)
+        return /^(attach:|mention:|find:|folder-add:|paste$|chat-rename:|chat-pin:|chat-archive:|chat-delete:|chat-delete-all(:|$)|rate:|export:)/.test(req)
+    }
+
+    // A poll changes nothing, so what was confirmed need not wait for its answer,
+    // which a later callSerial makes void.
+    function onlyPollOut() {
+        return pending && requestQueue.length === 0 && inFlightRequest.indexOf("poll:") === 0
     }
 
     function enqueue(request) {
@@ -1042,30 +1717,47 @@ Item {
         const req = request === null || request === undefined ? "" : String(request)
         if (req.length === 0 || req.indexOf("poll:") === 0)
             return false
+        // Asked to leave the conversation, even if that then fails.
+        if (isHistoryNav(req))
+            sendWanted = ""
         if (req === "logout") {
             if (inFlightRequest === "logout" || requestQueue.indexOf("logout") !== -1)
                 return false
-            clearDraft()
-            if (!pending || isSlow(inFlightRequest)) {
+            catalogSerial = callSerial
+            closeHistory(false)
+            clearAllDrafts()
+            exporter.forget()
+            if (!pending || isSlow(inFlightRequest) || onlyPollOut()) {
                 pending = false
                 clearQueue()
                 dispatch("logout")
                 return true
             }
+            sendDeletions()
             setQueue(["logout"])
             stopQueued = false
             return true
         }
         if (req === stopCommand && (stopQueued || inFlightRequest === stopCommand || requestQueue.indexOf(stopCommand) !== -1))
             return false
-        if (req === stopCommand && isSlow(inFlightRequest)) {
+        // Nor behind one that waits its turn.
+        if (req === stopCommand && (isSlow(inFlightRequest) || requestQueue.some(isSlow))) {
             stopQueued = true
             // The next poll shows the result, and a lost service.
             sessionBus.asyncCall(serviceCall(req), AiDraft.release, AiDraft.release)
             return true
         }
-        if (isTurnRequest(req) && (isTurnRequest(inFlightRequest) || turnQueued))
+        if (isTurnRequest(req) && (isTurnRequest(inFlightRequest) || turnQueued
+                || (turnUnsettled && !AiDraft.mayResend(turnToken(req)))))
             return false
+        // Not during a recording: the poll may be the one that shows it ended by
+        // itself, and the broker then forgets the clip that "rec-cancel" takes back.
+        if (isHistoryChange(req) && !recording && onlyPollOut()) {
+            pending = false
+            pollOwed = true
+            dispatch(req)
+            return true
+        }
         if (!pending && requestQueue.length === 0) {
             if (req === stopCommand)
                 stopQueued = true
@@ -1080,8 +1772,11 @@ Item {
                 }
             }
         }
-        // The end of a recording is never dropped.
-        if (requestQueue.length >= maxQueueSize && req !== "rec-stop" && req !== "rec-cancel")
+        const exportEnd = req === "export-cancel" || req === "export-close"
+        if (exportEnd && requestQueue.indexOf(req) !== -1)
+            return true
+        // The end of a recording is never dropped, nor that of an export.
+        if (requestQueue.length >= maxQueueSize && req !== "rec-stop" && req !== "rec-cancel" && !exportEnd)
             return false
         setQueue(requestQueue.concat([req]))
         if (req === stopCommand)
@@ -1100,6 +1795,8 @@ Item {
             pollTimer.interval = 250
         else if (afterAction)
             pollTimer.interval = 40
+        else if (exporter.running)
+            pollTimer.interval = 250
         else if (phase === "login" || phase === "connecting")
             pollTimer.interval = 900
         else
@@ -1114,16 +1811,36 @@ Item {
             drainQueue()
             return
         }
-        dispatch("poll:" + (hasHydrated ? cursor : "0:0"), !hasHydrated)
+        dispatch(pollRequest(), !hasHydrated)
+    }
+
+    // What a broker that is gone, or about to be asked anew, still answers means nothing.
+    function abandonCall() {
+        callSerial += 1
+        catalogSerial = callSerial
+        pending = false
+        inFlightRequest = ""
+        inFlightTurn = null
     }
 
     function disconnected() {
         pollTimer.stop()
         panel.clearAll()
+        panel.awaitedNotice = ""
+        AiDraft.unsaidView = 0
         phase = "offline"
+        brokerConnected = false
+        viewNo = 0
+        chatTitle = ""
+        liveChat = ""
+        setChatAccess("")
+        chatRev = 0
+        turnState = ""
+        refusedReason = ""
         morePending = false
         hasHydrated = false
         dragActive = false
+        exporter.forget()
         forgetVoice()
         canRecord = false
         AiDraft.voiceNotice = ""
@@ -1134,13 +1851,12 @@ Item {
         closeModelMenu(false)
         clearModelCatalog()
         if (attachMenu.visible || attachMenu.opened) {
-            attachSuppressFocus = true
             attachMenu.close()
         }
         fileDialogLoader.active = false
         folderDialogLoader.active = false
         mentionAwaitsFolder = false
-        inFlightTurn = null
+        abandonCall()
         clearQueue()
         if (note === protocolErrorNote)
             note = ""
@@ -1158,7 +1874,7 @@ Item {
         pollTimer.stop()
         morePending = false
         dragActive = false
-        closeShareNotice(false)
+        dropFileQuestion()
         closeMention(false)
         closeFolderPopup(false)
         closeModelMenu(false)
@@ -1166,12 +1882,63 @@ Item {
         mentionAwaitsFolder = false
         forgetVoice()
         clearQueue()
-        if (phase !== "closed")
+        // The next good reply settles the turn, whatever its View. A reply with a
+        // View then clears the page, so it has to be read from the start.
+        brokerConnected = false
+        // A page already partly read is left as it is, under the error.
+        if (hasHydrated)
+            pageOwed = false
+        pollOwed = false
+        if (viewNo > 0)
+            hasHydrated = false
+        if (phase !== "closed") {
+            // Before the phase, so that the composer is not locked in between.
+            if (phase !== "failed")
+                invalidReply = true
             phase = "failed"
+        }
         note = protocolErrorNote
     }
 
-    function parseReply(raw, requirePage) {
+    // A broker run is named by 32 hex digits.
+    function runOk(run) {
+        return run === undefined || typeof run === "string" && /^[0-9a-f]{32}$/.test(run)
+    }
+
+    function parseHistoryReply(s) {
+        if (!runOk(s.Run))
+            return null
+        const nonNegInt = v => typeof v === "number" && isFinite(v) && Math.floor(v) === v && v >= 0
+        if (!Array.isArray(s.Rows) || s.Rows.length > 50)
+            return null
+        if (typeof s.Next !== "string" || s.Next.length > 128 || s.Next.indexOf("\0") !== -1)
+            return null
+        if (!nonNegInt(s.Archived) || !nonNegInt(s.Total) || !nonNegInt(s.Rev))
+            return null
+        const groupOk = g => ["pinned", "today", "yesterday", "week", "month"].indexOf(g) !== -1
+            || /^\d{4}-(0[1-9]|1[0-2])$/.test(g)
+        const timeOk = t => /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(t)
+        for (let i = 0; i < s.Rows.length; ++i) {
+            const r = s.Rows[i]
+            if (!r || typeof r !== "object" || Array.isArray(r))
+                return null
+            if (typeof r.ID !== "string" || !/^[0-9a-f]{32}$/.test(r.ID))
+                return null
+            if (typeof r.Title !== "string" || typeof r.Model !== "string")
+                return null
+            if (typeof r.Time !== "string" || !timeOk(r.Time))
+                return null
+            if (typeof r.Group !== "string" || !groupOk(r.Group))
+                return null
+            if (typeof r.Pinned !== "boolean")
+                return null
+            if (typeof r.State !== "string" || ["", "current", "live"].indexOf(r.State) === -1)
+                return null
+        }
+        return s
+    }
+
+    function parseReply(raw, requirePage, isHistory) {
         if (raw === null || raw === undefined)
             return null
         let s
@@ -1182,6 +1949,10 @@ Item {
         }
         if (!s || typeof s !== "object" || Array.isArray(s))
             return null
+        if (!AiExport.valid(s.Export))
+            return null
+        if (isHistory)
+            return parseHistoryReply(s)
         if (typeof s.State !== "string" || !Object.prototype.hasOwnProperty.call(statusLabels, s.State))
             return null
         if (typeof s.Used !== "number" || !isFinite(s.Used) || Math.floor(s.Used) !== s.Used || s.Used < 0)
@@ -1208,6 +1979,34 @@ Item {
         if (s.ShareAccepted !== undefined && typeof s.ShareAccepted !== "boolean")
             return null
         const amount = v => typeof v === "number" && isFinite(v)
+        const nonNegInt = v => amount(v) && Math.floor(v) === v && v >= 0
+        if (s.View !== undefined && !nonNegInt(s.View))
+            return null
+        if (s.Chat !== undefined && typeof s.Chat !== "string")
+            return null
+        if (s.Title !== undefined && typeof s.Title !== "string")
+            return null
+        if (s.Live !== undefined && typeof s.Live !== "string")
+            return null
+        if (s.Access !== undefined && ["open", "ended", "failed", "damaged"].indexOf(s.Access) === -1)
+            return null
+        if (s.Rev !== undefined && !nonNegInt(s.Rev))
+            return null
+        if (!runOk(s.Run))
+            return null
+        if (s.Carried !== undefined && typeof s.Carried !== "boolean")
+            return null
+        if (s.Turn !== undefined) {
+            const tr = s.Turn
+            if (!tr || typeof tr !== "object" || Array.isArray(tr))
+                return null
+            if (tr.Token !== undefined && typeof tr.Token !== "string")
+                return null
+            if (typeof tr.State !== "string" || ["opening", "sent", "refused"].indexOf(tr.State) === -1)
+                return null
+            if (tr.Reason !== undefined && ["", "history", "full", "open", "worker", "cancelled"].indexOf(tr.Reason) === -1)
+                return null
+        }
         if (s.Audio !== undefined && typeof s.Audio !== "boolean")
             return null
         if (s.CanRecord !== undefined && typeof s.CanRecord !== "boolean")
@@ -1314,8 +2113,10 @@ Item {
         if (!transportActive)
             return
         pollTimer.stop()
+        brokerConnected = false
         hasHydrated = false
         morePending = false
+        abandonCall()
         clearQueue()
         cursor = "0:0"
         if (phase === "closed")
@@ -1324,6 +2125,7 @@ Item {
     }
 
     function requestStop() {
+        sendWanted = ""
         if (!transportActive || disposed || stopQueued)
             return
         enqueue(stopCommand)
@@ -1337,6 +2139,8 @@ Item {
         if (req === "logout") {
             setQueue([])
         }
+        if (isPoll)
+            pollOwed = false
         if (req.indexOf("turn:") === 0) {
             try {
                 inFlightTurn = JSON.parse(req.slice(5))
@@ -1346,16 +2150,26 @@ Item {
         } else {
             inFlightTurn = null
         }
-        if (isTurnRequest(req))
-            AiDraft.sent = { text: inFlightTurn ? inFlightTurn.Text : req.slice(5), used: used }
-        pending = true
+        if (inFlightTurn && inFlightTurn.Token) {
+            const targetChat = inFlightTurn.Chat !== undefined ? String(inFlightTurn.Chat) : chat.viewedChat
+            AiDraft.applyBeginTurn(String(inFlightTurn.Token), String(inFlightTurn.Text || ""), targetChat)
+            chat.syncDraftState()
+        }
+        // Named first: a nameless pending call would switch Send off and drop a press on it.
         inFlightRequest = req
+        pending = true
         const serial = ++callSerial
         function received(call) {
             try {
-                // Sign-out does not wait for a slow call, whose answer then means nothing.
-                if (!chat || chat.disposed || serial !== chat.callSerial)
+                // What was overtaken means nothing any more, but for the model list.
+                if (!chat || chat.disposed || serial !== chat.callSerial) {
+                    if (isPoll && chat && !chat.disposed)
+                        chat.takeModelList(call, serial)
+                    // Done or not, the view is left to the newer call; a refusal is still told.
+                    if (chat && !chat.disposed && call.isError && chat.isDeletion(req))
+                        chat.tellRefusedDeletion()
                     return
+                }
                 const sentTurn = chat.inFlightTurn
                 chat.inFlightTurn = null
                 chat.pending = false
@@ -1364,14 +2178,21 @@ Item {
                 if (endedByUser)
                     chat.recEndRequested = false
                 if (!chat.transportActive) {
+                    chat.finishRate(req, false)
                     chat.clearQueue()
+                    return
+                }
+                // Once sign-out is queued, older replies must not repopulate the cleared view.
+                if (req !== "logout" && chat.requestQueue.indexOf("logout") !== -1) {
+                    chat.drainQueue()
                     return
                 }
                 if (call.isError) {
                     const errName = call.error && call.error.name !== undefined ? String(call.error.name) : ""
                     // The broker refused the turn, so its text was not sent.
-                    if (chat.isTurnRequest(req) && errName.indexOf("org.example.") === 0)
-                        AiDraft.sent = null
+                    if (chat.isTurnRequest(req) && errName.indexOf("org.example.") === 0) {
+                        chat.showDraft(AiDraft.applyAbortTurn(chat.composing))
+                    }
                     if (chat.smoke)
                         console.warn("TRIAL_ERROR", errName)
                     if (errName === "org.example.ConsentRequired" || errName === "org.example.SecretWarning") {
@@ -1385,7 +2206,7 @@ Item {
                         chat.showDockNotice(["Danh sách tệp vừa thay đổi. Kiểm tra lại rồi gửi."], true)
                         if (chat.drainQueue())
                             return
-                        chat.schedulePoll()
+                        chat.schedulePoll(true)
                         return
                     }
                     if (errName === "org.example.FolderRejected") {
@@ -1406,8 +2227,8 @@ Item {
                         chat.setQueue(chat.requestQueue.filter(r => r !== "rec-stop" && r !== "rec-cancel"))
                         chat.recEndRequested = false
                         chat.showDockNotice([errName === "org.example.NoRoom"
-                            ? chat.rejectionSentence("Ghi âm.wav", "total") : "Thao tác không hợp lệ."], false)
-                        if (chat.micUsable && chat.isShown)
+                            ? chat.rejectionSentence("Ghi âm.wav", "total") : "Chưa thực hiện được. Hãy thử lại."], false)
+                        if (chat.micUsable)
                             micBtn.forceActiveFocus(Qt.TabFocusReason)
                         else
                             chat.focusComposer()
@@ -1423,24 +2244,74 @@ Item {
                         chat.schedulePoll()
                         return
                     }
-                    if (errName === "org.example.InvalidAction") {
-                        if (req === "share-accept" && chat.requestQueue.length > 0 && chat.requestQueue[0].indexOf("turn:") === 0) {
-                            chat.setQueue(chat.requestQueue.slice(1))
+                    if (chat.isRate(req)) {
+                        chat.finishRate(req, false)
+                        if (chat.drainQueue())
+                            return
+                        // The broker reads the store again after a failure, and may show something else.
+                        chat.schedulePoll(true)
+                        return
+                    }
+                    if (chat.isExport(req)) {
+                        exporter.refused(req, errName)
+                        if (chat.drainQueue())
+                            return
+                        // The next reply says what the broker has.
+                        chat.schedulePoll(true)
+                        return
+                    }
+                    if (chat.isHistoryAction(req)) {
+                        // Never repeat a mutating request; ChatBusy leaves the row as it was, and lost replies reload.
+                        if (chat.historyOpen && historyLoader.item)
+                            historyLoader.item.actionFailed(req, errName)
+                        if (chat.drainQueue())
+                            return
+                        // The broker may have left the conversation the page shows.
+                        chat.schedulePoll(true)
+                        return
+                    }
+                    // While an export runs a refused poll would be sent for ever: it
+                    // starts over from the beginning, once.
+                    if (errName === "org.example.InvalidAction" && isPoll && exporter.running) {
+                        if (!chat.hasHydrated) {
+                            chat.protocolError()
+                            return
                         }
-                        if (req.indexOf("model:") === 0 || req.indexOf("effort:") === 0)
-                            chat.requestedModelName = ""
-                        chat.showDockNotice(["Thao tác không hợp lệ."], false)
+                        chat.hasHydrated = false
                         if (chat.drainQueue())
                             return
                         chat.schedulePoll()
                         return
                     }
-                    if (errName === "org.example.InvalidTurn") {
-                        chat.clearDockNotice()
-                        chat.note = "Kiểm tra nội dung và giới hạn 4 KiB."
+                    if (errName === "org.example.InvalidAction") {
+                        if (req === chat.stopCommand)
+                            chat.stopQueued = false
+                        if (req === "share-accept" && chat.requestQueue.length > 0 && chat.requestQueue[0].indexOf("turn:") === 0) {
+                            chat.setQueue(chat.requestQueue.slice(1))
+                        }
+                        if (req.indexOf("model:") === 0 || req.indexOf("effort:") === 0)
+                            chat.requestedModelName = ""
+                        if (req.indexOf("chat-open:") === 0 && chat.historyOpen && historyLoader.item) {
+                            historyLoader.item.refresh()
+                        } else {
+                            if (req === "chat-new" && chat.historyOpen)
+                                chat.closeHistory(true)
+                            chat.showDockNotice(["Chưa thực hiện được. Hãy thử lại."], false)
+                        }
                         if (chat.drainQueue())
                             return
-                        chat.schedulePoll()
+                        // A refused poll asked again at once would be refused again, for ever.
+                        chat.schedulePoll(!isPoll)
+                        return
+                    }
+                    if (errName === "org.example.InvalidTurn") {
+                        chat.clearDockNotice()
+                        chat.note = chat.turnOutOfBounds(sentTurn)
+                            ? "Chưa gửi được. Tin nhắn trống hoặc quá dài, hãy sửa rồi gửi lại."
+                            : "Chưa thực hiện được. Hãy thử lại."
+                        if (chat.drainQueue())
+                            return
+                        chat.schedulePoll(true)
                         return
                     }
                     chat.disconnected()
@@ -1448,26 +2319,115 @@ Item {
                 }
                 const s = chat.parseReply(call.value, isPoll)
                 if (!s) {
+                    chat.finishRate(req, false)
                     chat.protocolError()
+                    return
+                }
+                // The export is not of one view, so a reply for an older one counts too. A page
+                // that is cut may leave it out; every other reply that can have it is whole.
+                if (req !== "logout" && s.State !== "closed") {
+                    if (req.indexOf("export:") === 0)
+                        exporter.accepted(req)
+                    if (isPoll ? s.Export || !s.More : chat.isExport(req))
+                        exporter.applyAnswer(s.Export)
+                }
+                const hasView = s.View !== undefined
+                const isFirstReply = !chat.brokerConnected
+                const draftRes = AiDraft.applyReply(s, req, isFirstReply, chat.composing)
+                if (draftRes.ignored) {
+                    chat.finishRate(req, false)
+                    if (chat.drainQueue())
+                        return
+                    if (!isPoll || req !== "verified")
+                        chat.schedulePoll(!chat.hasHydrated)
                     return
                 }
                 if (chat.note === chat.protocolErrorNote)
                     chat.note = ""
-                // The tab may have been closed or hidden before the answer came.
-                if (AiDraft.sent) {
-                    if (s.Used > AiDraft.sent.used && composer.text === AiDraft.sent.text)
-                        chat.clearDraft()
-                    AiDraft.sent = null
+                const isDeleteChat = req.indexOf("chat-delete:") === 0 || req.indexOf("chat-delete-all") === 0
+                if (isDeleteChat)
+                    AiDraft.dropDeleted(req)
+                const prevRev = chat.chatRev
+                const prevPhase = chat.phase
+                let pageReplay = replay
+                let closedHistory = false
+                const isLogoutOrClosed = req === "logout" || s.State === "closed"
+                if (isLogoutOrClosed) {
+                    AiDraft.voiceNotice = ""
+                    chat.syncDraftState()
+                    if (draftRes.loadComposer)
+                        chat.loadDraft(draftRes.composerKey)
+                } else {
+                    const keepHistory = isDeleteChat && chat.historyOpen && hasView
+                    if (draftRes.viewChanged) {
+                        closedHistory = !keepHistory && chat.historyOpen
+                        chat.handleViewChanged(s, keepHistory)
+                        if (isPoll)
+                            pageReplay = true
+                    } else if (hasView) {
+                        const reqView = chat.parsePollView(req)
+                        if (isPoll && reqView >= 0 && reqView !== s.View)
+                            pageReplay = true
+                    }
+                    if (hasView) {
+                        chat.brokerConnected = true
+                        chat.chatTitle = s.Title !== undefined ? String(s.Title) : ""
+                        chat.liveChat = s.Live !== undefined ? String(s.Live) : ""
+                        chat.chatRun = s.Run !== undefined ? s.Run : ""
+                        chat.turnState = s.Turn && s.Turn.State ? String(s.Turn.State) : ""
+                    }
+                    chat.syncDraftState()
+                    if (hasView)
+                        chat.setChatAccess(s.Access !== undefined ? String(s.Access) : "")
+                    if (draftRes.refusal !== null)
+                        chat.refusedReason = draftRes.refusal
+                    if (draftRes.loadComposer)
+                        chat.loadDraft(draftRes.composerKey)
                 }
+                const shouldScroll = draftRes.shouldScroll
                 if (s.Rejected !== undefined && s.Rejected !== null) {
+                    // The notice is measured beside the cards of this same reply.
+                    if (s.Items !== undefined && s.Items !== null)
+                        chat.syncItems(s.Items)
                     if (s.Rejected.length > 0)
                         chat.showDockNotice(chat.formatRejectedLines(s.Rejected), false)
                     else if (req.indexOf("attach:") === 0 || req.indexOf("mention:") === 0 || req === "paste")
                         chat.clearDockNotice()
                 }
-                if (isPoll)
+                if (isPoll) {
                     chat.hasHydrated = true
-                chat.acceptPage(s, replay)
+                    chat.pageOwed = Boolean(s.More)
+                }
+                // A status without rows may end the session: its notice is on the page.
+                if (s.Next === undefined && s.State === "interrupted" && chat.phase !== "interrupted")
+                    chat.pageOwed = true
+                // Also for the chat that takes over from one that was unloaded.
+                if (hasView && AiDraft.unsaidView > 0) {
+                    if (s.View === AiDraft.unsaidView) {
+                        panel.awaitedNotice = chat.signOutUnfinishedText
+                    } else {
+                        AiDraft.unsaidView = 0
+                        panel.awaitedNotice = ""
+                    }
+                }
+                chat.acceptPage(s, pageReplay)
+                if (s.Models !== undefined)
+                    chat.catalogSerial = serial
+                // An export reply leaves no page to read: the end of a live turn is owed one.
+                if (chat.isExport(req) && (prevPhase === "streaming" || prevPhase === "connecting")
+                        && chat.phase !== "streaming" && chat.phase !== "connecting")
+                    chat.pageOwed = true
+                chat.finishRate(req, true)
+                const nextRev = (!isLogoutOrClosed && hasView)
+                    ? (s.Rev !== undefined ? Number(s.Rev) : 0) : chat.chatRev
+                if (chat.isHistoryAction(req) && chat.historyOpen && historyLoader.item)
+                    historyLoader.item.actionSucceeded(req, prevRev, nextRev)
+                if (!isLogoutOrClosed && hasView)
+                    chat.chatRev = nextRev
+                if (shouldScroll)
+                    panel.scrollToLatest()
+                if (closedHistory)
+                    chat.focusAfterHistoryClose()
                 if (req === "rec-start") {
                     chat.recStartPending = false
                     // The broker answered but could not open the microphone.
@@ -1515,7 +2475,7 @@ Item {
                 if (req.indexOf("detach:") === 0 && chat.pendingFocusIndex >= 0) {
                     const targetIdx = chat.pendingFocusIndex
                     chat.pendingFocusIndex = -1
-                    if (!chat.disposed && chat.isShown) {
+                    if (!chat.disposed && chat.dockActive) {
                         if (itemsModel.count > 0)
                             attachStrip.focusRemoveAt(targetIdx)
                         else
@@ -1523,23 +2483,52 @@ Item {
                     }
                 }
 
-                if (req === chat.stopCommand && chat.phase !== "streaming")
+                if (req === chat.stopCommand && chat.phase !== "streaming" && !chat.openingTurn)
                     chat.stopQueued = false
 
                 if (req === "logout" || chat.phase === "closed") {
+                    const retryFailed = req === "logout" && chat.phase !== "closed"
+                    chat.brokerConnected = retryFailed && hasView
                     chat.clearQueue()
-                    chat.clearDraft()
+                    chat.chatTitle = ""
+                    chat.liveChat = ""
+                    chat.setChatAccess("")
+                    chat.chatRev = 0
+                    chat.turnState = ""
+                    chat.refusedReason = ""
                     chat.clearDockNotice()
                     chat.closeShareNotice(false)
                     chat.dragActive = false
-                    if (!isPoll && chat.phase === "closed")
+                    if (retryFailed) {
+                        // The broker's page is a new one: the old cursor is past its end.
+                        chat.handleViewChanged(s, false)
+                        // It comes with that page, and it is news.
+                        panel.awaitedNotice = chat.signOutUnfinishedText
+                        chat.schedulePoll(true)
+                    } else if (!isPoll && chat.phase === "closed") {
                         panel.clearAll()
+                    }
                     return
                 }
-                if (chat.phase === "offline" || chat.phase === "failed") {
+                if (chat.phase === "offline") {
+                    chat.brokerConnected = false
                     chat.closeShareNotice(false)
                     chat.dragActive = false
                     chat.clearQueue()
+                    return
+                }
+                if (chat.phase === "failed") {
+                    chat.dropFileQuestion()
+                    chat.dragActive = false
+                    const kept = chat.requestQueue.filter(r => chat.worksWithoutWorker(r))
+                    chat.setQueue(kept)
+                    chat.stopQueued = false
+                    if (kept.length > 0) {
+                        chat.drainQueue()
+                        return
+                    }
+                    if ((isPoll && chat.morePending || exporter.running) && chat.note !== chat.protocolErrorNote)
+                        chat.schedulePoll()
                     return
                 }
                 if (isPoll && chat.recCheckOwed)
@@ -1548,8 +2537,9 @@ Item {
                     return
 
                 if (!isPoll) {
+                    // An export reply leaves no page to read; the finally below sees to an owed one.
                     if (req !== "verified")
-                        chat.schedulePoll(true)
+                        chat.schedulePoll(!chat.isExport(req))
                     return
                 }
 
@@ -1569,11 +2559,21 @@ Item {
                 }
                 chat.schedulePoll()
             } finally {
+                // An owed page is read however this request ends. Not after a poll, which would
+                // repeat itself, nor after a call that another has overtaken.
+                if (!isPoll && chat && !chat.disposed && serial === chat.callSerial && (chat.pageOwed || chat.pollOwed))
+                    chat.schedulePoll(true)
+                if (chat && !chat.disposed && serial === chat.callSerial && chat.refusalUnsaid && call && !call.isError
+                        && (chat.brokerConnected || chat.phase === "closed")) {
+                    chat.refusalUnsaid = false
+                    chat.showDockNotice([chat.actionRefusedText], false)
+                }
                 if (call)
                     call.destroy()
             }
         }
-        sessionBus.asyncCall(serviceCall(req), received, received)
+        const done = req === "logout" ? AiDraft.signOutSent(received) : received
+        sessionBus.asyncCall(serviceCall(req), done, done)
     }
 
     function serviceCall(req) {
@@ -1583,37 +2583,56 @@ Item {
             iface: "org.example.IslandTrial",
             member: "Dispatch",
             signature: "(s)",
-            arguments: [req]
+            // No is the history page's own number; the broker does not get it.
+            arguments: [isHistoryAction(req) ? req.replace(/,"No":\d+\}$/, "}") : req]
+        }
+    }
+
+    // The view, the conversation whose text the composer holds, the files, and
+    // the text with the composed word in its place.
+    function screenPicture() {
+        const at = composer.cursorPosition
+        const word = composing ? preedit : ""
+        return JSON.stringify([viewNo, composerDraftKey, stagedIds(),
+                               composer.text.slice(0, at) + word + composer.text.slice(at)])
+    }
+
+    // Nothing but what was pressed on is sent.
+    function pressSend(on) {
+        if (!dockActive)
+            return
+        if (composing) {
+            // Set first: a commit may end the composition before it returns.
+            sendWanted = on
+            Qt.inputMethod.commit()
+        } else if (on === screenPicture()) {
+            submit()
         }
     }
 
     function submit() {
-        if (!transportActive || phase !== "ready" || morePending || sendBlockedByPending || recordingActive)
+        if (!transportActive || !dockActive || phase !== "ready" || chatReadOnly || waitingElsewhere
+                || (chatAccess !== "" && chatAccess !== "open") || morePending || sendLocked || recordingActive
+                || composing || requestQueue.length >= maxQueueSize)
             return
-        if (itemsModel.count > 0) {
-            const payload = {
-                Text: composer.text,
-                Items: stagedIds(),
-                Confirm: false
-            }
-            clearDockNotice()
-            enqueue("turn:" + JSON.stringify(payload))
+        if (itemsModel.count === 0 && composer.text.trim().length === 0)
             return
+        const payload = {
+            Text: composer.text,
+            Items: stagedIds(),
+            Confirm: false,
+            Token: AiDraft.nextToken(),
+            Chat: chat.viewedChat
         }
-        if (composer.text.trim().length === 0)
-            return
+        chat.refusedReason = ""
         clearDockNotice()
-        enqueue("send:" + composer.text)
+        enqueue("turn:" + JSON.stringify(payload))
     }
 
     Component.onCompleted: {
-        const savedText = typeof AiDraft.text === "string" ? AiDraft.text : ""
-        const savedCursor = Number(AiDraft.cursor)
-        composer.text = savedText
-        composer.cursorPosition = (isFinite(savedCursor) && savedCursor >= 0)
-            ? Math.min(Math.floor(savedCursor), composer.text.length)
-            : composer.text.length
-        lastDraftText = composer.text
+        AiDraft.applyFinishComposing()
+        chat.syncDraftState()
+        chat.loadDraft(chat.currentDraftKey())
         draftReady = true
         readyFlag = true
         wasShown = isShown
@@ -1633,6 +2652,7 @@ Item {
         dragActive = false
         clearQueue()
         clearDockNotice()
+        closeHistory(false)
         closeShareNotice(false)
         closeMention(false)
         closeFolderPopup(false)
@@ -1640,32 +2660,54 @@ Item {
         fileDialogLoader.active = false
         folderDialogLoader.active = false
         pollTimer.stop()
-        if (settingsMenu.visible || settingsMenu.opened)
-            settingsMenu.close()
+        if (headerRow.settingsMenu.visible || headerRow.settingsMenu.opened)
+            headerRow.settingsMenu.close()
         if (attachMenu.visible || attachMenu.opened) {
-            attachSuppressFocus = true
             attachMenu.close()
         }
         if (reviewModeBox.popup.visible || reviewModeBox.popup.opened)
             reviewModeBox.popup.close()
     }
 
+    onChatReadOnlyChanged: {
+        if (chatReadOnly) {
+            dragActive = false
+            closeMenus(headerRow.settingsMenu)
+            fileDialogLoader.active = false
+            folderDialogLoader.active = false
+            mentionAwaitsFolder = false
+        }
+    }
+
     onPhaseChanged: {
-        if (phase !== "streaming")
+        sendWanted = ""
+        // Signed out elsewhere, or the broker ended: the next account asks its own.
+        if (phase === "login" || phase === "closed")
+            exporter.forget()
+        if (phase !== "streaming" && !openingTurn)
             stopQueued = false
-        if (!canAttach) {
+        // canAttach may not have followed the phase yet, so the phase is asked too.
+        if (!canAttach || (phase !== "ready" && phase !== "streaming")) {
             dragActive = false
             closeMention(false)
             closeFolderPopup(false)
             if (attachMenu.visible || attachMenu.opened) {
-                attachSuppressFocus = true
                 attachMenu.close()
             }
         }
+        // Nothing picked once the session has ended is taken: the dialogs go.
+        if (phase === "interrupted" || phase === "limit" || phase === "failed" && !invalidReply) {
+            fileDialogLoader.active = false
+            folderDialogLoader.active = false
+            mentionAwaitsFolder = false
+        }
         if (!modelCanOpen)
             closeModelMenu(false)
-        if (phase === "offline" || phase === "closed" || phase === "failed" || phase === "limit" || phase === "choose")
+        // Signing out can still be asked for while the session has stopped.
+        if (phase === "offline" || phase === "login" || phase === "closed")
             closeShareNotice(false)
+        else if (phase === "failed" || phase === "limit" || phase === "choose" || phase === "interrupted")
+            dropFileQuestion()
     }
 
     onRecordingChanged: {
@@ -1674,7 +2716,7 @@ Item {
             swapGuardTimer.restart()
         if (recording) {
             closeRecordingRivals()
-            closeShareNotice(false)
+            dropFileQuestion()
             dragActive = false
             // After the popups have given the focus back.
             Qt.callLater(focusRecorder)
@@ -1686,7 +2728,7 @@ Item {
     onTransportActiveChanged: {
         if (!transportActive) {
             pollTimer.stop()
-            sendQueuedLogout()
+            sendOwed()
             clearQueue()
         }
     }
@@ -1697,26 +2739,29 @@ Item {
             closeFolderPopup(false)
             closeModelMenu(false)
         }
-        if (narrow && (settingsMenu.visible || settingsMenu.opened))
-            settingsMenu.close()
+        if (narrow && (headerRow.settingsMenu.visible || headerRow.settingsMenu.opened))
+            headerRow.settingsMenu.close()
         if (narrow && (reviewModeBox.popup.visible || reviewModeBox.popup.opened))
             reviewModeBox.popup.close()
-        if (narrow && (attachMenu.visible || attachMenu.opened)) {
-            attachSuppressFocus = true
+        if (narrow && (attachMenu.visible || attachMenu.opened))
             attachMenu.close()
-        }
+        if (narrow && historyLoader.item)
+            historyLoader.item.closeMenus()
     }
 
     onIsShownChanged: {
-        if (!isShown && (settingsMenu.visible || settingsMenu.opened))
-            settingsMenu.close()
-        if (!isShown && (attachMenu.visible || attachMenu.opened)) {
-            attachSuppressFocus = true
+        if (!isShown && (headerRow.settingsMenu.visible || headerRow.settingsMenu.opened))
+            headerRow.settingsMenu.close()
+        if (!isShown && (attachMenu.visible || attachMenu.opened))
             attachMenu.close()
-        }
         if (!isShown && (reviewModeBox.popup.visible || reviewModeBox.popup.opened))
             reviewModeBox.popup.close()
         if (!isShown) {
+            dropCopy()
+            historyCallToken += 1
+            if (historyLoader.item)
+                historyLoader.item.closeMenus()
+            sendWanted = ""
             dragActive = false
             closeShareNotice(false)
             closeMention(false)
@@ -1734,11 +2779,27 @@ Item {
             return
         }
         if (isShown && !wasShown) {
+            // Another view may have moved on. The poll still names the View this one
+            // drew, which is what gets it the whole page.
+            const drawn = viewNo
+            syncDraftState()
+            viewNo = drawn
+            loadDraft(currentDraftKey())
             pollNow()
         } else if (!isShown) {
             pollTimer.stop()
         }
         wasShown = isShown
+    }
+
+    // There for one write only: a Clipboard that stays follows every change of the system's.
+    Loader {
+        id: clipboardLoader
+        objectName: "aiClipboard"
+        active: false
+        sourceComponent: Component {
+            KAddons.Clipboard {}
+        }
     }
 
     ListModel {
@@ -1750,13 +2811,39 @@ Item {
         sequence: "Escape"
         context: Qt.WindowShortcut
         autoRepeat: false
-        enabled: chat.recordingActive && chat.isShown
+        enabled: chat.recordingActive && chat.dockActive
         onActivated: chat.endRecording("rec-cancel")
     }
 
     FontMetrics {
         id: noticeMetrics
-        font.pixelSize: 13
+        font.family: aiTheme.sansFamily
+        font.pixelSize: aiTheme.labelSize
+        font.weight: Font.Medium
+    }
+
+    AiExporter {
+        id: exporter
+        send: req => chat.historyAllowed && chat.enqueue(req)
+        page: historyLoader.item
+        starting: chat.inFlightRequest.indexOf("export:") === 0
+            || chat.requestQueue.some(r => r.indexOf("export:") === 0)
+        // One dialog of any kind at a time.
+        onOpening: {
+            fileDialogLoader.active = false
+            folderDialogLoader.active = false
+            chat.mentionAwaitsFolder = false
+        }
+        // A list reply can be the first to speak of a running export.
+        onRunningChanged: {
+            if (chat.disposed || chat.pending)
+                return
+            // Only to start the polling, or to end the one that was for the export: an
+            // earlier poll that is due stays.
+            if (running ? !pollTimer.running || pollTimer.interval > 250
+                        : pollTimer.running && pollTimer.interval === 250)
+                chat.schedulePoll()
+        }
     }
 
     Loader {
@@ -1770,12 +2857,12 @@ Item {
                 onAccepted: {
                     chat.attachUrls(selectedFiles)
                     chat.closeFileDialog()
-                    if (!chat.disposed && chat.isShown)
+                    if (!chat.disposed && chat.dockActive)
                         attachBtn.forceActiveFocus()
                 }
                 onRejected: {
                     chat.closeFileDialog()
-                    if (!chat.disposed && chat.isShown)
+                    if (!chat.disposed && chat.dockActive)
                         attachBtn.forceActiveFocus()
                 }
                 Component.onCompleted: open()
@@ -1803,17 +2890,17 @@ Item {
                     else
                         chat.mentionAwaitsFolder = false
                     chat.closeFolderDialog()
-                    if (!chat.disposed && chat.isShown && folderPopup.opened)
+                    if (!chat.disposed && chat.dockActive && folderPopup.opened)
                         folderPopup.focusAdd()
                 }
                 onRejected: {
                     chat.closeFolderDialog()
                     if (chat.mentionAwaitsFolder) {
                         chat.mentionAwaitsFolder = false
-                        if (!chat.disposed && chat.isShown)
+                        if (!chat.disposed && chat.dockActive)
                             composer.forceActiveFocus()
                     }
-                    if (!chat.disposed && chat.isShown && folderPopup.opened)
+                    if (!chat.disposed && chat.dockActive && folderPopup.opened)
                         folderPopup.focusAdd()
                 }
                 Component.onCompleted: open()
@@ -1826,6 +2913,7 @@ Item {
         id: aiDropArea
         objectName: "aiDropArea"
         anchors.fill: parent
+        enabled: chat.dockActive
         z: 10
         function handleDragEnter(drag) {
             if (!chat.canAttach || !drag || !drag.hasUrls) {
@@ -1866,7 +2954,7 @@ Item {
     Loader {
         id: dropOverlayLoader
         objectName: "aiDropOverlayLoader"
-        active: chat.dragActive
+        active: chat.dragActive && chat.dockActive
         x: mainLayout.x + panel.x
         y: mainLayout.y + panel.y
         width: panel.width
@@ -1875,8 +2963,8 @@ Item {
         sourceComponent: Component {
             Rectangle {
                 id: dropOverlay
-                radius: 14
-                color: theme.card
+                radius: aiTheme.round
+                color: aiTheme.hover
 
                 Shape {
                     id: dropShape
@@ -1884,14 +2972,14 @@ Item {
                     ShapePath {
                         id: dropPath
                         readonly property real inset: 1
-                        readonly property real r: Math.max(0, Math.min(13, (Math.min(dropShape.width, dropShape.height) - 2 * inset) / 2))
+                        readonly property real r: Math.max(0, Math.min(aiTheme.round - 1, (Math.min(dropShape.width, dropShape.height) - 2 * inset) / 2))
                         readonly property real leftX: inset
                         readonly property real topY: inset
                         readonly property real rightX: Math.max(inset + 2 * r, dropShape.width - inset)
                         readonly property real botY: Math.max(inset + 2 * r, dropShape.height - inset)
                         fillColor: "transparent"
-                        strokeColor: theme.accent
-                        strokeWidth: 2
+                        strokeColor: aiTheme.accent
+                        strokeWidth: aiTheme.focus
                         strokeStyle: ShapePath.DashLine
                         dashPattern: [4, 3]
                         startX: leftX + r
@@ -1917,7 +3005,7 @@ Item {
                         width: 32
                         height: 32
                         name: "clip"
-                        color: theme.accent
+                        color: aiTheme.accent
                     }
 
                     Text {
@@ -1926,11 +3014,12 @@ Item {
                         text: "Thả tệp để đính kèm"
                         textFormat: Text.PlainText
                         wrapMode: Text.Wrap
-                        font.pixelSize: 14
-                        font.bold: true
+                        font.family: aiTheme.sansFamily
+                        font.pixelSize: aiTheme.bodySize
+                        font.weight: Font.DemiBold
                         lineHeightMode: Text.FixedHeight
-                        lineHeight: 21
-                        color: theme.fg
+                        lineHeight: aiTheme.bodyLine
+                        color: aiTheme.text
                     }
 
                     Text {
@@ -1939,10 +3028,11 @@ Item {
                         text: "Tệp sẽ được thêm vào bản nháp."
                         textFormat: Text.PlainText
                         wrapMode: Text.Wrap
-                        font.pixelSize: 13
+                        font.family: aiTheme.sansFamily
+                        font.pixelSize: aiTheme.labelSize
                         lineHeightMode: Text.FixedHeight
-                        lineHeight: 18
-                        color: theme.sub
+                        lineHeight: aiTheme.labelLine
+                        color: aiTheme.secondary
                     }
                 }
             }
@@ -1985,305 +3075,127 @@ Item {
         id: aiFrame
         objectName: "aiFrame"
         anchors.fill: parent
-        readonly property real padding: chat.compact ? 10 : 14
-        radius: 18
-        color: theme.bg
-        border.width: 1
-        border.color: theme.line
+        readonly property real padding: aiTheme.pad
+        radius: aiTheme.round
+        color: aiTheme.panel
+        border.width: 0
     }
+
+    // One memory of the pointer for all the menus.
+    AiPointer { id: pointerPlace }
+    readonly property alias pointerWatch: pointerPlace
 
     ColumnLayout {
         id: mainLayout
         anchors.fill: parent
-        anchors.margins: aiFrame.border.width + aiFrame.padding
-        spacing: 10
-        palette.window: theme.bg
-        palette.windowText: theme.fg
-        palette.base: theme.bg
-        palette.text: theme.fg
-        palette.placeholderText: theme.sub
-        palette.button: theme.card
-        palette.buttonText: theme.fg
-        palette.highlight: theme.accent
-        palette.highlightedText: theme.accentText
-        palette.accent: theme.accent
-        palette.mid: theme.line
-        palette.dark: theme.line
-        palette.disabled.button: theme.bg
-        palette.disabled.buttonText: theme.sub
-        palette.disabled.windowText: theme.sub
-        palette.disabled.text: theme.sub
+        anchors.margins: aiFrame.padding
+        spacing: aiTheme.gap
+        palette.window: aiTheme.panel
+        palette.windowText: aiTheme.text
+        palette.base: aiTheme.panel
+        palette.text: aiTheme.text
+        palette.placeholderText: aiTheme.secondary
+        palette.button: aiTheme.hover
+        palette.buttonText: aiTheme.text
+        palette.highlight: aiTheme.accent
+        palette.highlightedText: aiTheme.accentText
+        palette.accent: aiTheme.accent
+        palette.mid: aiTheme.outline
+        palette.dark: aiTheme.outline
+        palette.disabled.button: aiTheme.panel
+        palette.disabled.buttonText: aiTheme.disabled
+        palette.disabled.windowText: aiTheme.disabled
+        palette.disabled.text: aiTheme.disabled
 
-        RowLayout {
+        AiHeader {
             id: headerRow
+            card: chat
             Layout.fillWidth: true
-            spacing: chat.compact ? 6 : 12
-
-            Item {
-                Layout.fillWidth: true
-                Layout.alignment: Qt.AlignVCenter
-                implicitWidth: Math.ceil(headerTitle.implicitWidth)
-                implicitHeight: headerTitle.height
-
-                C.Label {
-                    id: headerTitle
-                    objectName: "aiHeaderTitle"
-                    x: 0
-                    y: 0
-                    height: Math.round(font.pixelSize * 1.5)
-                    text: "✦ Island AI"
-                    textFormat: Text.PlainText
-                    font.family: "Noto Sans Symbols 2"
-                    font.bold: true
-                    font.pixelSize: chat.compact ? 14 : 16
-                    lineHeightMode: Text.FixedHeight
-                    lineHeight: font.pixelSize * 1.5
-                    verticalAlignment: Text.AlignTop
-                    color: theme.fg
-                }
+            Layout.alignment: Qt.AlignTop
+            theme: aiTheme
+            title: chat.historyOpen
+                ? (historyLoader.item ? historyLoader.item.pageTitle : "Lịch sử")
+                : (chat.showingChatTitle ? chat.chatTitle : "Island AI")
+            showsChat: chat.showingChatTitle
+            historyOpen: chat.historyOpen
+            historyArchived: historyLoader.item !== null && historyLoader.item.archived
+            historySelecting: historyLoader.item !== null && historyLoader.item.selecting
+            historySelectAllEnabled: historyLoader.item !== null && historyLoader.item.selectAllEnabled
+            historyMenuOpen: historyLoader.item !== null && historyLoader.item.historyMenuOpen
+            settingsVisible: !chat.narrow
+            scrolled: !chat.historyOpen && panel.scrolledAbove
+            newEnabled: chat.chatsAllowed
+            onHistoryClicked: chat.openHistory()
+            onNewClicked: chat.newChat(false)
+            onBackClicked: {
+                if (historyLoader.item && historyLoader.item.archived)
+                    historyLoader.item.setArchived(false)
+                else
+                    chat.closeHistory(true)
+            }
+            onSelectCloseClicked: {
+                if (historyLoader.item)
+                    historyLoader.item.endSelecting()
+            }
+            onSelectAllClicked: {
+                if (historyLoader.item)
+                    historyLoader.item.toggleAll()
+            }
+            onHistoryMoreClicked: anchor => {
+                if (historyLoader.item && !historyLoader.item.archived)
+                    historyLoader.item.openHistoryMenu(anchor)
+            }
+            Keys.onEscapePressed: event => {
+                if (chat.historyOpen && historyLoader.item && !historyLoader.item.historyMenuOpen
+                        && !historyLoader.item.rowMenuOpen)
+                    event.accepted = historyLoader.item.handleEscape()
             }
 
-            C.ToolButton {
-                id: historyBtn
-                objectName: "aiHeaderHistory"
-                Layout.alignment: Qt.AlignVCenter
-                enabled: false
-                text: "Lịch sử"
-                Accessible.name: "Lịch sử"
-                Accessible.description: "Chưa có trong bản thử"
-                padding: 0
-                horizontalPadding: 0
-                verticalPadding: 0
-                topPadding: 0
-                bottomPadding: 0
-                leftPadding: 0
-                rightPadding: 0
-                implicitWidth: contentItem.implicitWidth
-                implicitHeight: contentItem.implicitHeight
-                font.pixelSize: 14
-                background: null
-                contentItem: C.Label {
-                    text: historyBtn.text
-                    textFormat: Text.PlainText
-                    font: historyBtn.font
-                    color: theme.sub
-                    verticalAlignment: Text.AlignVCenter
-                }
-            }
+            historyEnabled: chat.historyAllowed && chat.dockActive
+            settingsMenu.objectName: "aiSettingsMenu"
+            settingsMenu.panel: chat
+            // While recording Esc belongs to the recording.
+            settingsMenu.closePolicy: chat.recordingActive ? C.Popup.CloseOnPressOutsideParent
+                : (C.Popup.CloseOnEscape | C.Popup.CloseOnPressOutsideParent)
+            settingsMenu.onAboutToShow: chat.closeMenus(headerRow.settingsMenu)
+            settingsMenu.entries: chat.asksAgain
+                ? [statusEntry, askAgainEntry, sessionEntry] : [statusEntry, sessionEntry]
+        }
 
-            C.ToolButton {
-                id: newChatBtn
-                objectName: "aiHeaderNew"
-                Layout.alignment: Qt.AlignVCenter
-                focusPolicy: Qt.StrongFocus
-                enabled: chat.phase === "interrupted" && chat.used < chat.trialLimit && !chat.pending
-                text: "＋ Cuộc mới"
-                Accessible.name: "Cuộc mới"
-                Accessible.description: "Mở phiên mới · không gửi lại câu cũ"
-                padding: 0
-                horizontalPadding: 0
-                verticalPadding: 0
-                topPadding: 0
-                bottomPadding: 0
-                leftPadding: 0
-                rightPadding: 0
-                implicitWidth: contentItem.implicitWidth
-                implicitHeight: contentItem.implicitHeight
-                font.pixelSize: 14
-                background: Rectangle {
-                    radius: 4
-                    color: newChatBtn.enabled && (newChatBtn.hovered || newChatBtn.down) ? theme.card : "transparent"
-                    border.width: newChatBtn.visualFocus ? 1 : 0
-                    border.color: theme.accent
-                }
-                contentItem: Row {
-                    readonly property color color: theme.sub
-                    spacing: 0
-
-                    C.Label {
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: "＋"
-                        textFormat: Text.PlainText
-                        font.family: "Noto Sans CJK JP"
-                        font.pixelSize: newChatBtn.font.pixelSize
-                        color: theme.sub
-                        verticalAlignment: Text.AlignVCenter
-                    }
-
-                    C.Label {
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: " Cuộc mới"
-                        textFormat: Text.PlainText
-                        font: newChatBtn.font
-                        color: theme.sub
-                        verticalAlignment: Text.AlignVCenter
-                    }
-                }
-                Keys.onReturnPressed: if (enabled) clicked()
-                Keys.onEnterPressed: if (enabled) clicked()
-                onClicked: {
-                    if (chat.phase === "interrupted" && chat.used < chat.trialLimit && !chat.pending)
-                        chat.dispatch("reset")
-                }
-            }
-
-            C.ToolButton {
-                id: settingsBtn
-                objectName: "aiHeaderSettings"
-                Layout.alignment: Qt.AlignVCenter
-                visible: !chat.narrow
-                focusPolicy: Qt.StrongFocus
-                text: "⚙"
-                Accessible.name: "Cài đặt"
-                Accessible.role: Accessible.ButtonMenu
-                padding: 0
-                horizontalPadding: 0
-                verticalPadding: 0
-                topPadding: 0
-                bottomPadding: 0
-                leftPadding: 0
-                rightPadding: 0
-                implicitWidth: contentItem.implicitWidth
-                implicitHeight: Math.round(font.pixelSize * 1.5)
-                font.family: "Noto Sans Symbols"
-                font.pixelSize: 14
-                background: Rectangle {
-                    radius: 4
-                    color: settingsBtn.hovered || settingsBtn.down ? theme.card : "transparent"
-                    border.width: settingsBtn.visualFocus ? 1 : 0
-                    border.color: theme.accent
-                }
-                contentItem: C.Label {
-                    text: settingsBtn.text
-                    textFormat: Text.PlainText
-                    font: settingsBtn.font
-                    color: theme.sub
-                    verticalAlignment: Text.AlignVCenter
-                }
-                Keys.onReturnPressed: clicked()
-                Keys.onEnterPressed: clicked()
-                Keys.onDownPressed: if (!settingsMenu.opened) settingsMenu.open()
-                onClicked: settingsMenu.opened ? settingsMenu.close() : settingsMenu.open()
-
-                C.Menu {
-                    id: settingsMenu
-                    objectName: "aiSettingsMenu"
-                    // org.kde.desktop fades out, and open() is ignored until the fade ends.
-                    enter: null
-                    exit: null
-                    x: settingsBtn.width - width
-                    y: settingsBtn.height
-                    padding: 4
-                    // While recording Esc belongs to the recording.
-                    closePolicy: chat.recordingActive ? C.Popup.CloseOnPressOutsideParent
-                        : (C.Popup.CloseOnEscape | C.Popup.CloseOnPressOutsideParent)
-                    palette.window: theme.bg
-                    palette.windowText: theme.fg
-                    palette.base: theme.bg
-                    palette.text: theme.fg
-                    palette.button: theme.card
-                    palette.buttonText: theme.fg
-                    palette.highlight: theme.accent
-                    palette.highlightedText: theme.accentText
-                    palette.mid: theme.line
-                    palette.dark: theme.line
-                    palette.disabled.windowText: theme.sub
-                    palette.disabled.text: theme.sub
-                    palette.disabled.buttonText: theme.sub
-                    background: Rectangle {
-                        implicitWidth: 176
-                        implicitHeight: 40
-                        radius: 8
-                        color: theme.bg
-                        border.width: 1
-                        border.color: theme.line
-                    }
-                    onClosed: {
-                        if (!chat.disposed && chat.isShown)
-                            composer.forceActiveFocus()
-                    }
-
-                    C.MenuItem {
-                        id: statusMenuItem
-                        objectName: "aiStatusMenuItem"
-                        enabled: false
-                        text: chat.used + "/" + chat.trialLimit + "  ·  " + (chat.statusLabels[chat.phase] || "")
-                        leftPadding: 10
-                        rightPadding: 10
-                        topPadding: 6
-                        bottomPadding: 6
-                        background: Item {
-                            implicitWidth: 168
-                            implicitHeight: 28
-                        }
-                        contentItem: C.Label {
-                            text: statusMenuItem.text
-                            textFormat: Text.PlainText
-                            font: statusMenuItem.font
-                            color: theme.sub
-                            verticalAlignment: Text.AlignVCenter
-                        }
-                    }
-                    C.MenuSeparator {
-                        padding: 0
-                        topPadding: 2
-                        bottomPadding: 2
-                        contentItem: Rectangle {
-                            implicitWidth: 168
-                            implicitHeight: 1
-                            color: theme.line
-                        }
-                    }
-                    C.MenuItem {
-                        id: actionMenuItem
-                        objectName: chat.phase === "offline" ? "aiRetryMenuItem" : "aiLogoutMenuItem"
-                        text: chat.phase === "offline" ? "Thử lại" : "Đăng xuất"
-                        enabled: chat.phase === "offline"
-                            ? !chat.pending
-                            : chat.phase !== "closed"
-                        leftPadding: 10
-                        rightPadding: 10
-                        topPadding: 6
-                        bottomPadding: 6
-                        background: Rectangle {
-                            implicitWidth: 168
-                            implicitHeight: 28
-                            radius: 4
-                            color: actionMenuItem.enabled && (actionMenuItem.highlighted || actionMenuItem.down)
-                                ? theme.accent
-                                : "transparent"
-                        }
-                        contentItem: C.Label {
-                            text: actionMenuItem.text
-                            textFormat: Text.PlainText
-                            font: actionMenuItem.font
-                            color: actionMenuItem.enabled && (actionMenuItem.highlighted || actionMenuItem.down)
-                                ? theme.accentText
-                                : (actionMenuItem.enabled ? theme.fg : theme.sub)
-                            verticalAlignment: Text.AlignVCenter
-                        }
-                        onTriggered: {
-                            if (chat.phase === "offline") {
-                                if (!chat.pending)
-                                    chat.reconnect()
-                            } else if (chat.phase !== "closed")
-                                chat.enqueue("logout")
-                        }
-                    }
-                }
-            }
+        Item {
+            visible: chat.historyOpen
+            Layout.fillWidth: true
+            Layout.fillHeight: true
         }
 
         AgentPanel {
             id: panel
+            onAwaitedNoticeChanged: if (!awaitedNotice)
+                AiDraft.unsaidView = 0
+            visible: !chat.historyOpen
+            enabled: !chat.historyOpen
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.minimumHeight: 0
             Layout.preferredHeight: 0
-            colors: theme
-            notice: chat.note || (chat.autoDemo ? "Auto chỉ minh họa · Công cụ bị khóa" : "Sandbox · Không MCP")
-            placeholderText: chat.phase === "ready"
-                ? "Nhập câu hỏi đầu tiên bên dưới."
+            theme: aiTheme
+            notice: chat.autoDemo ? "Auto chỉ minh họa · Công cụ bị khóa" : "Chạy trong môi trường cách ly, không dùng công cụ."
+            errorNotice: chat.note
+            noticeActions: chat.noticeActions
+            // The row the dock is showing in its place.
+            dockedNoticeRow: chat.stripSpec && chat.stripSpec.docked && !dockNotice.visible && !chat.shareNoticeOpen
+                ? errorNoticeRow : -1
+            // The dock comes after the panel, and a tip goes over it, short of the composer.
+            z: tipShown ? 1 : 0
+            tipOverhang: Math.max(0, (aiComposer.visible ? dockLayout.y + aiComposer.y : mainLayout.height) - y - height)
+            onCopyRequested: message => chat.copyAnswer(message)
+            onRateRequested: (message, value) => chat.rateAnswer(message, value)
+            // Staged files and the question before sending take the greeting's place.
+            readonly property bool greets: chat.stagedCount === 0 && !chat.shareNoticeOpen
+            placeholderTitle: chat.phase === "ready" && greets ? "Bạn muốn hỏi gì?" : ""
+            placeholderText: chat.phase === "limit" || chat.sessionFailed ? ""
+                : chat.phase === "ready"
+                ? (greets ? "Nhập câu hỏi hoặc thêm tệp bên dưới." : "")
                 : (chat.phase === "offline"
                     ? "Mở Konsole để bắt đầu hoặc nhấn Thử lại."
                     : chat.hasModelList ? "" : "Xác nhận trong Konsole và đăng nhập Google trong Firefox của máy ảo.")
@@ -2291,21 +3203,39 @@ Item {
 
         ColumnLayout {
             id: dockLayout
+            visible: !chat.historyOpen
+            enabled: !chat.historyOpen
             Layout.fillWidth: true
             Layout.minimumWidth: 0
             Layout.minimumHeight: 0
-            spacing: 6
+            spacing: aiTheme.gap
+            // What is left under the header once the answer is squeezed out.
+            readonly property real room: mainLayout.height > 0
+                ? mainLayout.height - aiTheme.header - 2 * mainLayout.spacing : Infinity
+            // The composer with one line of text.
+            readonly property real composerMin: composerScroll.composerChromeHeight + composerScroll.minLineHeight
+            readonly property real statusStripTaken: statusStrip.visible ? statusStrip.implicitHeight + dockLayout.spacing : 0
 
             AiAttachmentStrip {
                 id: attachStrip
+                card: chat
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
-                theme: chat.theme
+                theme: aiTheme
                 itemsModel: itemsModel
-                compact: chat.compact
-                roomTaken: shareNoticeLoader.item !== null && mainLayout.height > 0
-                    && headerRow.implicitHeight + 2 * mainLayout.spacing + implicitHeight + dockLayout.spacing
-                        + shareNoticeLoader.item.implicitHeight > mainLayout.height
+                // A second row only where the answer above keeps some room, and never beside a notice.
+                maxRows: mainLayout.height > 0 && !dockNotice.visible && !chat.shareNoticeOpen
+                    && dockLayout.room - dockLayout.spacing - dockLayout.composerMin - dockLayout.statusStripTaken
+                    >= 2 * aiTheme.card + aiTheme.gap + 32 ? 2 : 1
+                // Files must not be sent unseen: the question and a notice scroll. The cards give way
+                // only where not even their smallest form fits beside them.
+                roomTaken: implicitHeight + dockLayout.spacing + dockLayout.statusStripTaken
+                    + (chat.shareNoticeOpen
+                        ? (shareNoticeLoader.item ? shareNoticeLoader.item.minimumHeight : 0)
+                        : dockLayout.composerMin
+                            + (dockNotice.visible ? dockNotice.minimumHeight + dockLayout.spacing : 0))
+                    > dockLayout.room
+                showWarned: chat.shareNoticeMode === "secret"
                 playingId: chat.playingId
                 // The broker refuses playback while it records. canAttach is false then.
                 playEnabled: chat.canAttach || chat.phase === "choose"
@@ -2322,49 +3252,82 @@ Item {
                 visible: chat.dockNoticeLines.length > 0 && !chat.shareNoticeOpen
                 readonly property real padY: (chat.dockNoticeTight && dockLayout.width < 346) ? 5 : 8
                 readonly property real padX: 12
-                implicitHeight: visible ? (dockNoticeCol.implicitHeight + 2 * (border.width + padY)) : 0
-                radius: 12
-                color: theme.card
-                border.width: 1
-                border.color: theme.accent
+                readonly property real naturalHeight: dockNoticeCol.implicitHeight + 2 * padY
+                // One line of it, the rest scrolls.
+                readonly property real minimumHeight: aiTheme.labelLine + 2 * padY
+                // What is left once the composer has its line.
+                implicitHeight: visible ? Math.min(naturalHeight, Math.max(0, dockLayout.room - dockLayout.composerMin
+                    - dockLayout.spacing - dockLayout.statusStripTaken - (attachStrip.visible ? attachStrip.implicitHeight + dockLayout.spacing : 0))) : 0
+                radius: aiTheme.radius
+                color: aiTheme.warnTint
+                // Around the whole notice: on the words it would cover the icon.
+                border.width: noticeBody.activeFocus ? aiTheme.focus : 0
+                border.color: aiTheme.accent
 
-                ColumnLayout {
-                    id: dockNoticeCol
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.top: parent.top
-                    anchors.leftMargin: dockNotice.border.width + dockNotice.padX
-                    anchors.rightMargin: dockNotice.border.width + dockNotice.padX
-                    anchors.topMargin: dockNotice.border.width + dockNotice.padY
-                    spacing: 6
+                // What was refused is news for a screen reader too.
+                property string said: ""
+                function report() {
+                    if (!visible || chat.dockNoticeLines.length === 0)
+                        return
+                    said = chat.dockNoticeLines.join(" ")
+                    if (typeof dockNotice.Accessible.announce === "function")
+                        dockNotice.Accessible.announce(said, Accessible.Polite)
+                }
+                Accessible.role: Accessible.AlertMessage
+                Accessible.name: chat.dockNoticeLines.join(" ")
+                onVisibleChanged: Qt.callLater(dockNotice.report)
+                Connections {
+                    target: chat
+                    function onDockNoticeLinesChanged() { Qt.callLater(dockNotice.report) }
+                }
 
-                    Repeater {
-                        model: chat.dockNoticeLines
-                        RowLayout {
-                            required property string modelData
-                            Layout.fillWidth: true
-                            spacing: 8
+                AiScrollBody {
+                    id: noticeBody
+                    objectName: "aiDockNoticeBody"
+                    theme: aiTheme
+                    anchors.fill: parent
+                    anchors.leftMargin: dockNotice.padX
+                    anchors.rightMargin: 4
+                    anchors.topMargin: dockNotice.padY
+                    anchors.bottomMargin: dockNotice.padY
+                    contentWidth: width
+                    contentHeight: dockNoticeCol.implicitHeight
 
-                            AiGlyph {
-                                Layout.preferredWidth: 18
-                                Layout.preferredHeight: 18
-                                Layout.alignment: Qt.AlignVCenter
-                                name: chat.dockNoticeGlyph
-                                color: theme.accent
-                            }
+                    ColumnLayout {
+                        id: dockNoticeCol
+                        width: noticeBody.width - (dockNotice.padX - noticeBody.anchors.rightMargin)
+                        spacing: 6
 
-                            Text {
+                        Repeater {
+                            model: chat.dockNoticeLines
+                            RowLayout {
+                                required property string modelData
                                 Layout.fillWidth: true
-                                Layout.alignment: Qt.AlignVCenter
-                                text: modelData
-                                textFormat: Text.PlainText
-                                wrapMode: Text.Wrap
-                                maximumLineCount: 3
-                                elide: Text.ElideRight
-                                font.pixelSize: 13
-                                lineHeightMode: Text.FixedHeight
-                                lineHeight: 18
-                                color: theme.fg
+                                spacing: 8
+
+                                AiGlyph {
+                                    Layout.preferredWidth: aiTheme.icon
+                                    Layout.preferredHeight: aiTheme.icon
+                                    Layout.alignment: Qt.AlignVCenter
+                                    name: chat.dockNoticeGlyph
+                                    color: aiTheme.warning
+                                }
+
+                                Text {
+                                    Layout.fillWidth: true
+                                    Layout.alignment: Qt.AlignVCenter
+                                    text: modelData
+                                    textFormat: Text.PlainText
+                                    wrapMode: Text.Wrap
+                                    maximumLineCount: 3
+                                    elide: Text.ElideRight
+                                    font.family: aiTheme.sansFamily
+                                    font.pixelSize: aiTheme.labelSize
+                                    font.weight: Font.Medium
+                                    lineHeightMode: Text.FixedHeight
+                                    lineHeight: aiTheme.labelLine
+                                    color: aiTheme.warning
+                                }
                             }
                         }
                     }
@@ -2380,13 +3343,68 @@ Item {
                 visible: active
                 sourceComponent: Component {
                     AiShareNotice {
-                        theme: chat.theme
+                        theme: aiTheme
+                        maxHeight: Math.max(0, dockLayout.room
+                            - (attachStrip.visible ? attachStrip.implicitHeight + dockLayout.spacing : 0))
                         mode: chat.shareNoticeMode
                         secretNames: chat.secretItemNames()
-                        compact: chat.compact
-                        onAccepted: chat.acceptShareNotice()
-                        onCancelled: chat.closeShareNotice(true)
+                        // A press meant for one question never answers another.
+                        onAccepted: asked => {
+                            if (asked === chat.shareNoticeMode)
+                                chat.acceptShareNotice(answeredByKey)
+                        }
+                        onCancelled: chat.closeShareNotice(true, answeredByKey)
                     }
+                }
+            }
+
+            AiStrip {
+                id: statusStrip
+                objectName: "aiStatusStrip"
+                // It comes back after the history page and the other tabs.
+                repeats: false
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                Layout.preferredHeight: implicitHeight
+                theme: aiTheme
+                visible: !chat.shareNoticeOpen && !dockNotice.visible && chat.stripSpec !== null
+                kind: chat.stripSpec ? chat.stripSpec.kind : "info"
+                text: chat.stripSpec ? chat.stripSpec.text : ""
+                actions: chat.stripSpec ? chat.stripSpec.actions : []
+                // The transcript has already said a notice it holds.
+                announces: !(chat.stripSpec && chat.stripSpec.docked && panel.errorNoticeRow >= 0)
+                onVisibleChanged: {
+                    if (!visible && chat.stripHadFocus) {
+                        chat.stripHadFocus = false
+                        Qt.callLater(chat.restoreFocusFromStrip)
+                    }
+                }
+                onActionCountChanged: {
+                    if (actionCount < chat.prevStripActions && chat.stripHadFocus) {
+                        Qt.callLater(() => {
+                            if (chat.disposed || !chat.dockActive)
+                                return
+                            const win = chat.Window.window
+                            const cur = win ? win.activeFocusItem : null
+                            if (!statusStrip.containsItem(cur)) {
+                                chat.stripHadFocus = false
+                                chat.restoreFocusFromStrip()
+                            }
+                        })
+                    }
+                    chat.prevStripActions = actionCount
+                }
+            }
+
+            Connections {
+                target: chat.Window.window
+                function onActiveFocusItemChanged() {
+                    const win = chat.Window.window
+                    const cur = win ? win.activeFocusItem : null
+                    if (cur && statusStrip.containsItem(cur))
+                        chat.stripHadFocus = true
+                    else if (!chat.isAncestorOrSelf(cur))
+                        chat.stripHadFocus = false
                 }
             }
 
@@ -2397,40 +3415,22 @@ Item {
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
                 Layout.minimumHeight: 0
-                Layout.preferredHeight: composerInner.implicitHeight + 2 * border.width + 2 * padY
-                readonly property real padX: chat.narrow ? 8 : 12
-                readonly property real padY: chat.narrow ? 8 : 10
-                readonly property real composerBottomGap: aiFrame.border.width + aiFrame.padding
-                readonly property real topEdgeInChat: chat.height - composerBottomGap - height
-                readonly property real mentionMaxHeight: Math.max(36, topEdgeInChat - folderBottomOffset - 6 - (aiFrame.border.width + aiFrame.padding))
-                readonly property real folderBottomOffset: dockNotice.visible ? (dockNotice.height + dockLayout.spacing) : 0
-                readonly property real folderMaxHeight: Math.max(73, topEdgeInChat - folderBottomOffset - 6 - (aiFrame.border.width + aiFrame.padding))
-                readonly property real modelBottomOffset: (dockNotice.visible && chat.showingModelFailed) ? (dockNotice.height + dockLayout.spacing) : 0
-                readonly property real modelMaxHeight: Math.max(73, topEdgeInChat - modelBottomOffset - 6 - (aiFrame.border.width + aiFrame.padding))
-                radius: 14
-                color: theme.card
-                border.width: 1
-                border.color: composer.activeFocus ? theme.accent : theme.line
+                Layout.preferredHeight: composerInner.implicitHeight + 2 * padY
+                readonly property real padY: 8
+                readonly property real folderBottomOffset: (dockNotice.visible ? (dockNotice.height + dockLayout.spacing) : 0)
+                    + dockLayout.statusStripTaken
+                radius: aiTheme.round
+                color: aiTheme.raised
+                border.width: composer.activeFocus ? aiTheme.focus : aiTheme.line
+                border.color: composer.activeFocus ? aiTheme.accent : aiTheme.outline
                 clip: true
-
-                Rectangle {
-                    objectName: "aiComposerFocus"
-                    anchors.fill: parent
-                    z: 1
-                    visible: composer.activeFocus
-                    radius: parent.radius
-                    color: "transparent"
-                    border.width: 2
-                    border.color: theme.accent
-                }
 
                 AiMentionPopup {
                     id: mentionPopup
-                    parent: aiComposer
-                    theme: chat.theme
-                    compact: chat.compact
-                    maxWidth: aiComposer.width
-                    maxHeight: aiComposer.mentionMaxHeight
+                    onAboutToShow: chat.closeMenus(mentionPopup)
+                    theme: aiTheme
+                    panel: chat
+                    anchorItem: aiComposer
                     bottomOffset: aiComposer.folderBottomOffset
                     composing: composer.inputMethodComposing
                     matches: chat.mentionMatches
@@ -2453,11 +3453,11 @@ Item {
 
                 AiFolderPopup {
                     id: folderPopup
-                    parent: aiComposer
-                    theme: chat.theme
-                    compact: chat.compact
-                    maxWidth: aiComposer.width
-                    maxHeight: aiComposer.folderMaxHeight
+                    onAboutToShow: chat.closeMenus(folderPopup)
+                    theme: aiTheme
+                    panel: chat
+                    anchorItem: aiComposer
+                    opener: attachBtn
                     bottomOffset: aiComposer.folderBottomOffset
                     canAttach: chat.canAttach
                     refused: chat.folderRefused
@@ -2474,210 +3474,75 @@ Item {
                         if (chat.canAttach && chat.decoratedFolders.length < 8)
                             chat.openFolderDialog(false)
                     }
-                    onClosedByUser: chat.closeFolderPopup(true)
+                    onClosedByUser: chat.closeFolderPopup(false)
                 }
 
                 AiModelMenu {
                     id: modelMenu
-                    parent: aiComposer
-                    theme: chat.theme
-                    compact: chat.compact
-                    maxWidth: aiComposer.width
-                    maxHeight: aiComposer.modelMaxHeight
-                    bottomOffset: aiComposer.modelBottomOffset
+                    onAboutToShow: chat.closeMenus(modelMenu)
+                    theme: aiTheme
+                    panel: chat
+                    anchorItem: modelChip
                     modelList: chat.modelList
                     effortList: chat.effortList
                     missingNotice: chat.phase === "choose" && chat.modelNotice === "missing"
+                    failedNotice: chat.phase === "choose" && chat.modelNotice === "failed" ? chat.modelFailedText() : ""
                     onModelChosen: (value, name, isCurrent) => chat.chooseModel(value, name, isCurrent)
                     onEffortChosen: (value, name, isCurrent) => chat.chooseEffort(value, name, isCurrent)
                     onDefaultChosen: chat.chooseDefaultModel()
-                    onClosedByUser: {
-                        if (!chat.disposed && chat.isShown && chat.modelInteractive)
-                            modelChip.forceActiveFocus()
-                    }
                 }
 
-                C.Menu {
+                AiMenu {
                     id: attachMenu
                     objectName: "aiAttachMenu"
-                    parent: aiComposer
-                    focus: true
-                    enter: null
-                    // Empty, not null: org.kde.desktop reads popup.exit.running.
-                    exit: Transition {}
-                    x: 0
-                    y: -height - 6
-                    width: 208
-                    implicitHeight: 82
-                    // 1 px border and 6 px padding. org.kde.desktop sets each side itself.
-                    padding: 7
-                    topPadding: 7
-                    bottomPadding: 7
-                    leftPadding: 7
-                    rightPadding: 7
-                    topInset: 0
-                    bottomInset: 0
-                    leftInset: 0
-                    rightInset: 0
-                    closePolicy: C.Popup.CloseOnEscape | C.Popup.CloseOnPressOutsideParent
-                    palette.window: theme.card
-                    palette.windowText: theme.fg
-                    palette.base: theme.bg
-                    palette.text: theme.fg
-                    palette.button: theme.card
-                    palette.buttonText: theme.fg
-                    palette.highlight: theme.bg
-                    palette.highlightedText: theme.fg
-                    palette.mid: theme.line
-                    palette.dark: theme.line
-                    background: Rectangle {
-                        implicitWidth: 208
-                        implicitHeight: 82
-                        radius: 14
-                        color: theme.card
-                        border.width: 1
-                        border.color: theme.line
-                    }
-                    onOpened: {
-                        attachMenu.currentIndex = 0
-                        if (attachMenu.contentItem)
-                            attachMenu.contentItem.forceActiveFocus()
-                    }
-                    onClosed: {
-                        const suppress = chat.attachSuppressFocus
-                        chat.attachSuppressFocus = false
-                        if (!suppress && !chat.disposed && chat.isShown)
-                            attachBtn.forceActiveFocus()
-                    }
-
-                    C.MenuItem {
-                        id: attachFilesItem
-                        objectName: "aiAttachFilesItem"
-                        text: "Thêm tệp…"
-                        height: 34
-                        implicitHeight: 34
-                        topInset: 0
-                        bottomInset: 0
-                        leftInset: 0
-                        rightInset: 0
-                        padding: 0
-                        leftPadding: 10
-                        rightPadding: 10
-                        topPadding: 0
-                        bottomPadding: 0
-                        background: Rectangle {
-                            implicitWidth: 194
-                            implicitHeight: 34
-                            radius: 10
-                            color: (attachFilesItem.highlighted || attachFilesItem.down) ? theme.bg : "transparent"
-                            border.width: attachFilesItem.highlighted ? 2 : 0
-                            border.color: theme.accent
-                        }
-                        contentItem: RowLayout {
-                            spacing: 8
-
-                            AiGlyph {
-                                Layout.preferredWidth: 16
-                                Layout.preferredHeight: 16
-                                Layout.alignment: Qt.AlignVCenter
-                                name: "clip"
-                                color: theme.fg
+                    theme: aiTheme
+                    panel: chat
+                    anchorItem: attachBtn
+                    menuWidth: aiTheme.attachMenu
+                    onAboutToShow: chat.closeMenus(attachMenu)
+                    entries: [
+                        AiMenuEntry {
+                            objectName: "aiAttachFilesItem"
+                            text: "Thêm tệp…"
+                            icon: "file"
+                            onTriggered: {
+                                if (chat.canAttach)
+                                    chat.openFileDialog()
                             }
-
-                            C.Label {
-                                Layout.fillWidth: true
-                                Layout.alignment: Qt.AlignVCenter
-                                text: attachFilesItem.text
-                                textFormat: Text.PlainText
-                                font.pixelSize: 13
-                                lineHeightMode: Text.FixedHeight
-                                lineHeight: 18
-                                color: theme.fg
-                            }
+                        },
+                        AiMenuEntry {
+                            objectName: "aiAttachFoldersItem"
+                            text: "Thư mục cho @…"
+                            icon: "folder"
+                            onTriggered: chat.foldersRequested()
                         }
-                        onTriggered: {
-                            chat.attachSuppressFocus = true
-                            attachMenu.close()
-                            if (chat.canAttach)
-                                chat.openFileDialog()
-                        }
-                    }
-
-                    C.MenuItem {
-                        id: attachFoldersItem
-                        objectName: "aiAttachFoldersItem"
-                        text: "Thư mục cho @…"
-                        height: 34
-                        implicitHeight: 34
-                        topInset: 0
-                        bottomInset: 0
-                        leftInset: 0
-                        rightInset: 0
-                        padding: 0
-                        leftPadding: 10
-                        rightPadding: 10
-                        topPadding: 0
-                        bottomPadding: 0
-                        background: Rectangle {
-                            implicitWidth: 194
-                            implicitHeight: 34
-                            radius: 10
-                            color: (attachFoldersItem.highlighted || attachFoldersItem.down) ? theme.bg : "transparent"
-                            border.width: attachFoldersItem.highlighted ? 2 : 0
-                            border.color: theme.accent
-                        }
-                        contentItem: RowLayout {
-                            spacing: 8
-
-                            AiGlyph {
-                                Layout.preferredWidth: 16
-                                Layout.preferredHeight: 16
-                                Layout.alignment: Qt.AlignVCenter
-                                name: "folder"
-                                color: theme.fg
-                            }
-
-                            C.Label {
-                                Layout.fillWidth: true
-                                Layout.alignment: Qt.AlignVCenter
-                                text: attachFoldersItem.text
-                                textFormat: Text.PlainText
-                                font.pixelSize: 13
-                                lineHeightMode: Text.FixedHeight
-                                lineHeight: 18
-                                color: theme.fg
-                            }
-                        }
-                        onTriggered: {
-                            chat.attachSuppressFocus = true
-                            attachMenu.close()
-                            chat.foldersRequested()
-                        }
-                    }
+                    ]
                 }
 
                 ColumnLayout {
                     id: composerInner
                     anchors.fill: parent
-                    anchors.leftMargin: aiComposer.border.width + aiComposer.padX
-                    anchors.rightMargin: aiComposer.border.width + aiComposer.padX
-                    anchors.topMargin: aiComposer.border.width + aiComposer.padY
-                    anchors.bottomMargin: aiComposer.border.width + aiComposer.padY
-                    spacing: 16
+                    anchors.leftMargin: aiTheme.inset
+                    anchors.rightMargin: aiTheme.inset
+                    anchors.topMargin: aiComposer.padY
+                    anchors.bottomMargin: aiComposer.padY
+                    spacing: 8
 
                     C.ScrollView {
                         id: composerScroll
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
                         Layout.minimumHeight: 0
-                        readonly property real minLineHeight: Math.ceil(composer.font.pixelSize * 1.5)
+                        readonly property real minLineHeight: 24
                         readonly property real extraDockHeight: (attachStrip.visible ? attachStrip.implicitHeight + dockLayout.spacing : 0)
                             + (dockNotice.visible ? dockNotice.implicitHeight + dockLayout.spacing : 0)
-                        readonly property real composerChromeHeight: 2 * aiComposer.border.width + 2 * aiComposer.padY + composerInner.spacing + toolsRow.implicitHeight
+                            + dockLayout.statusStripTaken
+                        readonly property real composerChromeHeight: 2 * aiComposer.padY + composerInner.spacing + toolsRow.implicitHeight
                         readonly property real maxTextHeight: mainLayout.height > 0
-                            ? Math.min(64, Math.max(0, mainLayout.height - headerRow.implicitHeight - 2 * mainLayout.spacing - extraDockHeight - composerChromeHeight))
+                            ? Math.min(64, Math.max(minLineHeight, dockLayout.room - extraDockHeight - composerChromeHeight))
                             : 64
-                        Layout.preferredHeight: Math.min(maxTextHeight, Math.max(minLineHeight, Math.ceil(composer.contentHeight)))
+                        Layout.preferredHeight: Math.min(maxTextHeight,
+                            Math.max(minLineHeight, Math.ceil(composer.contentHeight + composer.topPadding + composer.bottomPadding)))
                         clip: true
                         padding: 0
                         topPadding: 0
@@ -2725,6 +3590,10 @@ Item {
                                 return false
                             }
                             property var handleEnter: function (event, composing) {
+                                if (!chat.dockActive) {
+                                    event.accepted = true
+                                    return
+                                }
                                 if (composing) {
                                     event.accepted = false
                                     return
@@ -2763,15 +3632,14 @@ Item {
                                 chat.clearDockNotice()
                                 const prev = chat.lastDraftText
                                 chat.lastDraftText = text
-                                AiDraft.text = text
-                                AiDraft.cursor = cursorPosition
+                                AiDraft.set(chat.currentDraftKey(), text, cursorPosition)
                                 chat.trackSuppressedMention(prev, text)
                                 chat.updateMention(inputMethodComposing)
                             }
                             onCursorPositionChanged: {
-                                if (!chat.draftReady || chat.disposed)
+                                if (!chat.draftReady || chat.disposed || chat.updatingAccess)
                                     return
-                                AiDraft.cursor = cursorPosition
+                                AiDraft.set(chat.currentDraftKey(), composer.text, cursorPosition)
                                 chat.updateMention(inputMethodComposing)
                             }
                             onInputMethodComposingChanged: {
@@ -2782,20 +3650,30 @@ Item {
                             textFormat: TextEdit.PlainText
                             wrapMode: TextEdit.Wrap
                             padding: 0
-                            topPadding: 0
-                            bottomPadding: 0
-                            leftPadding: 0
-                            rightPadding: 0
-                            font.pixelSize: 14
+                            // One line sits in the middle of 24 px.
+                            topPadding: Math.max(0, Math.floor((24 - composerMetrics.height) / 2))
+                            bottomPadding: topPadding
+                            leftPadding: 12 - aiTheme.inset
+                            rightPadding: leftPadding
+                            font.family: aiTheme.sansFamily
+                            font.pixelSize: aiTheme.bodySize
                             background: null
-                            color: theme.fg
-                            placeholderTextColor: theme.sub
+                            color: aiTheme.text
+                            placeholderTextColor: chat.composerLocked ? aiTheme.disabled : aiTheme.secondary
                             // org.kde.desktop draws the placeholder with this colour instead.
                             Kirigami.Theme.inherit: false
-                            Kirigami.Theme.disabledTextColor: theme.sub
-                            selectionColor: theme.accent
-                            selectedTextColor: theme.accentText
-                            placeholderText: "Nhập câu hỏi tiếp theo…"
+                            Kirigami.Theme.disabledTextColor: chat.composerLocked ? aiTheme.disabled : aiTheme.secondary
+                            selectionColor: aiTheme.selection
+                            selectedTextColor: aiTheme.text
+                            placeholderText: chat.composerLocked
+                                ? "Chỉ đọc"
+                                : (panel.blockCount === 0 && chat.phase !== "streaming"
+                                    ? "Nhập câu hỏi…" : "Nhập câu hỏi tiếp theo…")
+
+                            FontMetrics {
+                                id: composerMetrics
+                                font: composer.font
+                            }
                             Keys.onPressed: event => {
                                 if (handleMentionKey(event, inputMethodComposing))
                                     return
@@ -2820,33 +3698,46 @@ Item {
                     Item {
                         id: toolsRow
                         visible: !chat.recording
-                        // Below 368 the drawing widens this row by 6 on each side.
-                        readonly property bool widened: chat.width < 368 && !chat.narrow
-                        Layout.leftMargin: widened ? -6 : 0
-                        Layout.rightMargin: widened ? -6 : 0
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
                         Layout.minimumHeight: implicitHeight
                         Layout.preferredHeight: implicitHeight
-                        readonly property real toolGap: chat.narrow ? 4 : (widened ? 3 : (chat.compact ? 5 : 8))
-                        readonly property real micRoom: chat.canRecord ? micBtn.width + toolGap : 0
-                        readonly property real maxModelW: Math.max(0, width - attachBtn.width - reviewModeBox.width - sendBtn.width - micRoom - 3 * toolGap)
-                        implicitHeight: Math.max(26, attachBtn.implicitHeight, modelChip.implicitHeight, reviewModeBox.implicitHeight)
+                        implicitHeight: aiTheme.control
+                        readonly property real toolGap: aiTheme.step
+                        readonly property real micRoom: chat.canRecord ? aiTheme.control + toolGap : 0
+                        readonly property real maxModelW: Math.max(0, width - attachBtn.width - reviewModeBox.width
+                            - sendBtn.width - micRoom - 3 * toolGap)
+
+                        // A round or square button with one icon.
+                        component ToolFace: Rectangle {
+                            property Item button
+                            property bool active: false
+                            property bool filled: false
+                            property bool round: false
+                            radius: round ? height / 2 : aiTheme.button
+                            color: filled ? aiTheme.accent
+                                // Only the round button is filled when it cannot be used.
+                                : !button.enabled ? (round ? aiTheme.panel : "transparent")
+                                : active ? aiTheme.bubble
+                                : button.hovered || button.down ? aiTheme.hover : "transparent"
+                            border.width: button.visualFocus ? aiTheme.focus : 0
+                            border.color: filled ? aiTheme.text : aiTheme.accent
+                        }
 
                         C.ToolButton {
                             id: attachBtn
                             objectName: "aiAttach"
                             x: 0
-                            anchors.verticalCenter: parent.verticalCenter
+                            width: aiTheme.control
+                            height: aiTheme.control
+                            implicitWidth: width
+                            implicitHeight: height
                             focusPolicy: Qt.StrongFocus
                             activeFocusOnTab: enabled
                             enabled: chat.canAttach
                             opacity: 1
-                            text: "＋"
-                            Accessible.name: enabled ? "Thêm" : "Chưa thể thêm"
+                            Accessible.name: "Thêm tệp"
                             Accessible.role: Accessible.ButtonMenu
-                            font.family: "Noto Sans CJK JP"
-                            font.pixelSize: 18
                             padding: 0
                             horizontalPadding: 0
                             verticalPadding: 0
@@ -2854,52 +3745,117 @@ Item {
                             bottomPadding: 0
                             leftPadding: 0
                             rightPadding: 0
-                            width: implicitWidth
-                            height: implicitHeight
-                            implicitWidth: Math.max(24, contentItem ? Math.ceil(contentItem.implicitWidth) : 0)
-                            implicitHeight: Math.max(26, contentItem ? Math.ceil(contentItem.implicitHeight) : 0)
-                            background: Rectangle {
-                                radius: attachBtn.enabled ? 10 : Math.min(width, height) / 2
-                                color: "transparent"
-                                border.width: attachBtn.enabled ? (attachBtn.visualFocus ? 2 : 0) : 1
-                                border.color: attachBtn.enabled ? theme.accent : theme.line
+                            background: ToolFace {
+                                button: attachBtn
+                                active: attachMenu.opened
                             }
-                            contentItem: C.Label {
-                                text: attachBtn.text
-                                textFormat: Text.PlainText
-                                font: attachBtn.font
-                                color: !attachBtn.enabled ? theme.sub : (attachMenu.opened ? theme.accent : theme.fg)
-                                opacity: 1
-                                horizontalAlignment: Text.AlignHCenter
-                                verticalAlignment: Text.AlignVCenter
+                            contentItem: Item {
+                                AiGlyph {
+                                    anchors.centerIn: parent
+                                    width: 20
+                                    name: "plus"
+                                    color: !attachBtn.enabled ? aiTheme.disabled
+                                        : attachMenu.opened ? aiTheme.accent : aiTheme.text
+                                }
                             }
-                            Keys.onReturnPressed: if (enabled) clicked()
-                            Keys.onEnterPressed: if (enabled) clicked()
-                            Keys.onDownPressed: if (enabled && !attachMenu.opened) { chat.closeMention(false); chat.closeModelMenu(false); attachMenu.open() }
-                            onClicked: { chat.closeMention(false); chat.closeModelMenu(false); attachMenu.opened ? attachMenu.close() : attachMenu.open() }
+                            function byKey() {
+                                focusReason = Qt.ShortcutFocusReason
+                            }
+                            Keys.onReturnPressed: if (enabled) { byKey(); clicked() }
+                            Keys.onEnterPressed: if (enabled) { byKey(); clicked() }
+                            Keys.onSpacePressed: event => { byKey(); event.accepted = false }
+                            Keys.onDownPressed: if (enabled && !attachMenu.opened) { byKey(); attachMenu.open() }
+                            // A press on a button that has the focus leaves its ring, and what the keys mark.
+                            PointHandler {
+                                onActiveChanged: if (active) attachBtn.focusReason = Qt.MouseFocusReason
+                            }
+                            // The folder list hangs from this button too.
+                            onClicked: {
+                                if (folderPopup.opened)
+                                    chat.closeFolderPopup(false)
+                                else if (attachMenu.opened)
+                                    attachMenu.close()
+                                else
+                                    attachMenu.open()
+                            }
                         }
 
                         C.ToolButton {
                             id: modelChip
                             objectName: "aiModelChip"
-                            readonly property real chipGap: chat.hideModelSpark ? 2 : 4
-                            readonly property color chipColor: chat.modelLocked ? theme.sub : (modelMenu.opened ? theme.accent : theme.fg)
-                            readonly property real leadW: chat.modelLocked ? 14 : (!chat.hideModelSpark ? Math.ceil(modelSparkLabel.implicitWidth) : 0)
-                            readonly property real leadGap: leadW > 0 ? chipGap : 0
+                            readonly property alias tip: modelTip
+                            // A press sends the tip away until the pointer has left the chip,
+                            // which may be gone for a while meanwhile, or Tab comes back to it.
+                            property bool tipAway: false
+                            onActiveFocusChanged: {
+                                if (activeFocus && (focusReason === Qt.TabFocusReason || focusReason === Qt.BacktabFocusReason))
+                                    tipAway = false
+                            }
+                            Connections {
+                                target: chat.pointerWatch
+                                function onHoveredChanged() {
+                                    if (!chat.pointerWatch.hovered)
+                                        modelChip.tipAway = false
+                                }
+                                function onMovedTo(where) {
+                                    if (!modelChip.contains(modelChip.mapFromItem(null, where.x, where.y)))
+                                        modelChip.tipAway = false
+                                }
+                            }
+                            readonly property bool showModelLock: chat.chipLocked
+                            readonly property color chipColor: showModelLock ? aiTheme.disabled
+                                : modelMenu.opened ? aiTheme.accent : aiTheme.text
+                            // Keep the full name while it fits; drop the shared Gemini prefix first, then elide.
+                            readonly property real fullNameW: Math.ceil(fullModelMetrics.advanceWidth(chat.chipFullModelText))
+                            readonly property bool fitsFull: chrome + fullNameW + effortW <= width
+                            readonly property string shownName: (chat.phase === "choose" || !chat.hasModelList || !chat.currentModelChoice)
+                                ? chat.chipFullModelText
+                                : (fitsFull ? chat.chipFullModelText : chat.shortModelName(chat.chipFullModelText))
+                            FontMetrics {
+                                id: fullModelMetrics
+                                font: modelChip.font
+                            }
+                            C.ToolTip {
+                                id: modelTip
+                                objectName: "aiModelTip"
+                                text: chat.chipTooltipText
+                                delay: 400
+                                visible: modelChip.hovered && !modelChip.tipAway && !modelMenu.opened && text.length > 0
+                                topPadding: 5
+                                bottomPadding: 5
+                                leftPadding: 8
+                                rightPadding: 8
+                                implicitHeight: Math.max(aiTheme.tip, implicitContentHeight + topPadding + bottomPadding)
+                                background: Rectangle {
+                                    radius: aiTheme.button
+                                    color: aiTheme.text
+                                }
+                                contentItem: Text {
+                                    text: modelTip.text
+                                    textFormat: Text.PlainText
+                                    font.family: aiTheme.sansFamily
+                                    font.pixelSize: aiTheme.metaSize
+                                    font.weight: Font.Normal
+                                    color: aiTheme.panel
+                                    verticalAlignment: Text.AlignVCenter
+                                }
+                            }
                             readonly property real effortW: chat.chipEffortText.length > 0 ? Math.ceil(modelEffortLabel.implicitWidth) : 0
-                            readonly property real caretW: Math.ceil(modelCaretLabel.implicitWidth)
+                            // The icon after the name, and at each side 3 px that the ring leaves free.
+                            readonly property real chrome: 2 * 3 + 4 + aiTheme.small
                             // 40 px of the name shows about four letters, enough to tell the model.
                             readonly property real nameMinW: Math.min(Math.ceil(modelNameLabel.implicitWidth), 40)
                             // The effort goes first when the chip cannot keep that much of the name.
-                            readonly property bool effortFits: leadW + leadGap + nameMinW + effortW + chipGap + caretW <= toolsRow.maxModelW
+                            readonly property bool effortFits: chrome + nameMinW + effortW <= width
                             readonly property real shownEffortW: effortFits ? effortW : 0
-                            readonly property real nameMaxW: Math.max(0, width - leadW - leadGap - shownEffortW - chipGap - caretW)
+                            readonly property real nameMaxW: Math.max(0, width - chrome - shownEffortW)
                             x: attachBtn.x + attachBtn.width + toolsRow.toolGap
-                            anchors.verticalCenter: parent.verticalCenter
-                            height: 26
-                            implicitHeight: 26
-                            implicitWidth: leadW + leadGap + Math.ceil(modelNameLabel.implicitWidth) + shownEffortW + chipGap + caretW
-                            width: Math.min(implicitWidth, toolsRow.maxModelW)
+                            // Without the microphone its place goes to the name.
+                            width: Math.min(aiTheme.modelWidth + (chat.canRecord ? 0 : aiTheme.control + toolsRow.toolGap),
+                                toolsRow.maxModelW)
+                            height: aiTheme.control
+                            implicitWidth: width
+                            implicitHeight: height
                             padding: 0
                             topPadding: 0
                             bottomPadding: 0
@@ -2907,73 +3863,55 @@ Item {
                             rightPadding: 0
                             topInset: 0
                             bottomInset: 0
-                            // The focus ring stays clear of the lock and the arrow.
-                            leftInset: -5
-                            rightInset: -5
+                            leftInset: 0
+                            rightInset: 0
                             opacity: 1
                             enabled: chat.modelInteractive
                             focusPolicy: chat.modelInteractive ? Qt.StrongFocus : Qt.NoFocus
                             activeFocusOnTab: chat.modelInteractive
+                            PointHandler {
+                                onActiveChanged: {
+                                    if (active) {
+                                        modelChip.tipAway = true
+                                        modelChip.focusReason = Qt.MouseFocusReason
+                                    }
+                                }
+                            }
                             Accessible.name: chat.chipAccessibleName
-                            Accessible.role: chat.modelLocked ? Accessible.Button : Accessible.ButtonMenu
-                            font.family: "Noto Sans Symbols 2"
-                            font.pixelSize: 13
-                            baselineOffset: modelChipContent.y + modelNameLabel.y + modelNameLabel.baselineOffset
+                            Accessible.description: chat.chipLocked ? chat.modelLockReason : ""
+                            Accessible.role: (chat.modelLocked || chat.chatReadOnly) ? Accessible.Button : Accessible.ButtonMenu
+                            font.family: aiTheme.sansFamily
+                            font.pixelSize: aiTheme.metaSize
+                            font.weight: Font.Medium
+                            baselineOffset: modelNameLabel.y + modelNameLabel.baselineOffset
                             background: Rectangle {
-                                radius: 10
-                                color: "transparent"
-                                border.width: modelChip.activeFocus ? 2 : 0
-                                border.color: theme.accent
+                                radius: aiTheme.button
+                                color: modelMenu.opened ? aiTheme.bubble
+                                    : modelChip.hovered && !chat.modelLocked && !chat.chatReadOnly ? aiTheme.hover : aiTheme.panel
+                                border.width: modelChip.visualFocus ? aiTheme.focus : 0
+                                border.color: aiTheme.accent
                             }
                             contentItem: Item {
                                 id: modelChipContent
-                                readonly property real lineH: Math.ceil(13 * 1.5)
-                                readonly property real lineY: Math.floor((height - lineH) / 2)
-
-                                AiGlyph {
-                                    objectName: "aiModelLock"
-                                    visible: chat.modelLocked
-                                    x: 0
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    width: 14
-                                    height: 14
-                                    name: "lock"
-                                    color: theme.sub
-                                }
-
-                                Text {
-                                    id: modelSparkLabel
-                                    objectName: "aiModelSpark"
-                                    visible: !chat.modelLocked && !chat.hideModelSpark
-                                    x: 0
-                                    y: modelChipContent.lineY
-                                    height: modelChipContent.lineH
-                                    text: "✦"
-                                    textFormat: Text.PlainText
-                                    font.family: "Noto Sans Symbols 2"
-                                    font.pixelSize: 13
-                                    lineHeightMode: Text.FixedHeight
-                                    lineHeight: 13 * 1.5
-                                    verticalAlignment: Text.AlignTop
-                                    color: modelChip.chipColor
-                                    Accessible.ignored: true
-                                }
+                                readonly property real wordsW: modelNameLabel.width
+                                    + (modelChip.shownEffortW > 0 ? modelChip.shownEffortW : 0)
+                                readonly property real start: Math.max(3, (width - wordsW - 4 - aiTheme.small) / 2)
 
                                 Text {
                                     id: modelNameLabel
                                     objectName: "aiModelName"
-                                    x: modelChip.leadW + modelChip.leadGap
-                                    y: modelChipContent.lineY
+                                    x: modelChipContent.start
                                     width: Math.min(Math.ceil(implicitWidth), modelChip.nameMaxW)
-                                    height: modelChipContent.lineH
-                                    text: chat.chipModelText
+                                    // Centred as the review mode is, so both round to the same pixel.
+                                    height: parent.height
+                                    verticalAlignment: Text.AlignVCenter
+                                    text: modelChip.shownName
                                     textFormat: Text.PlainText
                                     elide: Text.ElideRight
                                     maximumLineCount: 1
-                                    font.pixelSize: 13
+                                    font: modelChip.font
                                     lineHeightMode: Text.FixedHeight
-                                    lineHeight: 13 * 1.5
-                                    verticalAlignment: Text.AlignTop
+                                    lineHeight: aiTheme.metaLine
                                     color: modelChip.chipColor
                                 }
 
@@ -2982,52 +3920,55 @@ Item {
                                     objectName: "aiModelEffort"
                                     visible: chat.chipEffortText.length > 0 && modelChip.effortFits
                                     x: modelNameLabel.x + Math.min(modelNameLabel.width, Math.ceil(modelNameLabel.contentWidth))
-                                    y: modelChipContent.lineY
-                                    height: modelChipContent.lineH
+                                    height: parent.height
+                                    verticalAlignment: Text.AlignVCenter
                                     text: chat.chipEffortText.length > 0 ? (" · " + chat.chipEffortText) : ""
                                     textFormat: Text.PlainText
                                     maximumLineCount: 1
-                                    font.pixelSize: 13
+                                    font: modelChip.font
                                     lineHeightMode: Text.FixedHeight
-                                    lineHeight: 13 * 1.5
-                                    verticalAlignment: Text.AlignTop
+                                    lineHeight: aiTheme.metaLine
                                     color: modelChip.chipColor
                                 }
 
-                                Text {
-                                    id: modelCaretLabel
+                                AiGlyph {
+                                    id: modelCaret
                                     objectName: "aiModelCaret"
-                                    x: modelEffortLabel.x + modelChip.shownEffortW + modelChip.chipGap
-                                    y: modelChipContent.lineY
-                                    height: modelChipContent.lineH
-                                    text: "▾"
-                                    textFormat: Text.PlainText
-                                    font.family: "Noto Sans Symbols 2"
-                                    font.pixelSize: 13
-                                    lineHeightMode: Text.FixedHeight
-                                    lineHeight: 13 * 1.5
-                                    verticalAlignment: Text.AlignTop
+                                    visible: !modelChip.showModelLock
+                                    x: (modelEffortLabel.visible ? modelEffortLabel.x + modelEffortLabel.width
+                                        : modelNameLabel.x + modelNameLabel.width) + 4
+                                    y: Math.round((parent.height - height) / 2)
+                                    width: aiTheme.small
+                                    weight: 2.2
+                                    name: "caret"
                                     color: modelChip.chipColor
-                                    Accessible.ignored: true
+                                }
+
+                                AiGlyph {
+                                    objectName: "aiModelLock"
+                                    visible: modelChip.showModelLock
+                                    x: modelCaret.x
+                                    y: modelCaret.y
+                                    width: aiTheme.small
+                                    weight: 2.2
+                                    name: "lock"
+                                    color: modelChip.chipColor
                                 }
                             }
-                            Keys.onReturnPressed: event => {
+                            function openByKey(event) {
                                 event.accepted = true
+                                // The keys may press it while the pointer rests somewhere else.
+                                if (hovered)
+                                    tipAway = true
+                                focusReason = Qt.ShortcutFocusReason
                                 chat.activateModelChip()
                             }
-                            Keys.onEnterPressed: event => {
-                                event.accepted = true
-                                chat.activateModelChip()
-                            }
-                            Keys.onSpacePressed: event => {
-                                event.accepted = true
-                                chat.activateModelChip()
-                            }
+                            Keys.onReturnPressed: event => openByKey(event)
+                            Keys.onEnterPressed: event => openByKey(event)
+                            Keys.onSpacePressed: event => openByKey(event)
                             Keys.onDownPressed: event => {
-                                if (event.modifiers & Qt.AltModifier) {
-                                    event.accepted = true
-                                    chat.activateModelChip()
-                                }
+                                if (event.modifiers & Qt.AltModifier)
+                                    openByKey(event)
                             }
                             onClicked: chat.activateModelChip()
                         }
@@ -3036,35 +3977,45 @@ Item {
                             id: reviewModeBox
                             objectName: "aiReviewMode"
                             Accessible.name: "Chế độ duyệt"
+                            // The mode cannot change while the model cannot.
+                            readonly property bool locked: chat.chatReadOnly || chat.phase === "streaming"
+                                || chat.phase === "connecting" || chat.sessionStopped || chat.modelLocked
+                            readonly property color ink: locked ? aiTheme.disabled
+                                : reviewMenu.opened ? aiTheme.accent : aiTheme.text
+                            enabled: !locked
+                            onLockedChanged: if (locked) popup.close()
                             x: modelChip.x + modelChip.width + toolsRow.toolGap
-                            anchors.verticalCenter: parent.verticalCenter
+                            width: aiTheme.reviewWidth
+                            height: aiTheme.control
+                            implicitWidth: width
+                            implicitHeight: height
                             model: ["Ask Review", "Auto"]
-                            font.pixelSize: 13
+                            font.family: aiTheme.sansFamily
+                            font.pixelSize: aiTheme.metaSize
+                            font.weight: Font.Medium
                             padding: 0
                             topPadding: 0
                             bottomPadding: 0
                             leftPadding: 0
-                            rightPadding: 0
-                            spacing: 4
-                            width: implicitWidth
-                            height: implicitHeight
-                            implicitWidth: Math.ceil((contentItem ? contentItem.implicitWidth : 0) + spacing + (indicator ? indicator.implicitWidth : 0))
-                            implicitHeight: Math.ceil(font.pixelSize * 1.5)
-                            palette.window: theme.bg
-                            palette.windowText: theme.fg
-                            palette.base: theme.bg
-                            palette.text: theme.fg
-                            palette.button: theme.card
-                            palette.buttonText: theme.fg
-                            palette.highlight: theme.accent
-                            palette.highlightedText: theme.accentText
-                            palette.mid: theme.line
-                            palette.dark: theme.line
+                            // Room for the icon, so that text and icon are centred together.
+                            rightPadding: 4 + aiTheme.small
+                            spacing: 0
+                            palette.window: aiTheme.panel
+                            palette.windowText: aiTheme.text
+                            palette.base: aiTheme.panel
+                            palette.text: aiTheme.text
+                            palette.button: aiTheme.hover
+                            palette.buttonText: aiTheme.text
+                            palette.highlight: aiTheme.accent
+                            palette.highlightedText: aiTheme.accentText
+                            palette.mid: aiTheme.outline
+                            palette.dark: aiTheme.outline
                             background: Rectangle {
-                                radius: 4
-                                color: "transparent"
-                                border.width: reviewModeBox.visualFocus ? 1 : 0
-                                border.color: theme.accent
+                                radius: aiTheme.button
+                                color: reviewMenu.opened ? aiTheme.bubble
+                                    : reviewModeBox.hovered && !reviewModeBox.locked ? aiTheme.hover : aiTheme.panel
+                                border.width: reviewModeBox.visualFocus ? aiTheme.focus : 0
+                                border.color: aiTheme.accent
                             }
                             contentItem: C.Label {
                                 // org.kde.desktop reads these TextInput members from the contentItem.
@@ -3075,85 +4026,72 @@ Item {
                                 textFormat: Text.PlainText
                                 font: reviewModeBox.font
                                 lineHeightMode: Text.FixedHeight
-                                lineHeight: font.pixelSize * 1.5
-                                color: theme.fg
-                                verticalAlignment: Text.AlignTop
+                                lineHeight: aiTheme.metaLine
+                                color: reviewModeBox.ink
+                                horizontalAlignment: Text.AlignHCenter
+                                verticalAlignment: Text.AlignVCenter
                             }
-                            indicator: C.Label {
-                                x: reviewModeBox.width - width
-                                y: 0
-                                height: reviewModeBox.height
-                                text: "▾"
-                                textFormat: Text.PlainText
-                                font.family: "Noto Sans Symbols 2"
-                                font.pixelSize: reviewModeBox.font.pixelSize
-                                lineHeightMode: Text.FixedHeight
-                                lineHeight: font.pixelSize * 1.5
-                                color: theme.fg
-                                verticalAlignment: Text.AlignTop
-                                Accessible.ignored: true
+                            indicator: AiGlyph {
+                                objectName: reviewModeBox.locked ? "aiReviewLock" : "aiReviewCaret"
+                                x: reviewModeBox.contentItem.x
+                                    + (reviewModeBox.contentItem.width + reviewModeBox.contentItem.contentWidth) / 2 + 4
+                                y: Math.round((reviewModeBox.height - height) / 2)
+                                width: aiTheme.small
+                                weight: 2.2
+                                name: reviewModeBox.locked ? "lock" : "caret"
+                                color: reviewModeBox.ink
                             }
-                            delegate: C.ItemDelegate {
-                                id: modeItem
-                                required property string modelData
-                                required property int index
-                                width: ListView.view ? ListView.view.width : reviewModeBox.popup.availableWidth
-                                highlighted: reviewModeBox.highlightedIndex === index
-                                // org.kde.desktop insets the background, so the highlight misses the row edges.
-                                topInset: 0
-                                bottomInset: 0
-                                leftInset: 0
-                                rightInset: 0
-                                padding: 0
-                                leftPadding: 10
-                                rightPadding: 10
-                                topPadding: 6
-                                bottomPadding: 6
-                                contentItem: C.Label {
-                                    text: modeItem.modelData
-                                    textFormat: Text.PlainText
-                                    font: reviewModeBox.font
-                                    color: (modeItem.highlighted || modeItem.down) ? theme.accentText : theme.fg
-                                    verticalAlignment: Text.AlignVCenter
-                                }
-                                background: Rectangle {
-                                    radius: 4
-                                    color: (modeItem.highlighted || modeItem.down) ? theme.accent : "transparent"
-                                }
+                            Keys.onSpacePressed: event => {
+                                focusReason = Qt.ShortcutFocusReason
+                                event.accepted = false
                             }
-                            popup: C.Popup {
-                                enter: null
-                                // Empty, not null: org.kde.desktop reads popup.exit.running.
-                                exit: Transition {}
-                                x: Math.max(-reviewModeBox.x, Math.min(0, toolsRow.width - reviewModeBox.x - width))
-                                y: -height - 2
-                                width: Math.max(120, reviewModeBox.implicitWidth + 24)
-                                implicitHeight: contentItem.implicitHeight + 8
-                                padding: 4
-                                closePolicy: C.Popup.CloseOnEscape | C.Popup.CloseOnPressOutsideParent
-                                palette.window: theme.bg
-                                palette.windowText: theme.fg
-                                palette.base: theme.bg
-                                palette.text: theme.fg
-                                palette.button: theme.card
-                                palette.buttonText: theme.fg
-                                palette.highlight: theme.accent
-                                palette.highlightedText: theme.accentText
-                                palette.mid: theme.line
-                                palette.dark: theme.line
-                                contentItem: ListView {
-                                    clip: true
-                                    implicitHeight: contentHeight
-                                    model: reviewModeBox.popup.visible ? reviewModeBox.delegateModel : null
-                                    currentIndex: reviewModeBox.highlightedIndex
-                                    C.ScrollIndicator.vertical: C.ScrollIndicator {}
+                            // The pointer highlights rows that the ComboBox does not know about.
+                            // It takes a key from its own row, so that row is moved along.
+                            function follow(index) {
+                                if (!popup.visible)
+                                    return
+                                while (highlightedIndex >= 0 && highlightedIndex < index)
+                                    incrementCurrentIndex()
+                                while (highlightedIndex > index)
+                                    decrementCurrentIndex()
+                            }
+                            function pick(index) {
+                                currentIndex = index
+                                activated(index)
+                            }
+                            popup: AiMenu {
+                                id: reviewMenu
+                                theme: aiTheme
+                                panel: chat
+                                anchorItem: reviewModeBox
+                                menuWidth: aiTheme.reviewMenu
+                                onCurrentChanged: reviewModeBox.follow(current)
+                                // The ComboBox keeps the focus and the keys.
+                                focus: false
+                                onAboutToShow: {
+                                    chat.closeMenus(reviewMenu)
+                                    current = reviewModeBox.currentIndex
                                 }
-                                background: Rectangle {
-                                    radius: 8
-                                    color: theme.bg
-                                    border.width: 1
-                                    border.color: theme.line
-                                }
+                                entries: [
+                                    AiMenuEntry {
+                                        objectName: "aiReviewAsk"
+                                        text: "Ask Review"
+                                        checked: reviewModeBox.currentIndex === 0
+                                        onTriggered: reviewModeBox.pick(0)
+                                    },
+                                    AiMenuEntry {
+                                        objectName: "aiReviewAuto"
+                                        text: "Auto"
+                                        checked: reviewModeBox.currentIndex === 1
+                                        onTriggered: reviewModeBox.pick(1)
+                                    }
+                                ]
+                            }
+                            Binding {
+                                target: reviewMenu
+                                property: "current"
+                                value: reviewModeBox.highlightedIndex
+                                restoreMode: Binding.RestoreNone
                             }
                             onActivated: index => chat.autoDemo = index === 1
                         }
@@ -3163,9 +4101,8 @@ Item {
                             objectName: "aiMic"
                             visible: chat.canRecord
                             x: sendBtn.x - toolsRow.toolGap - width
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: chat.canRecord ? 24 : 0
-                            height: 26
+                            width: chat.canRecord ? aiTheme.control : 0
+                            height: aiTheme.control
                             padding: 0
                             topPadding: 0
                             bottomPadding: 0
@@ -3183,19 +4120,13 @@ Item {
                                     return "Không thể ghi âm khi đang trả lời"
                                 return chat.stagedCount >= 5 ? "Không thể ghi âm khi đã đủ 5 mục" : "Ghi âm"
                             }
-                            background: Rectangle {
-                                radius: micBtn.enabled ? 10 : Math.min(width, height) / 2
-                                color: "transparent"
-                                border.width: micBtn.enabled ? (micBtn.visualFocus ? 2 : 0) : 1
-                                border.color: micBtn.enabled ? theme.accent : theme.line
-                            }
+                            background: ToolFace { button: micBtn }
                             contentItem: Item {
                                 AiGlyph {
                                     anchors.centerIn: parent
-                                    width: 18
-                                    height: 18
+                                    width: 20
                                     name: "mic"
-                                    color: micBtn.enabled ? theme.fg : theme.sub
+                                    color: micBtn.enabled ? aiTheme.text : aiTheme.disabled
                                 }
                             }
                             property var pressKey: function (event) {
@@ -3210,55 +4141,67 @@ Item {
                         C.Button {
                             id: sendBtn
                             objectName: "aiSend"
+                            // A click must not take the focus: that would end a composition.
+                            focusPolicy: Qt.TabFocus
+                            readonly property bool showStopButton: chat.phase === "streaming" && !chat.waitingElsewhere
                             x: toolsRow.width - width
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: 26
-                            height: 26
-                            implicitWidth: 26
-                            implicitHeight: 26
+                            width: aiTheme.control
+                            height: aiTheme.control
+                            implicitWidth: width
+                            implicitHeight: height
                             padding: 0
                             topPadding: 0
                             bottomPadding: 0
                             leftPadding: 0
                             rightPadding: 0
-                            font.pixelSize: 13
                             opacity: 1
-                            text: chat.phase === "streaming" ? "" : "↑"
-                            Accessible.name: chat.phase === "streaming" ? "Dừng" : "Gửi"
-                            enabled: (chat.phase === "streaming" && !chat.stopQueued)
-                                || (!chat.sendBlockedByPending && !chat.morePending && !chat.recordingActive && chat.phase === "ready"
-                                    && (composer.text.trim().length > 0 || chat.stagedCount > 0))
-                            background: Rectangle {
-                                radius: 13
-                                color: sendBtn.enabled ? theme.accent : theme.card
-                                border.width: !sendBtn.enabled ? 1 : (sendBtn.visualFocus ? 2 : 0)
-                                border.color: sendBtn.enabled ? theme.fg : theme.line
+                            Accessible.name: showStopButton ? "Dừng trả lời" : enabled ? "Gửi" : "Chưa thể gửi"
+                            enabled: (showStopButton && !chat.stopQueued)
+                                || (!chat.chatReadOnly && !chat.waitingElsewhere
+                                    && (chat.chatAccess === "" || chat.chatAccess === "open")
+                                    && !chat.sendLocked && !chat.morePending && !chat.recordingActive && chat.phase === "ready"
+                                    && (composer.text.trim().length > 0 || chat.preedit.trim().length > 0
+                                        || chat.stagedCount > 0))
+                            background: ToolFace {
+                                button: sendBtn
+                                round: true
+                                filled: sendBtn.enabled
                             }
                             contentItem: Item {
-                                C.Label {
+                                readonly property color ink: sendBtn.enabled ? aiTheme.accentText : aiTheme.disabled
+                                AiGlyph {
                                     anchors.centerIn: parent
-                                    visible: chat.phase !== "streaming"
-                                    text: "↑"
-                                    textFormat: Text.PlainText
-                                    font.pixelSize: 13
-                                    font.bold: true
-                                    color: sendBtn.enabled ? theme.accentText : theme.sub
-                                    horizontalAlignment: Text.AlignHCenter
-                                    verticalAlignment: Text.AlignVCenter
+                                    visible: !sendBtn.showStopButton
+                                    width: 20
+                                    name: "arrow"
+                                    color: parent.ink
                                 }
-                                Rectangle {
+                                Item {
                                     objectName: "aiStopGlyph"
                                     anchors.centerIn: parent
-                                    visible: chat.phase === "streaming"
-                                    width: 9
-                                    height: 9
-                                    radius: 1
-                                    color: sendBtn.enabled ? theme.accentText : theme.sub
+                                    visible: sendBtn.showStopButton
+                                    width: 20
+                                    height: 20
+                                    AiGlyph {
+                                        width: 20
+                                        name: "stop"
+                                        color: parent.parent.ink
+                                    }
                                 }
                             }
-                            Keys.onReturnPressed: if (enabled) clicked()
-                            Keys.onEnterPressed: if (enabled) clicked()
-                            onClicked: chat.phase === "streaming" ? chat.requestStop() : chat.submit()
+                            Keys.onReturnPressed: if (enabled) { chat.pressedOn = ""; clicked() }
+                            Keys.onEnterPressed: if (enabled) { chat.pressedOn = ""; clicked() }
+                            onPressed: chat.pressedOn = showStopButton ? "stop" : chat.screenPicture()
+                            onCanceled: chat.pressedOn = ""
+                            onClicked: {
+                                // A click with no press before it is taken as the screen is.
+                                const on = chat.pressedOn || (showStopButton ? "stop" : chat.screenPicture())
+                                chat.pressedOn = ""
+                                if (on !== "stop")
+                                    chat.pressSend(on)
+                                else if (showStopButton)
+                                    chat.requestStop()
+                            }
                         }
                     }
 
@@ -3269,10 +4212,9 @@ Item {
                         Layout.minimumWidth: 0
                         Layout.minimumHeight: toolsRow.implicitHeight
                         Layout.preferredHeight: toolsRow.implicitHeight
-                        theme: chat.theme
+                        theme: aiTheme
                         seconds: chat.recordSeconds
                         level: chat.recordLevel
-                        gap: chat.compact ? 5 : 8
                         onCancelRequested: chat.endRecording("rec-cancel")
                         onDoneRequested: chat.endRecording("rec-stop")
                     }
@@ -3294,6 +4236,79 @@ Item {
                         id: swapGuardTimer
                         interval: Qt.styleHints.mouseDoubleClickInterval
                     }
+                }
+            }
+        }
+    }
+
+    Loader {
+        id: historyLoader
+        objectName: "aiHistoryLoader"
+        active: chat.historyOpen
+        visible: chat.historyOpen && chat.isShown
+        x: aiTheme.pad
+        y: aiTheme.pad + aiTheme.header + aiTheme.gap
+        width: Math.max(0, chat.width - 2 * aiTheme.pad)
+        height: Math.max(0, chat.height - (aiTheme.pad + aiTheme.header + aiTheme.gap) - (aiTheme.wide ? aiTheme.pad : 0))
+        z: 5
+        sourceComponent: Component {
+            AiHistory {
+                theme: aiTheme
+                wide: aiTheme.wide
+                rev: chat.chatRev
+                run: chat.chatRun
+                access: chat.chatAccess
+                phase: chat.phase
+                liveChat: chat.liveChat
+                viewedChat: chat.viewedChat
+                panel: chat
+                historyMenuAnchor: headerRow.historyMoreButton
+                waitingStripSpec: chat.waitingStripSpec
+                downloadEnabled: !exporter.starting
+                saveAsking: exporter.dialogOpen
+                exportState: exporter.shown
+                exportFormat: exporter.format
+                onRequest: (serial, verb) => chat.requestHistory(serial, verb)
+                onRenameRequested: (id, title, no) => chat.enqueueHistoryAction("chat-rename:" + JSON.stringify({ ID: id, Title: title, No: no }))
+                onPinRequested: (id, on, no) => chat.enqueueHistoryAction("chat-pin:" + JSON.stringify({ ID: id, On: Boolean(on), No: no }))
+                onArchiveRequested: (id, on, no) => chat.enqueueHistoryAction("chat-archive:" + JSON.stringify({ IDs: [id], On: Boolean(on), No: no }))
+                onDeleteRequested: (id, no, run) => chat.enqueueHistoryAction("chat-delete:" + JSON.stringify({ IDs: [id], Run: run, No: no }))
+                onArchiveManyRequested: (ids, no) => chat.enqueueHistoryAction("chat-archive:" + JSON.stringify({ IDs: ids, On: true, No: no }))
+                onDeleteManyRequested: (ids, no, run) => chat.enqueueHistoryAction("chat-delete:" + JSON.stringify({ IDs: ids, Run: run, No: no }))
+                onDeleteAllRequested: (no, run) => chat.enqueueHistoryAction("chat-delete-all:" + JSON.stringify({ Run: run, No: no }))
+                onDownloadRequested: id => {
+                    const row = shown.rows.find(r => r.id === id)
+                    exporter.choose({ ids: [id], format: "md", title: row ? row.title : "" }, false)
+                }
+                onDownloadManyRequested: ids => exporter.choose({ ids: ids, format: "zip", title: "" }, true)
+                onDownloadAllRequested: exporter.choose({ ids: null, format: "zip", title: "" }, false)
+                onExportCancelRequested: exporter.cancel()
+                onExportCloseRequested: exporter.close()
+                onExportFolderRequested: folder => exporter.openFolder(folder)
+                onExportRetryRequested: exporter.retry()
+                onOpen: id => {
+                    if (chat.switchQueued || chat.isHistoryNav(chat.inFlightRequest))
+                        return
+                    if (id.length > 0 && id === chat.viewedChat) {
+                        chat.closeHistory(false)
+                        chat.focusAfterHistoryClose()
+                        return
+                    }
+                    chat.openChat(id)
+                }
+                onClose: chat.closeHistory(true)
+                onMenuRequested: menu => chat.closeMenus(menu)
+                onNewChatRequested: {
+                    if (chat.switchQueued || chat.isHistoryNav(chat.inFlightRequest))
+                        return
+                    chat.newChat(false)
+                }
+                onArchivedChanged: {
+                    if (chat.historyOpen && chat.isShown)
+                        Qt.callLater(() => {
+                            if (chat && !chat.disposed && chat.historyOpen && chat.isShown && chat.historyPage)
+                                chat.historyPage.focusSearch()
+                        })
                 }
             }
         }

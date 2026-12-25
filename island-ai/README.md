@@ -1932,7 +1932,7 @@ public HTTPS access than the CLI. The original no-NIC probes stay separate.
   receives no previous messages. Authentication, access and quota failures
   stop the trial. Stop or Exit ends the local worker.
   Closing the VM discards the browser profile and desktop changes.
-  The 40-minute worker and 50-minute VM limits also end the trial.
+  The worker ends after 40 minutes and the VM after two hours.
   Do not restart to replenish an agreed test budget.
 
 The manual trace contains fixed stages, approved CLI destination names
@@ -2464,3 +2464,90 @@ released and closed.
 * The VM renders in software.
 
 G0 remains blocked.
+
+## P0.5N.7
+
+**New look and conversation history · 25 December 2026.** The tab follows the
+[approved drawing](../docs/specs/assets/2026-12-23-island-ai-v2.html), and
+conversations are stored on disk, so they survive a restart of Plasma. The
+trial throws the VM's disk away at its end, and the conversations with it. The
+decisions are in the
+[design](../docs/superpowers/specs/2026-12-23-island-ai-ui-v2-history-design.md).
+It exists only in the VM trial.
+
+### Checks
+
+* 19,044 Qt Quick results pass, none fail, over Basic, Fusion and the KDE desktop
+  style at 100%, 150% and 200%.
+* The offline suite passes. Statement coverage of `internal/` is 89.8%.
+* The headless VM run passes 13 of 13 steps: two conversations, rename, archive
+  and undo, a restart of `plasmashell`, opening and continuing the first one, a
+  zip, a deletion. The answers in it are scripted; no account is used.
+
+### Benchmarks
+
+There is no "before" for the first five rows: nothing was stored until now.
+
+| What | Target | Measured | Result |
+| --- | --- | --- | --- |
+| First list page, 1,000 conversations | p95 ≤ 50 ms | 0.50 ms, search 0.69 ms, with opening the store 4.1 ms | met |
+| Open a 1 MiB conversation, first page | p95 ≤ 50 ms | 1.9 and 4.2 ms (two kinds of text) | met |
+| Record a message, with `fsync` | p95 ≤ 20 ms | question 4.5, new conversation 9.2, answer 8.2 ms | met |
+| Rebuild the index, 50 MiB | ≤ 2 s | slowest 0.23 and 0.36 s, file cache warm | met |
+| Zip of 50 MiB | ≤ 5 s, ≤ 8 MiB extra memory | repeated text 0.32 s, random text 2.78 s; 1.2 MiB | met |
+| Growth in the VM, 40 cycles | ≤ 128 KiB per cycle | see [Memory](#p05n7-memory) | met |
+
+The disk was an NVMe drive, with 300 samples for each p95. These rows time the
+store alone, without the request over D-Bus, the conversion of the Markdown and
+the drawing; "record a message" leaves out the small separate write that notes
+the CLI session. In the panel tests the first 50 of 1,000 simulated rows stood
+after 20 to 26 ms, and 11 rows were kept alive.
+
+To repeat, from `island-ai/`, with an empty folder on a real disk:
+
+```bash
+ISLAND_BENCH_DIR=/path/to/empty/folder go test ./internal/history -run '^$' -bench . -benchtime 300x
+```
+
+`BenchmarkRebuild50MiB` and `BenchmarkZip50MiB` are slow: run them alone with
+`-benchtime 5x`. The memory runs are described in the
+[cycles README](tests/agyvm/kde/cycles/README.md).
+
+<a id="p05n7-memory"></a>
+### Memory
+
+Each cycle opens the tab and the history with 200 stored conversations, scrolls
+through all of them, opens a row menu and another conversation of about 40 KiB,
+then closes. The limit is that of [P0.5N.5](#p05n5). Measured on 25 December 2026
+with commit `d252b0d`. The only later change to the panel measures the room
+after the last answer once more.
+
+| Run, 40 cycles | Level | Growth, cycles 20–40 | Growth, last ten | Result |
+| --- | ---: | ---: | ---: | --- |
+| IslandMorphWindow 1 | +23.4 MiB | 17 KiB/cycle | 37 KiB/cycle | pass, level warning |
+| IslandMorphWindow 2 | +24.9 MiB | −7 KiB/cycle | 43 KiB/cycle | pass, level warning |
+| IslandMorphWindow 3 | +25.2 MiB | 25 KiB/cycle | 46 KiB/cycle | pass, level warning |
+| IslandPopup 1 | +30.1 MiB | 27 KiB/cycle | 13 KiB/cycle | pass, level warning |
+| IslandPopup 2 | +27.0 MiB | 8 KiB/cycle | 12 KiB/cycle | pass, level warning |
+| IslandPopup 3 | +31.8 MiB | 13 KiB/cycle | −74 KiB/cycle | pass, level warning |
+
+* All 240 cycles showed the 200 rows, the menu and the conversation. No timer of
+  the closed tab was running at the one sample taken in each cycle.
+* **The level is higher than in [P0.5N.6](#p05n6)**, when it was 21 to 26 MiB.
+  21 to 28 MiB of it come with the first cycle, which loads every part once.
+  All runs are above the 20 MiB at which the harness warns.
+* Growth over cycles 20–40 is at most 27 KiB per cycle; in P0.5N.6 it was 29 to
+  46. The two cycles do different things, so this compares levels of growth and
+  not the same work.
+* These cycles send no message and make no zip.
+
+### Limits
+
+* In the VM trial a broker that is killed leaves its folder `/tmp/egress` behind,
+  and the next one does not start until the VM is started again. The stored
+  conversations are not affected. A restart of Plasma does not end the broker.
+* Reopening a conversation was tried with a real account on 25 December 2026, in
+  four turns: a word was sent, a second conversation was held, and the first was
+  opened again. Gemini knew the word, and knew it again after the model was
+  changed. This was within one run of the VM. Reopening after a restart of the
+  CLI was tried with the scripted agent only.

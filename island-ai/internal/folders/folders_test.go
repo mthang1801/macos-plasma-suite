@@ -16,6 +16,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/text"
 )
 
 func mustMkdir(t *testing.T, p string) {
@@ -109,7 +111,7 @@ func TestSearchIgnoresVietnameseMarks(t *testing.T) {
 				"decompLower": decompLower,
 				"decompUpper": decompUpper,
 			} {
-				if got := fold(in); got != vc.base {
+				if got := text.Fold(in); got != vc.base {
 					t.Errorf("fold(%s %q %U) = %q, want %q", label, in, []rune(in), got, vc.base)
 				}
 			}
@@ -117,10 +119,10 @@ func TestSearchIgnoresVietnameseMarks(t *testing.T) {
 			if vc.accentMark != "" && tone != "" {
 				partLower := string(vc.lower[0]) + tone
 				partUpper := string(vc.upper[0]) + tone
-				if got := fold(partLower); got != vc.base {
+				if got := text.Fold(partLower); got != vc.base {
 					t.Errorf("fold(partLower %q) = %q, want %q", partLower, got, vc.base)
 				}
-				if got := fold(partUpper); got != vc.base {
+				if got := text.Fold(partUpper); got != vc.base {
 					t.Errorf("fold(partUpper %q) = %q, want %q", partUpper, got, vc.base)
 				}
 			}
@@ -133,7 +135,7 @@ func TestSearchIgnoresVietnameseMarks(t *testing.T) {
 		{"d\u0335", "d"}, // combining short stroke overlay (U+0335) in U+0300..U+036F
 		{"a\u0300\u036f", "a"},
 	} {
-		if got := fold(tc.in); got != tc.want {
+		if got := text.Fold(tc.in); got != tc.want {
 			t.Errorf("fold(%q) = %q, want %q", tc.in, got, tc.want)
 		}
 	}

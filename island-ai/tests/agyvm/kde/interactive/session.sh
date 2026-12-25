@@ -20,9 +20,14 @@ if grep -qw 'island.voice=1' /proc/cmdline; then
     /run/island/probe voice >/dev/ttyS0
     exit 0
 fi
-nm-online -q -t 45
-curl -4fsS --connect-timeout 8 --max-time 15 --retry 2 https://accounts.google.com/robots.txt -o /dev/null
-stage google
+# The scripted agent: no network, browser, CLI or consent.
+scripted=0
+if grep -qw 'island.demo=1' /proc/cmdline; then scripted=1; fi
+if ((!scripted)); then
+    nm-online -q -t 45
+    curl -4fsS --connect-timeout 8 --max-time 15 --retry 2 https://accounts.google.com/robots.txt -o /dev/null
+    stage google
+fi
 
 # A successful fork alone missed Firefox 143's Wayland startup crash.
 # Check the parent and content process without reading command lines or pages.
@@ -63,6 +68,10 @@ media_mode=0
 if grep -qw 'island.media=1' /proc/cmdline; then
     media_mode=1
 fi
+if ((scripted)) && [[ -f /run/island/history ]]; then
+    # Follows plasmashell from before its first word and across its restart.
+    (journalctl -b -f -o cat --user-unit=plasma-plasmashell.service | /run/island/probe history-run >/dev/ttyS0) &
+fi
 if (( ! media_mode )); then
     plugin="$HOME/.local/share/plasma/plasmoids/com.macosglass.island"
     mkdir -p "$(dirname "$plugin")"
@@ -89,8 +98,12 @@ panel.addWidget("org.kde.plasma.panelspacer");'
         stage samples
     fi
 fi
-echo "Internet OK via virtual Ethernet. Ctrl+click the CLI link to open Firefox."
-echo "Copy from Konsole: Ctrl+Shift+C. Paste here: Ctrl+Shift+V."
+if ((scripted)); then
+    echo "Trợ lý viết sẵn để thử: không CLI, không tài khoản, không mạng. Gõ có chữ \"dài\" để nhận câu trả lời dài."
+else
+    echo "Internet OK via virtual Ethernet. Ctrl+click the CLI link to open Firefox."
+    echo "Copy from Konsole: Ctrl+Shift+C. Paste here: Ctrl+Shift+V."
+fi
 if (( media_mode )) && [[ ! -e /run/island/smoke ]]; then
     echo "Chỉ dùng tài khoản cá nhân để thử nghiệm. Đảm bảo đã TẮT trả phí vượt hạn mức (paid credit overages)."
     used=$(grep -oE 'island[.]used=[0-2]\b' /proc/cmdline)
@@ -106,7 +119,7 @@ if (( media_mode )) && [[ ! -e /run/island/smoke ]]; then
     done
     [[ ${choice:-} == 1 ]] || exit 1
     open_browser https://accounts.google.com/
-elif [[ ! -e /run/island/smoke ]]; then
+elif [[ ! -e /run/island/smoke ]] && ((!scripted)); then
     echo "Personal TEST account only. Verify paid credit overages are OFF."
     used=$(grep -oE 'island[.]used=[0-4]\b' /proc/cmdline)
     used=${used#*=}
@@ -126,7 +139,17 @@ elif [[ ! -e /run/island/smoke ]]; then
 fi
 original=$(stty -g)
 trap 'stty "$original"' EXIT
+# The broker stays when the CLI session ends, so say so and give the terminal back.
+follow() {
+    local line
+    while read -r line; do
+        [[ $line == 'ISLAND_TRIAL worker-ended' ]] || continue
+        # A failure here must not end the reader: tee would die with it.
+        stty "$original" </dev/tty || :
+        echo 'The CLI session has ended. History stays readable in the panel until you sign out there or close this window.' >/dev/tty || :
+    done
+}
 systemd-run --user --quiet --scope -p CPUQuota=50% -p MemoryHigh=640M -p MemoryMax=1G -p TasksMax=256 \
-    /run/island/probe interactive 0<>/dev/tty > >(tee /dev/ttyS0)
+    /run/island/probe interactive 0<>/dev/tty > >(tee /dev/ttyS0 >(follow))
 stage end
 echo "Local session ended. Close the VM to discard Firefox and the temporary desktop."

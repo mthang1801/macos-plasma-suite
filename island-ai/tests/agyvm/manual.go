@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"strconv"
@@ -36,6 +37,9 @@ type trialEvent struct{ Kind, Value string }
 type workerMsg struct {
 	Kind, Text, Value string
 	Items             []acp.Attachment
+	// With "open": a session that has had no turn and is not to be given out as
+	// new, because a stored conversation may name it.
+	Spent string `json:",omitempty"`
 }
 type catalogPayload struct {
 	Models, Efforts []acp.Choice
@@ -43,8 +47,9 @@ type catalogPayload struct {
 type modelState struct {
 	Model, Effort string
 	NeedModel     bool
-	switchBroken  bool // the last switch lost the connection
-	catalogSent   bool // persists across ACP resets
+	switchBroken  bool   // the last switch or open lost the connection
+	catalogSent   bool   // persists across ACP resets
+	untouched     string // a session made here that has had no turn
 }
 type prompter interface {
 	Prompt(context.Context, acp.Turn) error
@@ -54,6 +59,15 @@ type modelSwitcher interface {
 	Efforts() []acp.Choice
 	SetModel(context.Context, string) error
 	SetEffort(context.Context, string) error
+}
+type modelApplier interface {
+	modelSwitcher
+	Select(context.Context, string) (string, error)
+}
+type sessionOpener interface {
+	NewSession(context.Context) error
+	Resume(context.Context, string) error
+	SessionID() string
 }
 
 func isBidiRune(r rune) bool {
@@ -80,7 +94,8 @@ func isValidDisplayName(s string) bool {
 		return false
 	}
 	for _, r := range s {
-		if unicode.IsControl(r) || isBidiRune(r) {
+		// Line separators take six bytes each in a page, which must hold a whole catalog.
+		if unicode.IsControl(r) || isBidiRune(r) || unicode.In(r, unicode.Zl, unicode.Zp) {
 			return false
 		}
 	}
@@ -208,6 +223,7 @@ type queuedMsg struct {
 // be queued; any overflow, malformed JSON, or invalid kind fails with ErrDenied.
 type workerInput struct {
 	mu            sync.Mutex
+	turns         int // sends taken and not finished, cancelled or not
 	runningCancel chan struct{}
 	queuedCancel  chan struct{}
 	queue         chan queuedMsg
@@ -257,6 +273,7 @@ func (w *workerInput) readLoop(lines *bufio.Scanner) {
 				q.cancel = make(chan struct{})
 				w.mu.Lock()
 				w.queuedCancel = q.cancel
+				w.turns++
 				w.mu.Unlock()
 			}
 			w.queue <- q
@@ -267,6 +284,19 @@ func (w *workerInput) readLoop(lines *bufio.Scanner) {
 			}
 			w.mu.Lock()
 			busy := w.runningCancel != nil
+			w.mu.Unlock()
+			if busy || len(w.queue) >= cap(w.queue) {
+				w.fail(acp.ErrDenied)
+				return
+			}
+			w.queue <- queuedMsg{msg: msg}
+		case "open":
+			if msg.Text != "" || len(msg.Items) > 0 {
+				w.fail(acp.ErrDenied)
+				return
+			}
+			w.mu.Lock()
+			busy := w.turns > 0
 			w.mu.Unlock()
 			if busy || len(w.queue) >= cap(w.queue) {
 				w.fail(acp.ErrDenied)
@@ -329,6 +359,7 @@ func (w *workerInput) finishTurn(cancel chan struct{}) {
 		return
 	}
 	w.mu.Lock()
+	w.turns--
 	if w.runningCancel == cancel {
 		w.runningCancel = nil
 	}
@@ -375,21 +406,25 @@ func dialogWithState(ctx context.Context, r io.Reader, w io.Writer, used int, st
 			return err
 		})
 		broken := state.switchBroken
-		state.switchBroken = false
-		if err == nil || ctx.Err() != nil || (start == used && !broken) {
-			return err
-		}
-		switch err {
-		case context.DeadlineExceeded:
-			reason = "timeout"
-		case acp.ErrSessionGone:
-			reason = "session"
-		case acp.ErrProtocol:
-		default:
-			return err // Includes quota, permissions, authentication and access.
-		}
-		if err := out.Encode(trialEvent{"interrupted", reason}); err != nil {
-			return err
+		state.switchBroken, state.untouched = false, ""
+		if err == errSignedOut && ctx.Err() == nil {
+			// "open-failed" has told the broker. It owes a reset.
+		} else {
+			if err == nil || ctx.Err() != nil || (start == used && !broken) {
+				return err
+			}
+			switch err {
+			case context.DeadlineExceeded:
+				reason = "timeout"
+			case acp.ErrSessionGone:
+				reason = "session"
+			case acp.ErrProtocol:
+			default:
+				return err // Includes quota, permissions, authentication and access.
+			}
+			if err := out.Encode(trialEvent{"interrupted", reason}); err != nil {
+				return err
+			}
 		}
 		if used == trialLimit {
 			return nil
@@ -428,6 +463,15 @@ func readTurnsWithState(ctx context.Context, in *workerInput, out *json.Encoder,
 			}
 			continue
 		}
+		if msg.Kind == "open" {
+			if msg.Spent != "" && msg.Spent == state.untouched {
+				state.untouched = ""
+			}
+			if err := handleOpen(ctx, out, client, msg.Value, state); err != nil {
+				return err
+			}
+			continue
+		}
 		if msg.Kind != "send" || msg.Value != "" || !validTurnInput(msg.Text, msg.Items) {
 			return acp.ErrDenied
 		}
@@ -435,6 +479,9 @@ func readTurnsWithState(ctx context.Context, in *workerInput, out *json.Encoder,
 			return acp.ErrChooseModel
 		}
 		*used++
+		if so, ok := client.(sessionOpener); ok && so.SessionID() == state.untouched {
+			state.untouched = ""
+		}
 		remaining := trialOutput
 		turnCtx, stop := context.WithTimeout(ctx, 65*time.Second)
 		err = client.Prompt(turnCtx, acp.Turn{
@@ -548,6 +595,145 @@ func handleModelSwitch(ctx context.Context, out *json.Encoder, client prompter, 
 	return out.Encode(trialEvent{"chosen", cm})
 }
 
+// applyModel puts the wanted model and effort on the session in use. A refusal
+// is not an error: its reason is returned and the user has to choose.
+func applyModel(ctx context.Context, c modelApplier, state *modelState) (chooseReason string, err error) {
+	if state.Model != "" {
+		if !hasChoice(c.Models(), state.Model) {
+			chooseReason = "missing"
+		} else {
+			err := c.SetModel(ctx, state.Model)
+			if err == nil && state.Effort != "" && hasChoice(c.Efforts(), state.Effort) {
+				err = c.SetEffort(ctx, state.Effort)
+			}
+			if err != nil {
+				if !isModelRefusal(err) {
+					return "", err
+				}
+				chooseReason = "failed"
+			}
+		}
+	} else if _, err := c.Select(ctx, ""); err != nil {
+		switch err {
+		case acp.ErrChooseModel:
+			chooseReason = "missing"
+		case acp.ErrQuota, acp.ErrDenied:
+			chooseReason = "failed"
+		default:
+			return "", err
+		}
+	}
+	cm := currentChoice(c.Models())
+	if chooseReason == "" && (cm == "" || !strings.HasPrefix(cm, "gemini-")) {
+		chooseReason = "missing"
+	}
+	return chooseReason, nil
+}
+
+// errSignedOut ends the CLI process after "open-failed" has said why.
+var errSignedOut = errors.New("sign-in lost while opening a session")
+
+// openFailure names a refused new or resumed session, or returns "". A
+// suspended or ineligible account is not one: it ends the worker.
+func openFailure(err error) string {
+	switch err {
+	case acp.ErrSessionGone:
+		return "gone"
+	case acp.ErrSignIn:
+		return "sign-in"
+	case acp.ErrQuota:
+		return "quota"
+	case acp.ErrDenied:
+		return "denied"
+	}
+	return ""
+}
+
+func refusedAccount(err error) bool {
+	return err == acp.ErrSuspended || err == acp.ErrEntitlement
+}
+
+// handleOpen makes value the session in use, or a new one if value is empty.
+// It costs no turn. The catalogue, if it changed or a model has to be chosen,
+// is sent before "opened".
+func handleOpen(ctx context.Context, out *json.Encoder, client prompter, value string, state *modelState) error {
+	so, ok := client.(sessionOpener)
+	if !ok {
+		return acp.ErrDenied
+	}
+	current := so.SessionID()
+	inUse := current != "" && (value == current || (value == "" && current == state.untouched))
+	if inUse && !state.NeedModel {
+		return out.Encode(trialEvent{"opened", current})
+	}
+	ma, hasModels := client.(modelApplier)
+	var before string
+	if hasModels {
+		var err error
+		if before, err = encodeCatalog(ma.Models(), ma.Efforts()); err != nil {
+			return err
+		}
+	}
+	if !inUse {
+		openCtx, stop := context.WithTimeout(ctx, 35*time.Second)
+		var err error
+		if value == "" {
+			if err = so.NewSession(openCtx); err == nil {
+				state.untouched = so.SessionID()
+			}
+		} else {
+			err = so.Resume(openCtx, value)
+		}
+		stop()
+		if err != nil {
+			if reason := openFailure(err); reason != "" {
+				if werr := out.Encode(trialEvent{"open-failed", reason}); werr != nil {
+					return werr
+				}
+				if err == acp.ErrSignIn {
+					return errSignedOut
+				}
+				return nil
+			}
+			state.switchBroken = !refusedAccount(err)
+			return err
+		}
+	}
+	if hasModels {
+		modelCtx, stop := context.WithTimeout(ctx, 35*time.Second)
+		chooseReason, err := applyModel(modelCtx, ma, state)
+		stop()
+		if err != nil {
+			if refusedAccount(err) {
+				return err
+			}
+			// The session has changed already, so this is never "open-failed".
+			state.switchBroken = true
+			if err == acp.ErrSignIn {
+				return acp.ErrProtocol
+			}
+			return err
+		}
+		neededModel := state.NeedModel
+		state.NeedModel = chooseReason != ""
+		after, err := encodeCatalog(ma.Models(), ma.Efforts())
+		if err != nil {
+			return err
+		}
+		if after != before || neededModel || state.NeedModel {
+			if err := out.Encode(trialEvent{"catalog", after}); err != nil {
+				return err
+			}
+		}
+		if state.NeedModel {
+			if err := out.Encode(trialEvent{"choose", chooseReason}); err != nil {
+				return err
+			}
+		}
+	}
+	return out.Encode(trialEvent{"opened", so.SessionID()})
+}
+
 // FD 0 belongs to the CLI login terminal. FD 1 is a duplex socketpair
 // reserved for the guest UI. Neither descriptor is passed to ACP.
 func manualSession(ctx context.Context, c *acp.Client, term io.Writer, send func(prompter) error) error {
@@ -565,41 +751,13 @@ func manualSessionIO(ctx context.Context, c *acp.Client, w, term io.Writer, stat
 	if err := c.Open(setup, ""); err != nil {
 		return err
 	}
+	state.untouched = c.SessionID()
 	out := json.NewEncoder(w)
-	var chooseReason string
-	if state.Model != "" {
-		if !hasChoice(c.Models(), state.Model) {
-			chooseReason = "missing"
-		} else {
-			err := c.SetModel(setup, state.Model)
-			if err == nil && state.Effort != "" && hasChoice(c.Efforts(), state.Effort) {
-				err = c.SetEffort(setup, state.Effort)
-			}
-			if err != nil {
-				if isModelRefusal(err) {
-					chooseReason = "failed"
-				} else {
-					return err
-				}
-			}
-		}
-	} else {
-		_, err := c.Select(setup, "")
-		if err != nil {
-			switch err {
-			case acp.ErrChooseModel:
-				chooseReason = "missing"
-			case acp.ErrQuota, acp.ErrDenied:
-				chooseReason = "failed"
-			default:
-				return err
-			}
-		}
+	chooseReason, err := applyModel(setup, c, state)
+	if err != nil {
+		return err
 	}
 	cm := currentChoice(c.Models())
-	if chooseReason == "" && (cm == "" || !strings.HasPrefix(cm, "gemini-")) {
-		chooseReason = "missing"
-	}
 	if !state.catalogSent && c.Capabilities().Audio {
 		if err := out.Encode(trialEvent{"caps", "audio"}); err != nil {
 			return err

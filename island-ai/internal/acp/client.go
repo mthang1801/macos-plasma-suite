@@ -63,7 +63,7 @@ func New(in io.ReadCloser, out io.WriteCloser) *Client {
 // Capabilities contains only advertised flags, never account or prompt data.
 // A supported method does not establish an authenticated session.
 type Capabilities struct {
-	Image, Audio, Embedded, LoadSession, OAuthPersonal, TerminalLogin bool
+	Image, Audio, Embedded, LoadSession, Resume, OAuthPersonal, TerminalLogin bool
 }
 
 func (c *Client) Capabilities() Capabilities { return c.caps }
@@ -97,16 +97,24 @@ type frame struct {
 func (c *Client) call(ctx context.Context, method string, params any, result any) (failure error) {
 	c.failureStage = ""
 	// A failed exchange cannot authorize a later turn from stale state.
-	// A refusal to change model or effort leaves the session intact.
+	// A refusal to change model or effort, or to open another session,
+	// leaves the session in use intact.
 	defer func() {
 		if failure != nil {
-			if method == "session/set_config_option" && (failure == ErrQuota || failure == ErrDenied) {
-				c.confirmed = false
-				return
-			}
-			c.session, c.defaultID, c.confirmed = "", "", false
-			c.config = settings{}
 			c.auth = c.auth && failure == ErrSignIn
+			refused := failure == ErrQuota || failure == ErrDenied
+			switch method {
+			case "session/set_config_option":
+				if refused {
+					c.confirmed = false
+					return
+				}
+			case "session/new", "session/resume", "session/load":
+				if refused || failure == ErrSessionGone {
+					return
+				}
+			}
+			c.drop()
 		}
 	}()
 	if err := ctx.Err(); err != nil {
@@ -229,6 +237,12 @@ func (c *Client) call(ctx context.Context, method string, params any, result any
 	return ctx.Err()
 }
 
+// drop forgets the session: nothing more may be sent to it.
+func (c *Client) drop() {
+	c.session, c.defaultID, c.confirmed = "", "", false
+	c.config = settings{}
+}
+
 func (c *Client) event(ctx, cancelCtx context.Context, turn prompt, f *frame, cancelled *atomic.Bool) error {
 	if f.Error != nil || f.Result != nil {
 		return ErrProtocol
@@ -300,8 +314,9 @@ func (c *Client) Open(ctx context.Context, session string) error {
 	var hello struct {
 		ProtocolVersion   int
 		AgentCapabilities struct {
-			LoadSession        bool
-			PromptCapabilities struct {
+			LoadSession         bool
+			SessionCapabilities struct{ Resume json.RawMessage }
+			PromptCapabilities  struct {
 				Image           bool
 				Audio           bool
 				EmbeddedContext bool `json:"embeddedContext"`
@@ -319,6 +334,8 @@ func (c *Client) Open(ctx context.Context, session string) error {
 	c.caps.Audio = hello.AgentCapabilities.PromptCapabilities.Audio
 	c.caps.Embedded = hello.AgentCapabilities.PromptCapabilities.EmbeddedContext
 	c.caps.LoadSession = hello.AgentCapabilities.LoadSession
+	resume := hello.AgentCapabilities.SessionCapabilities.Resume
+	c.caps.Resume = present(resume) && string(resume) != "false"
 	for _, m := range hello.AuthMethods {
 		switch m.ID {
 		case "oauth-personal":
@@ -328,18 +345,46 @@ func (c *Client) Open(ctx context.Context, session string) error {
 		}
 	}
 	c.auth = c.caps.OAuthPersonal
-	if session != "" && !c.caps.LoadSession {
+	if session == "" {
+		return c.openSession(ctx, "session/new", "")
+	}
+	if !c.caps.LoadSession {
 		return ErrSessionGone
 	}
-	return c.openSession(ctx, session)
+	return c.openSession(ctx, "session/load", session)
 }
 
-func (c *Client) openSession(ctx context.Context, session string) error {
+// SessionID is the CLI session that prompts go to, or "" without one.
+func (c *Client) SessionID() string { return c.session }
+
+// NewSession replaces the session in use on an open connection. The old one
+// stays in the CLI.
+func (c *Client) NewSession(ctx context.Context) error {
+	if c.id == 0 {
+		return ErrProtocol
+	}
+	return c.openSession(ctx, "session/new", "")
+}
+
+// Resume continues an earlier session on an open connection, without its old
+// messages where the CLI can.
+func (c *Client) Resume(ctx context.Context, session string) error {
+	switch {
+	case c.id == 0 || session == "":
+		return ErrProtocol
+	case c.caps.Resume:
+		return c.openSession(ctx, "session/resume", session)
+	case c.caps.LoadSession:
+		// The replayed updates arrive outside a turn and are dropped.
+		return c.openSession(ctx, "session/load", session)
+	}
+	return ErrSessionGone
+}
+
+func (c *Client) openSession(ctx context.Context, method, session string) error {
 	var res sessionReply
-	method := "session/new"
 	params := map[string]any{"cwd": "/workspace", "mcpServers": []string{}}
 	if session != "" {
-		method = "session/load"
 		params["sessionId"] = session
 		res.SessionID = session
 	}
@@ -347,10 +392,23 @@ func (c *Client) openSession(ctx context.Context, session string) error {
 		return err
 	}
 	if res.SessionID == "" || (session != "" && res.SessionID != session) {
+		// Which session the CLI is in now is unknown.
+		c.drop()
+		c.auth, c.failureStage = false, "result"
 		return ErrProtocol
 	}
 	c.auth = false
-	c.session, c.config, c.shape = res.SessionID, res.settings, res.shape
+	c.session, c.shape, c.confirmed = res.SessionID, res.shape, false
+	if len(res.ConfigOptions) == 0 {
+		// The CLI did not say what this session uses: keep the choices, but
+		// none of them is current until it has been set.
+		for i := range c.config.ConfigOptions {
+			c.config.ConfigOptions[i].CurrentValue = ""
+		}
+		c.defaultID = ""
+		return nil
+	}
+	c.config = res.settings
 	c.defaultID = c.config.model().CurrentValue
 	return nil
 }
@@ -364,5 +422,5 @@ func (c *Client) SignIn(ctx context.Context) error {
 		return err
 	}
 	// A new login must never inherit an earlier user's chat.
-	return c.openSession(ctx, "")
+	return c.openSession(ctx, "session/new", "")
 }

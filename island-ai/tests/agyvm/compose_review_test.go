@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 )
 
 // Each limit has its own sentence in the panel.
@@ -86,17 +85,13 @@ func TestAttachSurvivesReset(t *testing.T) {
 func TestLogoutDuringSendStaysClosed(t *testing.T) {
 	h := newComposeHarness(t, "ready", 0)
 	h.mustCall(t, "share-accept")
-	rep := mustAttach(t, h, mustWriteFile(t, t.TempDir(), "a.txt", bytes.Repeat([]byte("a"), 200<<10)))
+	rep := mustAttach(t, h, mustWriteFile(t, t.TempDir(), "a.txt", []byte(narrowPipe(t, h.pw))))
 	done := make(chan string, 1)
 	go func() {
 		raw, _ := h.call(t, mustTurnJSON("a", []string{rep.Items[0].ID}, false))
 		done <- raw
 	}()
-	for deadline := time.Now().Add(5 * time.Second); h.tr.snapshotView().State != "streaming"; time.Sleep(time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatal("turn not accepted")
-		}
-	}
+	awaitWriting(t, h.tr)
 	h.mustCall(t, "logout")
 	h.pr.Close()
 	<-done

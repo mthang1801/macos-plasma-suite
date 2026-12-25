@@ -38,6 +38,70 @@ Hỗ trợ chuyển đổi trực tiếp giữa **Dark** và **Light** (`MacSequ
 
 ![Tổng quan macOS Liquid Glass Plasma Suite](docs/media/demo-overview.webp)
 
+### Island AI · Trò chuyện với Gemini ngay trên Island (bản xem trước, chỉ chạy trong máy ảo)
+
+Island AI thêm tab thứ sáu vào Dynamic Island để trò chuyện với Gemini qua Antigravity CLI. **Tính năng này hiện chỉ chạy trong máy ảo dùng một lần.** Bộ cài không thêm tab AI hay dịch vụ AI nào, nên Dynamic Island trên máy bạn vẫn có năm tab. Chữ trên giao diện là tiếng Việt.
+
+![Một câu hỏi, câu trả lời hiện dần, tệp đính kèm, menu mô hình, danh sách lịch sử và việc hỏi tiếp trong một cuộc cũ](docs/media/demo-island-ai.webp)
+
+Đoạn phim quay tab thật, còn dịch vụ phía sau được thay bằng kịch bản viết sẵn: cuộc trò chuyện và câu trả lời đều là giả, không có tài khoản, không có mạng.
+
+Các trang chi tiết bên dưới viết bằng tiếng Anh, có giữ nguyên các nhãn tiếng Việt trên màn hình.
+
+* **[Trò chuyện](docs/island-ai/README.md).** Câu trả lời hiện dần, có định dạng chữ, mã và diff, sao chép và đánh giá. Tab kéo giãn được tới 600 × 800.
+* **[Soạn tin](docs/island-ai/composer.md).** Thêm ảnh, PDF và tệp văn bản bằng nút, kéo thả hoặc dán, tìm tệp bằng `@`, hỏi đồng ý trước khi gửi, dừng câu trả lời.
+* **[Lịch sử](docs/island-ai/history.md).** Cuộc trò chuyện được lưu lại, có tìm kiếm, đổi tên, ghim, lưu trữ, xóa và tải xuống. Hỏi tiếp được trong cuộc cũ.
+* **[Mô hình và giọng nói](docs/island-ai/models-voice.md).** Chọn mô hình Gemini và mức suy luận. Ghi âm rồi gửi đi.
+* **[Quyền riêng tư](docs/island-ai/privacy.md).** Gửi gì tới Google và vào lúc nào, lưu gì trên đĩa (không mã hóa), môi trường cách ly.
+* **[Công cụ](docs/island-ai/tools.md).** Hiện agent chưa có công cụ nào. **Ask Review / Auto** chưa có tác dụng.
+
+Đã thử bằng tài khoản thật trong máy ảo: chữ, ảnh, ghi chú, PDF, hai đoạn ghi âm giọng máy, đổi mô hình, dừng và quay lại một cuộc trò chuyện cũ. Micro thật chưa được thử.
+
+**Trước khi trò chuyện thật:** Island yêu cầu CLI không dùng tín dụng trả phí. Island không kiểm tra được tài khoản của bạn có làm theo hay không, nên hãy tắt tín dụng trả phí trong tài khoản trước.
+
+Giao diện làm theo [bản vẽ đã duyệt](docs/specs/assets/2026-12-23-island-ai-v2.html). Công việc đi theo [kế hoạch](docs/superpowers/plans/2026-12-23-island-ai-ui-v2-history.md).
+
+**Đo từ ngày 23 đến 25/12/2026** ([cách đo và giới hạn](island-ai/README.md#p05n7), tiếng Anh):
+
+| Phép đo | Mục tiêu | Kết quả |
+| --- | --- | --- |
+| Trang đầu danh sách lịch sử, 1.000 cuộc (p95) | ≤ 50 ms | 0,50 ms, tìm kiếm 0,69 ms |
+| Trang đầu của cuộc trò chuyện 1 MiB (p95) | ≤ 50 ms | 1,9 và 4,2 ms |
+| Ghi một tin xuống đĩa (p95) | ≤ 20 ms | 4,5 đến 9,2 ms |
+| Dựng lại chỉ mục, 50 MiB | ≤ 2 giây | nhiều nhất 0,36 giây, tệp đã có sẵn trong bộ đệm |
+| Nén zip 50 MiB | ≤ 5 giây, thêm ≤ 8 MiB bộ nhớ | 0,32 đến 2,78 giây, 1,2 MiB |
+| Bộ nhớ `plasmashell` tăng thêm, 40 chu kỳ | ≤ 128 KiB mỗi chu kỳ | cả 6 trên 6 lượt đo trong giới hạn |
+
+Năm dòng đầu chỉ đo phần lưu lịch sử, không tính D-Bus hay phần vẽ. Ở các lượt đo bộ nhớ, cả 6 lượt đều kèm cảnh báo về mức tăng: `plasmashell` tăng thêm 23 đến 32 MiB, cao hơn ngưỡng 20 MiB mà bài đo bắt đầu cảnh báo. Phần lớn đến từ lần dùng đầu tiên. Các chu kỳ này mở tab và lịch sử, không gửi tin nào.
+
+<details>
+<summary><b>Chạy thử trong máy ảo</b> (dành cho người đóng góp)</summary>
+
+Bạn cần KVM, một ổ đĩa Fedora 43 sạch do `island-ai/tests/baseline/render/prepare43.sh` tạo và tệp ISO live tương ứng. Mọi thay đổi trong máy ảo bị xóa khi đóng máy.
+
+```bash
+cd island-ai
+# Câu trả lời viết sẵn: không cần tài khoản, không cần mạng
+tests/agyvm/kde/interactive/run.sh "$iso" "$disk" demo
+# Kiểm tra tự động, không cần đăng nhập (máy ảo cần có mạng)
+tests/agyvm/kde/interactive/run.sh "$iso" "$disk" check
+# Trò chuyện thật: đăng nhập trong máy ảo bằng tài khoản thử nghiệm riêng
+tests/agyvm/kde/interactive/run.sh "$iso" "$disk" manual 0
+```
+
+Mỗi phiên thủ công cho gửi năm tin. Chỉ dùng nội dung giả. Đọc [hướng dẫn đầy đủ](island-ai/README.md#p05m) (tiếng Anh) trước khi chạy.
+
+</details>
+
+<details>
+<summary><b>Thiết kế và số đo</b></summary>
+
+- **Kế hoạch** · [Thiết kế Go + QML và tiêu chí phát hành](docs/specs/2026-12-16-island-ai.html).
+- **Desktop** · [Lịch vẽ khung hình và độ trễ chữ](island-ai/README.md#p05g), [Trò chuyện và gõ tiếng Việt](island-ai/README.md#p05f), [Quyền sở hữu cửa sổ Wayland](island-ai/README.md#p05e), [số đo Qt Quick](island-ai/README.md#p02d), [benchmark tốc độ mở](island-ai/README.md#p02c) và [kiểm tra máy ít RAM](island-ai/README.md#p02b).
+- **Agent** · [Giao diện mới và lịch sử](island-ai/README.md#p05n7), [Đính kèm, mô hình và giọng nói](island-ai/README.md#p05n6), [Kéo giãn tab và kiểm tra rò rỉ](island-ai/README.md#p05n5), [Bộ nhớ của bảng agent](island-ai/README.md#p05n4), [Môi trường cách ly của bảng agent](island-ai/README.md#p05n2), [Bản vẽ và kế hoạch](docs/specs/2026-12-16-island-ai.html#agent-panel), [Chạy thử tương tác trong máy ảo](island-ai/README.md#p05m), [Độ ổn định desktop](island-ai/README.md#p05l), [Khôi phục khi lỗi](island-ai/README.md#p05k), [Kế hoạch Ask Review / Auto](docs/specs/2026-12-16-island-ai.html#modes), [Dò MCP và cài đặt CLI](island-ai/README.md#p05j), [Bộ nhớ, CPU của CLI và máy ít RAM](island-ai/README.md#p05i), [Đăng nhập và sandbox KDE Live](island-ai/README.md#p05h1), [Số đo CPU và bộ nhớ khi không có mạng](island-ai/README.md#p05d), [Kiểm tra READ và SHARE](island-ai/README.md#p05c), [cách ly mạng](island-ai/README.md#p05b) và [bắt tay ACP không mạng](island-ai/README.md#p05a).
+
+</details>
+
 ### 1. Liquid Glass Top Bar & Global Menu (`com.macosglass.topbar`)
 
 Tích hợp Logo Menu, tên ứng dụng đang focus theo từng màn hình và Global Menu (`File / Edit / View / Window / Help`) hỗ trợ cả app xuất DBusMenu (qua bridge HTTP `org.kde.kappmenuview` kèm submenu & tìm kiếm Help) lẫn app không xuất DBusMenu trên nền kính KWin Blur không viền dưới.
@@ -100,69 +164,9 @@ Kéo tệp từ Dolphin lên Island. Bỏ một tệp khỏi Shelf, bấm vào s
 
 ![Kéo ba tệp vào Shelf, bỏ một tệp rồi dọn hai tệp còn lại khỏi danh sách](docs/media/demo-island-shelf.webp)
 
-#### Island AI · Bản xem trước, chưa có trong bộ cài
+#### Tab Island AI (bản xem trước)
 
-Island AI thêm tab thứ sáu vào Dynamic Island để trò chuyện với Gemini qua Antigravity CLI. **Tính năng này hiện chỉ chạy trong máy ảo dùng một lần.** Bộ cài không thêm tab AI hay dịch vụ AI nào, nên Dynamic Island trên máy bạn vẫn có năm tab.
-
-| Kích thước tự nhiên | Kéo tới 600 × 800 |
-| --- | --- |
-| ![Tab AI ở kích thước tự nhiên, câu trả lời nằm trên ô soạn](docs/media/island-ai-resize-min.png) | ![Tab AI sau khi kéo rộng, hiện nhiều nội dung hơn và dừng phía trên panel dưới](docs/media/island-ai-resize-max.png) |
-
-Hai ảnh chụp trong máy ảo thử nghiệm, nội dung là dữ liệu giả.
-
-**Đã dùng được trong bản xem trước**
-
-- **Trò chuyện.** Câu trả lời hiện dần khi nhận được. Tin của bạn và của Gemini được tách riêng, có tiêu đề, danh sách, bảng, mã và diff. Mã và diff có nút sao chép.
-- **Đọc.** Khi bạn cuộn lên giữa lúc đang trả lời, màn hình giữ nguyên chỗ đang đọc. Nút **Tin mới** đưa bạn về cuối.
-- **Soạn.** `Enter` để gửi, `Shift+Enter` để xuống dòng. Bộ gõ tiếng Việt ghép xong chữ rồi tin mới được gửi.
-- **Điều khiển.** Nút gửi thành nút dừng khi đang trả lời. Nếu cuộc trò chuyện bị ngắt, **＋ Cuộc mới** mở cuộc khác và giữ nội dung cũ trên màn hình.
-- **Đính kèm.** Thêm ảnh, tệp văn bản và PDF bằng nút **＋**, bằng cách kéo thả hoặc dán ảnh. Mỗi tin tối đa 5 mục và 20 MiB. Siêu dữ liệu của ảnh được xoá. Lần đầu, tab giải thích rằng nội dung sẽ được gửi tới Google. Nếu tệp văn bản có vẻ chứa khoá hoặc mật khẩu, tab luôn hỏi lại.
-- **Tìm tệp bằng `@`.** Gõ `@` và một phần tên để tìm trong các thư mục bạn đã thêm, có dấu hay không dấu đều được. Tệp ẩn và tệp khoá không bao giờ hiện ra.
-- **Ghi âm.** Nút micro chỉ hiện khi máy ghi âm được. Ghi tối đa 2 phút, nghe lại rồi gửi hoặc xoá. Micro cũng đóng khi bạn rời tab hoặc khoá màn hình.
-- **Mô hình.** Chọn mô hình Gemini và mức suy luận. Thay đổi có hiệu lực từ tin kế tiếp.
-- **Lỗi.** Khi dịch vụ trả về dữ liệu không hợp lệ, tab hiện thông báo thay vì bị treo.
-- **Giao diện.** Màu theo chủ đề sáng hoặc tối của Plasma. Chữ trên giao diện hiện chỉ có tiếng Việt.
-
-**Kéo giãn cửa sổ**
-
-Kéo cạnh trái, cạnh phải, cạnh dưới hoặc hai góc dưới. Nội dung tự dàn lại, ô soạn luôn nằm ở đáy. Năm tab còn lại giữ nguyên kích thước.
-
-| | Dynamic Island trên panel | Popup thường của Plasma |
-| --- | --- | --- |
-| Nhỏ nhất | Kích thước tự nhiên của tab, 388 × 436 trong máy ảo | Kích thước tự nhiên của tab, 380 × 402 trong máy ảo |
-| Lớn nhất | 600 × 800 px logic, hoặc vùng trống của màn hình nếu nhỏ hơn | Như bên trái |
-| Hướng giãn | Đều sang hai bên thanh Island | Theo cách Plasma kéo giãn popup |
-| Nhớ kích thước | Tới khi Plasma khởi động lại | Do Plasma lưu |
-
-**Chưa có**
-
-- Lịch sử trò chuyện. Mở được ô **Ask Review / Auto** nhưng chưa có tác dụng.
-- Thử đủ mọi loại tệp với dịch vụ thật. Gemini đã đọc đúng ảnh, ghi chú, PDF và hai đoạn ghi âm giọng máy, vẫn nhớ nội dung sau khi đổi mô hình và dừng đúng khi được yêu cầu. Micro thật chưa được thử.
-- Công cụ, máy chủ MCP, quyền xem thông tin máy hay đọc tệp bạn không đính kèm. Mọi yêu cầu cấp quyền từ agent đều bị từ chối.
-- Chạy trên máy thật. [Tiêu chí phát hành](docs/specs/2026-12-16-island-ai.html) chưa đạt đủ.
-
-**Bộ nhớ**
-
-Trong máy ảo, sau 40 chu kỳ mà chu kỳ nào cũng đính kèm tệp, ghi âm và mở năm menu, `plasmashell` tăng thêm khoảng 21 MiB với bản trên panel và 23–26 MiB với bản popup. Phần lớn đến từ lần dùng đầu tiên. Cả 6 lượt đo đều nằm trong [giới hạn tăng](island-ai/README.md#p05n6) (tiếng Anh). Trước khi có các tính năng này, mức tăng là 8–14 MiB, và 1.500 lần kéo giãn không làm tăng thêm so với chỉ mở tab ([các lượt đo trước](island-ai/README.md#p05n5)).
-
-<details>
-<summary><b>Chạy thử trong máy ảo</b> (dành cho người đóng góp)</summary>
-
-Bạn cần KVM, một ổ đĩa Fedora 43 sạch do `island-ai/tests/baseline/render/prepare43.sh` tạo và tệp ISO live tương ứng. Mọi thay đổi trong máy ảo bị xóa khi đóng máy.
-
-```bash
-cd island-ai
-# Kiểm tra tự động, không cần đăng nhập (máy ảo cần có mạng)
-tests/agyvm/kde/interactive/run.sh "$iso" "$disk" check
-# Trò chuyện thật: đăng nhập trong máy ảo bằng tài khoản thử nghiệm riêng
-tests/agyvm/kde/interactive/run.sh "$iso" "$disk" manual 0
-```
-
-Mỗi phiên thủ công cho gửi năm tin. Hãy tắt tín dụng trả phí của tài khoản thử nghiệm trước và chỉ dùng nội dung giả. Đọc [hướng dẫn đầy đủ](island-ai/README.md#p05m) (tiếng Anh) trước khi chạy.
-
-</details>
-
-Xem thêm [thiết kế và kế hoạch](docs/specs/2026-12-16-island-ai.html) và [nhật ký thử nghiệm](island-ai/README.md) (tiếng Anh).
+Tab thứ sáu để trò chuyện với Gemini, chỉ chạy trong máy ảo dùng một lần. Island được cài trên máy có năm tab. Xem [Island AI](#island-ai--trò-chuyện-với-gemini-ngay-trên-island-bản-xem-trước-chỉ-chạy-trong-máy-ảo) ở trên và [các trang chi tiết](docs/island-ai/README.md).
 
 ### 5. Notification & Widgets Center (`com.macosglass.notifications`)
 
@@ -657,6 +661,7 @@ macos-plasma-suite/
 │   └── qml/                        # Unit test QML
 └── docs/
     ├── media/                      # Ảnh preview Dark/Light & Animated WebP minh hoạ tính năng
+    ├── island-ai/                  # Các trang về Island AI (bản xem trước, chỉ trong máy ảo)
     └── specs/                      # Tài liệu thiết kế
 ```
 

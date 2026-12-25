@@ -91,6 +91,24 @@ if ((max_wait < 330)); then
     max_wait=330
 fi
 
+pid=""
+monitor_sock=""
+cleanup() {
+    # A second signal would end the script before the files are gone.
+    trap '' HUP INT TERM
+    if [[ -n "$pid" ]]; then
+        kill -TERM "$pid" 2>/dev/null || :
+        wait "$pid" 2>/dev/null || :
+    fi
+    [[ -z "$monitor_sock" ]] || rm -f -- "$monitor_sock"
+    # About 1 GB; the next run makes them from the ISO again.
+    rm -f -- "$work/kernel" "$work/initrd" "$work/baseinit"
+}
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
 mkdir -p overlay/var/lib/dracut/hooks/pre-pivot overlay/fixture
 cp guest overlay/fixture/guest
 chmod +x overlay/fixture/guest
@@ -129,16 +147,13 @@ fi
 END
 chmod -R a+rX overlay
 
-if [[ ! -s baseinit || ! -s kernel ]]; then
-    isoinfo -R -i "$iso" -x /boot/x86_64/loader/linux > kernel
-    isoinfo -R -i "$iso" -x /boot/x86_64/loader/initrd > baseinit
-    truncate -s %4 baseinit
-fi
+isoinfo -R -i "$iso" -x /boot/x86_64/loader/linux > kernel
+isoinfo -R -i "$iso" -x /boot/x86_64/loader/initrd > baseinit
+truncate -s %4 baseinit
 cp --reflink=auto baseinit initrd
 (cd overlay && find . -print0 | cpio --null --quiet -o -H newc --owner=0:0) >> initrd
 
 monitor_arg=(-monitor none)
-monitor_sock=""
 poll_sleep=1
 if [[ -n "$screendump_dir" ]]; then
     screendump_dir=$(realpath -m -- "$screendump_dir")
@@ -262,7 +277,6 @@ nice -n 10 qemu-system-x86_64 -no-user-config -nodefaults -no-reboot \
     -drive "file=$disk,format=raw,if=virtio,snapshot=on" -kernel kernel -initrd initrd \
     -append "root=LABEL=ISLAND43 rw island.qa=1 systemd.mask=serial-getty@ttyS0.service console=tty0 quiet" </dev/null &
 pid=$!
-trap 'kill -TERM "$pid" 2>/dev/null || :; wait "$pid" 2>/dev/null || :; [[ -n "$monitor_sock" ]] && rm -f -- "$monitor_sock" || :' EXIT
 
 declare -A dumped_shots=()
 deadline=$((SECONDS + max_wait))

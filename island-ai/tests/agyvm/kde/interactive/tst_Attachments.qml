@@ -55,16 +55,42 @@ Item {
             list[i]()
     }
 
+    // What the broker last said, for a poll that no test scripted: a live answer is
+    // polled on its own, whenever the machine gets to it, and an empty reply is invalid.
+    property var lastState: null
+    // Only a page is remembered: a row of the history has a State of its own, inside.
+    function remember(value) {
+        try {
+            const s = JSON.parse(String(value))
+            if (s && typeof s.State === "string" && typeof s.Used === "number")
+                lastState = s
+        } catch (e) {
+        }
+    }
+    function unchanged(req) {
+        const at = /(\d+:\d+)$/.exec(req)
+        if (!lastState || !at || req.indexOf("poll:") !== 0)
+            return undefined
+        return { value: JSON.stringify(Object.assign({}, lastState,
+            { Next: at[1], More: false, Blocks: null, Delta: "", Rejected: null, Items: undefined })) }
+    }
+
     property var fakeBus: ({
         asyncCall: function(msg, resolve, reject) {
-            scene.sentRequests.push(String(msg.arguments[0]))
-            const next = scene.queuedReplies.shift()
+            const req = String(msg.arguments[0])
+            scene.sentRequests.push(req)
+            let queued = scene.queuedReplies.shift()
+            if (queued === undefined)
+                queued = scene.unchanged(req)
+            const next = queued && typeof queued.fn === "function" ? queued.fn(req) : queued
             const reply = replyObj.createObject(scene, {
                 isError: Boolean(next && next.isError),
                 value: next ? next.value : "",
                 error: next && next.error !== undefined ? next.error : ({ name: "" })
             })
             const deliver = function() {
+                if (!reply.isError)
+                    scene.remember(reply.value)
                 if (reply.isError)
                     reject(reply)
                 else
@@ -95,6 +121,16 @@ Item {
         name: "Attachments"
         when: windowShown
 
+        // Views make their delegates, and layouts place them, in polishes that no
+        // fixed wait promises.
+        function waitUntilLaidOut() {
+            let top = popupLayout
+            while (top.parent)
+                top = top.parent
+            const owes = item => isPolishScheduled(item) || Array.prototype.some.call(item.children, owes)
+            tryVerify(() => !owes(top), 1000)
+        }
+
         function init() {
             AiDraft.clear()
             scene.unloaded = false
@@ -102,6 +138,7 @@ Item {
             scene.heldCallbacks = []
             scene.sentRequests = []
             scene.queuedReplies = []
+            scene.lastState = null
             scene.destroyedReplies = 0
             scene.destroyedChats = 0
             scene.destroyedOverlays = 0
@@ -154,6 +191,7 @@ Item {
             chat.foldersRequested.connect(function() { scene.foldersRequestedCount += 1 })
             waitForPolish(popupLayout)
             wait(20)
+            waitUntilLaidOut()
             return chat
         }
 
@@ -284,6 +322,7 @@ Item {
             chat.acceptPage(JSON.parse(pollReply(chat.phase || "ready", chat.used, items)), false)
             waitForPolish(popupLayout)
             wait(20)
+            waitUntilLaidOut()
         }
 
         function colorHex(c) {
@@ -310,36 +349,37 @@ Item {
             chat.phase = "ready"
             const send = findByName(chat, "aiSend", [], false)
             compare(send.enabled, false)
-            compare(colorHex(send.background.color), colorHex(chat.theme.card), "A disabled send button has no accent fill")
-            compare(send.background.border.width, 1)
-            compare(colorHex(send.background.border.color), colorHex(chat.theme.line))
-            const arrow = findAll(send, n => n instanceof Text && n.text === "↑" && n.visible, [], [], false)[0]
-            compare(colorHex(arrow.color), colorHex(chat.theme.sub))
+            compare(colorHex(send.background.color), "#161a22", "A disabled send button has no accent fill")
+            compare(send.background.border.width, 0)
+            const arrow = findByName(send, "aiGlyph", [], false)
+            compare(arrow.name, "arrow")
+            compare(colorHex(arrow.color), "#8493a9")
 
-            const hints = findAll(chat, n => n instanceof Text && n.text === "Nhập câu hỏi tiếp theo…", [], [], false)
+            const hints = findAll(chat, n => n instanceof Text && n.text === "Nhập câu hỏi…", [], [], false)
             verify(hints.length >= 1, "The placeholder must be drawn")
             for (const h of hints)
-                compare(colorHex(h.color), colorHex(chat.theme.sub), "Drawn placeholder colour")
+                compare(colorHex(h.color), "#b2bed0", "Drawn placeholder colour")
 
             mouseClick(findByName(chat, "aiAttach", [], false))
             const menu = findByName(chat, "aiAttachMenu", [], true)
             tryCompare(menu, "opened", true, 1000)
-            compare(menu.height, 82)
+            compare(menu.height, 72)
             const first = findByName(menu, "aiAttachFilesItem", [], true)
-            compare(first.width, 194)
+            compare(first.width, 192)
             const at = first.mapToItem(menu.background, 0, 0)
-            compare(at.x, 7)
-            compare(at.y, 7)
+            compare(at.x, 8)
+            compare(at.y, 8)
             menu.close()
 
             stageItems(chat, [item("a", "pdf", "a.pdf"), item("b", "text", "b.env", "secret")])
             const cards = findAll(chat, n => n.objectName === "aiAttachmentCard", [], [], false)
             const strip = findByName(chat, "aiStripList", [], false)
             compare(cards.length, 2)
-            compare(cards[0].mapToItem(strip, 0, 0).y, 23, "A plain card is centred beside a warning card")
-            compare(cards[1].mapToItem(strip, 0, 0).y, 0)
-            const glyphs = findAll(chat, n => n.objectName === "aiGlyph", [], [], false).map(g => g.name)
-            for (const want of ["pdf", "doc", "warn", "close"])
+            compare(cards[0].mapToItem(strip, 0, 0).y, 0, "Cards wrap, one under the other")
+            compare(cards[1].mapToItem(strip, 0, 0).y, 64)
+            const glyphs = findAll(chat, n => n.objectName === "aiGlyph" || n.objectName === "aiItemIcon", [], [], false)
+                .map(g => g.name)
+            for (const want of ["pdf", "warning", "close"])
                 verify(glyphs.indexOf(want) !== -1, "Missing glyph " + want)
         }
 
@@ -355,7 +395,7 @@ Item {
             const flagged = item("b", "text", "b.env", "secret")
             for (const items of [[flagged], [item("a", "pdf", "a.pdf"), flagged]]) {
                 stageItems(chat, items)
-                const warning = findAll(chat, n => n instanceof Text && n.text === "Có thể chứa khoá hoặc mật khẩu", [], [], false)
+                const warning = findAll(chat, n => n instanceof Text && n.text === "Có thể có mật khẩu", [], [], false)
                 compare(warning.length, 1)
                 compare(warning[0].truncated, false, items.length + " cards")
             }
@@ -365,6 +405,48 @@ Item {
             const top = node.mapToItem(chat, 0, 0).y
             verify(top >= 0 && top + node.height <= chat.height + 0.5,
                 label + " leaves the panel: " + top + " + " + node.height + " > " + chat.height)
+        }
+
+        // The question tells to remove a file: that file and its button are in view.
+        function test_the_question_about_a_secret_shows_the_file_data() {
+            return [{ tag: "second", count: 2, at: 1, from: 0 }, { tag: "fifth", count: 6, at: 4, from: 0 },
+                    { tag: "scrolled-past", count: 6, at: 1, from: 5 }, { tag: "consent", count: 6, at: 4, from: 0, mode: "consent" }]
+        }
+        function test_the_question_about_a_secret_shows_the_file(d) {
+            host.width = 368
+            const chat = loadChat(350, false)
+            chat.transportEnabled = true
+            chat.phase = "ready"
+            const items = []
+            for (let i = 0; i < d.count; ++i)
+                items.push(item("f" + i, "text", i + ".env", i === d.at ? "secret" : ""))
+            stageItems(chat, items)
+            const strip = findByName(chat, "aiStrip", [], false)
+            const list = findByName(chat, "aiStripList", [], false)
+            const card = i => findAll(chat, n => n.objectName === "aiAttachmentCard" && n.index === i, [], [], false)[0]
+            const inView = i => {
+                const c = card(i)
+                if (!c)
+                    return false
+                const y = c.mapToItem(strip, 0, 0).y
+                return y >= -0.5 && y + c.height <= strip.height + 0.5
+            }
+            waitForPolish(popupLayout)
+            tryCompare(strip, "height", 120)
+            list.positionViewAtIndex(d.from, GridView.Contain)
+            const before = list.contentY
+
+            chat.openShareNotice(d.mode || "secret", { Text: "a", Items: items.map(it => it.ID) })
+            tryCompare(strip, "height", 56)
+            waitForPolish(popupLayout)
+            wait(40)
+            compare(inView(d.at), d.mode !== "consent")
+
+            chat.closeShareNotice(true)
+            tryCompare(strip, "height", 120)
+            waitForPolish(popupLayout)
+            wait(40)
+            compare(list.contentY, before, "the view is back where it was")
         }
 
         function test_long_notices_keep_composer_and_buttons_data() { return test_look_follows_drawing_data() }
@@ -386,6 +468,7 @@ Item {
             // An empty reply to the next poll would end the session and close the questions.
             scene.holdReplies = true
             waitForPolish(popupLayout)
+            waitUntilLaidOut()
             let view = composer
             while (view && !(view instanceof C.ScrollView))
                 view = view.parent
@@ -399,6 +482,7 @@ Item {
                 chat.openShareNotice(mode, { Text: "a", Items: ["a", "b", "c"] })
                 waitForPolish(popupLayout)
                 wait(20)
+                waitUntilLaidOut()
                 inside(chat, findByName(chat, "aiShareConfirm", [], false), mode + " confirm")
                 inside(chat, findByName(chat, "aiShareNotice", [], false), mode + " notice")
                 chat.closeShareNotice(true)
@@ -416,18 +500,18 @@ Item {
             verify("fileDialogOpen" in chat, "TrialChat must expose fileDialogOpen")
             compare(chat.fileDialogOpen, false)
 
-            // Disabled in non-compose states; enabled in ready, streaming, interrupted.
-            const disabledStates = ["offline", "login", "connecting", "choose", "failed", "limit", "closed"]
+            // Disabled in non-compose states; enabled in ready and streaming.
+            const disabledStates = ["offline", "login", "connecting", "choose", "interrupted", "failed", "limit", "closed"]
             for (let i = 0; i < disabledStates.length; ++i) {
                 chat.phase = disabledStates[i]
                 compare(attach.enabled, false, "aiAttach must be disabled in " + disabledStates[i])
-                compare(attach.Accessible.name, "Chưa thể thêm")
+                compare(attach.Accessible.name, "Thêm tệp")
             }
-            const enabledStates = ["ready", "streaming", "interrupted"]
+            const enabledStates = ["ready", "streaming"]
             for (let i = 0; i < enabledStates.length; ++i) {
                 chat.phase = enabledStates[i]
                 compare(attach.enabled, true, "aiAttach must be enabled in " + enabledStates[i])
-                compare(attach.Accessible.name, "Thêm")
+                compare(attach.Accessible.name, "Thêm tệp")
             }
 
             // No FileDialog exists before clicking "Thêm tệp…".
@@ -478,8 +562,15 @@ Item {
             compare(scene.foldersRequestedCount, 1, "Second entry must emit foldersRequested()")
             compare(fdLoader.active, false, "Second entry must not load FileDialog")
 
-            // Clicking first entry creates FileDialog, exposes fileDialogOpen, and unloads afterwards.
+            // The folder list hangs from ＋ too, so the first click only closes it.
             chat.phase = "ready"
+            const folders = findByName(chat, "aiFolderPopup", [], true)
+            tryCompare(folders, "opened", true, 1000)
+            mouseClick(attach)
+            tryCompare(folders, "visible", false, 1000)
+            compare(menu.visible, false, "the second click opens nothing")
+
+            // Clicking first entry creates FileDialog, exposes fileDialogOpen, and unloads afterwards.
             mouseClick(attach)
             tryCompare(menu, "opened", true, 1000)
             filesItem.triggered()
@@ -516,12 +607,12 @@ Item {
 
             const strip = findByName(chat, "aiStrip", [], false)
             verify(strip !== null, "aiStrip must be visible when items exist")
-            compare(strip.height, 50 + 8, "5-card overflowing strip adds thin scrollbar space")
-            verify(panel.height >= 80, "Transcript must keep at least 80 px with strip shown, got " + panel.height)
+            compare(strip.height, 56 * 2 + 8, "5 cards: two rows are in view")
+            verify(panel.height >= 74, "Transcript must keep at least 74 px with strip shown, got " + panel.height)
 
             const list = findByName(strip, "aiStripList", [], false)
-            verify(list !== null, "aiStripList horizontal ListView must exist")
-            verify(list.contentWidth > list.width, "5 cards must scroll sideways at 368 px minimum width")
+            verify(list !== null, "aiStripList must exist")
+            verify(list.contentHeight > list.height + 8, "5 cards must scroll at 368 px")
 
             // Untrusted HTML filename rendered as PlainText, middle-elided, sizes formatted with comma.
             const txts = findAll(list, n => n instanceof Text, [], [], false)
@@ -536,7 +627,7 @@ Item {
             verify(txts.some(n => String(n.text) === "JPEG · 1,8 MB"), "Image size must format as 'JPEG · 1,8 MB'")
             verify(txts.some(n => String(n.text) === "Văn bản · 24 KB"), "Text size must format as 'Văn bản · 24 KB'")
             // Scroll to middle and end to instantiate offscreen delegates and check PDF and PNG cards.
-            list.positionViewAtIndex(2, ListView.Center)
+            list.positionViewAtIndex(2, GridView.Center)
             wait(20)
             const midTxts = findAll(list, n => n instanceof Text, [], [], false)
             verify(midTxts.some(n => String(n.text) === "PDF · 2,4 MB"), "PDF size must format as 'PDF · 2,4 MB'")
@@ -551,14 +642,14 @@ Item {
             const removeBtns = findAll(list, n => n.objectName === "aiItemRemove", [], [], false)
             verify(removeBtns.length >= 2, "Expected remove buttons in strip")
             const secondRemove = removeBtns[1]
-            list.contentX = 120
+            list.contentY = 64
             if (Window.window) {
                 Window.window.requestActivate()
                 tryVerify(() => Window.window.active, 500)
             }
             secondRemove.forceActiveFocus()
             compare(secondRemove.activeFocus, true)
-            const savedX = list.contentX
+            const savedY = list.contentY
 
             // Poll reply WITH same Items updates in place: focus and scroll survive.
             chat.acceptPage(JSON.parse(pollReply("ready", 0, [
@@ -570,7 +661,7 @@ Item {
             ])), false)
             wait(20)
             compare(secondRemove.activeFocus, true, "Focus must survive in-place poll update")
-            compare(list.contentX, savedX, "Horizontal scroll must survive in-place poll update")
+            compare(list.contentY, savedY, "Scroll must survive in-place poll update")
 
             // Poll reply WITHOUT Items field changes nothing.
             chat.acceptPage(JSON.parse(pollReply("ready", 0, undefined)), false)
@@ -592,8 +683,117 @@ Item {
 
             // Single secret-warning card renders full-width warning row cleanly.
             stageItems(chat, [{ ID: "s1", Kind: "text", Name: "Cấu hình.txt", Bytes: 4096, Warn: "secret", Thumb: "" }])
-            compare(strip.height, 72)
-            verify(allTexts(strip).indexOf("Có thể chứa khoá hoặc mật khẩu") !== -1)
+            compare(strip.height, 56)
+            verify(allTexts(strip).indexOf("Có thể có mật khẩu") !== -1)
+        }
+
+        function test_a_shortened_file_name_is_shown_whole() {
+            const chat = loadChat(350, false)
+            chat.transportEnabled = true
+            chat.phase = "ready"
+            const longName = "Biên bản họp nhóm thiết kế giao diện tháng 12 năm 2026 – bản đã chỉnh sửa.txt"
+            stageItems(chat, [item("a1", "text", longName), item("a2", "text", "ngắn.txt")])
+            const cards = findAll(chat, n => n.objectName === "aiAttachmentCard", [], [], false)
+                .sort((a, b) => a.index - b.index)
+            compare(cards.length, 2)
+            const name = findByName(cards[0], "aiItemName", [], false)
+            compare(name.truncated, true)
+            mouseMove(name, 10, name.height / 2)
+            wait(250)
+            compare(cards[0].tip.visible, false)
+            tryCompare(cards[0].tip, "visible", true, 600)
+            compare(cards[0].tip.text, longName)
+            const strip = findByName(chat, "aiStrip", [], false)
+            wait(30)
+            const left = cards[0].tip.background.mapToItem(strip, 0, 0).x
+            verify(left >= -0.5, "left of the card: " + left)
+            verify(left + cards[0].tip.width <= strip.width + 0.5, "right of the card")
+            const whole = findByName(cards[1], "aiItemName", [], false)
+            mouseMove(whole, 5, whole.height / 2)
+            tryCompare(cards[0].tip, "visible", false, 500)
+            wait(600)
+            compare(cards[1].tip.visible, false, "a whole name needs no tip")
+            findByName(cards[0], "aiItemRemove", [], false).forceActiveFocus(Qt.TabFocusReason)
+            tryCompare(cards[0].tip, "visible", true, 100, "the keys reach it through the card's button")
+        }
+
+        // A name of many lines: the card has no room for it below, the window still has.
+        function test_a_very_long_file_name_tip_stays_above_the_bottom_of_the_card() {
+            const chat = loadChat(350, false)
+            chat.transportEnabled = true
+            chat.phase = "ready"
+            stageItems(chat, [item("a1", "text", "W".repeat(240) + ".txt")])
+            const card = findByName(chat, "aiAttachmentCard", [], false)
+            findByName(card, "aiItemRemove", [], false).forceActiveFocus(Qt.TabFocusReason)
+            tryCompare(card.tip, "visible", true, 100)
+            wait(30)
+            const top = card.tip.background.mapToItem(chat, 0, 0).y
+            verify(card.tip.height > chat.height - card.mapToItem(chat, 0, card.height).y, "too tall to go below")
+            verify(top + card.tip.height <= chat.height, "inside the bottom: " + (top + card.tip.height) + " of " + chat.height)
+            verify(top >= 0, "and inside the top: " + top)
+        }
+
+        // Two rows put the first name higher: neither side of it has room.
+        function test_a_very_long_name_in_the_upper_row_has_its_tip_inside_the_card() {
+            const at = host.y
+            // The window has room above the card, as under the island's tabs.
+            host.y = 120
+            const chat = loadChat(350, false)
+            chat.transportEnabled = true
+            chat.phase = "ready"
+            stageItems(chat, [item("a1", "text", "W".repeat(240) + ".txt"), item("a2", "text", "hai.txt"),
+                              item("a3", "text", "ba.txt")])
+            const cards = findAll(chat, n => n.objectName === "aiAttachmentCard", [], [], false)
+                .sort((a, b) => a.index - b.index)
+            const first = cards[0]
+            verify(cards[2].mapToItem(chat, 0, 0).y > first.mapToItem(chat, 0, 0).y, "two rows")
+            findByName(first, "aiItemRemove", [], false).forceActiveFocus(Qt.TabFocusReason)
+            tryCompare(first.tip, "visible", true, 100)
+            wait(30)
+            const top = first.tip.background.mapToItem(chat, 0, 0).y
+            const height = first.tip.height
+            verify(height > first.mapToItem(chat, 0, 0).y, "no room above")
+            verify(height > chat.height - first.mapToItem(chat, 0, first.height).y, "nor below")
+            verify(top >= 3.5, "inside the top: " + top)
+            verify(top + height <= chat.height, "inside the bottom: " + (top + height) + " of " + chat.height)
+            host.y = at
+        }
+
+        function test_removing_a_card_keeps_the_ring_for_the_keys_data() {
+            return [{ tag: "keys", keys: true }, { tag: "mouse", keys: false },
+                    { tag: "mouse on the ringed button", keys: false, ringed: true }]
+        }
+        function test_removing_a_card_keeps_the_ring_for_the_keys(d) {
+            failOnWarning(/TypeError|ReferenceError|QQmlVMEMetaObject|Cannot read|Cannot assign/)
+            const chat = loadChat(472, false)
+            chat.transportEnabled = true
+            chat.phase = "ready"
+            const items = [{ ID: "a", Kind: "text", Name: "một.txt", Bytes: 2048 },
+                           { ID: "b", Kind: "text", Name: "hai.txt", Bytes: 2048 },
+                           { ID: "c", Kind: "text", Name: "ba.txt", Bytes: 2048 }]
+            stageItems(chat, items)
+            const strip = findByName(chat, "aiStrip", [], false)
+            const buttons = () => findAll(strip, n => n.objectName === "aiItemRemove", [], [], false)
+                .sort((a, b) => a.mapToItem(strip, 0, 0).y - b.mapToItem(strip, 0, 0).y)
+            Window.window.requestActivate()
+            tryVerify(() => Window.window.active, 500)
+            scene.queuedReplies = [{ isError: false, value: pollReply("ready", 0, items.slice(1)) }]
+            if (d.keys) {
+                buttons()[0].forceActiveFocus(Qt.TabFocusReason)
+                compare(buttons()[0].visualFocus, true)
+                keyClick(Qt.Key_Return)
+            } else {
+                if (d.ringed)
+                    buttons()[0].forceActiveFocus(Qt.TabFocusReason)
+                mouseClick(buttons()[0])
+            }
+            tryCompare(chat, "pending", false, 2000)
+            compare(scene.sentRequests, ["detach:a"])
+            wait(30)
+            const next = buttons()[0]
+            compare(next.activeFocus, true, "the next card's ✕ has the keys")
+            compare(next.visualFocus, d.keys, "a ring is drawn only for the keys")
+            compare(next.background.border.width, d.keys ? 2 : 0)
         }
 
         function test_drop_and_ctrl_v_paste() {
@@ -737,7 +937,7 @@ Item {
             const errs = [
                 { name: "org.example.ItemsChanged", want: "Danh sách tệp vừa thay đổi. Kiểm tra lại rồi gửi." },
                 { name: "org.example.FolderRejected", want: "Không thể thêm thư mục này. Hãy chọn một thư mục nhỏ hơn bên trong." },
-                { name: "org.example.InvalidAction", want: "Thao tác không hợp lệ." }
+                { name: "org.example.InvalidAction", want: "Chưa thực hiện được. Hãy thử lại." }
             ]
             for (let i = 0; i < errs.length; ++i) {
                 chat.phase = "ready"
@@ -761,7 +961,7 @@ Item {
             chat.submit()
             tryCompare(chat, "pending", false, 2000)
             compare(chat.phase, "ready", "InvalidTurn must not disconnect")
-            compare(chat.note, "Kiểm tra nội dung và giới hạn 4 KiB.")
+            compare(chat.note, "Chưa thực hiện được. Hãy thử lại.")
         }
 
         // A new notice moves for a few frames. If it moves between press and release, the click
@@ -773,7 +973,8 @@ Item {
                 const p = item.mapToItem(null, 0, 0)
                 const still = last !== null && p.x === last.x && p.y === last.y
                 last = p
-                return still
+                // A new question's button does not take a click at once.
+                return still && item.guarded !== true
             }, 2000)
             mouseClick(item)
         }
@@ -806,7 +1007,13 @@ Item {
             scene.flushHeldReplies()
             compare(scene.sentRequests.length, 2, "Double Enter during poll must queue turn once")
             compare(scene.sentRequests[0], "poll:0:0")
-            compare(scene.sentRequests[1], 'turn:{"Text":"","Items":["c1"],"Confirm":false}')
+            verify(scene.sentRequests[1].indexOf("turn:") === 0)
+            const p1 = JSON.parse(scene.sentRequests[1].slice(5))
+            compare(p1.Text, "")
+            compare(p1.Items, ["c1"])
+            compare(p1.Confirm, false)
+            compare(p1.Chat, "")
+            verify(typeof p1.Token === "string" && p1.Token.length > 0)
 
             // ConsentRequired opens aiShareNotice with exact copy and keeps draft and items.
             scene.flushHeldReplies()
@@ -819,11 +1026,11 @@ Item {
             const cancelBtn = findByName(consent, "aiShareCancel", [], false)
             const confirmBtn = findByName(consent, "aiShareConfirm", [], false)
             verify(cancelBtn && confirmBtn)
-            compare(cancelBtn.text, "Huỷ")
+            compare(cancelBtn.text, "Hủy")
             compare(confirmBtn.text, "Đồng ý và gửi")
-            compare(colorHex(confirmBtn.background.color), "#96e8da")
-            confirmBtn.forceActiveFocus()
-            compare(colorHex(confirmBtn.background.border.color), "#f5f7fc", "Focused accent button must use fg inner border")
+            compare(colorHex(confirmBtn.background.color), "#6bb4ff")
+            confirmBtn.forceActiveFocus(Qt.TabFocusReason)
+            compare(colorHex(confirmBtn.background.border.color), "#f2f5fa", "Focused accent button must use fg inner border")
             compare(confirmBtn.background.border.width, 2)
 
             // Tab cycles strictly between the two buttons.
@@ -851,11 +1058,15 @@ Item {
             tryVerify(() => findByName(chat, "aiShareNotice", [], false) !== null, 2000)
             clickWhenSettled(findByName(chat, "aiShareConfirm", [], false))
             tryVerify(() => scene.sentRequests.length === 3 && !chat.pending, 2000)
-            compare(scene.sentRequests, [
-                'turn:{"Text":"Kiểm tra giúp","Items":["c1"],"Confirm":false}',
-                "share-accept",
-                'turn:{"Text":"Kiểm tra giúp","Items":["c1"],"Confirm":false}'
-            ])
+            const p2 = JSON.parse(scene.sentRequests[0].slice(5))
+            const p2Retry = JSON.parse(scene.sentRequests[2].slice(5))
+            compare(p2.Text, "Kiểm tra giúp")
+            compare(p2.Items, ["c1"])
+            compare(p2.Confirm, false)
+            compare(p2.Chat, "")
+            verify(typeof p2.Token === "string" && p2.Token.length > 0)
+            compare(scene.sentRequests[1], "share-accept")
+            compare(p2Retry, p2)
             compare(composer.text, "Kiểm tra giúp", "Draft must stay until turn is accepted")
 
             // Secret notice asks with file name and "Vẫn gửi" sends Confirm:true for this turn only.
@@ -863,7 +1074,9 @@ Item {
             verify(secret !== null, "SecretWarning must open after consent")
             verify(allTexts(secret).indexOf("Vẫn gửi Cấu hình.txt?") !== -1)
             compare(findByName(secret, "aiShareConfirm", [], false).text, "Vẫn gửi")
-            compare(colorHex(secret.border.color), "#96e8da")
+            const secretIcon = findByName(secret, "aiShareIcon", [], false)
+            compare(secretIcon.name, "warning")
+            compare(colorHex(secretIcon.color), "#f5b245")
 
             // Removing a card while confirmation is open closes it and keeps draft.
             scene.sentRequests = []
@@ -878,7 +1091,10 @@ Item {
             scene.sentRequests = []
             scene.queuedReplies = [
                 { isError: true, value: "", error: { name: "org.example.SecretWarning" } },
-                { isError: false, value: JSON.stringify({ State: "streaming", Model: "gemini-4-hydrogen-medium", Used: 1, Items: [] }) },
+                { fn: function(req) {
+                    const tok = JSON.parse(req.slice(5)).Token
+                    return { isError: false, value: JSON.stringify({ State: "streaming", Model: "gemini-4-hydrogen-medium", Used: 1, Items: [], Turn: { Token: tok, State: "sent" } }) }
+                } },
                 { isError: false, value: pollReply("ready", 1, []) } // ends the 40 ms polls of streaming
             ]
             chat.submit()
@@ -886,10 +1102,18 @@ Item {
             clickWhenSettled(findByName(chat, "aiShareConfirm", [], false))
             tryVerify(() => scene.sentRequests.length === 3 && !chat.pending, 2000)
             verify(scene.sentRequests[2].startsWith("poll:"))
-            compare(scene.sentRequests.slice(0, 2), [
-                'turn:{"Text":"Kiểm tra giúp","Items":["c2"],"Confirm":false}',
-                'turn:{"Text":"Kiểm tra giúp","Items":["c2"],"Confirm":true}'
-            ])
+            const p3 = JSON.parse(scene.sentRequests[0].slice(5))
+            const p3Confirm = JSON.parse(scene.sentRequests[1].slice(5))
+            compare(p3.Text, "Kiểm tra giúp")
+            compare(p3.Items, ["c2"])
+            compare(p3.Confirm, false)
+            compare(p3.Chat, "")
+            verify(typeof p3.Token === "string" && p3.Token.length > 0)
+            compare(p3Confirm.Text, "Kiểm tra giúp")
+            compare(p3Confirm.Items, ["c2"])
+            compare(p3Confirm.Confirm, true)
+            compare(p3Confirm.Token, p3.Token)
+            compare(p3Confirm.Chat, "")
             compare(composer.text, "", "Accepted turn must clear draft")
             compare(findByName(chat, "aiStrip", [], false), null, "Accepted turn must clear strip")
 
@@ -900,7 +1124,13 @@ Item {
             scene.queuedReplies = [{ isError: true, value: "", error: { name: "org.example.SecretWarning" } }]
             chat.submit()
             tryCompare(chat, "pending", false, 2000)
-            compare(scene.sentRequests, ['turn:{"Text":"","Items":["c3"],"Confirm":false}'])
+            compare(scene.sentRequests.length, 1)
+            const p4 = JSON.parse(scene.sentRequests[0].slice(5))
+            compare(p4.Text, "")
+            compare(p4.Items, ["c3"])
+            compare(p4.Confirm, false)
+            compare(p4.Chat, "")
+            verify(typeof p4.Token === "string" && p4.Token.length > 0)
             // Losing tab closes open notice and keeps draft and items.
             composer.text = "Giữ lại"
             host.visible = false
@@ -999,6 +1229,11 @@ Item {
             const logout = findByName(menu, "aiLogoutMenuItem", [], true)
             compare(logout.enabled, true, "Đăng xuất must work during a slow call")
             mouseClick(logout)
+            tryVerify(() => findByName(chat, "aiSignOutConfirm", [], false) !== null, 1000)
+            const confirm = findByName(chat, "aiSignOutConfirm", [], false)
+            tryCompare(confirm, "guarded", false, 2000)
+            wait(40)
+            mouseClick(confirm)
             compare(scene.sentRequests.slice(3), ["paste", "logout"])
             const late = scene.heldCallbacks.shift()
             scene.flushHeldReplies()
@@ -1016,23 +1251,26 @@ Item {
             let chat = loadChat(350, false)
             chat.modelName = "Hydrogen"
             waitForPolish(popupLayout)
-            const notice = findByName(chat, "liveNoticeText", [], false)
+            waitUntilLaidOut()
+            const notice = findByName(chat, "aiTopNoticeText", [], false)
             verify(notice !== null)
-            compare(notice.text, "Sandbox · Không MCP")
+            compare(notice.text, "Chạy trong môi trường cách ly, không dùng công cụ.")
             const chip = findByName(chat, "aiModelChip", [], false)
             verify(chip !== null)
             const chipName = findByName(chip, "aiModelName", [], false)
             const chipEffort = findByName(chip, "aiModelEffort", [], false)
             const chipCaret = findByName(chip, "aiModelCaret", [], false)
             verify(chipName && chipEffort && chipCaret)
-            compare(findByName(chip, "aiModelSpark", [], false), null, "Model chip must hide ✦ at width < 400")
-            compare(chipName.text + chipEffort.text + " " + chipCaret.text, "Hydrogen · Medium ▾")
+            compare(findByName(chip, "aiModelSpark", [], false), null, "The drawn chip has no spark")
+            compare(chipName.text + chipEffort.text, "Hydrogen · Medium")
+            compare(chipCaret.name, "caret")
 
             host.width = 550
             waitForPolish(popupLayout)
-            const sparkWide = findByName(chip, "aiModelSpark", [], false)
-            verify(sparkWide !== null, "Model chip must show ✦ at width >= 400")
-            compare(sparkWide.text + " " + chipName.text + chipEffort.text + " " + chipCaret.text, "✦ Hydrogen · Medium ▾")
+            waitUntilLaidOut()
+            compare(findByName(chip, "aiModelSpark", [], false), null, "The drawn chip has no spark")
+            compare(chipName.text + chipEffort.text, "Hydrogen · Medium")
+            compare(chipCaret.visible, true)
         }
 
         function test_lifecycle_no_idle_timers_and_destroy_open_ui() {

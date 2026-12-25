@@ -131,7 +131,7 @@ Item {
             verify(initialHeight > 0 && initialHeight <= 260.1 && popupLayout.implicitHeight <= 260.1, "Initial chat must fit 260")
             let v = findViews()
             let send = findAll(chat, n => n.objectName === "aiSend", [], [])
-            compare(send.length, 1); compare(send[0].Accessible.name, "Gửi"); verify(inside(box(send[0])), "Send must be visible")
+            compare(send.length, 1); compare(send[0].Accessible.name, "Chưa thể gửi"); verify(inside(box(send[0])), "Send must be visible")
 
             let blocks = []
             for (let k = 1; k <= 24; ++k)
@@ -144,7 +144,7 @@ Item {
             compare(chat.height, initialHeight, "Long content must not resize the popup")
             chat.acceptPage({ State: "streaming", Model: "gemini", Used: 13, Next: "24:4", More: false, Blocks: [], Delta: "Đang" })
             waitForPolish(popupLayout)
-            compare(send[0].Accessible.name, "Dừng"); verify(send[0].visible); verifyNoTimers()
+            compare(send[0].Accessible.name, "Dừng trả lời"); verify(send[0].visible); verifyNoTimers()
 
             compare(chat.width, data.w)
             let bf = box(send[0]), sh = box(v.list), sc = box(v.compV)
@@ -152,9 +152,16 @@ Item {
             verify(!overlaps(sh, sc) && !overlaps(sh, bf) && !overlaps(sc, bf), "Controls must not overlap")
 
             verify(v.list.contentHeight > v.list.height, "Transcript must overflow")
-            let y0 = v.list.originY; v.list.contentY = y0
+            // Wait for ListView to polish and render at originY (topMargin is now 0, so contentY === minY with StopAtBounds).
+            v.list.positionViewAtBeginning(); waitForPolish(popupLayout); waitForPolish(v.list); waitForRendering(v.list)
+            let y0 = v.list.originY
             mouseWheel(v.list, v.list.width / 2, v.list.height / 2, 0, -120)
-            tryVerify(() => v.list.contentY > y0, 500, "Transcript must wheel scroll")
+            // Failed once in a suite run and never again: the message says what the list held.
+            for (let i = 0; i < 10 && !(v.list.contentY > y0); ++i)
+                wait(50)
+            verify(v.list.contentY > y0, "Transcript must wheel scroll: y0=" + y0 + " y=" + v.list.contentY
+                   + " originY=" + v.list.originY + " height=" + v.list.height + " content=" + v.list.contentHeight
+                   + " moving=" + v.list.moving + " atYEnd=" + v.list.atYEnd)
             let f = v.compV.contentItem
             verify(f && f.contentHeight > f.height, "Composer must overflow")
             f.contentY = 0; mouseWheel(v.compV, v.compV.width / 2, v.compV.height / 2, 0, -120)
@@ -181,7 +188,8 @@ Item {
             ]})
             waitForPolish(popupLayout); wait(50)
             verify(!hasText(v.list, "Đang tạo") && !hasText(v.list, "mã nguồn"), "Preview delta must disappear on final")
-            verify(!hasText(v.list, "Bạn") && hasText(v.list, "✦ Gemini"), "Expected no 'Bạn' label and visible '✦ Gemini' label")
+            verify(!hasText(v.list, "Bạn") && findAll(v.list, n => n.objectName === "assistantLabel", [], []).length >= 1,
+                "Expected no 'Bạn' label and visible assistantLabel")
             let bts = findAll(v.list, n => n.objectName === "blockText", [], [])
             verify(bts.length >= 4 && bts.every(isTextNode), "blockText delegates must be Text or TextEdit")
             let joined = bts.map(textOf).join("\n")
@@ -255,7 +263,7 @@ Item {
             verify(btn && inside(box(btn)))
             wait(60)
             mouseClick(btn,btn.width/2,btn.height/2)
-            tryCompare(btn, "text", "Đã chép", 350)
+            tryCompare(btn, "text", "Đã sao chép", 350)
             v.compA.forceActiveFocus()
             v.compA.paste()
             tryCompare(v.compA, "text", snippet)
@@ -294,8 +302,8 @@ Item {
                 let frames = findAll(chat, n => n.objectName === "aiFrame", [], [])
                 compare(frames.length, 1, c.name + " expected aiFrame")
                 let pf = frames[0].mapToItem(host, 0, 0)
-                let edgeLv = contrast(img.pixel(Math.floor((pf.x + 0.5) * scale), midY), lvBg)
-                verify(edgeLv >= 3, c.name + " panel frame border contrast < 3")
+                let edge = img.pixel(Math.floor((pf.x + 0.5) * scale), midY)
+                verify(Qt.colorEqual(edge, frames[0].color), c.name + " the panel has no outline")
 
                 let compBoxes = findAll(chat, n => n.objectName === "aiComposer", [], [])
                 compare(compBoxes.length, 1, c.name + " expected aiComposer")

@@ -35,6 +35,8 @@ func main() {
 			os.Exit(interactive())
 		case "voice":
 			os.Exit(voiceCheck())
+		case "history-run":
+			os.Exit(historyRun())
 		}
 		os.Exit(kde(os.Args[1]))
 	}

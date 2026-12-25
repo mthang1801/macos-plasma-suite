@@ -3,26 +3,41 @@ import QtQuick.Controls as C
 import QtQuick.Templates as T
 import "AiDraft.js" as AiDraft
 
+// The files of the next turn: cards that wrap, two rows of them in view.
 Item {
     id: strip
     objectName: "aiStrip"
 
-    required property QtObject theme
+    required property AiTheme theme
+    // A name's tip does not pass the bottom of this item.
+    property Item card: null
     required property ListModel itemsModel
-    property bool compact: width <= 360
     readonly property int count: itemsModel.count
-    readonly property bool hasOverflow: stripList.contentWidth > stripList.width + 0.5
-    readonly property bool hasAnyWarning: {
+    property int maxRows: 2
+    readonly property real gap: theme.gap
+    // One width for all, wide enough for every warning.
+    readonly property real widest: {
+        let widest = theme.file
         for (let i = 0; i < itemsModel.count; ++i) {
-            const w = itemsModel.get(i).warn
-            if (w === "secret" || w === "silent")
-                return true
+            const words = warningText(itemsModel.get(i).warn)
+            if (words.length > 0)
+                widest = Math.max(widest, Math.ceil(warnMetrics.advanceWidth(words)) + 88)
         }
-        return false
+        return widest
     }
-    readonly property bool singleWarning: itemsModel.count === 1 && hasAnyWarning
-    readonly property bool narrowMixed: itemsModel.count > 1 && hasAnyWarning && compact
-    readonly property real cardRowHeight: !hasAnyWarning ? 50 : (narrowMixed ? 96 : 72)
+    function columnsIn(across) {
+        return Math.max(1, Math.floor((across + gap) / Math.max(1, Math.min(widest, across) + gap)))
+    }
+    // The indicator takes room of its own, so that it lies on no card.
+    readonly property real room: Math.max(0, Math.ceil(count / columnsIn(width)) > maxRows ? width - 8 : width)
+    readonly property int columns: columnsIn(room)
+    readonly property real cardWidth: Math.min(widest, room)
+    readonly property int rows: Math.ceil(count / columns)
+    readonly property bool hasOverflow: rows > maxRows
+    // A view that can no longer scroll must not stay scrolled.
+    onHasOverflowChanged: if (!hasOverflow) stripList.positionViewAtBeginning()
+    // Why the next ✕ gets the focus: the ring is for the keys.
+    property int removalReason: Qt.OtherFocusReason
 
     // The clip the broker is playing, or empty.
     property string playingId: ""
@@ -32,7 +47,7 @@ Item {
     signal playRequested(string itemId)
     signal stopRequested()
 
-    implicitHeight: count === 0 ? 0 : (cardRowHeight + (hasOverflow ? 8 : 0))
+    implicitHeight: count === 0 ? 0 : Math.min(rows, maxRows) * (theme.card + gap) - gap
     height: implicitHeight
     // The owner hides the cards when a question needs the room.
     property bool roomTaken: false
@@ -63,10 +78,41 @@ Item {
 
     function warningText(warn) {
         if (warn === "secret")
-            return "Có thể chứa khoá hoặc mật khẩu"
+            return "Có thể có mật khẩu"
         if (warn === "silent")
             return "Không nghe thấy tiếng"
         return ""
+    }
+
+    // While the question about a secret is open, the first such file is in view:
+    // the question tells to remove it. After it the view is where it was.
+    property bool showWarned: false
+    property int leftAt: 0
+    onShowWarnedChanged: {
+        if (showWarned) {
+            leftAt = Math.max(0, stripList.indexAt(1, stripList.contentY + 1))
+            Qt.callLater(strip.revealWarned)
+        } else {
+            Qt.callLater(strip.restoreView)
+        }
+    }
+
+    function revealWarned() {
+        if (!showWarned)
+            return
+        for (let i = 0; i < itemsModel.count; ++i) {
+            if (itemsModel.get(i).warn === "secret") {
+                showItem(itemsModel.get(i).itemId)
+                return
+            }
+        }
+    }
+
+    function restoreView() {
+        if (showWarned || itemsModel.count === 0)
+            return
+        stripList.forceLayout()
+        stripList.positionViewAtIndex(Math.min(leftAt, itemsModel.count - 1), GridView.Beginning)
     }
 
     property string wantedId: ""
@@ -79,7 +125,7 @@ Item {
 
     function reveal() {
         // Before the first layout there is no view to scroll; the width brings us back.
-        if (!wantedId || stripList.width <= 0)
+        if (!wantedId || width <= 0)
             return
         for (let i = 0; i < itemsModel.count; ++i) {
             if (itemsModel.get(i).itemId !== wantedId)
@@ -87,8 +133,8 @@ Item {
             stripList.forceLayout()
             const card = stripList.itemAtIndex(i)
             // Moving the view would cancel a press on it, so only when needed.
-            if (!card || card.x < stripList.contentX || card.x + card.width > stripList.contentX + stripList.width)
-                stripList.positionViewAtIndex(i, ListView.Contain)
+            if (!card || card.y < stripList.contentY || card.y + strip.theme.card > stripList.contentY + strip.height)
+                stripList.positionViewAtIndex(i, GridView.Contain)
             break
         }
         wantedId = ""
@@ -98,7 +144,8 @@ Item {
         if (itemsModel.count === 0)
             return false
         const clamped = Math.max(0, Math.min(itemsModel.count - 1, index))
-        stripList.positionViewAtIndex(clamped, ListView.Contain)
+        stripList.forceLayout()
+        stripList.positionViewAtIndex(clamped, GridView.Contain)
         const item = stripList.itemAtIndex(clamped)
         if (item && item.focusRemoveButton)
             return item.focusRemoveButton()
@@ -107,44 +154,33 @@ Item {
 
     FontMetrics {
         id: warnMetrics
-        font.pixelSize: 13
-        font.weight: Font.DemiBold
+        font.family: strip.theme.sansFamily
+        font.pixelSize: strip.theme.metaSize
     }
 
-    ListView {
+    GridView {
         id: stripList
         onWidthChanged: {
             if (strip.wantedId)
                 Qt.callLater(strip.reveal)
         }
+        // The question takes a row from the cards after it has opened.
+        onHeightChanged: if (strip.showWarned) Qt.callLater(strip.revealWarned)
         objectName: "aiStripList"
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.top: parent.top
-        height: strip.cardRowHeight
-        orientation: ListView.Horizontal
-        spacing: 6
+        // A cell holds a card and the gap after it.
+        width: strip.room + strip.gap
+        height: strip.height
+        cellWidth: strip.cardWidth + strip.gap
+        cellHeight: strip.theme.card + strip.gap
+        // The last row has no gap after it.
+        bottomMargin: -strip.gap
         clip: true
         activeFocusOnTab: false
+        keyNavigationEnabled: false
         boundsBehavior: Flickable.StopAtBounds
-        interactive: contentWidth > width + 0.5
+        interactive: strip.hasOverflow
         model: strip.itemsModel
 
-        WheelHandler {
-            enabled: strip.hasOverflow
-            onWheel: event => {
-                const delta = event.angleDelta.x !== 0 ? event.angleDelta.x : event.angleDelta.y
-                if (delta === 0) {
-                    event.accepted = false
-                    return
-                }
-                const maxX = Math.max(0, stripList.contentWidth - stripList.width)
-                stripList.contentX = Math.max(0, Math.min(maxX, stripList.contentX - delta / 2))
-                event.accepted = true
-            }
-        }
-
-        // ListView sets y of its delegates, so the card is centred inside a slot.
         delegate: Item {
             id: slot
             required property int index
@@ -155,17 +191,18 @@ Item {
             required property real seconds
             required property string warn
             required property string thumb
-            width: card.width
-            height: stripList.height
+            width: stripList.cellWidth
+            height: stripList.cellHeight
 
             function focusRemoveButton() {
-                removeBtn.forceActiveFocus()
+                removeBtn.forceActiveFocus(strip.removalReason)
                 return removeBtn.activeFocus
             }
 
             Rectangle {
                 id: card
                 objectName: "aiAttachmentCard"
+                readonly property alias tip: nameTip
 
                 readonly property int index: slot.index
                 readonly property string itemId: slot.itemId
@@ -178,31 +215,20 @@ Item {
                 readonly property bool isAudio: kind === "audio"
                 readonly property bool playing: isAudio && strip.playingId === itemId
                 readonly property bool flagged: warn === "secret" || warn === "silent"
-                readonly property bool isSingleFlag: flagged && strip.singleWarning
-                readonly property bool isNarrowFlag: flagged && strip.narrowMixed
-                readonly property real padY: 6
-                readonly property real padX: 8
-                readonly property real iconBox: isNarrowFlag ? 24 : 32
-                readonly property real glyphSize: isNarrowFlag ? 16 : (isAudio ? 18 : 20)
-                readonly property real gap: isNarrowFlag ? 4 : 8
                 readonly property bool validThumb: kind === "image" && thumb.indexOf("file://") === 0
 
-                // A wide warning card grows a little when the font needs it.
-                width: isSingleFlag ? stripList.width : (isNarrowFlag ? 160 : (flagged ? Math.max(246, Math.ceil(warnMetrics.advanceWidth(strip.warningText(warn))) + 26 + 2 * (border.width + padX)) : 246))
-                height: !flagged ? 50 : (isNarrowFlag ? 96 : 72)
-                anchors.verticalCenter: parent.verticalCenter
-                radius: 12
-                color: strip.theme.card
-                border.width: 1
-                border.color: flagged ? strip.theme.accent : strip.theme.line
+                width: strip.cardWidth
+                height: strip.theme.card
+                radius: strip.theme.radius
+                color: flagged ? strip.theme.warnTint : strip.theme.raised
 
-                // Leading thumbnail or symbolic type icon.
+                // Thumbnail or type icon; a clip has its play button here.
                 Item {
                     id: leadBox
-                    x: card.border.width + card.padX
-                    y: card.border.width + card.padY + (card.isNarrowFlag ? 0 : Math.round((36 - height) / 2))
-                    width: card.iconBox
-                    height: card.iconBox
+                    x: 8
+                    y: 12
+                    width: 28
+                    height: 32
 
                     Image {
                         anchors.fill: parent
@@ -215,26 +241,22 @@ Item {
                         mipmap: false
                     }
 
-                    Rectangle {
-                        anchors.fill: parent
+                    AiGlyph {
+                        objectName: "aiItemIcon"
+                        anchors.centerIn: parent
                         visible: !card.validThumb && !card.isAudio
-                        radius: 6
-                        color: strip.theme.bg
-
-                        AiGlyph {
-                            anchors.centerIn: parent
-                            width: card.glyphSize
-                            height: card.glyphSize
-                            color: strip.theme.accent
-                            name: card.kind === "pdf" ? "pdf" : (card.kind === "image" ? "clip" : "doc")
-                        }
+                        width: 24
+                        color: card.flagged ? strip.theme.warning : strip.theme.accent
+                        name: card.flagged ? "warning" : card.kind === "pdf" ? "pdf" : card.kind === "image" ? "image" : "file"
                     }
 
                     // Declared before the ✕, so Tab goes play or stop → ✕.
                     T.Button {
                         id: playBtn
                         objectName: card.isAudio ? "aiItemPlay" : ""
-                        anchors.fill: parent
+                        anchors.centerIn: parent
+                        width: 28
+                        height: 28
                         visible: card.isAudio
                         enabled: card.playing || strip.playEnabled
                         padding: 0
@@ -246,22 +268,21 @@ Item {
                         Accessible.name: card.playing ? "Dừng nghe" : "Nghe lại"
                         background: Rectangle {
                             radius: width / 2
-                            color: (playBtn.hovered || playBtn.down) ? strip.theme.bg : "transparent"
-                            border.width: playBtn.visualFocus ? 2 : 1
-                            border.color: playBtn.enabled ? strip.theme.accent : strip.theme.line
+                            color: (playBtn.hovered || playBtn.down) ? strip.theme.hover : "transparent"
+                            border.width: playBtn.visualFocus ? strip.theme.focus : strip.theme.line
+                            border.color: playBtn.enabled ? strip.theme.accent : strip.theme.outline
                         }
                         contentItem: Item {
                             AiGlyph {
                                 anchors.centerIn: parent
-                                width: card.glyphSize
-                                height: card.glyphSize
-                                color: playBtn.enabled ? strip.theme.accent : strip.theme.sub
+                                width: strip.theme.icon
+                                color: playBtn.enabled ? strip.theme.accent : strip.theme.disabled
                                 name: card.playing ? "stop" : "play"
                             }
                         }
                         onActiveFocusChanged: {
                             if (activeFocus)
-                                stripList.positionViewAtIndex(card.index, ListView.Contain)
+                                stripList.positionViewAtIndex(card.index, GridView.Contain)
                         }
                         // A held key must not act again.
                         property var pressKey: function (event) {
@@ -277,56 +298,69 @@ Item {
                 // Name (always PlainText, elided in the middle).
                 Text {
                     id: nameLabel
-                    x: leadBox.x + leadBox.width + card.gap
-                    y: card.isNarrowFlag
-                        ? (leadBox.y + Math.round((leadBox.height - height) / 2))
-                        : (card.border.width + card.padY)
-                    width: Math.max(0, removeBtn.x - x - card.gap)
-                    height: 18
+                    objectName: "aiItemName"
+                    readonly property real room: Math.max(0, removeBtn.x - 8 - x)
+                    x: 44
+                    y: 9
+                    width: Math.min(room, Math.max(implicitWidth, metaLabel.implicitWidth))
+                    height: strip.theme.labelLine
                     text: card.name
                     textFormat: Text.PlainText
                     elide: Text.ElideMiddle
                     maximumLineCount: 1
-                    font.pixelSize: 13
+                    font.family: strip.theme.sansFamily
+                    font.pixelSize: strip.theme.labelSize
                     font.weight: Font.DemiBold
                     lineHeightMode: Text.FixedHeight
-                    lineHeight: 18
-                    verticalAlignment: Text.AlignVCenter
-                    color: strip.theme.fg
+                    lineHeight: strip.theme.labelLine
+                    color: strip.theme.text
+
+                    HoverHandler { id: nameHover }
                 }
 
-                // Meta line: type · size (below name normally, row 2 full width in narrow multi-warning mode).
+                AiHeader.Tip {
+                    id: nameTip
+                    objectName: "aiItemTip"
+                    theme: strip.theme
+                    text: card.name
+                    room: strip.width
+                    within: strip
+                    card: strip.card
+                    byKey: removeBtn.visualFocus
+                    visible: nameLabel.truncated && (nameHover.hovered || removeBtn.visualFocus)
+                }
+
+                // Type and size, or what is wrong with the file.
                 Text {
                     id: metaLabel
-                    x: card.isNarrowFlag ? (card.border.width + card.padX) : nameLabel.x
-                    y: card.isNarrowFlag ? (leadBox.y + leadBox.height) : (nameLabel.y + nameLabel.height)
-                    width: card.isNarrowFlag
-                        ? Math.max(0, card.width - 2 * (card.border.width + card.padX))
-                        : nameLabel.width
-                    height: 18
-                    text: (card.isAudio ? AiDraft.clock(card.seconds) : strip.kindLabel(card.kind, card.name)) + " · " + strip.formatBytes(card.bytes)
+                    objectName: "aiItemMeta"
+                    x: nameLabel.x
+                    y: nameLabel.y + nameLabel.height
+                    width: nameLabel.width
+                    height: strip.theme.metaLine
+                    text: card.flagged ? strip.warningText(card.warn)
+                        : (card.isAudio ? AiDraft.clock(card.seconds) : strip.kindLabel(card.kind, card.name))
+                            + " · " + strip.formatBytes(card.bytes)
                     textFormat: Text.PlainText
                     elide: Text.ElideRight
                     maximumLineCount: 1
-                    font.pixelSize: 13
+                    font.family: strip.theme.sansFamily
+                    font.pixelSize: strip.theme.metaSize
                     lineHeightMode: Text.FixedHeight
-                    lineHeight: 18
-                    verticalAlignment: Text.AlignVCenter
-                    color: strip.theme.sub
+                    lineHeight: strip.theme.metaLine
+                    color: card.flagged ? strip.theme.warning : strip.theme.secondary
                 }
 
                 // Remove button (after play or stop, else the only keyboard stop in the card).
                 C.ToolButton {
                     id: removeBtn
                     objectName: "aiItemRemove"
-                    x: card.width - card.border.width - card.padX - width
-                    y: card.isNarrowFlag
-                        ? (card.border.width + card.padY)
-                        : (card.border.width + card.padY + Math.round((36 - height) / 2))
-                    width: 24
-                    height: 24
-                    implicitWidth: 24
-                    implicitHeight: 24
+                    x: card.width - 8 - width
+                    y: 14
+                    width: strip.theme.target
+                    height: strip.theme.target
+                    implicitWidth: width
+                    implicitHeight: height
                     padding: 0
                     topPadding: 0
                     bottomPadding: 0
@@ -338,23 +372,22 @@ Item {
                         ? ("Gỡ " + card.name + ". " + strip.warningText(card.warn))
                         : ("Gỡ " + card.name)
                     background: Rectangle {
-                        radius: 10
-                        color: (removeBtn.hovered || removeBtn.down) ? strip.theme.bg : "transparent"
-                        border.width: removeBtn.visualFocus ? 2 : 0
+                        radius: strip.theme.button
+                        color: (removeBtn.hovered || removeBtn.down) ? strip.theme.hover : "transparent"
+                        border.width: removeBtn.visualFocus ? strip.theme.focus : 0
                         border.color: strip.theme.accent
                     }
                     contentItem: Item {
                         AiGlyph {
                             anchors.centerIn: parent
-                            width: 18
-                            height: 18
+                            width: strip.theme.icon
                             name: "close"
-                            color: strip.theme.fg
+                            color: card.flagged ? strip.theme.warning : strip.theme.text
                         }
                     }
                     onActiveFocusChanged: {
                         if (activeFocus)
-                            stripList.positionViewAtIndex(card.index, ListView.Contain)
+                            stripList.positionViewAtIndex(card.index, GridView.Contain)
                     }
                     // A held key must not act again.
                     property var pressKey: function (event) {
@@ -363,72 +396,24 @@ Item {
                     }
                     Keys.onReturnPressed: event => pressKey(event)
                     Keys.onEnterPressed: event => pressKey(event)
-                    onClicked: strip.detachRequested(card.itemId, card.index)
-                }
-
-                // Optional warning row (secret or silent).
-                Item {
-                    visible: card.flagged
-                    x: card.border.width + card.padX
-                    y: metaLabel.y + metaLabel.height + 4
-                    width: Math.max(0, card.width - 2 * (card.border.width + card.padX))
-                    height: card.isNarrowFlag ? 36 : 18
-
-                    AiGlyph {
-                        id: warnIcon
-                        x: 0
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: 18
-                        height: 18
-                        name: "warn"
-                        color: strip.theme.accent
+                    // A click takes the ring away, also from a button that the keys had reached.
+                    PointHandler {
+                        onActiveChanged: if (active) removeBtn.focusReason = Qt.MouseFocusReason
                     }
-
-                    Text {
-                        x: warnIcon.width + 6
-                        width: Math.max(0, parent.width - x)
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: strip.warningText(card.warn)
-                        textFormat: Text.PlainText
-                        wrapMode: Text.Wrap
-                        maximumLineCount: card.isNarrowFlag ? 2 : 1
-                        elide: Text.ElideRight
-                        font.pixelSize: 13
-                        font.weight: Font.DemiBold
-                        lineHeightMode: Text.FixedHeight
-                        lineHeight: 18
-                        color: strip.theme.fg
+                    onClicked: {
+                        strip.removalReason = visualFocus ? Qt.TabFocusReason : Qt.OtherFocusReason
+                        strip.detachRequested(card.itemId, card.index)
                     }
                 }
             }
         }
     }
 
-    // Thin horizontal position indicator (4 px, radius 3, 4 px below cards).
-    Item {
-        id: hBar
+    AiScrollThumb {
+        theme: strip.theme
+        view: stripList
+        trailing: strip.gap
         visible: strip.hasOverflow
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.top: stripList.bottom
-        anchors.topMargin: 4
-        height: 4
-
-        Rectangle {
-            anchors.fill: parent
-            radius: 3
-            color: strip.theme.card
-        }
-
-        Rectangle {
-            readonly property real ratio: stripList.contentWidth > 0 ? Math.min(1, stripList.width / stripList.contentWidth) : 1
-            readonly property real maxTrack: Math.max(0, hBar.width - width)
-            readonly property real scrollRange: Math.max(1, stripList.contentWidth - stripList.width)
-            width: Math.max(16, Math.round(hBar.width * ratio))
-            height: 4
-            radius: 3
-            color: strip.theme.line
-            x: Math.round(maxTrack * Math.max(0, Math.min(1, stripList.contentX / scrollRange)))
-        }
+        x: strip.width - width
     }
 }

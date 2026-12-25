@@ -697,7 +697,7 @@ func TestBrokenSwitchKeepsConversation(t *testing.T) {
 			t.Fatalf("view = %+v", v)
 		}
 		page := h.mustCall(t, "poll:0:0")
-		if !strings.Contains(page, "Không đổi được mô hình") || strings.Contains(page, "Đã tính lượt") {
+		if !strings.Contains(page, textModelNotChanged) || strings.Contains(page, "vẫn được tính") {
 			t.Fatalf("notice missing or wrong: %s", page)
 		}
 		h.mustCall(t, "reset")

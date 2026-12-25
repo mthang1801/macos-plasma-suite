@@ -11,7 +11,7 @@ Measures total **`plasmashell` private memory (`Private_Dirty`, fallback `Anonym
 - An `ISLAND43` guest raw disk image built by `../../../baseline/render/prepare43.sh` (used with `snapshot=on`, never modified).
 - A writable staging directory `WORK_DIR` (created per run).
 
-`prep-cycles` stages the plasmoid from this repository, copies `TrialChat.qml`, `AgentPanel.qml`, `AiDraft.js` and any `Ai*.qml` files from `../interactive/` (override with `--qml-dir` / `QML_DIR`), and builds the guest broker binary from `island-ai/tests/agyvm` using the `guestcycle` build tag (`guest_panel_test.go`, `TestGuestPanel`). It fails loudly if any of those named files is missing.
+`prep-cycles` stages the plasmoid from this repository, copies `TrialChat.qml`, `AgentPanel.qml`, and all `Ai*.qml` and `Ai*.js` files from `../interactive/` (override with `--qml-dir` / `QML_DIR`), and builds the guest broker binary from `island-ai/tests/agyvm` using the `guestcycle` build tag (`guest_panel_test.go`, `TestGuestPanel`). It fails loudly if any of those named files is missing.
 
 ## Commands
 
@@ -60,6 +60,18 @@ CYCLES=40 "$HARNESS/cycles-verdict" "$WORK/status"
 
 The broker stages real files under `$XDG_RUNTIME_DIR/island-ai`. The microphone and the model list are fixtures: `fake-record` writes noise, so this run says nothing about PipeWire (use `../interactive/run.sh ... voice` for that). A cycle takes about 20 s instead of 12 s.
 
+### Stored conversations
+
+`prep-cycles --history` (not with `--attach`) asks whether the Island grows when the history is used. The guest script stores 200 conversations once, before the baseline, each with four answers (about 40 KiB of Markdown with lists and code blocks). The broker is started again every cycle on the same folder, without a worker and with no agent turn. A cycle opens the AI tab, opens "Lịch sử", scrolls through all 200 rows and back, opens the row menu once, opens another conversation and waits until its blocks stand, then closes and releases as every cycle does.
+
+```bash
+CYCLES=40 "$HARNESS/prep-cycles" --work "$WORK" --history morph
+CYCLES=40 "$HARNESS/vm-cycles" --work "$WORK" --disk "$DISK" --iso "$ISO"
+CYCLES=40 "$HARNESS/cycles-verdict" "$WORK/status"
+```
+
+Each cycle logs `QA_HISTORY <cycle> rows=<n> blocks=<n> menu=<0|1> left=<0|1>`; a stuck one adds `stuck: step=...` with the state of the tab. In the VM a cycle takes about 18 s, some 5 s longer than a plain one (3 cycles in both views: 92 s a run), so 40 cycles take about 13 minutes. With `CYCLES=3` the slope covers two points only, so take such a run as a check of the harness, not of the memory.
+
 ### Diagnostic variants
 
 `prep-variant` calls `prep-cycles` and applies one reversible QML patch and/or `plasmashell` systemd environment drop-in (`overlay/fixture/plasmashell.env`, installed into `/run/systemd/user/plasma-plasmashell.service.d/99-island-variant.conf` by `vm-cycles` and verified from `/proc/<pid>/environ` by `guest-cycles`):
@@ -102,6 +114,13 @@ All primary `cycles-verdict` values are KiB of total `plasmashell` `Private_Dirt
 - `pss_info`, `pss_*`: informational PSS reference metrics (including `pss_file_delta_kib` to spot shared-library sharing shifts); never used for the pass/fail verdict when `SMAPS` lines are present.
 - `session_missing`, `session_locked_cycles`, `display_off_cycles`: from the `SESSION <cycle> locked=<no|yes|unknown> dpms=<On|...>` line printed after every `released` stage. Any cycle without `locked=no dpms=On` fails the run, because the panel was not on screen. `vm-cycles` turns off auto-lock, dimming and display-off in the guest. **Runs from before 22 December 2026 have no such line and were locked from about cycle 18 on (Plasma locks after 5 minutes), so their second-half slopes do not count.**
 - `attach_incomplete_cycles`, `staging_missing`, `staging_left_cycles`: only for `--attach` runs. A run fails when a cycle did not reach 5 items, 5 popups and 0 items left (`QA_ATTACH`), when its `STAGING <cycle> files=N` line is missing, or when a staged file was left behind. A stuck cycle prints the tab state after `stuck:`.
+- `history_incomplete_cycles`: only for `--history` runs. A run fails when a cycle did not log `rows=200`, `blocks` above 0, `menu=1` and `left=0` without `stuck:`.
 - `poller_samples`, `max_pollers_at_closed`: count of running `Timer` / `FrameAnimation` objects inside `aiTrialLoader.item` when collapsed. Must be `0` on every cycle.
 
+The names `kernel`, `initrd` and `baseinit` in `WORK_DIR` belong to `vm-cycles`: it makes them from the ISO for each run, over any file of that name, and removes them (about 1 GB) when it ends, also after a failure or a signal. `status` stays.
+
+Without a VM: `./prep_history_test.sh` (without `--history` the staged files are those of `BASE=<revision>`, default `58d38e5`, the last commit without `--history`), `./vm_cycles_test.sh` (stand-in programs), and `ISLAND_QMLTESTRUNNER=<qmltestrunner> ./history_test.sh` (the driver, the tab and a broker per cycle; about 1 minute).
+
 Run `./verdict_test.sh` to verify `cycles-verdict` against the synthetic fixtures in `testdata/`.
+
+Run `./overlay_test.sh` to verify that `../overlay-ui.sh`, the Island patches of `../interactive/run.sh` and `prep-cycles`, applies to this tree and stops with a message when an anchor is gone.

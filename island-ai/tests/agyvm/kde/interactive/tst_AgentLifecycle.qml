@@ -19,35 +19,9 @@ Item {
     property int currentCycle: -1
     property var postDestroyEvents: []
 
-    QtObject {
+    AiTheme {
         id: stubTheme
-        readonly property bool dark: false
-        readonly property color bg: "#ffffff"
-        readonly property color fg: "#111418"
-        readonly property color sub: "#4b5563"
-        readonly property color card: "#f4f6f9"
-        readonly property color line: "#68707a"
-        readonly property color surface: "#f2f4f7"
-        readonly property color field: "#ffffff"
-        readonly property color button: "#e6e9ef"
-        readonly property color border: "#68707a"
-        readonly property color text: "#111418"
-        readonly property color muted: "#4b5563"
-        readonly property color accent: "#0b57d0"
-        readonly property color accentText: "#ffffff"
-        readonly property color sparkle: "#0f766e"
-        readonly property color chipBg: "#e8ecf2"
-        readonly property color chipBorder: "#b8c0cc"
-        readonly property color userBubble: "#e8f0fe"
-        readonly property color userBorder: "#b8d0fa"
-        readonly property color codeSurface: "#f4f6f9"
-        readonly property color codeHeader: "#e8ecf2"
-        readonly property color codeBorder: "#b8c0cc"
-        readonly property color diffSurface: "#f3f7f5"
-        readonly property color noticeSurface: "#eef1f5"
-        readonly property color errorSurface: "#fef2f2"
-        readonly property color errorBorder: "#b91c1c"
-        readonly property color errorText: "#991b1b"
+        dark: false
     }
 
     // Main host matching tst_TrialGeometry.qml for create/destroy and replay tests.
@@ -123,7 +97,7 @@ Item {
             readonly property int cycleId: scene.currentCycle
             width: 368
             height: 260
-            colors: stubTheme
+            theme: stubTheme
             placeholderText: "test"
             Component.onCompleted: {
                 scene.panelCreated += 1
@@ -199,7 +173,7 @@ Item {
 
         function findPollTimer(chat) {
             for (let i = 0; chat && chat.data && i < chat.data.length; ++i) {
-                if (chat.data[i] instanceof Timer)
+                if (chat.data[i].objectName === "aiPollTimer")
                     return chat.data[i]
             }
             return null
@@ -472,7 +446,7 @@ Item {
 
         // Pins production behavior when a user copies a code snippet and immediately
         // hides the host window while Loader.active remains true: AgentPanel's
-        // copiedReset Timer (1400 ms one-shot UI feedback) must be bounded, never
+        // copiedReset Timer (2000 ms one-shot UI feedback) must be bounded, never
         // repeat/re-arm, and leave zero running timers and a reset "Sao chép" label.
         function test_hidden_window_stops_copy_timer() {
             scene.currentCycle = 0
@@ -495,7 +469,7 @@ Item {
             const btns = findAll(chat, n => n.objectName === "copyCode", [], [])
             compare(btns.length, 1, "Expected one visible copyCode button")
             mouseClick(btns[0], btns[0].width / 2, btns[0].height / 2)
-            tryCompare(btns[0], "text", "Đã chép", 350)
+            tryCompare(btns[0], "text", "Đã sao chép", 350)
 
             subWin.visible = false
             tryCompare(chat, "isShown", false, 500)
@@ -508,9 +482,9 @@ Item {
                 verify(initialRunning[i].interval <= 2000, "Copy feedback timer interval must be bounded (<=2000ms): " + timerDesc(initialRunning[i]))
             }
 
-            // Within the bounded 1400 ms feedback window, all timers stop and label resets.
+            // Within the bounded 2000 ms feedback window, all timers stop and label resets.
             tryVerify(() => findSchedulers(chat, [], []).every(s => !s.running), 2000, "Copy feedback timer must stop within 2 s while hidden")
-            compare(btns[0].text, "Sao chép", "Copy button label must reset to Sao chép rather than staying stuck on Đã chép")
+            compare(btns[0].text, "Sao chép", "Copy button label must reset to Sao chép rather than staying stuck on Đã sao chép")
 
             // Confirm no timer re-arms afterwards.
             for (let step = 0; step < 10; ++step) {
