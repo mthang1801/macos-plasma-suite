@@ -32,6 +32,14 @@ uninstall_bridge_if_present() {
     fi
 }
 
+# Island AI goes with the Island. Its conversations and the sign-in of agy stay.
+if [[ "$TARGET" == "all" || "$TARGET" == "island" ]] &&
+    [[ -f "${XDG_STATE_HOME:-$HOME/.local/state}/island-ai/installed" ]]; then
+    if ! "$SCRIPT_DIR/setup-island-ai.sh" --remove --no-restart; then
+        echo "Island AI is not removed completely. Run scripts/setup-island-ai.sh --remove." >&2
+    fi
+fi
+
 case "$TARGET" in
     all)
         for w in "${ALL_WIDGETS[@]}"; do

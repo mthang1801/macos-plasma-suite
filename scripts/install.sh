@@ -54,5 +54,16 @@ case "$TARGET" in
         ;;
 esac
 
+# Island AI, if setup-island-ai.sh switched it on: the Island above came without the AI tab.
+restore_island_ai() {
+    [[ -f "${XDG_STATE_HOME:-$HOME/.local/state}/island-ai/installed" ]] || return 0
+    if ! "$SCRIPT_DIR/setup-island-ai.sh" --restore-tab; then
+        echo "Island AI: the AI tab is not back; the Island is installed without it." >&2
+    fi
+}
+if [[ "$TARGET" == "all" || "$TARGET" == "island" ]]; then
+    restore_island_ai
+fi
+
 echo "Done! Add the widget via Plasma Edit Mode (Add Widgets) without restarting your OS."
 

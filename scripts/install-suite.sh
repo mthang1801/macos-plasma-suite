@@ -398,6 +398,7 @@ restart_plasmashell_if_requested() {
 if [[ "$DO_UNINSTALL" -eq 1 ]]; then
     if [[ "$DRY_RUN" -eq 1 ]]; then
         echo "[DRY-RUN] Would uninstall all macOS Liquid Glass widgets + dock-pin-bridge via scripts/uninstall.sh all"
+        echo "[DRY-RUN] Would remove the AI tab (Island AI) with them, if switched on, keeping its conversations"
         echo "[DRY-RUN] Would uninstall Phone Continuity user service via scripts/setup-continuity.sh --uninstall"
         echo "[DRY-RUN] Would uninstall macosglass-agent via scripts/setup-agent.sh --uninstall"
         exit 0
