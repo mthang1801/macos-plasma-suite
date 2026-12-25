@@ -29,7 +29,8 @@ func fakeVoice(t *testing.T, body string) []string {
 
 func eventuallyVoice(t *testing.T, cond func() bool) {
 	t.Helper()
-	for deadline := time.Now().Add(2 * time.Second); !cond(); time.Sleep(time.Millisecond) {
+	// Parts of the suite run side by side, which slows each of them.
+	for deadline := time.Now().Add(10 * time.Second); !cond(); time.Sleep(time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatal("voice condition timed out")
 		}
@@ -432,9 +433,13 @@ func TestVoiceLimitRace(t *testing.T) {
 		t.Run(verb, func(t *testing.T) {
 			// The last sample has arrived and the recorder is waiting for the
 			// process to exit. Hold it here so the verb really races the limit.
+			// head may still be ending when the signal comes: its death must not
+			// end the script, or nothing holds.
 			marker := filepath.Join(t.TempDir(), "interrupt")
-			h := voiceReady(t, "trap 'echo stopping > "+marker+"' INT\nhead -c 3840000 /dev/zero\nwhile :; do :; done")
-			h.tr.recorder.KillTimeout = 200 * time.Millisecond
+			h := voiceReady(t, "trap 'echo stopping > "+marker+"' INT\nhead -c 3840000 /dev/zero || :\nwhile :; do :; done")
+			// The longest the recorder allows: on a busy machine a shorter hold
+			// ends before the shell has said so or the test has acted.
+			h.tr.recorder.KillTimeout = time.Second
 			h.mustCall(t, "rec-start")
 			eventuallyVoice(t, func() bool { _, err := os.Stat(marker); return err == nil })
 			if !h.tr.recorder.Status().Active {

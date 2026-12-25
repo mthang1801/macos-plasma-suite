@@ -163,7 +163,8 @@ func (t *Broker) startRunLocked() {
 	n := s.run
 	s.idle = s.after(startLimit, func() { t.overdue(n) })
 	s.done.Add(1)
-	go t.drive(ctx, cancel, n)
+	// The run and a removal share the home: the removal is stopped and waited for.
+	go t.drive(ctx, cancel, n, t.stopCleanLocked())
 }
 
 // overdue gives up run n if it is not ready yet.
@@ -209,13 +210,25 @@ func (t *Broker) startWithin(ctx context.Context) (*Run, error) {
 	return nil, ctx.Err()
 }
 
-// drive is one run from Start to Wait.
-func (t *Broker) drive(ctx context.Context, cancel context.CancelFunc, n int) {
+// drive is one run from Start to Wait. Start comes after cleaned, if set, is
+// closed.
+func (t *Broker) drive(ctx context.Context, cancel context.CancelFunc, n int, cleaned <-chan struct{}) {
 	defer t.sup.done.Done()
 	defer cancel()
 	failure := "transport"
 	var refused *Refused
-	run, err := t.startWithin(ctx)
+	var run *Run
+	var err error
+	if cleaned != nil {
+		select {
+		case <-cleaned:
+		case <-ctx.Done():
+			err = ctx.Err()
+		}
+	}
+	if err == nil {
+		run, err = t.startWithin(ctx)
+	}
 	if errors.As(err, &refused) {
 		failure = refused.Word
 	}
@@ -341,6 +354,7 @@ func (t *Broker) settle(failure string, refused *Refused) {
 	if t.view.State != "closed" && t.pending == nil && t.opening == nil && t.live == nil {
 		t.view.State = t.restingLocked()
 	}
+	t.kickCleanLocked() // if no run follows, the home is free
 	t.mu.Unlock()
 	if answering {
 		t.endLiveAnswer(t.cutAnswerNotice())

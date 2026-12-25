@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -125,6 +126,13 @@ func tryProxy() {
 // place; "rewrites" reads them and then writes over them; "noversion" says no
 // version number; "banner" says much before it; "hang" answers nothing; "stubborn" heeds no signal, forks and never ends; "leaves" ends at once
 // and leaves such children behind.
+// A run keeps a conversation in several places of .gemini/island, by the ID of
+// its session, a UUID; with "oddids" the ID is none. "conversations clean" is as
+// agy 1.6.4 was found to be: it takes no other flags, knows only the folder
+// .gemini/antigravity-cli, takes an ID for the beginning of one, fails for one
+// that begins none or several, and leaves some of what carries the ID.
+// "refusesclean" removes nothing and fails, "hangclean" never ends and "hangone"
+// does so for an ID that begins with "dead".
 // It exits without the runtime's last steps: a binary built with -race sleeps a
 // second in them, and nothing reads what it would report from the sandbox.
 func RunAgy() {
@@ -160,6 +168,10 @@ func RunAgy() {
 		}
 		syscall.Exit(0)
 	}
+	// Any other flag or argument: "flags provided but not defined".
+	if n := len(os.Args); n == len(cleanArgs)+2 && slices.Equal(os.Args[1:n-1], cleanArgs) {
+		syscall.Exit(cleanCopy(how, os.Args[n-1]))
+	}
 	if len(os.Args) < 2 || os.Args[1] != "acp" {
 		syscall.Exit(2)
 	}
@@ -184,6 +196,77 @@ func RunAgy() {
 	}
 	serveACP(how)
 	syscall.Exit(0)
+}
+
+// The one way "conversations clean" can be called: it has no flags that name a
+// folder, as "acp" does.
+var cleanArgs = []string{"conversations", "clean", "--yes"}
+
+// The names a CLI may keep of a conversation, below its folder. "conversations
+// clean" removes the first four and leaves the rest.
+var keptNames = []string{"conversations/%s.db", "conversations/%s.db-wal", "conversations/%s.db-shm", "annotations/%s.pbtxt",
+	"brain/%s/transcript", "implicit/%s.pb", "log/%s.log"}
+
+// keepCopy writes what a CLI may keep of a conversation, the way "acp" with
+// Island's flags does.
+func keepCopy(id, text string) {
+	for _, name := range keptNames {
+		path := filepath.Join(os.Getenv("HOME"), ".gemini", "island", fmt.Sprintf(name, id))
+		_ = os.MkdirAll(filepath.Dir(path), 0700)
+		_ = os.WriteFile(path, []byte(text), 0600)
+	}
+}
+
+// cleanCopy removes the conversation id, after noting what it can reach from
+// where it runs.
+func cleanCopy(how, id string) int {
+	home := os.Getenv("HOME")
+	folder := filepath.Join(home, ".gemini", "antigravity-cli")
+	var cards []string
+	interfaces, _ := net.Interfaces()
+	for _, i := range interfaces {
+		cards = append(cards, i.Name)
+	}
+	names := func(dir string) (all []string) {
+		entries, _ := os.ReadDir(dir)
+		for _, e := range entries {
+			all = append(all, e.Name())
+		}
+		return all
+	}
+	_, link := os.Lstat("/link")
+	_, settings := os.ReadFile(folder + "/settings.json")
+	_ = os.WriteFile(folder+"/cleanenv", fmt.Appendf(nil, "bus=%q proxy=%q link=%t cards=%v home=%v gemini=%v settings=%t\n",
+		os.Getenv("DBUS_SESSION_BUS_ADDRESS"), os.Getenv("HTTPS_PROXY"), link == nil, cards,
+		names(home), names(home+"/.gemini"), settings == nil), 0600)
+	if f, err := os.OpenFile(folder+"/argv", os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0600); err == nil {
+		_, _ = fmt.Fprintln(f, strings.Join(os.Args[1:], " "))
+		_ = f.Close()
+	}
+	switch {
+	case how == "hangclean" || how == "hangone" && strings.HasPrefix(id, "dead"):
+		time.Sleep(time.Hour)
+	case how == "refusesclean":
+		return 1
+	}
+	var found []string
+	for _, name := range names(folder + "/conversations") {
+		kind := filepath.Ext(name)
+		name = strings.TrimSuffix(name, kind)
+		if (kind == ".db" || kind == ".pb") && strings.HasPrefix(name, id) && !slices.Contains(found, name) {
+			found = append(found, name)
+		}
+	}
+	if len(found) != 1 {
+		fmt.Fprintf(os.Stderr, "Error: conversation %q not found\n", id)
+		return 1
+	}
+	id = found[0]
+	for _, name := range keptNames[:4] {
+		_ = os.Remove(filepath.Join(folder, fmt.Sprintf(name, id)))
+	}
+	_ = os.Remove(folder + "/conversations/" + id + ".pb")
+	return 0
 }
 
 // noteCall keeps how the stand-in was called: in its home, if that takes it, and
@@ -256,7 +339,12 @@ func serveACP(how string) {
 			id := f.Params.SessionID
 			if id == "" {
 				sessions++
-				id = "session-" + strconv.Itoa(sessions)
+				// Unlike that of another run, whose conversations share the home.
+				now := time.Now().UnixNano()
+				id = fmt.Sprintf("%08x-%04x-4000-8000-%012x", uint32(now>>32), uint16(sessions), uint32(now))
+				if how == "oddids" {
+					id = "session-" + strconv.FormatInt(now, 36) + "-" + strconv.Itoa(sessions)
+				}
 			}
 			reply(f.ID, map[string]any{"sessionId": id, "configOptions": options})
 		case "session/set_config_option":
@@ -269,6 +357,7 @@ func serveACP(how string) {
 			// What a CLI may leave in its home and on its error stream.
 			_ = os.WriteFile(os.Getenv("HOME")+"/said", []byte(text), 0600)
 			fmt.Fprintln(os.Stderr, text)
+			keepCopy(f.Params.SessionID, text)
 			tryProxy()
 			update(f.Params.SessionID, map[string]any{"sessionUpdate": "tool_call", "toolCallId": "1", "kind": "read", "title": text, "content": []any{}})
 			update(f.Params.SessionID, map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "Đáp: " + text}})

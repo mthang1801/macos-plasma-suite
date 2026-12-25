@@ -769,6 +769,7 @@ func (t *Broker) hold(alive context.Context, bus *dbus.Conn, historyDir string, 
 		now = time.Now
 	}
 	t.openHistory(historyDir, now)
+	t.loadCopies()
 	defer func() {
 		// A sign-out that is not on disk must not end like one that is.
 		if !t.closeHistory() && code == 0 {

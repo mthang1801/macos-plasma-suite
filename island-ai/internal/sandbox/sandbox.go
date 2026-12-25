@@ -45,6 +45,9 @@ type Paths struct {
 	Egress string // the folder with the sockets; "" is no way out
 	// AgyFile, if set, is Agy as it was opened, and is what the sandbox gets.
 	AgyFile *os.File
+	// Store, if set, is a folder of the CLI's that is bound where
+	// "conversations" looks, and nowhere else.
+	Store string
 }
 
 // The descriptors bwrap is given, in the order of ExtraFiles.
@@ -80,6 +83,9 @@ func Command(ctx context.Context, p Paths, door bool, args ...string) *exec.Cmd 
 		options = append(options, "--tmpfs", InnerHome)
 	} else {
 		options = append(options, "--bind", p.Home, InnerHome)
+	}
+	if p.Store != "" {
+		options = append(options, "--bind", p.Store, InnerHome+"/.gemini/antigravity-cli")
 	}
 	if p.AgyFile != nil {
 		options = append(options, "--ro-bind-fd", strconv.Itoa(fdAgy), Agy)

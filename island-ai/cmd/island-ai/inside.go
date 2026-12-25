@@ -13,12 +13,16 @@ import (
 )
 
 // inside is the program in the sandbox: "run MODEL EFFORT" drives the CLI for
-// the helper over stdin and stdout, "probe" is the check of a new CLI.
+// the helper over stdin and stdout, "probe" is the check of a new CLI and
+// "clean" removes its copies of deleted conversations.
 func inside(args []string, out io.Writer) int {
 	switch {
 	case len(args) == 2 && args[0] == "probe":
 		sandbox.EndWithMaker()
 		return sandbox.Probe(args[1], out)
+	case len(args) > 2 && args[0] == "clean":
+		sandbox.EndWithMaker()
+		return sandbox.CleanInside(args[1:], out)
 	case len(args) == 3 && args[0] == "run":
 		sandbox.EndWithMaker()
 		if err := work(args[1], args[2], out); err != nil {

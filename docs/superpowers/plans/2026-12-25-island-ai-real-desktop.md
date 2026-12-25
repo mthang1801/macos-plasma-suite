@@ -150,7 +150,7 @@ func Verify(ctx context.Context, p Paths, last string) (id string, err error) //
 
 **Files:** `internal/broker/history.go`, `internal/sandbox/clean.go` with test, `ui/AiHistoryBar.qml`, `docs/island-ai/privacy.md`.
 
-- [ ] After a conversation is deleted, `agy --gemini-dir=.gemini --app-data-dir=island conversations clean --yes <ACP id>` runs in the sandbox without network and with the door closed, then the home is searched for names that contain the ID. What is left is reported by count.
+- [ ] After a conversation is deleted, `agy conversations clean --yes <ACP id>` runs in the sandbox without network and with the door closed. That command takes no `--gemini-dir`/`--app-data-dir` (agy 1.6.4 refuses them) and looks only in `$HOME/.gemini/antigravity-cli`, so the folder `.gemini/island` is bound there, over an empty home. `agy` takes an ID as a prefix, so it runs only for an ID that is a full UUID. It leaves other files that carry the ID: Island removes those names (nothing read, no link followed), unless the command failed and still has the conversation. Then the home is searched for names that contain the ID. What is left is reported by count.
 - [ ] IDs wait in `StateDir/island-ai/clean.json` until it worked, also across restarts: `TestCleanIsRetried`. Undo of an archive never triggers it.
 - [ ] If something is left, the tab says **Bản sao của agy chưa xóa hết. Ngắt kết nối sẽ xóa toàn bộ.** Whether the real `agy` accepts these options and leaves nothing is proven in spec step 4; until then the privacy page says so.
 
@@ -176,6 +176,10 @@ Agreed with the session that owns the installer on 25 December 2026 (one call ea
 - [ ] A stand-in `agy` (ACP on stdin and stdout, `--version`, `login --status`, `conversations clean`, needs an item in the password store) is installed at `~/.local/bin/agy` in the VM. The real setup script installs the product. No kernel words reach the product.
 - [ ] Scripted run, each step with a fixed line of result: first start without a new login; answer with the tab closed and its notification; helper killed in a turn, a recording, an export; full disk; network off and on; suspend; home with 5,000 files; `agy` replaced; wallet locked; release after a shortened time; remove; install again.
 - [ ] 40 memory cycles, helper alone, CLI released: numbers against the targets.
+
+Also from the reviews of Tasks 6 to 8: KWallet locked, with its service running and not yet started; **Mở** with two screens opens one Island; the notification with Do Not Disturb and after a restart of plasmashell in an answer; a browser started from the sign-in window outlives Konsole; closing the tab starts no helper that was stopped; Fusion and scales 1.5 and 2; setup and removal with real `kpackagetool6`, a masked unit, `kill -9` and power-off half way, a full disk, and removal from a text console.
+
+Spec step 4, with the owner, before the first deletion of a real conversation: the ID in the history file is a full UUID and `cli/.gemini/island/conversations/<ID>.db` (or `.pb`) exists; list all names with that ID. After the deletion: none left, no `clean=unseen` in the log (if there is one: delete nothing more until it is clear how `agy` names its files), a rare word of the conversation is nowhere in the CLI home, the other conversation goes on. Also: what `agy login` does when already signed in and how it opens the browser.
 
 ### Task 10: Documents and report
 

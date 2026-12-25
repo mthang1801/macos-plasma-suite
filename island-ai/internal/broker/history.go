@@ -83,6 +83,8 @@ type ChatView struct {
 	Version   string     `json:",omitempty"` // of an agy that failed its check
 	Says      string     `json:",omitempty"` // the helper's sentence about the trouble
 	Hint      string     `json:",omitempty"` // how to finish signing in
+	Unclean   bool       `json:",omitempty"` // the CLI still has something of a deleted conversation
+	Cleaning  bool       `json:",omitempty"` // it is being removed now
 }
 
 // pendingTurn is an accepted text that the worker has not been given yet.
@@ -159,6 +161,7 @@ type histStore interface {
 	DeleteAll() error
 	ExportMarkdown(ctx context.Context, chat, path string) (damaged int, err error)
 	ExportZip(ctx context.Context, chats []string, path string, progress func(done, total int)) (history.ZipReport, error)
+	Sessions(chats []string, all bool) ([]history.Named, bool)
 	LockProfile() error
 	Close() error
 }
@@ -235,6 +238,7 @@ func (t *Broker) chatViewLocked() *ChatView {
 	if t.desk != nil {
 		now := t.troubleViewLocked()
 		v.Desktop, v.Trouble, v.Says, v.Version = true, now.word, now.says, now.version
+		v.Unclean, v.Cleaning = t.uncleanLocked(), t.desk.clean.busy
 	}
 	if t.live != nil && t.live.asked != nil {
 		v.Live = t.live.asked.p.chat
@@ -2444,12 +2448,19 @@ func (t *Broker) deleteChats(raw string, deleteAll bool) (string, *dbus.Error) {
 	t.dropReadsLocked(ids, deleteAll)
 	defer t.unmarkMutating(ids, deleteAll)
 	t.mu.Unlock()
+	unkept := t.queueCopies(store, ids, deleteAll) // before the files go
 	var err error
 	if deleteAll {
 		err = store.DeleteAll()
 	} else {
 		err = store.Delete(ids)
 	}
+	if unkept {
+		t.keepCopies()
+	}
+	t.mu.Lock()
+	t.kickCleanLocked()
+	t.mu.Unlock()
 	if !mayHaveChanged(err, false) {
 		return "", historyErr(err)
 	}

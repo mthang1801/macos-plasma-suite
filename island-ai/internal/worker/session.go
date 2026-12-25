@@ -751,3 +751,10 @@ type silenceTimer interface {
 }
 
 var afterFunc = func(d time.Duration, f func()) silenceTimer { return time.AfterFunc(d, f) }
+
+// SafeSessionID reports that s can name a CLI session on a command line and in a
+// search of file names: the characters of SafeModelValue, beginning with a
+// letter or digit, so that it is no option, no path and no pattern.
+func SafeSessionID(s string) bool {
+	return SafeModelValue(s) && s[0] != '-' && s[0] != '.' && s[0] != '_'
+}

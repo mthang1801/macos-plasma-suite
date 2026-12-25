@@ -14,6 +14,9 @@ import (
 type Desktop struct {
 	Forget func() error                // removes the folder of the CLI
 	SignIn func(context.Context) error // opens a window to sign in, returns once it is closed
+	// Clean removes the CLI's copies, while no CLI runs, and says which are gone
+	// for good. It returns soon after ctx ends.
+	Clean func(ctx context.Context, copies []Copy) (gone []bool)
 }
 
 // A tab that has not been heard from for this long is not seen.
@@ -34,6 +37,7 @@ type desk struct {
 	unfinished bool       // the CLI's folder is still there
 	trouble    trouble    // of the last start; under mu
 	signing    bool       // the sign-in window is open; under mu
+	clean      cleaning   // the copies of deleted conversations (clean.go)
 }
 
 // dispatchDesktop takes "seen:" and notes that a tab is there.
@@ -54,6 +58,12 @@ func (t *Broker) dispatchDesktop(request string) (handled bool, reply string, de
 			return true, "", busError("InvalidAction")
 		}
 		t.signInLocked()
+		data, _ := json.Marshal(t.copyView())
+		return true, string(data), nil
+	case "clean-close":
+		t.closeUnclean()
+		t.mu.Lock()
+		defer t.mu.Unlock()
 		data, _ := json.Marshal(t.copyView())
 		return true, string(data), nil
 	case "logout":

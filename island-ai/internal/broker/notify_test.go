@@ -24,7 +24,7 @@ type noteServer struct {
 	conn   *dbus.Conn
 	calls  chan noteCall
 	closed chan uint32
-	last   uint32 // only Notify writes it, one call at a time
+	last   uint32       // only Notify writes it, one call at a time
 	slow   atomic.Int64 // how long Notify takes to answer
 }
 

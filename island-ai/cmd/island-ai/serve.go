@@ -114,7 +114,7 @@ func serve(errs io.Writer) int {
 		ReleaseAfter: broker.ReleaseAfter,
 		Log:          h.log,
 		Start:        h.start,
-		Desktop:      &broker.Desktop{Forget: h.forget, SignIn: h.signIn},
+		Desktop:      &broker.Desktop{Forget: h.forget, SignIn: h.signIn, Clean: h.clean},
 	}).Serve(ctx)
 }
 

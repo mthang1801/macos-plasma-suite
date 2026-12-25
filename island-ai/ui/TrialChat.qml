@@ -43,6 +43,12 @@ Item {
     property string trouble: ""
     property string troubleSays: ""
     property string troubleVersion: ""
+    // The CLI still has something of a deleted conversation, or the helper is
+    // removing it just now.
+    property bool unclean: false
+    property bool cleaning: false
+    property int uncleanPollMs: 30000 // a later try may have worked
+    readonly property string uncleanText: "Bản sao của agy chưa xóa hết. Ngắt kết nối sẽ xóa toàn bộ."
     // How to finish signing in, as whoever runs the sign-in puts it.
     property string loginHint: ""
     // That broker went while the page was up. Only an action of the user asks for
@@ -234,6 +240,9 @@ Item {
     readonly property bool troubleLocks: trouble !== "" && trouble !== "timeout" && trouble !== "memory"
     // An empty conversation says it on the page, one with messages in a strip.
     readonly property bool troubleOnPage: troubleSpec !== null && panel.isEmptyState && panel.greets
+    // Under a conversation or an empty page, and it blocks nothing.
+    readonly property var uncleanSpec: !desktop || !unclean || phase === "disconnected" ? null
+        : { kind: "warning", text: uncleanText, actions: [{ text: "Đóng", run: () => chat.enqueue("clean-close") }] }
     readonly property var stripSpec: {
         const startNew = [{ text: "Bắt đầu cuộc mới", primary: true, run: () => chat.newChat(true) }]
         // Only the interrupted session's button takes the place of one in the dock.
@@ -277,7 +286,7 @@ Item {
             return { kind: "warning", text: "Phiên cũ đã kết thúc. Bạn vẫn đọc được cuộc trò chuyện này.", actions: startNew }
         if (phase === "interrupted" && !pageOwed && (panel.errorNoticeRow < 0 || held))
             return interrupted
-        return waitingStripSpec
+        return waitingStripSpec || uncleanSpec
     }
     property bool morePending: false
     property bool hasHydrated: false
@@ -537,6 +546,8 @@ Item {
             chat.trouble = p.Trouble || ""
             chat.troubleSays = p.Says || ""
             chat.troubleVersion = p.Version || ""
+            chat.unclean = p.Unclean === true
+            chat.cleaning = p.Cleaning === true
             chat.loginHint = p.Hint || ""
             chat.starting = p.Starting === true
             // The phase first, so that the composer is not locked in between.
@@ -2028,8 +2039,10 @@ Item {
             pollTimer.interval = 40
         else if (exporter.running)
             pollTimer.interval = 250
-        else if (phase === "login" || phase === "connecting" || starting || trouble === "signing-in")
+        else if (phase === "login" || phase === "connecting" || starting || trouble === "signing-in" || cleaning)
             pollTimer.interval = 900
+        else if (unclean)
+            pollTimer.interval = uncleanPollMs
         else
             return
         pollTimer.start()
@@ -2063,6 +2076,8 @@ Item {
         panel.awaitedNotice = ""
         AiDraft.unsaidView = 0
         phase = "offline"
+        unclean = false
+        cleaning = false
         brokerConnected = false
         viewNo = 0
         chatTitle = ""
@@ -2123,6 +2138,8 @@ Item {
             showDraft(AiDraft.applyLoseTurn(composing))
         phase = "ready"
         starting = false
+        unclean = false // "Đóng" would start the helper for nothing
+        cleaning = false
         morePending = false
         pageOwed = false
         pollOwed = false

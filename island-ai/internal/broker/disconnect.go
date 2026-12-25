@@ -105,6 +105,7 @@ func (t *Broker) disconnect() (string, *dbus.Error) {
 	t.cancelExportLocked()
 	t.closeNoteLocked()
 	t.loseLocked(s.run, true)
+	t.stopCleanLocked()
 	t.mu.Unlock()
 	t.writeMark()
 	t.cancelVoice()
@@ -115,6 +116,9 @@ func (t *Broker) disconnect() (string, *dbus.Error) {
 	t.histMu.Lock()
 	defer t.histMu.Unlock()
 	t.endExport()
+	if removed { // and with it every copy that waited
+		t.dropCopies()
+	}
 	t.mu.Lock()
 	d.unfinished, d.trouble = !removed, trouble{}
 	dir, paths := t.takeStageCleanupLocked()
@@ -152,6 +156,7 @@ func (t *Broker) connect() (string, *dbus.Error) {
 		if id, kept = cliID(t.prefDir); !kept {
 			t.log("cli-id=unavailable")
 		}
+		t.dropCopies() // the home is gone
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()

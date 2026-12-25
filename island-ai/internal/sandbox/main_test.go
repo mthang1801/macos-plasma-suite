@@ -46,6 +46,9 @@ func inner(args []string) int {
 	case len(args) == 1 && args[0] == "alg":
 		fmt.Println(errName(algSocket()))
 		return 0
+	case len(args) > 2 && args[0] == "worker" && args[1] == "clean":
+		EndWithMaker()
+		return CleanInside(args[2:], os.Stdout)
 	case len(args) == 3 && args[0] == "worker" && args[1] == "probe":
 		EndWithMaker()
 		return Probe(args[2], os.Stdout)

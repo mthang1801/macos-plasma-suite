@@ -38,7 +38,31 @@ In the trial VM, all of this is lost when the [VM closes](README.md#limits-of-th
 ## Deleting
 
 * Delete one, several or all conversations in the [history](history.md). The file is removed at once. It is not overwritten first.
-* Deleting does not touch downloaded files, the CLI or Google. To remove data at Google, use your Google account.
+* Deleting does not touch downloaded files or Google. To remove data at Google, use your Google account.
+* In the trial it does not touch the CLI either: the CLI's temporary home goes with the session.
+
+## The CLI's own copy (real desktop, not released yet)
+
+On the real desktop `agy` has a home of its own, `$XDG_STATE_HOME/island-ai/cli`, and keeps a copy of every conversation in it. Deleting in Island also removes that copy.
+
+**How far this is proven:** tried with `agy` 1.6.4 and **made-up files**: `agy` removes the conversation it is given, and Island removes the rest that carries its name. **It has not been tried with a real conversation.** Until it has, expect that a copy may stay.
+
+What is deleted:
+
+1. Island's own file, at once.
+2. Then, once no run of the CLI is on, Island runs `agy conversations clean` for that conversation, in a sandbox with no network, with the password store closed, and with `agy`'s folder as the only part of its home. It does so only for an ID that is a full UUID, as `agy` takes anything shorter as the beginning of an ID and could remove another conversation. A message you send goes first: the removal is stopped and done later.
+3. `agy` leaves some files. Island then removes every file and folder in the CLI's home **whose name** contains the ID. It does not open them. It leaves them where `agy` failed and still has the conversation.
+4. Island looks once more for names that contain the ID.
+
+What may stay:
+
+* If a name with that ID is still there, or the removal could not be tried, the tab says **Bản sao của agy chưa xóa hết. Ngắt kết nối sẽ xóa toàn bộ.** Island tries again after 1 minute, 10 minutes, 1 hour and then every 6 hours while its helper runs, and when the helper starts next. It does not start the helper for this. **Đóng** hides the notice; it does not remove anything.
+* Text inside a database, a log or any other file that other conversations share, or whose name does not carry the ID. A search of names cannot see it.
+* Google's copy, and files you have downloaded.
+
+**Ngắt kết nối** removes the whole home of the CLI, and with it everything above except Google's copy and your downloads.
+
+The IDs that are waiting are kept in `$XDG_STATE_HOME/island-ai/clean.json` (mode `0600`): the ID of the CLI session and of Island's conversation, no text. The file is removed when nothing waits.
 
 ## Signing out
 
