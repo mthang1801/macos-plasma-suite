@@ -546,6 +546,24 @@ stop_helper() {
     fi
 }
 
+# systemd counts the starts of plasmashell: the fourth within a minute is refused and
+# leaves it stopped. reset-failed clears the count.
+forget_starts() { ctl reset-failed plasma-plasmashell.service >/dev/null 2>&1 || true; }
+
+restart_plasma() { # 1 when the old Plasma still runs; ends the run when none does
+    forget_starts
+    if ctl restart plasma-plasmashell; then return 0; fi
+    warn "That failed."
+    if ctl is-active --quiet plasma-plasmashell.service; then return 1; fi
+    forget_starts
+    if ctl start plasma-plasmashell; then return 0; fi
+    warn "Plasma is not running. Start it with:" \
+        "  systemctl --user reset-failed plasma-plasmashell" \
+        "  systemctl --user start plasma-plasmashell"
+    PHASE="told"
+    exit 1
+}
+
 offer_restart() { # 1 when the tab was there before
     local later=()
     if ((${1:-0})); then later=("Until Plasma restarts, the AI tab may not work."); fi
@@ -556,8 +574,7 @@ offer_restart() { # 1 when the tab was there before
     if ctl is-active --quiet plasma-plasmashell.service && ((NO_RESTART == 0)); then
         if ((YES)) || { [[ -t 0 ]] && ask "Restart Plasma now? The panels disappear for a moment."; }; then
             say "Restarting Plasma..."
-            if ctl restart plasma-plasmashell; then return; fi
-            warn "That failed."
+            if restart_plasma; then return; fi
         fi
     fi
     say "Restart Plasma to load it:" "  $RESTART" "${later[@]}"

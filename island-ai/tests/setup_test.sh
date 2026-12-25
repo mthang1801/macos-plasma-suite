@@ -41,6 +41,10 @@ TESTS=(
     update_keeps_edited_files
     custom_folders_with_spaces
     restart_is_only_asked_for
+    four_switches_leave_plasma_running
+    a_failed_restart_starts_plasma
+    plasma_that_does_not_start_is_said
+    a_refused_restart_leaves_the_command
     two_at_once
     status_changes_nothing
     fault_at_every_call_of_an_install
@@ -301,6 +305,24 @@ case \$1 in
         if [[ -e \$bus ]]; then echo "stop: the bus file is there" >>$log; else echo "stop: the bus file is gone" >>$log; fi
         if [[ -e $ctl/stop-fails ]]; then echo "Job failed" >&2; exit 1; fi
         /usr/bin/rm -f -- "$T/ctl/active/\${@: -1}" ;;
+    reset-failed)
+        [[ ! -e $ctl/reset-fails ]] || exit 1
+        [[ \${2%.service} != plasma-plasmashell ]] || /usr/bin/rm -f -- "$ctl/plasma-starts" ;;
+    start | restart)
+        # plasmashell as systemd has it here: StartLimitBurst=3. All calls of a test
+        # count as made within the minute.
+        [[ \${2%.service} == plasma-plasmashell ]] || exit 0
+        running="$ctl/active/plasma-plasmashell.service"
+        if [[ \$1 == start && -e \$running ]]; then exit 0; fi
+        if [[ \$1 == restart && -e $ctl/restart-refused ]]; then echo "Refused" >&2; exit 1; fi
+        /usr/bin/rm -f -- "\$running"
+        if [[ -e $ctl/plasma-broken || (\$1 == restart && -e $ctl/restart-fails) ]]; then
+            echo "Job failed" >&2; exit 1
+        fi
+        echo >>"$ctl/plasma-starts"
+        mapfile -t starts <"$ctl/plasma-starts"
+        if ((\${#starts[@]} > 3)); then echo "Start request repeated too quickly" >&2; exit 1; fi
+        : >"\$running" ;;
 esac
 exit 0
 EOF
@@ -713,6 +735,62 @@ EOF
         says "Restart Plasma now?"
         if [[ $answer == y ]]; then called '^systemctl --user restart plasma-plasmashell'; else not_called '^systemctl .*restart'; fi
     done
+}
+
+test_four_switches_leave_plasma_running() {
+    island
+    local running="$T/ctl/active/plasma-plasmashell.service" round
+    touch "$running"
+    for round in 1 2; do
+        setup --yes
+        status_is 0
+        [[ -e $running ]] || fail "no Plasma after switching on, round $round"
+        setup --remove --yes
+        status_is 0
+        [[ -e $running ]] || fail "no Plasma after switching off, round $round"
+        says_not "That failed."
+    done
+}
+
+test_a_failed_restart_starts_plasma() {
+    island
+    local running="$T/ctl/active/plasma-plasmashell.service"
+    touch "$running" "$T/ctl/restart-fails" "$T/ctl/reset-fails"
+    setup --yes
+    status_is 0
+    called '^systemctl --user start plasma-plasmashell'
+    [[ -e $running ]] || fail "no Plasma"
+    says_not "Plasma is not running"
+    says_not "Restart Plasma to load it"
+}
+
+test_plasma_that_does_not_start_is_said() {
+    island
+    local running="$T/ctl/active/plasma-plasmashell.service" change
+    touch "$T/ctl/plasma-broken"
+    for change in "" --remove; do
+        touch "$running" # as if the owner had started it again
+        setup $change --yes
+        status_is 1
+        says "Plasma is not running"
+        grep -qxF -- "  systemctl --user reset-failed plasma-plasmashell" <<<"$OUT" || fail "no reset-failed line"
+        grep -qxF -- "  systemctl --user start plasma-plasmashell" <<<"$OUT" || fail "no start line"
+        says_not "Restart Plasma to load it"
+        says_not "The change itself"
+        says_not "stopped while"
+        if [[ -z $change ]]; then check_on; else check_off; fi
+    done
+}
+
+test_a_refused_restart_leaves_the_command() {
+    island
+    touch "$T/ctl/active/plasma-plasmashell.service" "$T/ctl/restart-refused"
+    setup --yes
+    status_is 0
+    says "Restart Plasma to load it:"
+    says "  systemctl --user restart plasma-plasmashell"
+    says_not "Plasma is not running"
+    not_called '^systemctl --user start '
 }
 
 test_two_at_once() {
