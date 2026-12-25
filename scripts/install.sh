@@ -58,7 +58,7 @@ esac
 restore_island_ai() {
     [[ -f "${XDG_STATE_HOME:-$HOME/.local/state}/island-ai/installed" ]] || return 0
     if ! "$SCRIPT_DIR/setup-island-ai.sh" --restore-tab; then
-        echo "Island AI: the AI tab is not back; the Island is installed without it." >&2
+        echo "Island AI: restoring the AI tab did not end cleanly; see above, or run scripts/setup-island-ai.sh --status." >&2
     fi
 }
 if [[ "$TARGET" == "all" || "$TARGET" == "island" ]]; then

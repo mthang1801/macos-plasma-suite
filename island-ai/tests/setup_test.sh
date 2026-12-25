@@ -105,6 +105,10 @@ TESTS=(
     kill_while_the_old_files_come_back
     ctrl_c_while_old_copies_are_deleted
     copy_is_synced_before_it_counts
+    island_is_synced_before_install_sh_ends_a_repair
+    ctrl_c_after_the_change_is_made
+    ctrl_c_while_the_history_is_deleted_without_a_list
+    uninstall_sh_with_an_island_that_may_be_incomplete
 )
 
 # Plain tools are links. These ones can also be made to fail, see hook below.
@@ -1130,7 +1134,8 @@ test_install_sh_leaves_five_tabs_for_another_version() {
     in_env install.sh island
     status_is 0
     says "isTabEnabled"
-    says "without it"
+    says "restoring the AI tab did not end cleanly; see above, or run scripts/setup-island-ai.sh --status."
+    says_not "the AI tab is not back"
     says "Done!"
     check_plain_island
     no_work_folders
@@ -1176,6 +1181,9 @@ test_uninstall_sh_goes_on_after_a_failure() {
     in_env uninstall.sh island
     status_is 0
     says "setup-island-ai.sh --remove"
+    says "what it said above"
+    says "If anything of it is left, run scripts/setup-island-ai.sh --remove."
+    says_not "not removed completely"
     says "Removed com.macosglass.island"
     gone "$WIDGET"
 }
@@ -1309,6 +1317,8 @@ test_removes_after_a_kill_inside_kpackagetool() {
             setup --remove
             status_is 0
             says "put back from the saved copy"
+            says "installed again since"
+            says "scripts/install.sh island"
             says "back as it was before the setup"
             says_not "five tabs"
             check_whole_plain
@@ -1327,6 +1337,7 @@ test_setup_after_a_kill_inside_kpackagetool() {
             killed_in_kpackagetool "$how"
             setup
             status_is 0
+            says_not "installed again since"
             check_on
             no_leftovers
         done
@@ -1349,6 +1360,7 @@ test_removal_without_a_usable_copy() {
         says "may be incomplete"
         says "scripts/install.sh island"
         says_not "five tabs"
+        says_not "The change itself"
         for f in "$PROGRAM" "$UNIT" "$BUS_FILE" "$LIST"; do gone "$f"; done
         if [[ $copy == unfinished ]]; then
             says "island-ai-kept"
@@ -1607,6 +1619,7 @@ test_masked_service_is_said() {
     says "masked"
     says "systemctl --user unmask --runtime $UNIT_NAME"
     says_not "Island AI is switched on"
+    says_not "The change itself"
     check_on # installed, it starts once it is unmasked
     setup --status
     says "masked"
@@ -1998,31 +2011,114 @@ test_ctrl_c_while_old_copies_are_deleted() {
     no_leftovers
 }
 
-# A saved copy counts only once it is on the disk, and so does the marker.
-test_copy_is_synced_before_it_counts() {
-    switched_on
-    echo "// changed" >>"$TAB_UI/AiGlyph.qml"
+# A sync that writes down what it puts on the disk, and what the copy says then.
+log_syncs() {
     {
         echo '#!/usr/bin/env bash'
-        printf 'backups=%q list=%q log=%q\n' "$DATA/macos-plasma-suite" "$LIST" "$T/log/calls"
+        printf 'suite=%q island=%q state=%q log=%q\n' "$DATA/macos-plasma-suite" "$WIDGET" "$STATE" "$T/log/calls"
         cat <<'STUB'
 [[ $1 == -f ]] || exit 0
-for dir in "$backups"/.island-ai-backup.*; do
+what=
+for path in "${@:2}"; do
+    case $path in
+        "$suite"/.island-ai-backup.*) what+=" copy" ;;
+        "$island") what+=" island" ;;
+        "$state") what+=" state" ;;
+    esac
+done
+for dir in "$suite"/.island-ai-backup.*; do
     complete=n replacing=n
     [[ ! -e $dir/complete ]] || complete=y
     [[ ! -e $dir/replacing ]] || replacing=y
-    echo "sync -f complete=$complete replacing=$replacing $(grep '^state' "$list")" >>"$log"
+    echo "sync -f [${what# }] complete=$complete replacing=$replacing $(grep '^state' "$state/installed")" >>"$log"
 done
 STUB
     } >"$T/tools/sync"
+}
+synced() { grep -E '^sync -f|^kpackagetool6 .* -u ' "$T/log/calls" | sed 's/^kpackagetool6.*/kpackagetool6/'; }
+
+# A saved copy counts only once it is on the disk, and so does the marker. The marker
+# goes only once the new Island is there too.
+test_copy_is_synced_before_it_counts() {
+    switched_on
+    echo "// changed" >>"$TAB_UI/AiGlyph.qml"
+    log_syncs
     setup
     status_is 0
     local order
-    order="$(grep -E '^sync -f|^kpackagetool6 .* -u ' "$T/log/calls" | sed 's/^kpackagetool6.*/kpackagetool6/')"
-    [[ $order == "sync -f complete=n replacing=n state installed
-sync -f complete=y replacing=y state pending
+    order="$(synced)"
+    [[ $order == "sync -f [copy] complete=n replacing=n state installed
+sync -f [copy] complete=y replacing=y state pending
 kpackagetool6
-sync -f complete=y replacing=n state pending" ]] || fail "synced in another order: $order"
+sync -f [island] complete=y replacing=y state pending
+sync -f [island state] complete=y replacing=n state pending" ]] || fail "synced in another order: $order"
+}
+
+# The same where install.sh has put the Island and --restore-tab takes the marker away.
+test_island_is_synced_before_install_sh_ends_a_repair() {
+    half_killed
+    log_syncs
+    in_env install.sh island
+    status_is 0
+    local first
+    first="$(synced | grep -m 1 '^sync')"
+    [[ $first == "sync -f [island] complete=y replacing=y state pending" ]] || fail "first sync: $first"
+}
+
+# Ctrl-C when the change is made and only words and tidying up are left.
+test_ctrl_c_after_the_change_is_made() {
+    island
+    echo "INT systemctl --user show -p *" >"$T/ctl/signal_on" # the look at the service
+    setup_in_its_own_group
+    status_is 130
+    gone "$T/ctl/signal_on"
+    says "Interrupted."
+    says "Island AI is installed."
+    check_on
+    # At the question about Plasma, after a removal.
+    echo "INT systemctl --user is-active --quiet plasma-plasmashell.service" >"$T/ctl/signal_on"
+    setup_in_its_own_group --remove
+    status_is 130
+    gone "$T/ctl/signal_on"
+    says "Island AI is removed."
+    check_off
+    # A service that is masked: what is said before must not be contradicted.
+    touch "$T/ctl/masked" "$T/ctl/active/plasma-plasmashell.service"
+    echo "INT systemctl --user is-active --quiet plasma-plasmashell.service" >"$T/ctl/signal_on"
+    setup_in_its_own_group
+    status_is 130
+    says "cannot work yet"
+    says "Island AI is installed."
+    says_not "Island AI is on"
+}
+
+# 2: without a list there is still the history to delete.
+test_ctrl_c_while_the_history_is_deleted_without_a_list() {
+    island
+    mkdir -p "$STATE/history"
+    echo talk >"$STATE/history/one"
+    echo "INT rm -rf --one-file-system -- */island-ai/history" >"$T/ctl/signal_on"
+    setup_in_its_own_group --remove --delete-history --yes
+    status_is 130
+    gone "$T/ctl/signal_on"
+    says "The removal stopped while removing the conversations."
+    says_not "Nothing was changed."
+    setup --remove --delete-history --yes
+    status_is 0
+    gone "$STATE/history"
+}
+
+test_uninstall_sh_with_an_island_that_may_be_incomplete() {
+    half_killed
+    /usr/bin/rm -- "$DATA"/macos-plasma-suite/.island-ai-backup.*/complete
+    in_env uninstall.sh island
+    status_is 0
+    says "may be incomplete"
+    says "what it said above"
+    says "If anything of it is left, run scripts/setup-island-ai.sh --remove."
+    says_not "not removed completely"
+    says "Removed com.macosglass.island"
+    check_removed
 }
 
 # ---- runner ----

@@ -90,7 +90,8 @@ fi
 # ---- the end of a run ----
 
 # checking: nothing is changed yet. placing: the old files are saved and come back
-# after any fault. removing: a removal can be run again. done: nothing to undo.
+# after any fault. removing: a removal can be run again. done: the change is made and
+# nothing is to be undone. told: the last word about how it ended has been said.
 PHASE="checking"
 STEP="checking"
 TMP="" BACKUP="" KEPT=""
@@ -122,6 +123,11 @@ on_exit() {
         removing)
             warn "The removal stopped while $STEP. Run $SELF --remove again."
             ((status)) || status=1
+            ;;
+        done)
+            # Ctrl-C while only words and tidying up were left.
+            ((status == 0)) ||
+                warn "The change itself is finished: Island AI is $([[ $ACTION == remove ]] && echo removed || echo installed)."
             ;;
     esac
     if [[ -n $TMP && -d $TMP ]]; then rm -rf -- "$TMP"; fi
@@ -353,6 +359,8 @@ repair_island() {
     { mkdir -p -- "$(dirname -- "$WIDGET")" && mv -T -- "$best/widget" "$WIDGET"; } ||
         die "The saved copy could not be put back; it stays in $best/widget. Run the same command again."
     say "The Island was incomplete after an interrupted run; it is put back from the saved copy."
+    [[ $ACTION == install ]] || # which replaces the Island anyway
+        say "If the Island has been installed again since that run, run $INSTALL_ISLAND"
 }
 
 # Saved copies are only of use until the Island and the list agree again.
@@ -516,6 +524,7 @@ place_island() {
         [[ $kind != tab && $kind != patched ]] || [[ -f $path && $(sum_of "$path") == "$sum" ]] ||
             die "kpackagetool6 did not put the Island in place: $path"
     done <"$TMP/new"
+    sync -f -- "$WIDGET" # on the disk before the marker goes: a power cut leaves no empty files
     rm -f -- "$BACKUP/replacing"
     rm -rf -- "$STATE/plain"
     mkdir -- "$STATE/plain"
@@ -696,7 +705,7 @@ do_install() {
     fi
     remove_backups # after the word that it is done: Ctrl-C from here on undoes nothing
     offer_restart "$update"
-    ((${#TROUBLE[@]} == 0)) || exit 1
+    ((${#TROUBLE[@]} == 0)) || { PHASE="told"; exit 1; }
 }
 
 do_restore() {
@@ -706,7 +715,8 @@ do_restore() {
     require kpackagetool6 flock
     lock
     require_island
-    rm -f -- "$SUITE"/.island-ai-backup.*/replacing # install.sh has just put a whole Island there
+    sync -f -- "$WIDGET" # install.sh has just put a whole Island there: first it is on the disk
+    rm -f -- "$SUITE"/.island-ai-backup.*/replacing
     read_list
     [[ -z $LIST_DAMAGE ]] || die "Island AI: $LIST is damaged ($LIST_DAMAGE). Run $SELF once."
     VERSION="$(tab_version)"
@@ -887,13 +897,18 @@ nothing_listed() { # 1 to delete the history
             "Run $SELF once, then $SELF --remove."
     if replacing && ! repair_island; then
         say_incomplete
+        PHASE="told"
         exit 1
     fi
+    PHASE="removing"
+    STEP="removing what was left over"
     remove_leftovers
     remove_backups
     say "Island AI is not switched on; there is nothing to remove."
+    STEP="removing the conversations"
     finish_history "$1"
     rmdir -- "$STATE" 2>/dev/null || true
+    PHASE="done"
 }
 
 do_remove() {
@@ -966,6 +981,7 @@ do_remove() {
     say "Island AI is switched off." "The sign-in of agy is not touched."
     if ((incomplete)); then
         say_incomplete
+        PHASE="told"
         exit 1
     fi
     remove_backups # after the list: a list of a cut short run without a copy says "incomplete"

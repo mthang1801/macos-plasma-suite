@@ -36,7 +36,7 @@ uninstall_bridge_if_present() {
 if [[ "$TARGET" == "all" || "$TARGET" == "island" ]] &&
     [[ -f "${XDG_STATE_HOME:-$HOME/.local/state}/island-ai/installed" ]]; then
     if ! "$SCRIPT_DIR/setup-island-ai.sh" --remove --no-restart; then
-        echo "Island AI is not removed completely. Run scripts/setup-island-ai.sh --remove." >&2
+        echo "Island AI: its removal did not end cleanly; what it said above tells what is left to do. If anything of it is left, run scripts/setup-island-ai.sh --remove." >&2
     fi
 fi
 
