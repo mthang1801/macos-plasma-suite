@@ -1157,6 +1157,9 @@ func validToken(token string) bool {
 
 func (t *Broker) handleCancel() (string, *dbus.Error) {
 	t.mu.Lock()
+	if t.live != nil {
+		t.live.stopped = true
+	}
 	switch {
 	case t.live != nil && t.live.writing:
 		t.live.cancelled = true

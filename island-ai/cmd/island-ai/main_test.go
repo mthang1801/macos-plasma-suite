@@ -36,6 +36,10 @@ func TestMain(m *testing.M) {
 	case sandbox.Agy:
 		sandboxtest.RunAgy()
 	}
+	// A helper that ran agy on the host, outside the sandbox, is noted too.
+	if sandboxtest.Standin() {
+		sandboxtest.RunAgy()
+	}
 	if os.Getenv("ISLAND_AI_TEST_MAIN") != "" {
 		if v := os.Getenv("ISLAND_AI_TEST_MEMORY"); v != "" {
 			free, _ := strconv.ParseUint(v, 10, 64)

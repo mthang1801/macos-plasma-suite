@@ -341,6 +341,8 @@ Item {
                 o.Efforts = opts.efforts
             if (opts.notice !== undefined)
                 o.ModelNotice = opts.notice
+            if (opts.hint !== undefined)
+                o.Hint = opts.hint
             if (opts.page) {
                 o.Next = opts.next || "0:0"
                 o.More = Boolean(opts.more)
@@ -1111,7 +1113,8 @@ Item {
             const chat = loadChat(350, false)
             chat.transportEnabled = true
             const hint = () => allTexts(chat).filter(t => t.indexOf("đăng nhập Google") !== -1).length
-            applyReply(chat, { state: "login", model: "" })
+            // The trial's broker says how to sign in.
+            applyReply(chat, { state: "login", model: "", hint: "Mở trình duyệt và đăng nhập Google." })
             compare(hint(), 1, "The hint belongs to the login")
             applyReply(chat, { state: "choose", model: "", models: twoModels("none"), efforts: [], notice: "missing" })
             compare(hint(), 0, "The drawing has no text here")

@@ -14,7 +14,8 @@ Item {
     signal continueRequested()
     property string placeholderTitle: ""
     property string placeholderText: ""
-    // null, or { text, enabled, run(button) }: the button under the text of the empty page.
+    // null, or { text, enabled, run(button), other }: the button under the text of the
+    // empty page, and beside it a quieter one, { text, run(button) } or null.
     property var placeholderAction: null
     property string notice: ""
     property string errorNotice: ""
@@ -73,6 +74,8 @@ Item {
     function focusTranscript() {
         transcriptHost.forceActiveFocus(Qt.TabFocusReason)
     }
+
+    readonly property alias emptyActionItem: emptyAction
 
     // The button under the last error notice; false where there is none.
     function focusNoticeAction(reason) {
@@ -1284,16 +1287,33 @@ Item {
                 color: panel.theme.secondary
             }
 
-            AiAction {
-                id: emptyAction
-                objectName: "aiEmptyAction"
+            Row {
                 visible: panel.placeholderAction !== null
                 anchors.horizontalCenter: parent.horizontalCenter
-                theme: panel.theme
-                text: panel.placeholderAction ? panel.placeholderAction.text : ""
-                enabled: panel.placeholderAction !== null && panel.placeholderAction.enabled
-                ink: enabled ? panel.theme.accent : panel.theme.disabled
-                onClicked: panel.placeholderAction.run(emptyAction)
+                spacing: panel.theme.gap
+
+                AiAction {
+                    id: emptyAction
+                    objectName: "aiEmptyAction"
+                    visible: panel.placeholderAction !== null
+                    theme: panel.theme
+                    text: panel.placeholderAction ? panel.placeholderAction.text : ""
+                    enabled: panel.placeholderAction !== null && panel.placeholderAction.enabled
+                    ink: enabled ? panel.theme.accent : panel.theme.disabled
+                    onClicked: panel.placeholderAction.run(emptyAction)
+                }
+
+                AiAction {
+                    id: emptyOther
+                    readonly property var entry: panel.placeholderAction && panel.placeholderAction.other || null
+                    objectName: "aiEmptyOther"
+                    visible: entry !== null
+                    theme: panel.theme
+                    text: entry ? entry.text : ""
+                    enabled: emptyAction.enabled
+                    ink: enabled ? panel.theme.secondary : panel.theme.disabled
+                    onClicked: entry.run(emptyOther)
+                }
             }
         }
     }

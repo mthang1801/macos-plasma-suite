@@ -20,6 +20,8 @@ AiMentionPopup.qml
 AiMenu.qml
 AiMenuEntry.qml
 AiModelMenu.qml
+AiOpen.js
+AiOpener.qml
 AiPointer.qml
 AiPopup.qml
 AiRecorder.qml

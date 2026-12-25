@@ -32,6 +32,11 @@ for item in IslandPopup IslandMorphWindow; do
         || fail "$item: the pill is not in the tab button"
 done
 
+# "Mở" of the helper's notification: one opener beside the morph window.
+[[ $(grep -c 'AiOpener {' "$work/whole/main.qml") == 1 ]] || fail "main.qml: no single AiOpener"
+grep -Fxq '    AiOpener { shown: root.activeTab === "ai" && (morphOverlay.isExpanded || (root.inPanel ? root.expanded : root.previewPopupOpen)); onOpenRequested: root.openTab("ai") }' \
+    "$work/whole/main.qml" || fail "main.qml: the opener does not open the AI tab"
+
 # A layer surface over everything would hide the Island's own file dialog.
 grep -Fxq '    LayerShell.Window.layer: morphWin.fileDialogOpen && morphWin.activeFocusItem === null ? LayerShell.Window.LayerBottom : LayerShell.Window.LayerOverlay' \
     "$work/whole/IslandMorphWindow.qml" || fail "IslandMorphWindow: the Island does not step behind its file dialog"
@@ -69,6 +74,7 @@ stops twice "failed to patch the tab list in $work/twice/IslandMorphWindow.qml: 
 # file, anchor as it stands in the Island, name in the message
 cases=(
     'main.qml|function isTabEnabled(tabId) {|isTabEnabled'
+    'main.qml|IslandMorphWindow {|AiOpener'
     'IslandMorphWindow.qml|LayerShell.Window.layer: LayerShell.Window.LayerOverlay|the layer rule'
 )
 for item in IslandPopup IslandMorphWindow; do

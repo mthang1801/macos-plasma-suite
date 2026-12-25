@@ -74,8 +74,9 @@ type cliRig struct {
 	fails  []error  // what the next calls of Start return
 	says   []string // lines the next run prints in place of serving, then it ends
 	logged []string
-	tough  bool // the next runs go on when told to end
-	mute   bool // they never say anything
+	tough  bool              // the next runs go on when told to end
+	mute   bool              // they never say anything
+	dial   func() *dbus.Conn // joins the broker's bus
 }
 
 func newCLIRig(t *testing.T, agent *scriptAgent, stateDir string, change ...func(*Config)) *cliRig {
@@ -96,7 +97,8 @@ func newCLIRig(t *testing.T, agent *scriptAgent, stateDir string, change ...func
 	for _, f := range change {
 		f(&c)
 	}
-	b := New(privateBus(t)(), c)
+	r.dial = privateBus(t)
+	b := New(r.dial(), c)
 	opening := make(chan struct{})
 	b.turnStep = func(at string) {
 		if at == "history" {

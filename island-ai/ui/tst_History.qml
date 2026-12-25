@@ -1629,7 +1629,7 @@ Item {
             }
         }
 
-        readonly property string limitSentence: "Đã dùng hết 5/5 lượt thử. Bạn vẫn đọc được lịch sử."
+        readonly property string limitSentence: "Đã dùng hết 5/5 lượt. Bạn vẫn đọc được lịch sử."
         readonly property string failedSentence: "Phiên Gemini đã dừng. Đóng và mở lại bản dùng thử để hỏi tiếp."
         readonly property string interruptedSentence: "Phiên bị ngắt. Bắt đầu cuộc mới để hỏi tiếp."
 

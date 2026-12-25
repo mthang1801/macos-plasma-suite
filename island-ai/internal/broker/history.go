@@ -78,6 +78,11 @@ type ChatView struct {
 	Unlimited bool       `json:",omitempty"` // messages are not counted
 	Starting  bool       `json:",omitempty"` // a CLI is on its way
 	Lock      string     `json:",omitempty"` // why sending is locked until "retry"
+	Desktop   bool       `json:",omitempty"` // this is the helper of the owner's desktop
+	Trouble   string     `json:",omitempty"` // what keeps it from working, a word the tab knows
+	Version   string     `json:",omitempty"` // of an agy that failed its check
+	Says      string     `json:",omitempty"` // the helper's sentence about the trouble
+	Hint      string     `json:",omitempty"` // how to finish signing in
 }
 
 // pendingTurn is an accepted text that the worker has not been given yet.
@@ -114,6 +119,7 @@ type liveTurn struct {
 	run       int    // the run it was written to
 	writing   bool   // the worker may not have the message yet
 	cancelled bool   // "cancel" came during the write
+	stopped   bool   // the owner asked for it to stop
 	notice    string // to show after the answer
 	gone      bool   // the run that had it is over
 	asked     *askedTurn
@@ -163,7 +169,7 @@ func (t *Broker) openHistory(dir string, now func() time.Time) {
 	store, err := history.Open(dir, now)
 	// One worker has a home of its own; runs that follow each other share one.
 	worker := rand.Text()
-	if t.sup != nil {
+	if t.sup != nil && !t.resumeOff() { // a disconnected CLI has no ID
 		var kept bool
 		if worker, kept = cliID(t.prefDir); !kept {
 			t.log("cli-id=unavailable")
@@ -223,6 +229,13 @@ func (t *Broker) chatViewLocked() *ChatView {
 	if t.sup != nil && t.sup.stopped {
 		v.Lock = t.sup.lock
 	}
+	if t.view.State == "login" || t.view.State == "connecting" {
+		v.Hint = t.loginHint
+	}
+	if t.desk != nil {
+		now := t.troubleViewLocked()
+		v.Desktop, v.Trouble, v.Says, v.Version = true, now.word, now.says, now.version
+	}
 	if t.live != nil && t.live.asked != nil {
 		v.Live = t.live.asked.p.chat
 	} else if t.live != nil {
@@ -246,7 +259,7 @@ type carryReply struct {
 }
 
 func (t *Broker) chatsAllowedLocked() bool {
-	return t.hist != nil && !t.signedOut && t.view.State != "login" && t.view.State != "closed"
+	return t.hist != nil && !t.signedOut && !t.offLocked() && t.view.State != "login" && t.view.State != "closed"
 }
 
 // forgetViewLocked leaves an empty new conversation on the page.
@@ -652,6 +665,9 @@ func (t *Broker) refuseLocked(p *pendingTurn, reason string) {
 	}
 	t.pending = nil
 	t.turn = turnStatus{p.token, turnRefused, reason}
+	if reason != reasonCancelled {
+		t.notifyLocked(cutText)
+	}
 	if t.view.State == "connecting" {
 		t.view.State = t.restingLocked()
 	}
@@ -1082,6 +1098,13 @@ func (t *Broker) storeAnswer(lt *liveTurn, status string) storedAnswer {
 // conversation.
 func (t *Broker) showAnswerLocked(lt *liveTurn, a storedAnswer, notice, kind string) {
 	t.live = nil
+	switch {
+	case lt.stopped || a.message.Status == "stopped":
+	case a.message.Status == "done" || a.message.Status == "empty" || a.message.Status == "refused":
+		t.notifyLocked(answeredText)
+	default:
+		t.notifyLocked(cutText)
+	}
 	if a.message.ID != 0 || a.changed {
 		t.rev++
 	}
@@ -1152,7 +1175,7 @@ func (t *Broker) endLiveAnswer(notice string) {
 		}
 	}
 	// After a sign-out the page says only how the sign-out went.
-	if !t.signedOut && t.view.State != "closed" {
+	if !t.signedOut && !t.offLocked() && t.view.State != "closed" {
 		t.appendNotice(notice)
 	}
 }
@@ -1365,9 +1388,10 @@ func (t *Broker) openFailedLocked(reason string) {
 	if reason == "sign-in" { // the worker has no session and waits for "reset"
 		t.held, t.heldFresh = "", false
 		t.view.State = "interrupted"
-		if t.sup == nil {
+		switch {
+		case t.sup == nil:
 			t.appendNotice(sessionInterruptedNotice)
-		} else {
+		case !t.troubledLocked("sign-in", nil):
 			t.appendNotice(signInNotice)
 		}
 		if t.sup != nil { // which only another run gives

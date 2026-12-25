@@ -84,6 +84,23 @@ func mode() string {
 	return ""
 }
 
+// Standin reports that this program is a stand-in Agy made, however it was
+// started.
+func Standin() bool {
+	f, err := os.Open("/proc/self/exe")
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return false
+	}
+	tail := make([]byte, 256)
+	n, _ := f.ReadAt(tail, max(0, info.Size()-int64(len(tail))))
+	return strings.Contains(string(tail[:n]), mark)
+}
+
 // tryProxy asks the proxy for a host that is not on any list and keeps what it
 // is told. Nothing is dialled for it.
 func tryProxy() {
@@ -112,6 +129,7 @@ func tryProxy() {
 // second in them, and nothing reads what it would report from the sandbox.
 func RunAgy() {
 	how := mode()
+	noteCall()
 	if how == "stubborn" || how == "leaves" {
 		signal.Ignore(syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP, syscall.SIGPIPE)
 		if len(os.Args) > 1 && os.Args[len(os.Args)-1] != "child" {
@@ -166,6 +184,23 @@ func RunAgy() {
 	}
 	serveACP(how)
 	syscall.Exit(0)
+}
+
+// noteCall keeps how the stand-in was called: in its home, if that takes it, and
+// beside the program, which only a call from outside the sandbox can write.
+func noteCall() {
+	beside, err := os.Readlink("/proc/self/exe")
+	if err != nil {
+		beside = os.Args[0]
+	}
+	for _, name := range []string{os.Getenv("HOME") + "/argv", filepath.Join(filepath.Dir(beside), "calls")} {
+		f, err := os.OpenFile(name, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0600)
+		if err != nil {
+			continue
+		}
+		_, _ = fmt.Fprintln(f, strings.Join(os.Args[1:], " "))
+		_ = f.Close()
+	}
 }
 
 // signedIn reports whether the password store answers behind the door.

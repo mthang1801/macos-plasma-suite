@@ -765,6 +765,9 @@ func TestCatalogFollowsAFullFirstPage(t *testing.T) {
 	}
 	raw, _ := json.Marshal(struct{ Models, Efforts []acp.Choice }{ms, []acp.Choice{}})
 	h := newModelHarness(t, "ready", 0, string(raw))
+	// The message is larger than a pipe may be: a user with many pipes open gets
+	// small ones. The CLI's end is read, as a CLI would.
+	go func() { _, _ = io.Copy(io.Discard, h.pr) }() // until the harness closes it
 	h.mustCall(t, "poll:0:0")
 	h.mustCall(t, "send:"+strings.Repeat("\x01", 4000)) // 24 KB as JSON
 	for _, state := range []string{"streaming", "choose"} {

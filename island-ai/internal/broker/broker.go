@@ -67,6 +67,8 @@ type Broker struct {
 	plain          string // the model of a worker that offers no choice
 	start          func(ctx context.Context, model, effort string) (*Run, error)
 	sup            *supervisor // nil: one worker
+	loginHint      string
+	desk           *desk // nil: not the owner's desktop
 	bus            *dbus.Conn
 	pipe           *os.File
 	pipeRun        int // the run the line goes to; under pipeMu
@@ -172,6 +174,11 @@ func (t *Broker) Dispatch(sender dbus.Sender, request string) (string, *dbus.Err
 	if !t.await() {
 		return "", busError("Ended")
 	}
+	if t.desk != nil {
+		if handled, reply, derr := t.dispatchDesktop(request); handled {
+			return reply, derr
+		}
+	}
 	if handled, reply, derr := t.dispatchChat(request); handled {
 		return reply, derr
 	}
@@ -204,6 +211,7 @@ func (t *Broker) Dispatch(sender dbus.Sender, request string) (string, *dbus.Err
 		data, ok := t.page(n, k)
 		if ok {
 			t.unseenClip = ""
+			t.pagedLocked()
 		}
 		t.mu.Unlock()
 		if !ok {
@@ -284,7 +292,7 @@ func (t *Broker) Dispatch(sender dbus.Sender, request string) (string, *dbus.Err
 		data, _ := json.Marshal(t.copyView())
 		t.mu.Unlock()
 		return string(data), nil
-	case request == "retry" && v.State == "stopped":
+	case request == "retry" && (v.State == "stopped" || v.State == "idle" && t.desk != nil && t.desk.trouble.word != ""):
 		s := t.sup
 		s.stopped, s.lock, s.cold, s.deaths = false, "", false, nil
 		v.State = "idle"
@@ -546,7 +554,11 @@ type Config struct {
 	Other func(request, state, model string, used int) string
 	// Start starts the worker. Its ctx ends when the worker has to: at Until,
 	// at sign-out or with the broker.
-	Start func(ctx context.Context, model, effort string) (*Run, error)
+	Start   func(ctx context.Context, model, effort string) (*Run, error)
+	Desktop *Desktop // set on the owner's desktop, nil in the trial's VM
+	// LoginHint tells the owner how to finish signing in while the worker waits
+	// for it; "" leaves that to the tab.
+	LoginHint string
 }
 
 // Run is a started worker.
@@ -565,6 +577,10 @@ func New(bus *dbus.Conn, c Config) *Broker {
 	t.name, t.limit, t.until, t.now = c.BusName, c.Limit, c.Until, c.Now
 	t.logf, t.ownerCheck, t.start = c.Log, c.Owner, c.Start
 	t.note, t.other, t.plain = c.Note, c.Other, c.PlainModel
+	t.loginHint = c.LoginHint
+	if c.Desktop != nil {
+		t.desk = &desk{Desktop: *c.Desktop}
+	}
 	if c.ReleaseAfter > 0 {
 		t.sup = newSupervisor(c.ReleaseAfter)
 		t.view.State = "idle"

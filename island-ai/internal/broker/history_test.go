@@ -50,6 +50,9 @@ type chatReply struct {
 	Carried                   bool
 	Lazy, Unlimited, Starting bool
 	Lock                      string
+	Desktop                   bool
+	Trouble, Version, Says    string
+	Hint                      string
 	Recording                 *recView
 	VoiceNotice               string
 	Next, Delta               string

@@ -58,3 +58,23 @@ func TestErrorNames(t *testing.T) {
 		t.Fatal(derr)
 	}
 }
+
+// The tab is the desktop's and the VM's: what only the trial has to say comes
+// from the trial's side.
+func TestTabSaysNothingOfTheTrial(t *testing.T) {
+	list, err := os.ReadFile("../../ui/files.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range strings.Fields(string(list)) {
+		data, err := os.ReadFile("../../ui/" + file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, words := range []string{"lượt thử", "máy ảo", "Konsole", "Firefox"} {
+			if strings.Contains(string(data), words) {
+				t.Error(file, "says", words)
+			}
+		}
+	}
+}

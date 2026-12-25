@@ -97,6 +97,8 @@ func newSupervisor(keep time.Duration) *supervisor {
 // restingLocked is the state of a view that waits for nothing.
 func (t *Broker) restingLocked() string {
 	switch {
+	case t.offLocked():
+		return stateOff
 	case t.sup == nil || t.sup.state == runOn:
 		return "ready"
 	case t.sup.stopped:
@@ -120,7 +122,7 @@ func (t *Broker) downLocked() bool { return t.sup != nil && t.sup.state != runOn
 // false if none may be started.
 func (t *Broker) needLocked() bool {
 	s := t.sup
-	if s.stopped || t.signedOut || t.workerGone || s.over.Err() != nil {
+	if s.stopped || t.signedOut || t.offLocked() || t.workerGone || s.over.Err() != nil {
 		return false
 	}
 	s.used = t.clock()
@@ -153,6 +155,11 @@ func (t *Broker) startRunLocked() {
 	t.held, t.heldFresh = "", false
 	ctx, cancel := context.WithCancel(s.over)
 	t.cancel = cancel
+	if t.desk != nil {
+		t.desk.trouble = trouble{}
+		s.done.Add(1)
+		go t.watchWallet(ctx, s.run)
+	}
 	n := s.run
 	s.idle = s.after(startLimit, func() { t.overdue(n) })
 	s.done.Add(1)
@@ -230,6 +237,7 @@ func (t *Broker) drive(ctx context.Context, cancel context.CancelFunc, n int) {
 		t.pipeMu.Unlock()
 		_ = run.Wait()
 	}
+	failure, refused = t.blameWallet(failure, refused)
 	t.settle(failure, refused)
 }
 
@@ -293,7 +301,7 @@ func (t *Broker) settle(failure string, refused *Refused) {
 			if refused.Lock {
 				s.stopped, s.lock = true, refused.Word
 			}
-		case failure == "quota", failure == "sign-in", failure == "access", failure == "model": // the account's, not the program's
+		case failure == "quota", failure == "sign-in", failure == "access", failure == "model", failure == "wallet": // the account's, not the program's
 			said = true
 		default:
 			if !s.excused {
@@ -324,6 +332,9 @@ func (t *Broker) settle(failure string, refused *Refused) {
 			answering = true
 		}
 	}
+	// The tab's words for this run's end come before the next run, which clears
+	// them: they are not true of it.
+	named := failed && said && t.troubledLocked(failure, refused)
 	if !s.stopped && (t.opening != nil || s.wanted) {
 		t.startRunLocked()
 	}
@@ -334,7 +345,7 @@ func (t *Broker) settle(failure string, refused *Refused) {
 	if answering {
 		t.endLiveAnswer(t.cutAnswerNotice())
 	}
-	if said {
+	if failed && said && !named {
 		notice := residentNotice(failure)
 		if refused != nil {
 			notice = refused.Notice
@@ -438,6 +449,9 @@ func (t *Broker) hearsLocked() {
 func (t *Broker) readyLocked(choose string) {
 	s := t.sup
 	s.state, s.ready, s.cold = runOn, true, false
+	if t.desk != nil {
+		t.desk.trouble = trouble{}
+	}
 	t.armLocked(s.keep)
 	o := t.opening
 	if choose != "" && (o == nil || o.model == nil) {

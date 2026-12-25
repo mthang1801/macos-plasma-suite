@@ -34,7 +34,17 @@ Item {
     // Whether anything answers to the broker's name on the bus.
     property bool serviceOwned: serviceWatcher.registered
     property bool unlimited: false
+    // A reply has said that messages are counted.
+    property bool counted: false
     property bool starting: false
+    // The helper of the owner's desktop: it can be disconnected, has words for
+    // what keeps it from working, and is told when the tab is seen.
+    property bool desktop: false
+    property string trouble: ""
+    property string troubleSays: ""
+    property string troubleVersion: ""
+    // How to finish signing in, as whoever runs the sign-in puts it.
+    property string loginHint: ""
     // That broker went while the page was up. Only an action of the user asks for
     // another one: a call would start it.
     property bool helperGone: false
@@ -93,7 +103,7 @@ Item {
     readonly property alias historyPage: historyLoader.item
     // After a sign-out that did not finish the broker refuses both, in a state "failed".
     readonly property bool chatsAllowed: phase !== "offline" && phase !== "login" && phase !== "closed"
-        && panel.lastErrorNotice !== signOutUnfinishedText
+        && phase !== "disconnected" && panel.lastErrorNotice !== signOutUnfinishedText
     readonly property bool historyAllowed: transportActive && brokerConnected && chatsAllowed && note !== protocolErrorNote
         && inFlightRequest !== "logout" && requestQueue.indexOf("logout") === -1
     onHistoryAllowedChanged: {
@@ -112,8 +122,10 @@ Item {
     property bool invalidReply: false
     readonly property bool sessionFailed: phase === "failed" && !invalidReply
     readonly property bool composerLocked: chatReadOnly || phase === "limit" || phase === "interrupted" || sessionFailed
+        || phase === "disconnected"
     // Nothing can change the model or the review mode here.
     readonly property bool sessionStopped: phase === "limit" || phase === "failed" || phase === "interrupted"
+        || phase === "disconnected"
     onComposerLockedChanged: {
         const keepCursor = composer.cursorPosition
         const prevUpdating = updatingAccess
@@ -148,7 +160,7 @@ Item {
         acts.push({ text: "Dừng", danger: true, run: () => chat.requestStop() })
         return { kind: "info", text: "Gemini đang trả lời ở cuộc khác", actions: acts }
     }
-    readonly property string limitText: "Đã dùng hết " + trialLimit + "/" + trialLimit + " lượt thử. Bạn vẫn đọc được lịch sử."
+    readonly property string limitText: "Đã dùng hết " + trialLimit + "/" + trialLimit + " lượt. Bạn vẫn đọc được lịch sử."
     readonly property string failedText: "Phiên Gemini đã dừng. Đóng và mở lại bản dùng thử để hỏi tiếp."
     // The broker's notice after a sign-out that did not finish. It asks for another
     // press on "Đăng xuất", which "Đóng và mở lại" under it would contradict.
@@ -161,6 +173,67 @@ Item {
         ? [{ text: "Đăng xuất", danger: true, run: () => chat.askSignOutFromNotice() }]
         : phase !== "interrupted" ? []
         : [{ text: "Bắt đầu cuộc mới", primary: true, run: () => { chat.newChat(true); chat.focusComposer() } }]
+    // What keeps the desktop's helper from working: the words of a page, those of
+    // a strip under a conversation, and the request of the button. null if nothing does.
+    readonly property var troubleSpec: {
+        const spec = (title, text, extra) => Object.assign(
+            { title: title, text: text, kind: "warning", line: troubleSays || title,
+              action: "Thử lại", button: "Thử lại", request: "retry" }, extra)
+        if (phase === "disconnected")
+            return trouble === "unfinished"
+                ? spec("Chưa ngắt kết nối xong", "Chưa xóa được dữ liệu của Gemini trên máy.",
+                       { action: "Xóa lại", request: "logout" })
+                : spec("Đã ngắt kết nối", "Cuộc trò chuyện vẫn còn trên máy. Kết nối lại để đọc và hỏi tiếp.",
+                       { action: "Kết nối lại", request: "connect" })
+        if (!desktop || phase !== "ready" && phase !== "stopped" && phase !== "connecting")
+            return null
+        const broken = { kind: "error" }
+        const waits = { kind: "info", action: "", button: "", request: "" }
+        switch (trouble) {
+        case "sign-in": {
+            // The helper says more than "nobody is signed in" when the window did not open.
+            // Then "Thử lại": the window would not open a second time either.
+            if (troubleSays.indexOf("Không mở được") === 0)
+                return spec("Chưa đăng nhập agy", troubleSays)
+            // The owner may have signed in by now: "Thử lại" beside it asks again.
+            return spec("Chưa đăng nhập agy", "Đăng nhập một lần, dùng chung với terminal và IDE.",
+                        { action: "Đăng nhập với Google", button: "Đăng nhập", request: "signin", retries: true })
+        }
+        case "signing-in":
+            // The window may stay open; "Thử lại" asks the CLI meanwhile.
+            return spec("Đang đăng nhập agy", "Đăng nhập trong cửa sổ vừa mở, xong thì đóng cửa sổ đó.",
+                        { kind: "info", line: "Đang chờ đăng nhập trong cửa sổ vừa mở." })
+        case "wallet":
+            return phase === "connecting" || starting
+                ? spec("Đang chờ mở khóa KWallet", "Nhập mật khẩu KWallet ở cửa sổ vừa hiện.",
+                       Object.assign({ line: "Đang chờ mở khóa KWallet." }, waits))
+                : spec("KWallet đang khóa", "Gemini lấy phiên đăng nhập từ KWallet. Mở khóa rồi thử lại.",
+                       { line: "KWallet đang khóa." })
+        case "check":
+            return spec("agy " + (troubleVersion ? troubleVersion + " " : "") + "chưa dùng được với Island",
+                        "Chưa hỏi được Gemini. Bạn vẫn đọc được lịch sử.", broken)
+        case "agy-missing":
+            return spec("Chưa tìm thấy agy", "Cài agy rồi chạy lại scripts/setup-island-ai.sh.", broken)
+        case "home":
+            // Trying again does not make the folder safe: disconnecting removes it.
+            return spec("Thư mục của Gemini không an toàn",
+                        "Ngắt kết nối sẽ xóa thư mục này. Cuộc trò chuyện vẫn được giữ.",
+                        { kind: "error", action: "Ngắt kết nối", button: "Ngắt kết nối", request: "signout" })
+        case "ca":
+            return spec("Thiếu chứng chỉ hệ thống",
+                        "Không tìm thấy chứng chỉ của hệ thống nên chưa kết nối được với Google.", broken)
+        case "timeout":
+            return spec("Máy đang bận", "Chưa kiểm tra xong agy. Thử lại sau.")
+        case "memory":
+            return spec("Thiếu bộ nhớ", "Máy đang thiếu bộ nhớ, chưa mở được Gemini.")
+        }
+        return null
+    }
+    // Sending waits until the trouble is gone. A busy or short machine locks
+    // nothing: the next message checks again.
+    readonly property bool troubleLocks: trouble !== "" && trouble !== "timeout" && trouble !== "memory"
+    // An empty conversation says it on the page, one with messages in a strip.
+    readonly property bool troubleOnPage: troubleSpec !== null && panel.isEmptyState && panel.greets
     readonly property var stripSpec: {
         const startNew = [{ text: "Bắt đầu cuộc mới", primary: true, run: () => chat.newChat(true) }]
         // Only the interrupted session's button takes the place of one in the dock.
@@ -172,6 +245,13 @@ Item {
             return { kind: "warning", text: "Cuộc trò chuyện này bị hỏng một phần. Bạn vẫn đọc được phần còn lại.", actions: [] }
         if (phase === "limit")
             return { kind: "warning", text: limitText, actions: [] }
+        const t = troubleSpec
+        if (t && !chatReadOnly) {
+            const acts = t.request ? [{ text: t.button, primary: true, run: () => chat.troubleAct(t.request) }] : []
+            if (t.retries)
+                acts.push({ text: "Thử lại", run: () => chat.enqueue("retry") })
+            return troubleOnPage ? null : { kind: t.kind, text: t.line, actions: acts }
+        }
         if (phase === "stopped")
             return { kind: "error", text: "Gemini đã dừng nhiều lần liên tiếp.",
                      actions: [{ text: "Thử lại", primary: true, run: () => chat.enqueue("retry") }] }
@@ -254,6 +334,10 @@ Item {
     property bool signOutOffersDelete: false
     // It was asked by the button under the notice, not by the menu.
     property bool signOutFromNotice: false
+    // Or the button of a trouble, on the page or in its strip.
+    property bool signOutFromTrouble: false
+    // Another draft than the one on screen has files, which a disconnect removes.
+    property bool filesElsewhere: false
     property var dockNoticeLines: []
     property bool dockNoticeTight: false
     property string dockNoticeGlyph: "warn"
@@ -372,7 +456,7 @@ Item {
     // Whether this conversation takes a message at all, and whether it takes it
     // now. Functions: a key handler must not read a value that is about to change.
     function conversationTakes() {
-        return dockActive && phase === "ready" && !chatReadOnly && !waitingElsewhere
+        return dockActive && phase === "ready" && !troubleLocks && !chatReadOnly && !waitingElsewhere
             && (chatAccess === "" || chatAccess === "open") && !recordingActive
     }
     function maySend() {
@@ -383,7 +467,8 @@ Item {
     onFoldersRequested: openFolderPopup()
 
     readonly property var statusLabels: ({
-        offline: "Mở Konsole",
+        offline: "Đang tắt",
+        disconnected: "Đã ngắt kết nối",
         idle: "Sẵn sàng",
         stopped: "Đã dừng",
         login: "Đăng nhập",
@@ -408,7 +493,9 @@ Item {
         objectName: "aiStatusMenuItem"
         status: true
         enabled: false
-        text: (chat.unlimited ? "" : chat.used + "/" + chat.trialLimit + "  ·  ") + (chat.statusLabels[chat.phase] || "")
+        // No count where none is kept, nor before anything was counted or said to be.
+        text: (!chat.unlimited && (chat.counted || chat.used > 0) ? chat.used + "/" + chat.trialLimit + "  ·  " : "")
+            + (chat.statusLabels[chat.phase] || "")
     }
     property AiMenuEntry askAgainEntry: AiMenuEntry {
         objectName: "aiRetryMenuItem"
@@ -416,16 +503,22 @@ Item {
         enabled: !chat.pending
         onTriggered: chat.pollNow()
     }
+    // The menu's way back after a disconnect.
+    readonly property bool offersConnect: phase === "disconnected" && trouble !== "unfinished"
     property AiMenuEntry sessionEntry: AiMenuEntry {
-        objectName: chat.phase === "offline" ? "aiRetryMenuItem" : "aiLogoutMenuItem"
-        text: chat.phase === "offline" ? "Thử lại" : "Đăng xuất"
+        objectName: chat.phase === "offline" ? "aiRetryMenuItem"
+            : chat.offersConnect ? "aiConnectMenuItem" : "aiLogoutMenuItem"
+        text: chat.phase === "offline" ? "Thử lại" : chat.offersConnect ? "Kết nối lại"
+            : chat.desktop ? "Ngắt kết nối" : "Đăng xuất"
         enabled: chat.phase === "offline" ? !chat.pending : chat.phase !== "closed"
         onTriggered: {
             if (chat.phase === "offline") {
                 if (!chat.pending)
                     chat.reconnect()
-            } else if (chat.phase !== "closed")
-                chat.openShareNotice("signout", null)
+            } else if (chat.offersConnect)
+                chat.enqueue("connect")
+            else if (chat.phase !== "closed")
+                chat.askSignOut(false)
         }
     }
 
@@ -439,6 +532,12 @@ Item {
         if (p.State !== undefined) {
             chat.lazy = p.Lazy === true
             chat.unlimited = p.Unlimited === true
+            chat.counted = p.Unlimited !== true
+            chat.desktop = p.Desktop === true
+            chat.trouble = p.Trouble || ""
+            chat.troubleSays = p.Says || ""
+            chat.troubleVersion = p.Version || ""
+            chat.loginHint = p.Hint || ""
             chat.starting = p.Starting === true
             // The phase first, so that the composer is not locked in between.
             // With no CLI yet, "idle" takes what "ready" takes.
@@ -1126,6 +1225,8 @@ Item {
             if (shareNoticeMode !== "signout")
                 signOutOffersDelete = historyAllowed
             signOutFromNotice = fromNotice === true
+            signOutFromTrouble = false
+            filesElsewhere = AiDraft.hasFilesElsewhere(viewedChat)
             const queued = requestQueue.find(isTurnRequest)
             if (inFlightTurn || queued)
                 revokedToken = inFlightTurn ? String(inFlightTurn.Token || "") : turnToken(queued)
@@ -1143,12 +1244,35 @@ Item {
         shareNoticeMode = mode
     }
 
-    function askSignOutFromNotice() {
-        // Pressed again: the question is there, and the keys go back to it.
-        if (shareNoticeMode === "signout" && shareNoticeLoader.item)
+    function askSignOut(fromNotice) {
+        // Asked again: the question is there, and the keys go back to it.
+        if (shareNoticeMode === "signout" && shareNoticeLoader.item) {
+            // Where the focus goes afterwards follows the menu if it asked last.
+            if (!fromNotice)
+                signOutFromNotice = signOutFromTrouble = false
             shareNoticeLoader.item.focusInitial()
-        else
-            openShareNotice("signout", null, true)
+        } else
+            openShareNotice("signout", null, fromNotice)
+    }
+
+    function askSignOutFromNotice() { askSignOut(true) }
+
+    // What the button of a trouble does. "signout" is the question of the gear menu.
+    function troubleAct(request) {
+        if (request !== "signout") {
+            enqueue(request)
+            return
+        }
+        askSignOut(false)
+        signOutFromTrouble = true
+    }
+
+    function focusTroubleAction(reason) {
+        const button = troubleOnPage ? panel.emptyActionItem : statusStrip.actionAt(0)
+        if (!button || !button.visible)
+            return false
+        button.forceActiveFocus(reason)
+        return true
     }
 
     function dropFileQuestion() {
@@ -1170,6 +1294,8 @@ Item {
         }
         const reason = byKey ? Qt.ShortcutFocusReason : Qt.OtherFocusReason
         // The button may have gone while the question was open.
+        if (signOutFromTrouble && focusTroubleAction(reason))
+            return
         if (!signOutFromNotice || !panel.focusNoticeAction(reason))
             headerRow.settingsButton.forceActiveFocus(reason)
     }
@@ -1178,7 +1304,7 @@ Item {
         const mode = shareNoticeMode
         const turn = pendingShareTurn
         // The notice goes with the sign-out, and its button with it.
-        signOutFromNotice = false
+        signOutFromNotice = signOutFromTrouble = false
         closeShareNotice(mode === "signout", byKey)
         if (mode === "signout") {
             if (transportActive && phase !== "closed")
@@ -1827,7 +1953,9 @@ Item {
                 return false
             catalogSerial = callSerial
             closeHistory(false)
-            clearAllDrafts()
+            // A disconnect is the same owner's: what they typed stays.
+            if (!desktop)
+                clearAllDrafts()
             exporter.forget()
             if (!pending || isSlow(inFlightRequest) || onlyPollOut()) {
                 pending = false
@@ -1900,7 +2028,7 @@ Item {
             pollTimer.interval = 40
         else if (exporter.running)
             pollTimer.interval = 250
-        else if (phase === "login" || phase === "connecting" || starting)
+        else if (phase === "login" || phase === "connecting" || starting || trouble === "signing-in")
             pollTimer.interval = 900
         else
             return
@@ -2010,6 +2138,7 @@ Item {
         closeModelMenu(false)
         folderDialogLoader.active = false
         mentionAwaitsFolder = false
+        AiDraft.forgetFiles()
         if (itemsModel.count > 0) {
             itemsModel.clear()
             showDockNotice(["Dịch vụ đã tắt nên tệp đính kèm đã mất. Hãy đính kèm lại."], false, "warn")
@@ -2217,8 +2346,12 @@ Item {
             if (tr.Reason !== undefined && ["", "history", "full", "open", "worker", "cancelled", "start", "audio"].indexOf(tr.Reason) === -1)
                 return null
         }
-        for (const flag of [s.Lazy, s.Unlimited, s.Starting]) {
+        for (const flag of [s.Lazy, s.Unlimited, s.Starting, s.Desktop]) {
             if (flag !== undefined && typeof flag !== "boolean")
+                return null
+        }
+        for (const words of [s.Trouble, s.Says, s.Version, s.Hint]) {
+            if (words !== undefined && typeof words !== "string")
                 return null
         }
         if (s.Audio !== undefined && typeof s.Audio !== "boolean")
@@ -2594,6 +2727,7 @@ Item {
                 }
                 if (chat.note === chat.protocolErrorNote)
                     chat.note = ""
+                AiDraft.noteFiles(s)
                 const isDeleteChat = req.indexOf("chat-delete:") === 0 || req.indexOf("chat-delete-all") === 0
                 if (isDeleteChat)
                     AiDraft.dropDeleted(req)
@@ -2745,8 +2879,10 @@ Item {
                     chat.stopQueued = false
 
                 if (req === "logout" || chat.phase === "closed") {
-                    const retryFailed = req === "logout" && chat.phase !== "closed"
-                    chat.brokerConnected = retryFailed && hasView
+                    // The desktop's helper stays after a disconnect.
+                    const off = chat.phase === "disconnected"
+                    const retryFailed = req === "logout" && chat.phase !== "closed" && !off
+                    chat.brokerConnected = (retryFailed || off) && hasView
                     chat.clearQueue()
                     chat.chatTitle = ""
                     chat.liveChat = ""
@@ -2763,11 +2899,17 @@ Item {
                         // It comes with that page, and it is news.
                         panel.awaitedNotice = chat.signOutUnfinishedText
                         chat.schedulePoll(true)
+                    } else if (off) {
+                        chat.handleViewChanged(s, false)
+                        chat.schedulePoll(true)
                     } else if (!isPoll && chat.phase === "closed") {
                         panel.clearAll()
                     }
                     return
                 }
+                // After the page of the draft is in place, which clears the notices.
+                if (chat.isShown && hasView && chat.phase !== "disconnected" && AiDraft.takeRemovedFiles(chat.viewedChat))
+                    chat.showDockNotice(["Tệp đính kèm chưa gửi đã bị gỡ khi ngắt kết nối. Hãy đính kèm lại."], false, "warn")
                 if (chat.phase === "offline") {
                     chat.brokerConnected = false
                     chat.closeShareNotice(false)
@@ -2922,6 +3064,7 @@ Item {
     }
 
     Component.onDestruction: {
+        tellSeen(false)
         const owed = transportActive ? owedRecordingEnd() : ""
         if (owed)
             sessionBus.asyncCall(serviceCall(owed), AiDraft.release, AiDraft.release)
@@ -2962,7 +3105,7 @@ Item {
     onPhaseChanged: {
         sendWanted = ""
         // Signed out elsewhere, or the broker ended: the next account asks its own.
-        if (phase === "login" || phase === "closed")
+        if (phase === "login" || phase === "closed" || phase === "disconnected")
             exporter.forget()
         if (phase !== "streaming" && !openingTurn)
             stopQueued = false
@@ -2984,7 +3127,7 @@ Item {
         if (!modelCanOpen)
             closeModelMenu(false)
         // Signing out can still be asked for while the session has stopped.
-        if (phase === "offline" || phase === "login" || phase === "closed")
+        if (phase === "offline" || phase === "login" || phase === "closed" || phase === "disconnected")
             closeShareNotice(false)
         else if (phase === "failed" || phase === "limit" || phase === "choose" || phase === "interrupted")
             dropFileQuestion()
@@ -3029,7 +3172,24 @@ Item {
             historyLoader.item.closeMenus()
     }
 
+    // The desktop's helper notifies of an answer only while no copy of the tab
+    // is seen. It is not told through a call that would start one.
+    readonly property bool hearsSeen: desktop && brokerConnected && serviceOwned && !helperGone && phase !== "offline"
+        && phase !== "closed"
+    onHearsSeenChanged: tellSeen(isShown)
+    onChatRunChanged: tellSeen(isShown)
+
+    function tellSeen(shown) {
+        if (!transportActive)
+            return
+        const word = AiDraft.seenWord(chat, shown, hearsSeen ? chatRun : null)
+        // Any call would start a helper that has gone.
+        if (word && serviceOwned && !helperGone)
+            sessionBus.asyncCall(serviceCall(word), AiDraft.release, AiDraft.release)
+    }
+
     onIsShownChanged: {
+        tellSeen(isShown)
         if (!isShown && (headerRow.settingsMenu.visible || headerRow.settingsMenu.opened))
             headerRow.settingsMenu.close()
         if (!isShown && (attachMenu.visible || attachMenu.opened))
@@ -3476,16 +3636,22 @@ Item {
             onContinueRequested: chat.continueAnswer()
             // Staged files and the question before sending take the greeting's place.
             readonly property bool greets: chat.stagedCount === 0 && !chat.shareNoticeOpen
-            placeholderTitle: chat.phase === "ready" && greets ? "Bạn muốn hỏi gì?" : ""
-            placeholderText: chat.phase === "limit" || chat.phase === "stopped" || chat.sessionFailed ? ""
+            placeholderTitle: chat.troubleSpec && greets ? chat.troubleSpec.title
+                : chat.phase === "ready" && greets ? "Bạn muốn hỏi gì?" : ""
+            placeholderText: chat.troubleSpec && greets ? chat.troubleSpec.text
+                : chat.phase === "limit" || chat.phase === "stopped" || chat.sessionFailed ? ""
                 : chat.phase === "ready"
                 ? (greets ? "Nhập câu hỏi hoặc thêm tệp bên dưới." : "")
                 : (chat.phase === "offline"
-                    ? "Mở Konsole để bắt đầu hoặc nhấn Thử lại."
-                    : chat.hasModelList ? "" : "Xác nhận trong Konsole và đăng nhập Google trong Firefox của máy ảo.")
+                    ? "Island AI đang tắt. Nhấn Thử lại."
+                    : chat.hasModelList ? "" : chat.loginHint)
             // The button the text names, as in the menu.
             placeholderAction: chat.phase === "offline"
-                ? { text: "Thử lại", enabled: !chat.pending, run: button => chat.retryFrom(button) } : null
+                ? { text: "Thử lại", enabled: !chat.pending, run: button => chat.retryFrom(button) }
+                : chat.troubleSpec && greets && chat.troubleSpec.request
+                ? { text: chat.troubleSpec.action, enabled: !chat.pending,
+                    run: () => chat.troubleAct(chat.troubleSpec.request),
+                    other: chat.troubleSpec.retries ? { text: "Thử lại", run: () => chat.enqueue("retry") } : null } : null
         }
 
         ColumnLayout {
@@ -3636,6 +3802,8 @@ Item {
                         mode: chat.shareNoticeMode
                         secretNames: chat.secretItemNames()
                         canDeleteHistory: chat.signOutOffersDelete
+                        desktop: chat.desktop
+                        dropsFiles: chat.desktop && (chat.stagedCount > 0 || chat.filesElsewhere)
                         // A press meant for one question never answers another.
                         onAccepted: asked => {
                             if (asked === chat.shareNoticeMode)
@@ -4450,6 +4618,7 @@ Item {
                                 || (!chat.chatReadOnly && !chat.waitingElsewhere
                                     && (chat.chatAccess === "" || chat.chatAccess === "open")
                                     && !chat.sendLocked && !chat.morePending && !chat.recordingActive && chat.phase === "ready"
+                                    && !chat.troubleLocks
                                     && (composer.text.trim().length > 0 || chat.preedit.trim().length > 0
                                         || chat.stagedCount > 0))
                             background: ToolFace {

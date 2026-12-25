@@ -140,7 +140,7 @@ func Verify(ctx context.Context, p Paths, last string) (id string, err error) //
 **Files:** `internal/broker/notify.go` with test, `ui/TrialChat.qml`, `ui/AiHeader.qml`.
 
 - [ ] The tab reports `seen:1` or `seen:0` as it comes into view or leaves it; no poll for 10 s counts as 0. An answer that ends unseen sends one `org.freedesktop.Notifications.Notify` with the fixed text **Gemini đã trả lời xong** or **Câu trả lời bị ngắt**, never the title or text. Its action **Mở** opens the Island at the AI tab. Another end replaces the notification. `TestNotifiesOnlyWhenUnseen`.
-- [ ] States: not signed in → page **Chưa đăng nhập agy** with **Đăng nhập với Google**, which starts `konsole -e <agy path> login` outside the service with `systemd-run --user --scope`; wallet locked → **Đang chờ mở khóa KWallet**; check failed → **agy X chưa dùng được với Island** with **Thử lại**.
+- [ ] States: not signed in → page **Chưa đăng nhập agy** with **Đăng nhập với Google**, which starts `konsole -e <agy path> login` outside the service, in a transient service of its own (`systemd-run --user --wait --collect`); wallet locked → **Đang chờ mở khóa KWallet**; check failed → **agy X chưa dùng được với Island** with **Thử lại**.
 - [ ] **Đăng xuất** becomes **Ngắt kết nối** everywhere, with **Kết nối lại**. It ends the run, removes the CLI home and `cli.id`, locks the history. `TestDisconnectNeverCallsLogout`.
 - [ ] Texts without "lượt thử", "máy ảo", "Konsole" steps of the trial, and without the count. A test searches the tab's files for them.
 - [ ] Asking twice from the gear menu puts the focus into the question; Escape closes it.

@@ -1436,7 +1436,7 @@ Item {
             tryCompare(menu, "opened", true, 1000)
             const statusItem = findByName(menu, "aiStatusMenuItem", [], true)
             verify(statusItem !== null)
-            compare(statusItem.text, "1/5  ·  Mở Konsole")
+            compare(statusItem.text, "1/5  ·  Đang tắt")
             verify(findByName(menu, "aiRetryMenuItem", [], true) !== null)
 
             chat.used = 3
@@ -1635,7 +1635,7 @@ Item {
             const retryItem = findByName(menu, "aiRetryMenuItem", [], true)
             verify(statusItem !== null && retryItem !== null, "Status and Thử lại menu items must exist when offline")
             verify(findByName(menu, "aiLogoutMenuItem", [], true) === null, "Đăng xuất must be absent when offline")
-            compare(statusItem.text, "2/5  ·  Mở Konsole", "Status item must show n/5 · state")
+            compare(statusItem.text, "2/5  ·  Đang tắt", "Status item must show n/5 · state")
             compare(statusItem.enabled, false, "Status item must be informational only")
             compare(retryItem.visible, true, "Thử lại must be visible when offline")
             compare(retryItem.text, "Thử lại")

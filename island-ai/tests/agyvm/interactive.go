@@ -36,10 +36,13 @@ const (
 func trialConfig(c broker.Config) broker.Config {
 	c.BusName, c.Limit, c.Log = trialName, trialLimit, trialLog
 	c.PlainModel = plainModel
+	c.LoginHint = loginHint
 	c.Note = func(answer string) string { return "saw=" + sampleMarks(answer) }
 	c.Other = smokeRequest
 	return c
 }
+
+const loginHint = "Xác nhận trong Konsole và đăng nhập Google trong Firefox của máy ảo."
 
 // smokeRequest is the self test of the tab telling that its three turns with the
 // scripted session are on the page.

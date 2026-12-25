@@ -41,6 +41,13 @@ once main.qml 'function isTabEnabled(tabId) {' isTabEnabled
 sed -i '/function isTabEnabled(tabId) {/a\        if (tabId === "ai") return true;' "$work/main.qml"
 need main.qml "$enabled" isTabEnabled
 
+# "Mở" of the helper's notification opens the Island at the AI tab.
+opener='    AiOpener { shown: root.activeTab === "ai" && (morphOverlay.isExpanded || (root.inPanel ? root.expanded : root.previewPopupOpen)); onOpenRequested: root.openTab("ai") }'
+absent main.qml 'AiOpener {' AiOpener
+once main.qml '^    IslandMorphWindow {$' AiOpener
+sed -i "/^    IslandMorphWindow {$/i\\$opener" "$work/main.qml"
+need main.qml "$opener" AiOpener
+
 for item in IslandPopup IslandMorphWindow; do
     scope=popupRoot
     if [[ $item == IslandMorphWindow ]]; then scope=morphWin; fi

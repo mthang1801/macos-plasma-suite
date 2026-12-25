@@ -114,6 +114,7 @@ func serve(errs io.Writer) int {
 		ReleaseAfter: broker.ReleaseAfter,
 		Log:          h.log,
 		Start:        h.start,
+		Desktop:      &broker.Desktop{Forget: h.forget, SignIn: h.signIn},
 	}).Serve(ctx)
 }
 
@@ -217,6 +218,8 @@ var slow struct {
 // CLI does not answer, and each message would wait for it again. The count then
 // starts anew, for "Thử lại". The caller closes agy.
 func (h *helper) checked(ctx context.Context) (p sandbox.Paths, agy *os.File, err error) {
+	checking.Lock()
+	defer checking.Unlock()
 	busy := &broker.Refused{Word: "timeout", Notice: busyNotice} // nothing is locked
 	for again := false; ; again = true {
 		p, agy, word := h.program()
@@ -258,7 +261,9 @@ func (h *helper) checked(ctx context.Context) (p sandbox.Paths, agy *os.File, er
 		case errors.Is(err, sandbox.ErrReplaced):
 			return p, nil, h.refuse(busy)
 		case failed != nil:
-			return p, nil, h.refuse(locked("check", checkNotice(sandbox.Version(id))))
+			refused := locked("check", checkNotice(sandbox.Version(id)))
+			refused.Version = sandbox.Version(id)
+			return p, nil, h.refuse(refused)
 		}
 		return p, nil, err
 	}

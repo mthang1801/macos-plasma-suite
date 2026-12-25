@@ -24,6 +24,34 @@ var tokenSerial = 0
 var voiceNotice = ""
 // The View of a sign-out that did not finish, while nobody has heard its notice.
 var unsaidView = 0
+// The drafts with files attached, as the last reply that showed each said, and
+// those whose files a disconnect removed, which have not been told yet.
+var attached = Object.create(null)
+var removed = Object.create(null)
+// The copies of the tab that are on screen, and the broker run that was told so.
+var onScreen = []
+var seenRun = ""
+
+// The word that a broker has not heard yet, "" if it has: the first copy to come
+// into view says "seen:1", the last to leave it "seen:0". A broker that was
+// started anew has heard nothing.
+function seenWord(copy, shown, run) {
+    const at = onScreen.indexOf(copy)
+    if (shown && at === -1)
+        onScreen.push(copy)
+    else if (!shown && at !== -1)
+        onScreen.splice(at, 1)
+    if (onScreen.length > 0) {
+        if (run === null || seenRun === run)
+            return ""
+        seenRun = run
+        return "seen:1"
+    }
+    if (seenRun === "")
+        return ""
+    seenRun = ""
+    return "seen:0"
+}
 
 function draftKey(chat) {
     return (chat === undefined || chat === null || String(chat) === "") ? "new" : String(chat)
@@ -237,7 +265,9 @@ function resolveDraftReply(prev, reply, req, firstReply, composing) {
                                loadComposer: false }, extra)
     }
 
-    if (req === "logout" || s.State === "closed") {
+    // A sign-out forgets the drafts: the next account may be another's. The
+    // desktop's disconnect is not one.
+    if (req === "logout" && s.State !== "disconnected" || s.State === "closed") {
         const cleared = emptyState()
         // A failed lock leaves the broker signed in, at the new View.
         if (req === "logout" && s.State !== "closed" && hasView)
@@ -380,6 +410,40 @@ function drop(chat) {
     delete drafts[draftKey(chat)]
 }
 
+// A disconnect removes the files of every draft; the text stays.
+function noteFiles(reply) {
+    if (reply.State === "disconnected") {
+        Object.assign(removed, attached)
+        forgetFiles()
+    } else if (reply.View !== undefined && Array.isArray(reply.Items)) {
+        const key = draftKey(reply.Chat)
+        if (reply.Items.length > 0) {
+            attached[key] = true
+            delete removed[key]
+        } else {
+            delete attached[key]
+        }
+    }
+}
+
+// The files are gone with the helper, which the tab says by itself.
+function forgetFiles() {
+    attached = Object.create(null)
+}
+
+function hasFilesElsewhere(chat) {
+    const here = draftKey(chat)
+    return Object.keys(attached).some(key => key !== here)
+}
+
+// Whether the files of this draft were removed and it has not been said: once.
+function takeRemovedFiles(chat) {
+    const key = draftKey(chat)
+    const was = removed[key] === true
+    delete removed[key]
+    return was
+}
+
 function clearAll() {
     drafts = Object.create(null)
     sent = null
@@ -390,10 +454,15 @@ function clearAll() {
     carryFrom = ""
     voiceNotice = ""
     unsaidView = 0
+    forgetFiles()
+    removed = Object.create(null)
 }
 
+// For the tests: a new program, which has no tab on screen either.
 function clear() {
     clearAll()
+    onScreen = []
+    seenRun = ""
 }
 
 // Unique across Plasma restarts too, so an old broker reply cannot match a new turn.

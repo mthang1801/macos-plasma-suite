@@ -10,6 +10,10 @@ Rectangle {
     property string secretNames: ""
     // Before sign-out: deleting is advised only where the history can be opened.
     property bool canDeleteHistory: false
+    // On the owner's desktop signing out is disconnecting: the conversations stay.
+    property bool desktop: false
+    // Disconnecting removes files that are attached and not sent.
+    property bool dropsFiles: false
 
     // With the question the pressed button belongs to.
     signal accepted(string asked)
@@ -92,7 +96,7 @@ Rectangle {
             width: Math.max(0, notice.width - 24)
             // Room for the icon on the first line.
             leftPadding: notice.theme.icon + 8
-            text: notice.isSignOut ? "Đăng xuất?"
+            text: notice.isSignOut ? (notice.desktop ? "Ngắt kết nối?" : "Đăng xuất?")
                 : notice.isSecret ? ("Vẫn gửi " + notice.secretNames + "?") : "Gửi tệp tới Google?"
             textFormat: Text.PlainText
             wrapMode: Text.Wrap
@@ -110,7 +114,9 @@ Rectangle {
             x: 12
             y: title.y + title.height + 4
             width: title.width
-            text: notice.isSignOut ? ("Bạn sẽ không mở lại được lịch sử hiện tại. Lịch sử này không bị xóa mà vẫn nằm trên đĩa, không mã hóa."
+            text: notice.isSignOut && notice.desktop ? "Gemini sẽ không còn nhớ các cuộc trò chuyện trước. Cuộc trò chuyện vẫn được giữ trong Island, đọc lại được sau khi kết nối lại. Terminal và IDE vẫn đăng nhập."
+                    + (notice.dropsFiles ? " Tệp đính kèm chưa gửi sẽ bị gỡ." : "")
+                : notice.isSignOut ? ("Bạn sẽ không mở lại được lịch sử hiện tại. Lịch sử này không bị xóa mà vẫn nằm trên đĩa, không mã hóa."
                     + (notice.canDeleteHistory ? " Nếu muốn xóa, hãy bấm Hủy rồi xóa lịch sử trước khi đăng xuất." : ""))
                 : notice.isSecret
                 ? (notice.secretNames + " có thể chứa khóa hoặc mật khẩu. Nội dung gửi tới Google không thể thu hồi. Sửa tệp xong, hãy gỡ rồi đính kèm lại.")
@@ -191,7 +197,7 @@ Rectangle {
             objectName: "aiSignOutConfirm"
             theme: notice.theme
             visible: notice.isSignOut
-            text: "Đăng xuất"
+            text: notice.desktop ? "Ngắt kết nối" : "Đăng xuất"
             KeyNavigation.tab: cancelBtn
             KeyNavigation.backtab: cancelBtn
             onConfirmed: byKey => {
