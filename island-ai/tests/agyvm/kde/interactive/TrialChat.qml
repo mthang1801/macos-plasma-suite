@@ -134,7 +134,7 @@ Item {
     // it too, or a new conversation while the session is interrupted.
     readonly property var noticeActions: panel.lastErrorNotice === signOutUnfinishedText
             && phase !== "offline" && phase !== "closed"
-        ? [{ text: "Đăng xuất", danger: true, run: () => chat.openShareNotice("signout", null, true) }]
+        ? [{ text: "Đăng xuất", danger: true, run: () => chat.askSignOutFromNotice() }]
         : phase !== "interrupted" ? []
         : [{ text: "Bắt đầu cuộc mới", primary: true, run: () => { chat.newChat(true); chat.focusComposer() } }]
     readonly property var stripSpec: {
@@ -1082,6 +1082,14 @@ Item {
         shareNoticeMode = mode
     }
 
+    function askSignOutFromNotice() {
+        // Pressed again: the question is there, and the keys go back to it.
+        if (shareNoticeMode === "signout" && shareNoticeLoader.item)
+            shareNoticeLoader.item.focusInitial()
+        else
+            openShareNotice("signout", null, true)
+    }
+
     function dropFileQuestion() {
         if (shareNoticeMode !== "signout")
             closeShareNotice(false)
@@ -1584,6 +1592,16 @@ Item {
         return isHistoryNav(req) || isHistoryChange(req) || isExport(req) || req === "logout"
     }
 
+    // What a worker was to do is dropped with it. Nothing will answer a recording's start
+    // or end among that, so neither is waited for: Esc would be held for ever.
+    function keepWithoutWorker() {
+        const kept = requestQueue.filter(r => worksWithoutWorker(r))
+        setQueue(kept)
+        recStartPending = false
+        recEndRequested = false
+        return kept
+    }
+
     function enqueueHistoryAction(verb) {
         if (disposed || !transportActive || !historyAllowed)
             return false
@@ -1706,12 +1724,11 @@ Item {
             return false
         }
         if (phase === "failed") {
-            const kept = requestQueue.filter(r => worksWithoutWorker(r))
-            if (kept.length === 0) {
+            if (!requestQueue.some(r => worksWithoutWorker(r))) {
                 clearQueue()
                 return false
             }
-            setQueue(kept)
+            keepWithoutWorker()
         }
         const next = requestQueue[0]
         setQueue(requestQueue.slice(1))
@@ -2143,6 +2160,35 @@ Item {
         pollNow()
     }
 
+    // "Thử lại" on the page, pressed while it had the focus: { button, reason }. The try
+    // turns the button off, and the focus falls out of it.
+    property var retryFocus: null
+    // After the reply is read through: it is the phase then that tells how the try went.
+    onPendingChanged: if (retryFocus) Qt.callLater(restoreRetryFocus)
+
+    function retryFrom(button) {
+        retryFocus = button.activeFocus ? { button: button, reason: button.focusReason } : null
+        reconnect()
+    }
+
+    function restoreRetryFocus() {
+        const held = retryFocus
+        if (!held || disposed || pending && phase === "offline")
+            return
+        retryFocus = null
+        const cur = Window.window ? Window.window.activeFocusItem : null
+        // Never from another place the user has gone to meanwhile.
+        if (!dockActive || cur !== held.button && !isAncestorOrSelf(cur))
+            return
+        if (phase !== "offline") {
+            focusComposer()
+            return
+        }
+        held.button.forceActiveFocus(held.reason)
+        // It may be back already, with no reason: then only this gives the ring.
+        held.button.focusReason = held.reason
+    }
+
     function requestStop() {
         sendWanted = ""
         if (!transportActive || disposed || stopQueued)
@@ -2539,8 +2585,7 @@ Item {
                 if (chat.phase === "failed") {
                     chat.dropFileQuestion()
                     chat.dragActive = false
-                    const kept = chat.requestQueue.filter(r => chat.worksWithoutWorker(r))
-                    chat.setQueue(kept)
+                    const kept = chat.keepWithoutWorker()
                     chat.stopQueued = false
                     if (kept.length > 0) {
                         chat.drainQueue()
@@ -3222,7 +3267,7 @@ Item {
                     : chat.hasModelList ? "" : "Xác nhận trong Konsole và đăng nhập Google trong Firefox của máy ảo.")
             // The button the text names, as in the menu.
             placeholderAction: chat.phase === "offline"
-                ? { text: "Thử lại", enabled: !chat.pending, run: () => chat.reconnect() } : null
+                ? { text: "Thử lại", enabled: !chat.pending, run: button => chat.retryFrom(button) } : null
         }
 
         ColumnLayout {

@@ -794,14 +794,15 @@ Item {
         function test_a_second_escape_while_the_end_is_on_its_way_data() {
             return [{ tag: "sent", how: "sent" }, { tag: "behind-a-poll", how: "queued" },
                     { tag: "behind-the-start", how: "start" },
-                    { tag: "the-microphone-did-not-open", how: "failed" }]
+                    { tag: "the-microphone-did-not-open", how: "failed" },
+                    { tag: "the-session-failed", how: "dead" }]
         }
 
         function test_a_second_escape_while_the_end_is_on_its_way(data) {
             failOnWarning(quiet)
             const chat = loadChat()
             apply(chat, view({ CanRecord: true }))
-            const pending = data.how === "start" || data.how === "failed"
+            const pending = data.how !== "sent" && data.how !== "queued"
             if (pending) {
                 click(byName(chat, "aiMic"))
                 waitForRequest("rec-start")
@@ -813,6 +814,15 @@ Item {
             keyClick(Qt.Key_Escape)
             keyClick(Qt.Key_Escape)
             compare(scene.hostEscapes, 0, "before the end is answered")
+            if (data.how === "dead") {
+                // The worker is gone and the end that was queued for it with it: nothing
+                // is on its way.
+                answer(view({ State: "failed" }))
+                compare(verbs(), ["rec-start"])
+                keyClick(Qt.Key_Escape)
+                compare(scene.hostEscapes, 1)
+                return
+            }
             // A start that is still unanswered is dropped, as before; a clip is kept.
             const end = pending ? "rec-cancel" : "rec-stop"
             if (data.how === "queued")
@@ -847,6 +857,33 @@ Item {
             // Without a recording Esc belongs to the panel again.
             keyClick(Qt.Key_Escape)
             compare(scene.hostEscapes, 1)
+        }
+
+        // A start that is dropped with the worker is not waited for either.
+        function test_a_start_dropped_with_the_session_leaves_escape_to_the_panel_data() {
+            return [{ tag: "told-by-a-reply", how: "reply" }, { tag: "found-by-the-queue", how: "queue" }]
+        }
+
+        function test_a_start_dropped_with_the_session_leaves_escape_to_the_panel(data) {
+            failOnWarning(quiet)
+            const chat = loadChat()
+            apply(chat, view({ CanRecord: true }))
+            chat.pollNow()
+            waitForRequest("poll:")
+            click(byName(chat, "aiMic"))
+            if (data.how === "queue") {
+                // Something that goes on without a worker waits behind the start.
+                verify(chat.enqueue("export-close"))
+                chat.phase = "failed"
+                refuse("org.example.FolderRejected")
+                waitForRequest("export-close")
+            } else {
+                answer(view({ State: "failed" }))
+            }
+            compare(verbs().filter(v => v.indexOf("rec-") === 0), [])
+            keyClick(Qt.Key_Escape)
+            compare(scene.hostEscapes, 1)
+            compare(verbs().filter(v => v.indexOf("rec-") === 0), [])
         }
 
         function test_refused_starts_say_why_data() {

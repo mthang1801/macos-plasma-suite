@@ -2987,6 +2987,88 @@ Item {
             tryCompare(gear, "activeFocus", true, 500)
         }
 
+        // The try takes the button off, and the focus with it: it goes back, or on.
+        function test_the_focus_comes_back_after_a_try_data() {
+            const rows = []
+            for (const by of ["key", "pointer"])
+                for (const end of ["failed", "answered"])
+                    rows.push({ tag: end + "-by-" + by, byKey: by === "key", end: end, moved: false })
+            rows.push({ tag: "failed-after-moving-away", byKey: true, end: "failed", moved: true })
+            rows.push({ tag: "answered-after-moving-away", byKey: true, end: "answered", moved: true })
+            return rows
+        }
+        function test_the_focus_comes_back_after_a_try(d) {
+            const panel = goOffline(366, 350)
+            const button = findByName(panel, "aiEmptyAction", [], false)
+            const composer = findComposer(chat, [])
+            const gear = findByName(chat, "aiHeaderSettings", [], false)
+            const answered = { isError: false,
+                value: JSON.stringify({ State: "ready", Model: "fixture", Used: 2, Next: "0:0", More: false, Blocks: [], Delta: "" }) }
+            const press = () => {
+                scene.holdReplies = true
+                scene.queuedReplies = [d.end === "failed" ? lost : answered]
+                if (d.byKey) {
+                    button.forceActiveFocus(Qt.TabFocusReason)
+                    keyClick(Qt.Key_Return)
+                } else {
+                    mouseClick(button)
+                }
+                compare(button.enabled, false)
+            }
+            const settle = () => {
+                scene.holdReplies = false
+                scene.flushHeldReplies()
+                tryCompare(chat, "pending", false, 2000)
+                waitForPolish(popupLayout)
+                wait(60)
+            }
+            press()
+            if (d.moved)
+                gear.forceActiveFocus(Qt.TabFocusReason)
+            settle()
+            if (d.moved) {
+                compare(gear.activeFocus, true, "the focus was taken from where the user went")
+                return
+            }
+            if (d.end === "answered") {
+                tryCompare(composer, "activeFocus", true, 500)
+                keyClick(Qt.Key_A)
+                compare(composer.text, "a")
+                return
+            }
+            tryCompare(button, "activeFocus", true, 500)
+            compare(button.visualFocus, d.byKey)
+            compare(button.background.border.width, d.byKey ? chat.theme.focus : 0)
+            // And the same once more.
+            press()
+            settle()
+            tryCompare(button, "activeFocus", true, 500)
+            compare(button.visualFocus, d.byKey)
+        }
+
+        // A try that the menu began, or the broker's return, moves no focus here.
+        function test_only_a_press_on_the_button_brings_the_focus_back() {
+            const panel = goOffline(366, 350)
+            const button = findByName(panel, "aiEmptyAction", [], false)
+            const composer = findComposer(chat, [])
+            button.forceActiveFocus(Qt.TabFocusReason)
+            scene.queuedReplies = [lost]
+            chat.reconnect()
+            tryCompare(chat, "pending", false, 2000)
+            wait(60)
+            compare(button.visualFocus, false)
+            compare(composer.activeFocus, false)
+
+            // Pressed without the focus, as a screen reader does it: none is given.
+            Window.window.activeFocusItem.focus = false
+            scene.queuedReplies = [{ isError: false,
+                value: JSON.stringify({ State: "ready", Model: "fixture", Used: 2, Next: "0:0", More: false, Blocks: [], Delta: "" }) }]
+            button.clicked()
+            tryCompare(chat, "phase", "ready", 2000)
+            wait(60)
+            compare(composer.activeFocus, false)
+        }
+
         function test_only_the_offline_page_has_the_button_data() {
             return ["", "connecting", "choose", "ready", "streaming", "login", "interrupted", "limit", "failed", "closed"]
                 .map(phase => ({ tag: phase || "none", phase: phase }))

@@ -94,12 +94,16 @@ Item {
         padding: 0
         property color bgColor: "#191e27"
         background: Rectangle { color: host.bgColor }
+        // The plasmoid popup closes on Esc.
+        Keys.onEscapePressed: scene.hostEscapes += 1
         ColumnLayout {
             id: popupLayout
             width: parent.width
             Loader { id: loader; Layout.fillWidth: true }
         }
     }
+
+    property int hostEscapes: 0
 
     Item { id: drawnPanel }
     // grabImage crops at a screen scale above 1.
@@ -3776,6 +3780,46 @@ Item {
             mouseClick(findByName(chat, "aiShareCancel", [], false))
             compare(chat.shareNoticeOpen, false)
             tryCompare(findByName(chat, "aiHeaderSettings", [], false), "activeFocus", true, 500)
+        }
+
+        // The question is open: its button must not take the keys out of it.
+        function test_a_second_press_gives_the_focus_back_to_the_question_data() {
+            return [{ tag: "pointer", first: "button", again: "pointer" },
+                    { tag: "key", first: "button", again: "key" },
+                    { tag: "asked-by-the-menu", first: "menu", again: "pointer" }]
+        }
+        function test_a_second_press_gives_the_focus_back_to_the_question(d) {
+            const chat = loadChat(false)
+            chat.transportEnabled = true
+            showPage(chat, "failed", 2, "", [errorRow(1, unfinishedText)])
+            const button = visibleActions(chat)[0]
+            if (d.first === "menu")
+                askToSignOut(chat, false)
+            else
+                mouseClick(button)
+            waitForPolish(popupLayout)
+            wait(40)
+            const cancel = findByName(chat, "aiShareCancel", [], false)
+            compare(cancel.activeFocus, true)
+            const panel = findAgentPanel(chat, [])
+            const r = button.mapToItem(panel, 0, 0, button.width, button.height)
+            verify(r.y >= -0.5 && r.y + r.height <= panel.height + 0.5, "the button is out of sight")
+            if (d.again === "pointer") {
+                mouseClick(button)
+            } else {
+                button.forceActiveFocus(Qt.TabFocusReason)
+                keyClick(Qt.Key_Return)
+            }
+            tryCompare(cancel, "activeFocus", true, 500)
+            verify(cancel.background.border.width > 0)
+            compare(chat.shareNoticeMode, "signout")
+            scene.hostEscapes = 0
+            keyClick(Qt.Key_Escape)
+            compare(chat.shareNoticeOpen, false)
+            compare(scene.hostEscapes, 0, "Esc went past the question")
+            // Who asked first is still where the focus goes back to.
+            const back = d.first === "menu" ? findByName(chat, "aiHeaderSettings", [], false) : button
+            tryCompare(back, "activeFocus", true, 500)
         }
 
         function test_the_sign_out_button_goes_with_its_notice_data() {

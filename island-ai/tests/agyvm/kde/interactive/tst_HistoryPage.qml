@@ -5288,6 +5288,52 @@ Item {
             tryVerify(() => log.close === 1, 1500)
         }
 
+        // The paging error's "Thử lại" stands above it too.
+        function test_the_saved_strip_waits_while_the_paging_error_is_in_use_data() {
+            return [{ tag: "pointer" }, { tag: "focus-by-key" }, { tag: "pressed" }]
+        }
+
+        function test_the_saved_strip_waits_while_the_paging_error_is_in_use(d) {
+            const page = loadPage(false, "366", { viewedChat: "" })
+            const asked = watchBulk(page)
+            page.refresh()
+            answer(page, makeBulkRows(20, 1), 40, 0, "c2")
+            requests = []
+            const list = listOf(page)
+            list.contentY = Math.max(list.originY, list.originY + list.contentHeight - list.height)
+            tryVerify(() => requests.length >= 1, 1000)
+            sendReply(page, requests.pop(), null, "org.example.HistoryError")
+            const log = watchExport(page)
+            const strip = stripPart(page)
+            strip.savedDurationMs = 400
+            page.exportState = exportOf("done", 24)
+            waitForPolish(drawnPanel)
+            const failed = findByName(page, "aiHistoryNextError")
+            compare(failed.visible, true)
+            compare(strip.visible, true)
+            const button = failed.actionAt(0)
+            if (d.tag === "focus-by-key")
+                button.forceActiveFocus(Qt.TabFocusReason)
+            else
+                mouseMove(button, button.width / 2, button.height / 2)
+            const at = button.mapToItem(page, 0, 0).y
+            wait(800)
+            compare(log.close, 0, "the download strip left under the hand")
+            compare(button.mapToItem(page, 0, 0).y, at, "Thử lại moved")
+            if (d.tag === "focus-by-key") {
+                page.focusSearch()
+            } else if (d.tag === "pointer") {
+                mouseMove(scene, 0, 0)
+            } else {
+                // The error goes and the pointer stays where it was.
+                mouseClick(button)
+                sendReply(page, requests.pop(), pageReply(makeManyRows(5, "Sau ", 200), "", 1, 0, 25), "")
+                waitForPolish(drawnPanel)
+                compare(failed.visible, false)
+            }
+            tryVerify(() => log.close === 1, 1500)
+        }
+
         // A file that was saved while there was no room has not been told yet.
         function test_a_strip_never_seen_keeps_all_of_its_time() {
             const page = openPage(5)

@@ -292,6 +292,10 @@ Item {
         if (!undoHeld) { undoStartedAt = Date.now(); undoTimer.interval = undoRemainingMs; undoTimer.start() }
     }
 
+    // The paging error's "Thử lại" is in use, in the same way.
+    readonly property bool nextErrorHeld: nextErrorHover.hovered
+        || Logic.isWithin(focused, nextErrorStrip) && focused.visualFocus === true
+
     // While a name is edited, Ctrl+Z is the text's.
     readonly property bool undoByKey: active && undoVisible && editingRowId === ""
     // The time to undo stands still under the pointer, or a focus that came by key.
@@ -1744,6 +1748,11 @@ Item {
                 text: "Thử lại",
                 run: function () { history.retryNext() }
             }]
+
+            HoverHandler {
+                id: nextErrorHover
+                enabled: history.nextError
+            }
         }
 
         AiStrip {
@@ -1799,8 +1808,9 @@ Item {
             theme: history.theme
             exportState: history.exportState
             format: history.exportFormat
-            // "Hoàn tác" stands above it and would drop away if it went.
-            held: history.undoHeld
+            // "Hoàn tác" and the paging error's "Thử lại" stand above it and would drop
+            // away if it went.
+            held: history.undoHeld || history.nextErrorHeld
             onCancelRequested: history.exportCancelRequested()
             onCloseRequested: history.exportCloseRequested()
             onFolderRequested: folder => history.exportFolderRequested(folder)

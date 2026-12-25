@@ -13,7 +13,7 @@ Item {
     signal rateRequested(int message, string value)
     property string placeholderTitle: ""
     property string placeholderText: ""
-    // null, or { text, enabled, run }: the button under the text of the empty page.
+    // null, or { text, enabled, run(button) }: the button under the text of the empty page.
     property var placeholderAction: null
     property string notice: ""
     property string errorNotice: ""
@@ -1170,7 +1170,7 @@ Item {
                 text: panel.placeholderAction ? panel.placeholderAction.text : ""
                 enabled: panel.placeholderAction !== null && panel.placeholderAction.enabled
                 ink: enabled ? panel.theme.accent : panel.theme.disabled
-                onClicked: panel.placeholderAction.run()
+                onClicked: panel.placeholderAction.run(emptyAction)
             }
         }
     }
