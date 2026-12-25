@@ -49,7 +49,7 @@ In the trial VM, all of this is lost when the [VM closes](README.md#limits-of-th
 * Text and files you have not sent are lost. Your consent, model and `@` folders stay in `trial.json`.
 * The history is locked. The next start of the service gets a new, empty history.
 * Island does not ask Google to revoke the access. Use your Google account for that.
-* If the lock cannot be written, the tab says **Chưa khóa được lịch sử nên chưa đăng xuất xong. Hãy bấm Đăng xuất lại.** (press sign out again).
+* If the lock cannot be written, the tab says **Chưa khóa được lịch sử nên chưa đăng xuất xong. Hãy bấm Đăng xuất lại.** (press sign out again). A red **Đăng xuất** button under this notice asks the same question as the menu.
 
 ## The sandbox
 

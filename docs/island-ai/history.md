@@ -52,7 +52,7 @@ A conversation that is still answering cannot be archived or deleted. Stop the a
 
 The menu at the top (**Tùy chọn lịch sử**) has:
 
-* **Chọn nhiều…** (choose several), then **Chọn tất cả** (all) or single rows, then **Tải .zip**, **Lưu trữ** or **Xóa**, at most 1,000 at a time. Archiving several has no **Hoàn tác**; bring them back from **Đã lưu trữ**.
+* **Chọn nhiều…** (choose several), then **Chọn tất cả** (all) or single rows, then **Tải .zip**, **Lưu trữ** or **Xóa**, at most 1,000 at a time. Archiving several has no **Hoàn tác**; bring them back from **Đã lưu trữ**. **Xóa** asks first, with **Không thể hoàn tác.** (cannot be undone) under the question if the window is high enough.
 * **Đã lưu trữ (N)**: the archived conversations.
 * **Tải tất cả (.zip)…**: download everything.
 * **Xóa toàn bộ lịch sử…**: delete everything, pinned and archived included. It cannot be undone. It is disabled while an answer or a download is running.
@@ -62,6 +62,10 @@ The menu at the top (**Tùy chọn lịch sử**) has:
 The KDE save dialog opens, first in Downloads and then in the last folder used. One conversation becomes a `.md` file, several become `island-ai-YYYY-MM-DD.zip`. The file holds the title, model, date, your messages and Gemini's. Attached files are not included, only their names (**Không gồm tệp đính kèm.**).
 
 While a zip is made, the tab shows **Đang tạo tệp zip…** with a count and **Hủy** (cancel). Then **Đã lưu** (saved) and **Mở thư mục** (open folder). One download runs at a time. If it fails: **Không lưu được tệp. Kiểm tra dung lượng hoặc chọn thư mục khác.** with **Thử lại** (try again).
+
+The **Đã lưu** strip closes itself after 6 seconds. The time stands still while the pointer is on the strip, while its button has the focus from the keyboard, and while the strip cannot be seen. A failed download stays.
+
+If a conversation in the download is damaged in part, messages may be missing from its file. The file says so under the date: `> Cuộc trò chuyện này bị hỏng một phần nên có thể thiếu tin nhắn.` The strip says **Cuộc này bị hỏng một phần, có thể thiếu tin nhắn.**, or for a zip how many, for example **2 cuộc bị hỏng một phần, có thể thiếu tin nhắn.** A strip with this warning does not close itself.
 
 ## Keyboard
 
@@ -77,7 +81,7 @@ While a zip is made, the tab shows **Đang tạo tệp zip…** with a count and
 
 ## Limits and errors
 
-* At most 50 MiB per profile. Nothing is removed by itself. When it is full, a message is not sent: **Lịch sử đã đầy 50 MiB. Tải xuống hoặc xóa bớt cuộc cũ rồi gửi lại.**
+* At most 50 MiB per profile. Nothing is removed by itself. When it is full, a message is not sent: **Lịch sử đã đầy 50 MB. Tải xuống hoặc xóa bớt cuộc cũ rồi gửi lại.**
 * A message is written to disk before it is sent. If that fails, it is not sent: **Không lưu được lịch sử. Tin nhắn chưa được gửi.**
 * An answer that could not be written says **Câu trả lời này chưa được lưu vào lịch sử.** It is kept only until you sign out or the service ends. Copy it if you need it.
 * If the list cannot be read: **Không đọc được lịch sử trên máy.** with **Thử lại**.

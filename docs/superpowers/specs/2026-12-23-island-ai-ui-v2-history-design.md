@@ -118,13 +118,21 @@ Approved by the owner on 24 December 2026. They are not in the drawing. Signing 
 | 3 | Session interrupted | Phiên bị ngắt. Bắt đầu cuộc mới để hỏi tiếp. (with the button "Bắt đầu cuộc mới") |
 | 4 | Answer interrupted | Câu trả lời bị ngắt. Lượt này vẫn được tính và không tự gửi lại. |
 | 5 | Model change failed | Không đổi được mô hình. Bắt đầu cuộc mới để tiếp tục. |
-| 6 | Sign-out not finished | Chưa khóa được lịch sử nên chưa đăng xuất xong. Hãy bấm Đăng xuất lại. |
+| 6 | Sign-out not finished | Chưa khóa được lịch sử nên chưa đăng xuất xong. Hãy bấm Đăng xuất lại. (with the button "Đăng xuất") |
 | 7 | Question before sign-out (content approved by the owner 2026-12-25; the last sentence is left out when the history cannot be opened) | Đăng xuất? Bạn sẽ không mở lại được lịch sử hiện tại. Lịch sử này không bị xóa mà vẫn nằm trên đĩa, không mã hóa. Nếu muốn xóa, hãy bấm Hủy rồi xóa lịch sử trước khi đăng xuất. (buttons "Hủy" and "Đăng xuất") |
 | 8 | Another export is running | Đang tạo tệp khác. |
 | 9 | Empty archive page | Chưa có cuộc nào được lưu trữ. |
 | 10 | Message empty or too long | Chưa gửi được. Tin nhắn trống hoặc quá dài, hãy sửa rồi gửi lại. |
 | 11 | Action refused | Chưa thực hiện được. Hãy thử lại. |
 | 12 | Copy failed | Không sao chép được. |
+| 13 | Question before deleting several conversations, second line | Không thể hoàn tác. |
+| 14 | Head of the downloaded file of a damaged conversation, under the date | > Cuộc trò chuyện này bị hỏng một phần nên có thể thiếu tin nhắn. |
+| 15 | Download of one damaged conversation, on the strip | Cuộc này bị hỏng một phần, có thể thiếu tin nhắn. |
+| 16 | Zip with damaged conversations, on the strip (2 stands for the number) | 2 cuộc bị hỏng một phần, có thể thiếu tin nhắn. |
+| 17 | History full, message not sent | Lịch sử đã đầy 50 MB. Tải xuống hoặc xóa bớt cuộc cũ rồi gửi lại. |
+| 18 | History full, action refused | Lịch sử đã đầy 50 MB. |
+
+Rows 13 to 18 come from the [design of 25 December 2026](2026-12-25-island-ai-small-ui-design.md).
 
 ## 6. Storage
 

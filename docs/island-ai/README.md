@@ -32,7 +32,7 @@ The answer appears as it arrives. Your messages and Gemini's are kept apart. Whi
 
 With the keyboard focus in the conversation, `↑` `↓`, `Page Up`, `Page Down`, `Home`, `End`, `Space` and `Shift+Space` scroll it. `Tab` and `Shift+Tab` move within the answers.
 
-The header has **Lịch sử** (history), **Cuộc mới** (new chat) and a gear, **Cài đặt** (settings). The gear is hidden in a very narrow tab. Its menu shows the number of messages used and the state, and has **Đăng xuất** (sign out), or **Thử lại** (try again) while the service is not reachable.
+The header has **Lịch sử** (history), **Cuộc mới** (new chat) and a gear, **Cài đặt** (settings). The gear is hidden in a very narrow tab. Its menu shows the number of messages used and the state, and has **Đăng xuất** (sign out), or **Thử lại** (try again) while the service is not reachable. An empty page then has **Thử lại** too, under its text.
 
 | State | Meaning |
 | --- | --- |

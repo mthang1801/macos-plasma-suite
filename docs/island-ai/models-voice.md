@@ -30,7 +30,7 @@ With the keyboard, `Enter`, `Space` or `Alt+↓` opens the menu, the arrows move
 A clip is a file that goes with your message. It is not a live voice conversation.
 
 1. Press the microphone (**Ghi âm**, record). The tab shows **Đang ghi** (recording), the time and level bars.
-2. **Xong** (done) keeps the clip. **Hủy** (cancel) or `Esc` discards it.
+2. **Xong** (done) or `Esc` keeps the clip. **Hủy** (cancel) discards it. If the microphone is not open yet, `Esc` drops the start and nothing is recorded.
 3. On the card, **Nghe lại** (listen) plays it, **Dừng nghe** stops playing, **Gỡ** removes it.
 4. Send it like any file. The first time, the tab asks for [consent](composer.md#the-first-files-consent).
 

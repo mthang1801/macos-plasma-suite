@@ -38,7 +38,7 @@ One message holds at most 5 items. All unsent files together, also those waiting
 
 Before the first message with a file or clip, the tab asks **Gửi tệp tới Google?** (send files to Google?). Choose **Đồng ý và gửi** (agree and send) or **Hủy** (cancel). The answer is remembered.
 
-If a text file looks as if it holds a key or password, the card says **Có thể có mật khẩu**. The tab asks **Vẫn gửi …?** (send anyway?) each time such a file is in a message. To fix it, edit the file, remove the card and attach it again.
+If a text file looks as if it holds a key or password, the card says **Có thể có mật khẩu**. The tab asks **Vẫn gửi …?** (send anyway?) each time such a file is in a message. The **Vẫn gửi** button is red: what is sent cannot be taken back. To fix it, edit the file, remove the card and attach it again.
 
 The check looks for private keys, some common key formats and lines such as `password=`. It can miss secrets. Pictures, PDF files and clips are not checked.
 
