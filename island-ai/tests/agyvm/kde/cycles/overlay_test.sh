@@ -25,12 +25,23 @@ if ! "$overlay" "$work/whole"; then
     fail "the patches do not apply to the Island of this tree"
 fi
 for item in IslandPopup IslandMorphWindow; do
+    scope=popupRoot
+    if [[ $item == IslandMorphWindow ]]; then scope=morphWin; fi
     file="$work/whole/$item.qml"
     [[ $(grep -c 'AiTabPill {' "$file") == 1 ]] || fail "$item: no single AiTabPill"
     # The pill belongs to the tab button and is made for the selected AI tab only.
     grep -A1 '^ *id: tabBtn$' "$file" | grep -Fq 'Loader { z: 1; anchors.fill: parent; active: tabBtn.isSelected && tabBtn.modelData.id === "ai"; sourceComponent: Component { AiTabPill { dark: Glass.GlassTokens.isDark; hovered: tabBtn.isHovered } } }' \
         || fail "$item: the pill is not in the tab button"
+    # The AI tab uses the async loading component, activates only on the AI tab, and never creates TrialChat eagerly.
+    ! grep -Eq '(^|[^A-Za-z0-9_])Loader \{ id: aiTrialLoader;' "$file" || fail "$item: still uses plain synchronous Loader for aiTrialLoader"
+    [[ $(grep -c 'AiChatLoader {' "$file") == 1 ]] || fail "$item: no single AiChatLoader"
+    grep -B1 'DropShelfModule {' "$file" | grep -Fq "                    AiChatLoader { id: aiTrialLoader; objectName: \"aiTrialLoader\"; Layout.fillWidth: true; active: $scope.resolvedTab === \"ai\"; visible: active; source: \"TrialChat.qml\" }" \
+        || fail "$item: aiTrialLoader does not integrate async AiChatLoader gated on resolvedTab === \"ai\""
+    ! grep -Fq 'TrialChat {' "$file" || fail "$item: eager TrialChat instantiation"
+    grep -Fq 'readonly property bool fileDialogOpen: shelfModule.fileDialogOpen || (aiTrialLoader.item !== null && aiTrialLoader.item.fileDialogOpen === true)' "$file" \
+        || fail "$item: fileDialogOpen does not guard aiTrialLoader.item"
 done
+! grep -Fq 'TrialChat {' "$work/whole/main.qml" || fail "main.qml: eager TrialChat instantiation"
 
 # "Mở" of the helper's notification: one opener beside the morph window.
 [[ $(grep -c 'AiOpener {' "$work/whole/main.qml") == 1 ]] || fail "main.qml: no single AiOpener"

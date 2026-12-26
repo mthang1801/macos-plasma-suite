@@ -66,8 +66,8 @@ for item in IslandPopup IslandMorphWindow; do
 
     absent "$name" 'id: aiTrialLoader' aiTrialLoader
     once "$name" 'DropShelfModule {' aiTrialLoader
-    sed -i "/DropShelfModule {/i\\                    Loader { id: aiTrialLoader; objectName: \"aiTrialLoader\"; Layout.fillWidth: true; active: $scope.resolvedTab === \"ai\"; visible: active; source: \"TrialChat.qml\" }" "$file"
-    need "$name" 'Loader { id: aiTrialLoader; objectName: "aiTrialLoader";' aiTrialLoader
+    sed -i "/DropShelfModule {/i\\                    AiChatLoader { id: aiTrialLoader; objectName: \"aiTrialLoader\"; Layout.fillWidth: true; active: $scope.resolvedTab === \"ai\"; visible: active; source: \"TrialChat.qml\" }" "$file"
+    need "$name" 'AiChatLoader { id: aiTrialLoader; objectName: "aiTrialLoader";' aiTrialLoader
 
     absent "$name" 'aiTrialLoader.item.fileDialogOpen' fileDialogOpen
     once "$name" 'readonly property bool fileDialogOpen: shelfModule\.fileDialogOpen' fileDialogOpen

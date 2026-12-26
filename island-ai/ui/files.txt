@@ -3,6 +3,7 @@ AiAction.qml
 AiAnswerActions.qml
 AiAttachmentStrip.qml
 AiBus.js
+AiChatLoader.qml
 AiConfirmAction.qml
 AiDeleteAll.qml
 AiDraft.js
