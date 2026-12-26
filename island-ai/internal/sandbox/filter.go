@@ -15,8 +15,10 @@ import (
 //
 // Two ways round that are closed as well. A socket of the kernel's cryptography
 // (AF_ALG) takes a key by its number and uses it, so none can be made, and the
-// answer is the one of a kernel without it. io_uring makes sockets without the
-// system call the filter sees, so it is refused, as a kernel without it would.
+// answer is the one of a kernel without it. AF_VSOCK is refused the same way,
+// as a network namespace does not separate it on every kernel. io_uring makes
+// sockets without the system call the filter sees, so it is refused, as a
+// kernel without it would.
 //
 // A system call of another architecture's kind ends the process, as its numbers
 // mean other calls.
@@ -39,14 +41,15 @@ func keyFilter() ([]byte, error) {
 		{Code: equal, K: arch, Jt: 1},
 		{Code: answer, K: unix.SECCOMP_RET_KILL_PROCESS},
 		{Code: load, K: 0},
-		{Code: from, K: 0x40000000, Jt: 9}, // x32, the same calls by other numbers: to ENOSYS
-		{Code: equal, K: unix.SYS_ADD_KEY, Jt: 8},
-		{Code: equal, K: unix.SYS_REQUEST_KEY, Jt: 7},
-		{Code: equal, K: unix.SYS_KEYCTL, Jt: 6},
-		{Code: equal, K: unix.SYS_IO_URING_SETUP, Jt: 5},
-		{Code: equal, K: unix.SYS_SOCKET, Jf: 2}, // any other call: allowed
+		{Code: from, K: 0x40000000, Jt: 10}, // x32, the same calls by other numbers: to ENOSYS
+		{Code: equal, K: unix.SYS_ADD_KEY, Jt: 9},
+		{Code: equal, K: unix.SYS_REQUEST_KEY, Jt: 8},
+		{Code: equal, K: unix.SYS_KEYCTL, Jt: 7},
+		{Code: equal, K: unix.SYS_IO_URING_SETUP, Jt: 6},
+		{Code: equal, K: unix.SYS_SOCKET, Jf: 3}, // any other call: allowed
 		{Code: load, K: 16},                      // socket's family
-		{Code: equal, K: unix.AF_ALG, Jt: 1},
+		{Code: equal, K: unix.AF_ALG, Jt: 2},
+		{Code: equal, K: unix.AF_VSOCK, Jt: 1},
 		{Code: answer, K: unix.SECCOMP_RET_ALLOW},
 		{Code: answer, K: unix.SECCOMP_RET_ERRNO | uint32(unix.EAFNOSUPPORT)},
 		{Code: answer, K: unix.SECCOMP_RET_ERRNO | uint32(unix.ENOSYS)},

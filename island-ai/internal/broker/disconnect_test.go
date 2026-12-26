@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -12,10 +13,11 @@ import (
 
 // forgetter stands in for the removal of the CLI's folder.
 type forgetter struct {
-	calls   atomic.Int32
-	fail    atomic.Bool
-	running atomic.Bool // a run had not ended when the folder was to go
-	rig     atomic.Pointer[cliRig]
+	calls    atomic.Int32
+	fail     atomic.Bool
+	running  atomic.Bool // a run had not ended when the folder was to go
+	rig      atomic.Pointer[cliRig]
+	onForget func()
 }
 
 func (f *forgetter) forget() error {
@@ -30,6 +32,9 @@ func (f *forgetter) forget() error {
 			}
 		}
 		rig.mu.Unlock()
+	}
+	if f.onForget != nil {
+		f.onForget()
 	}
 	if f.fail.Load() {
 		return errors.New("scripted")
@@ -213,5 +218,81 @@ func TestConnectIsOnlyOfTheDesktop(t *testing.T) {
 	r := newCLIRig(t, newScriptAgent(t), "")
 	if _, name := r.call("connect"); name != "InvalidAction" {
 		t.Fatal(name)
+	}
+}
+
+// A first writeMark that fails (e.g. disk full) is retried after removing the
+// CLI's home frees space, so a restart stays disconnected without logging
+// disconnect=unmarked.
+func TestDisconnectWritesMarkAfterRemoval(t *testing.T) {
+	agent, state := newScriptAgent(t), t.TempDir()
+	first, f := newForgetRig(t, agent, state)
+	chat := first.answer("trước").Chat
+
+	mark := filepath.Join(state, "island-ai", "disconnected")
+	if err := os.Mkdir(mark, 0700); err != nil {
+		t.Fatal(err)
+	}
+	var loggedBefore atomic.Bool
+	f.onForget = func() {
+		loggedBefore.Store(slices.Contains(first.log(), "disconnect=unmarked"))
+		_ = os.Remove(mark)
+	}
+
+	got := first.must("logout")
+	if got.State != "disconnected" || got.Trouble != "" {
+		t.Fatalf("%+v", got)
+	}
+	if loggedBefore.Load() || slices.Contains(first.log(), "disconnect=unmarked") {
+		t.Fatalf("unexpected unmarked log: before=%v log=%v", loggedBefore.Load(), first.log())
+	}
+	if first.kept("disconnected") == "" {
+		t.Fatal("mark was not written after removal")
+	}
+	first.quit()
+	<-first.code
+
+	next, _ := newForgetRig(t, agent, state)
+	if st := next.state_(); st.State != "disconnected" {
+		t.Fatalf("after restart: %+v", st)
+	}
+	if _, name := next.call("chat-open:" + chat); name == "" || next.started() != 0 {
+		t.Fatalf("history accessible after restart: err=%q starts=%d", name, next.started())
+	}
+}
+
+// If writing the mark still fails after removing the CLI's home, it logs
+// disconnect=unmarked once and the current process stays disconnected.
+func TestDisconnectStillUnmarkedStaysDisconnected(t *testing.T) {
+	r, f := newForgetRig(t, newScriptAgent(t), "")
+	chat := r.answer("một").Chat
+
+	mark := filepath.Join(r.state, "island-ai", "disconnected")
+	if err := os.Mkdir(mark, 0700); err != nil {
+		t.Fatal(err)
+	}
+	var loggedBefore atomic.Bool
+	f.onForget = func() {
+		loggedBefore.Store(slices.Contains(r.log(), "disconnect=unmarked"))
+	}
+
+	got := r.must("logout")
+	if got.State != "disconnected" || got.Trouble != "" {
+		t.Fatalf("%+v", got)
+	}
+	if loggedBefore.Load() {
+		t.Fatalf("logged unmarked before removal: %v", r.log())
+	}
+	count := 0
+	for _, entry := range r.log() {
+		if entry == "disconnect=unmarked" {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatalf("unmarked logged %d times: %v", count, r.log())
+	}
+	if _, name := r.call("chat-open:" + chat); name == "" {
+		t.Fatal("history accessible while disconnected")
 	}
 }

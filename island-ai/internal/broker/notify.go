@@ -15,6 +15,7 @@ const (
 	// Fixed words: a notification carries nothing of a conversation.
 	answeredText = "Gemini đã trả lời xong"
 	cutText      = "Câu trả lời bị ngắt"
+	unsentText   = "Tin nhắn chưa được gửi"
 	openText     = "Mở"
 	noteApp      = "Island AI"
 	noteIcon     = "tools-wizard-symbolic"

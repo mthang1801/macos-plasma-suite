@@ -24,3 +24,8 @@ OOMPolicy=continue
 # in the way of bubblewrap, which makes the sandbox.
 NoNewPrivileges=yes
 UMask=0077
+# No core dumps of the helper or the CLI. core(5) says the kernel does not
+# enforce RLIMIT_CORE for piped dumps and passes the soft limit (%c) instead;
+# systemd-coredump stores no dump when the limit is too small, though it still
+# writes a journal entry. A pipe handler that ignores %c would still get a dump.
+LimitCORE=0

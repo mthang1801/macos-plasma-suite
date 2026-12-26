@@ -272,8 +272,39 @@ func TestSettingsKept(t *testing.T) {
 		"keys of its own": {with(func(s, _ map[string]any) {
 			s["telemetry"], s["seen"] = map[string]any{"enabled": false}, []any{1}
 		}), true},
-		"paid credits":            {with(func(s, _ map[string]any) { s["useG1Credits"] = true }), false},
-		"no word of credits":      {with(func(s, _ map[string]any) { delete(s, "useG1Credits") }), false},
+		"paid credits":           {with(func(s, _ map[string]any) { s["useG1Credits"] = true }), false},
+		"no word of credits":     {with(func(s, _ map[string]any) { delete(s, "useG1Credits") }), false},
+		"other credit true":      {with(func(s, _ map[string]any) { s["usePaidCredits"] = true }), false},
+		"other credit uppercase": {with(func(s, _ map[string]any) { s["CREDIT_ENABLED"] = true }), false},
+		"credit number positive": {with(func(s, _ map[string]any) { s["creditLimit"] = 10 }), false},
+		"credit number negative": {with(func(s, _ map[string]any) { s["creditOffset"] = -1 }), false},
+		"credit number fraction": {with(func(s, _ map[string]any) { s["creditRate"] = 0.5 }), false},
+		"credit string":          {with(func(s, _ map[string]any) { s["creditMode"] = "auto" }), false},
+		"nested credit true":     {with(func(s, _ map[string]any) { s["billing"] = map[string]any{"allowCredit": true} }), false},
+		"deep credit number":     {with(func(s, _ map[string]any) { s["a"] = map[string]any{"b": map[string]any{"CreditBudget": 5}} }), false},
+		"nested credit string":   {with(func(s, _ map[string]any) { s["billing"] = map[string]any{"creditTier": "pro"} }), false},
+		"nested own key true":    {with(func(s, _ map[string]any) { s["billing"] = map[string]any{"useG1Credits": true} }), false},
+		"credit in array":        {with(func(s, _ map[string]any) { s["features"] = []any{map[string]any{"extraCredits": true}} }), false},
+		"credit inside credit":   {with(func(s, _ map[string]any) { s["credits"] = map[string]any{"paidCredit": "on"} }), false},
+		"credit object active":   {with(func(s, _ map[string]any) { s["credits"] = map[string]any{"enabled": true} }), false},
+		"credit array active":    {with(func(s, _ map[string]any) { s["credits"] = []any{"g1"} }), false},
+		"credit deep active":     {with(func(s, _ map[string]any) { s["credits"] = map[string]any{"plan": map[string]any{"limit": 3}} }), false},
+		"credit object off": {with(func(s, _ map[string]any) {
+			s["credits"] = map[string]any{"enabled": false, "limit": 0, "list": []any{}, "o": map[string]any{}}
+		}), true},
+		"ordinary nested object": {with(func(s, _ map[string]any) {
+			s["model"] = map[string]any{"name": "x", "size": 3}
+		}), true},
+		"other credit false": {with(func(s, _ map[string]any) { s["usePaidCredits"] = false }), true},
+		"other credit zero":  {with(func(s, _ map[string]any) { s["CreditLimit"] = 0 }), true},
+		"other credit null":  {with(func(s, _ map[string]any) { s["creditPlan"] = nil }), true},
+		"other credit empty": {with(func(s, _ map[string]any) { s["CREDIT_MODE"] = "" }), true},
+		"nested credits off": {with(func(s, _ map[string]any) {
+			s["billing"] = map[string]any{"useCredits": false, "creditCap": 0, "creditNote": nil, "creditMode": ""}
+		}), true},
+		"credit in array off": {with(func(s, _ map[string]any) {
+			s["features"] = []any{map[string]any{"extraCredits": false, "creditCap": 0, "creditMode": "", "creditRef": nil}}
+		}), true},
 		"another permission mode": {with(func(s, _ map[string]any) { s["toolPermission"] = "auto" }), false},
 		"another agent mode":      {with(func(s, _ map[string]any) { s["agentMode"] = "plan" }), false},
 		"no permissions":          {with(func(s, _ map[string]any) { delete(s, "permissions") }), false},

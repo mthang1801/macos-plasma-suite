@@ -277,6 +277,10 @@ accept fixed-text closed_answer q-private
 words='[{"summary":"Câu trả lời bị ngắt","body":"private"}]'
 journal="shell up"
 reject leaked-interruption check_qml
+words='[{"summary":"Tin nhắn chưa được gửi","body":""}]'
+accept unsent-notification check_qml
+words='[{"summary":"Tin nhắn chưa được gửi","body":"private"}]'
+reject leaked-unsent check_qml
 words='[{"summary":"Gemini đã trả lời xong","body":""}]'
 dnd='{"on":false,"popup":false}'
 reject dnd-off step_desktop_do_not_disturb

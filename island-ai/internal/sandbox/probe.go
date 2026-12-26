@@ -164,7 +164,8 @@ func accessed(watch int) bool {
 
 // kept reports that the settings still say all that Island wrote, however they
 // are laid out. A CLI may add keys of its own beside Island's; a value of
-// Island's, the permissions with all in them among them, has to be as it was.
+// Island's, the permissions with all in them among them, has to be as it was,
+// and no other credit key may be turned on.
 func kept(path string) bool {
 	data, err := os.ReadFile(path)
 	var now, ours map[string]any
@@ -176,5 +177,59 @@ func kept(path string) bool {
 			return false
 		}
 	}
+	for key, value := range now {
+		if _, own := ours[key]; own {
+			continue
+		}
+		if strings.Contains(strings.ToLower(key), "credit") && creditActive(value) || hasCredit(value) {
+			return false
+		}
+	}
 	return true
+}
+
+// hasCredit reports whether v holds, at any depth, a key naming "credit" with
+// an active value at any depth below it.
+func hasCredit(v any) bool {
+	switch x := v.(type) {
+	case map[string]any:
+		for key, value := range x {
+			if strings.Contains(strings.ToLower(key), "credit") && creditActive(value) || hasCredit(value) {
+				return true
+			}
+		}
+	case []any:
+		for _, elem := range x {
+			if hasCredit(elem) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// creditActive reports whether v holds true, a non-zero number, or a non-empty
+// string, directly or at any depth inside an object or array.
+func creditActive(v any) bool {
+	switch x := v.(type) {
+	case bool:
+		return x
+	case float64:
+		return x != 0
+	case string:
+		return x != ""
+	case map[string]any:
+		for _, value := range x {
+			if creditActive(value) {
+				return true
+			}
+		}
+	case []any:
+		for _, elem := range x {
+			if creditActive(elem) {
+				return true
+			}
+		}
+	}
+	return false
 }

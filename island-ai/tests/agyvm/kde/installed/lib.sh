@@ -287,7 +287,7 @@ check_qml() {
     done <"$report"
     N=$(grep -c '^FAIL ' "$report")
     notifications | jq -e 'type == "array" and all(.[]; .body == "" and
-        (.summary == "Gemini đã trả lời xong" or .summary == "Câu trả lời bị ngắt"))' >/dev/null ||
+        (.summary == "Gemini đã trả lời xong" or .summary == "Câu trả lời bị ngắt" or .summary == "Tin nhắn chưa được gửi"))' >/dev/null ||
         { fail notification-words; return 1; }
     ((N == 0)) || { fail "journal-$(awk '/^FAIL / {print $2; exit}' "$report")"; return 1; }
 }

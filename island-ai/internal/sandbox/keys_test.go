@@ -302,25 +302,29 @@ func TestKeyFilter(t *testing.T) {
 			t.Errorf("system call %#x: %#x", nr, got)
 		}
 	}
-	for _, nr := range []uint32{unix.SYS_READ, unix.SYS_OPENAT, unix.SYS_EXECVE, unix.SYS_CLONE, unix.SYS_SOCKETPAIR, unix.SYS_GETPID, unix.SYS_KEYCTL + 1, unix.SYS_ADD_KEY - 1} {
+	// AF_ALG and AF_VSOCK as syscall numbers catch a short Jf on SYS_SOCKET
+	// falling into the family checks with the syscall number still in A.
+	for _, nr := range []uint32{unix.SYS_READ, unix.SYS_OPENAT, unix.SYS_EXECVE, unix.SYS_CLONE, unix.SYS_SOCKETPAIR, unix.SYS_GETPID, unix.SYS_KEYCTL + 1, unix.SYS_ADD_KEY - 1, unix.AF_ALG, unix.AF_VSOCK} {
 		if got := verdict(native, nr); got != unix.SECCOMP_RET_ALLOW {
 			t.Errorf("system call %d: %#x", nr, got)
 		}
 	}
 	// The kernel takes the low word of the family.
-	for _, family := range []uint64{unix.AF_ALG, unix.AF_ALG | 1<<32} {
+	for _, family := range []uint64{unix.AF_ALG, unix.AF_ALG | 1<<32, unix.AF_VSOCK, unix.AF_VSOCK | 1<<32} {
 		if got := verdict(native, unix.SYS_SOCKET, family); got != unix.SECCOMP_RET_ERRNO|uint32(unix.EAFNOSUPPORT) {
 			t.Errorf("socket %#x: %#x", family, got)
 		}
 	}
-	for _, family := range []uint64{unix.AF_UNIX, unix.AF_INET, unix.AF_INET6, unix.AF_NETLINK, uint64(unix.AF_ALG) << 32} {
+	for _, family := range []uint64{unix.AF_UNIX, unix.AF_INET, unix.AF_INET6, unix.AF_NETLINK, uint64(unix.AF_ALG) << 32, uint64(unix.AF_VSOCK) << 32} {
 		if got := verdict(native, unix.SYS_SOCKET, family); got != unix.SECCOMP_RET_ALLOW {
 			t.Errorf("socket %#x: %#x", family, got)
 		}
 	}
 	// Another call whose first argument happens to be that number.
-	if got := verdict(native, unix.SYS_READ, unix.AF_ALG); got != unix.SECCOMP_RET_ALLOW {
-		t.Errorf("read of descriptor %d: %#x", unix.AF_ALG, got)
+	for _, fd := range []uint64{unix.AF_ALG, unix.AF_VSOCK} {
+		if got := verdict(native, unix.SYS_READ, fd); got != unix.SECCOMP_RET_ALLOW {
+			t.Errorf("read of descriptor %d: %#x", fd, got)
+		}
 	}
 	for _, arch := range []uint32{unix.AUDIT_ARCH_I386, unix.AUDIT_ARCH_ARM, 0} {
 		if got := verdict(arch, unix.SYS_READ); got != unix.SECCOMP_RET_KILL_PROCESS {

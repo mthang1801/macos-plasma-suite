@@ -60,7 +60,7 @@ func TestServiceUnit(t *testing.T) {
 		// The bus does not start it again and again either.
 		"Unit.StartLimitIntervalSec": "120", "Unit.StartLimitBurst": "5",
 		"Service.KillMode": "mixed", "Service.TimeoutStopSec": "15",
-		"Service.NoNewPrivileges": "yes", "Service.UMask": "0077",
+		"Service.NoNewPrivileges": "yes", "Service.UMask": "0077", "Service.LimitCORE": "0",
 	} {
 		if unit[key] != want {
 			t.Errorf("%s=%q, want %q", key, unit[key], want)

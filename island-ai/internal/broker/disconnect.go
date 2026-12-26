@@ -64,19 +64,18 @@ func (t *Broker) removeCLI() bool {
 	return err == nil
 }
 
-// writeMark keeps the disconnect, before anything of the CLI is removed.
-func (t *Broker) writeMark() {
+// writeMark writes the disconnect mark and reports whether it is kept.
+// It runs before the CLI is removed, and again after if the first try failed.
+func (t *Broker) writeMark() bool {
 	path := t.markPath()
 	if path == "" {
-		return
+		return true
 	}
 	err := os.MkdirAll(filepath.Dir(path), 0700)
 	if err == nil {
 		err = os.WriteFile(path, nil, 0600)
 	}
-	if err != nil {
-		t.log("disconnect=unmarked")
-	}
+	return err == nil
 }
 
 func (t *Broker) disconnect() (string, *dbus.Error) {
@@ -107,10 +106,14 @@ func (t *Broker) disconnect() (string, *dbus.Error) {
 	t.loseLocked(s.run, true)
 	t.stopCleanLocked()
 	t.mu.Unlock()
-	t.writeMark()
+	marked := t.writeMark()
 	t.cancelVoice()
 	s.done.Wait() // the CLI is gone before its folder is
 	removed := t.removeCLI()
+	// Removing the CLI's home frees space if the disk was full on the first try.
+	if !marked && !t.writeMark() {
+		t.log("disconnect=unmarked")
+	}
 
 	// Under histMu: a turn that was being recorded has been given up.
 	t.histMu.Lock()

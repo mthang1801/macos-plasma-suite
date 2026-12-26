@@ -683,7 +683,8 @@ func (t *Broker) refuseLocked(p *pendingTurn, reason string) {
 	t.pending = nil
 	t.turn = turnStatus{p.token, turnRefused, reason}
 	if reason != reasonCancelled {
-		t.notifyLocked(cutText)
+		// Distinct from cutText so the owner knows nothing went out.
+		t.notifyLocked(unsentText)
 	}
 	if t.view.State == "connecting" {
 		t.view.State = t.restingLocked()

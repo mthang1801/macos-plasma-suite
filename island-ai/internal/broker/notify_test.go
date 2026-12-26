@@ -188,15 +188,41 @@ func TestNotifiesAFailureAndNotAStop(t *testing.T) {
 	r.arrive(arrived)
 	r.until("streaming", func(c chatReply) bool { return c.State == "streaming" })
 	r.lastRun().die()
-	if c := srv.got(); c.summary != "Câu trả lời bị ngắt" || c.replaces != 0 {
+	if c := srv.got(); c.summary != "Câu trả lời bị ngắt" || c.body != "" || c.replaces != 0 {
 		t.Fatalf("%+v", c)
 	}
 
-	// A message that no CLI could be started for failed as well.
+	// A message that no CLI could be started for was never sent.
 	r.waitRun(runOff)
 	r.fails = []error{&Refused{Word: "home", Notice: "x"}}
 	r.send("tiếp")
-	if c := srv.got(); c.summary != "Câu trả lời bị ngắt" || c.replaces == 0 {
+	wantActions := []string{"default", "Mở", "open", "Mở"}
+	if c := srv.got(); c.summary != "Tin nhắn chưa được gửi" || c.body != "" || c.replaces == 0 ||
+		c.app != "Island AI" || !slices.Equal(c.actions, wantActions) || c.expire != -1 {
+		t.Fatalf("%+v", c)
+	}
+}
+
+// A message the owner cancelled before it was sent gives no notification.
+func TestCancelledBeforeSentDoesNotNotify(t *testing.T) {
+	r := newCLIRig(t, newScriptAgent(t), "", onDesktop)
+	srv := newNoteServer(t, r.dial)
+	r.must("seen:0")
+
+	arrived, release := r.hold(atStart)
+	defer release()
+	_, token := r.send("thôi sớm")
+	r.arrive(arrived)
+	got := r.must("cancel")
+	if got.Turn.Token != token || got.Turn.State != "refused" || got.Turn.Reason != reasonCancelled || got.State != "idle" {
+		t.Fatalf("after cancel: %q %+v", got.State, got.Turn)
+	}
+	release()
+	srv.none("cancelled before it was sent")
+	// A later answer is still the first notification (replaces 0), so no
+	// notification for the cancel was queued behind it either.
+	r.answer("câu sau")
+	if c := srv.got(); c.summary != answeredText || c.replaces != 0 {
 		t.Fatalf("%+v", c)
 	}
 }
