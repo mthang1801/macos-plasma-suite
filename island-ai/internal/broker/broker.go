@@ -126,6 +126,15 @@ type Broker struct {
 	noSeparator  bool
 	rev          int
 	turn         turnStatus
+	queue        messageQueue
+	turnChat     string
+	turnView     int
+	turnNew      bool
+	turnDone     bool
+	prevTurn     string
+	prevTurnChat string
+	prevTurnView int
+	prevTurnNew  bool
 	pending      *pendingTurn
 	opening      *openStep
 	live         *liveTurn
@@ -212,6 +221,9 @@ func (t *Broker) Dispatch(sender dbus.Sender, request string) (string, *dbus.Err
 		// A cursor of another view starts the viewed conversation over.
 		if view >= 0 && view != t.viewNo {
 			n, k = 0, 0
+			if t.queueHereLocked() && len(t.queue.messages) > 0 {
+				t.queue.dirty, t.queue.sentEmpty = true, false
+			}
 		}
 		data, ok := t.pollPage(n, k, edits)
 		if ok {
@@ -529,7 +541,7 @@ func (t *Broker) event(e worker.Event) bool {
 	var cleanPaths []string
 	atLimit := v.State == "limit"
 	if atLimit {
-		cleanDir, cleanPaths = t.takeStageCleanupLocked()
+		cleanDir, cleanPaths = t.takeDraftCleanupLocked(true)
 	}
 	open, n := t.openMsgLocked(""), t.runLocked()
 	t.mu.Unlock()

@@ -285,6 +285,13 @@ func (t *Broker) pollPage(n, k int, edits bool) ([]byte, bool) {
 	}
 	includeCatalog := t.hasCatalog && ((n == 0 && k == 0) || t.catalogDirty)
 	res := trialPage{CanEdit: edits && t.editableLocked(), Reset: reset, trialViewWire: t.copyViewWireLocked(includeCatalog), Export: t.exportViewLocked()}
+	if !edits && res.ChatView != nil {
+		res.ChatView.CanQueue = false
+	}
+	if t.queueHereLocked() && (t.queue.dirty || len(t.queue.messages) > 0 && (reset || n == 0 && k == 0 && (total > 0 || !t.queue.sentEmpty))) {
+		rows := t.queueRowsLocked(true)
+		res.Queue = &rows
+	}
 	if nextN > n {
 		res.Blocks = sliceBlocks(n, nextN)
 		if !edits {
@@ -321,6 +328,11 @@ func (t *Broker) pollPage(n, k int, edits bool) ([]byte, bool) {
 	}
 	res.Next, res.More = formatCursor(nextN, nextK), nextN < total || moreTail
 	data, err := marshalPage(res)
+	if err == nil && len(data) > replyLimit && res.ChatView != nil && res.Queue != nil {
+		rows := t.queueRowsLocked(false)
+		res.Queue = &rows
+		data, err = marshalPage(res)
+	}
 	if err == nil && len(data) > replyLimit && len(res.Blocks) > 0 && res.Tail != nil {
 		res.Tail, nextK, moreTail = nil, 0, true
 		res.Next, res.More = formatCursor(nextN, 0), true
@@ -366,6 +378,12 @@ fitted:
 		data, err = marshalPage(res)
 	}
 	if err == nil && len(data) <= replyLimit {
+		if res.ChatView != nil && res.Queue != nil {
+			t.queue.dirty = false
+			t.queue.sentEmpty = nextN == 0 && nextK == 0
+		} else if nextN > 0 || nextK > 0 {
+			t.queue.sentEmpty = false
+		}
 		if includeCatalog {
 			t.catalogDirty = false
 		}

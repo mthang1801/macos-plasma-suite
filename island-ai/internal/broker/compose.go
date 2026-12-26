@@ -240,6 +240,11 @@ func (t *Broker) dropReadsLocked(ids []string, deleteAll bool) {
 // stagedBytesLocked counts every conversation's items: the limit is on memory.
 func (t *Broker) stagedBytesLocked() int {
 	total := 0
+	for _, m := range t.queue.messages {
+		for _, s := range m.items {
+			total += len(s.att.Data)
+		}
+	}
 	for _, s := range t.aside {
 		total += len(s.att.Data)
 	}
@@ -269,13 +274,25 @@ func (t *Broker) endStagingLocked() {
 }
 
 // takeStageCleanupLocked invalidates in-flight staging, drops every draft and
-// returns paths to delete outside t.mu.
+// queued message, and returns paths to delete outside t.mu.
 func (t *Broker) takeStageCleanupLocked() (string, []string) {
+	return t.takeDraftCleanupLocked(false)
+}
+
+// takeDraftCleanupLocked drops non-queue drafts; keepQueue leaves queued
+// messages held with their thumbnails until dropped or broker cleanup runs.
+func (t *Broker) takeDraftCleanupLocked(keepQueue bool) (string, []string) {
 	t.endEditLocked()
 	t.endStagingLocked()
-	dir := t.stageDir
-	t.stageDir = ""
+	var dir string
 	var paths []string
+	if keepQueue && len(t.queue.messages) > 0 {
+		t.holdQueueLocked()
+	} else {
+		dir = t.stageDir
+		t.stageDir = ""
+		paths = t.clearQueueLocked()
+	}
 	lists := [][]internalStaged{t.staged}
 	for _, list := range t.drafts {
 		lists = append(lists, list)
@@ -738,9 +755,18 @@ func (t *Broker) dispatchCompose(request string) (bool, string, *dbus.Error) {
 	case request == "share-accept":
 		res, derr := t.handleShareAccept()
 		return true, res, derr
+	case request == "queue-send":
+		res, derr := t.sendQueue()
+		return true, res, derr
+	case strings.HasPrefix(request, "queue-drop:"):
+		res, derr := t.dropQueue(strings.TrimPrefix(request, "queue-drop:"))
+		return true, res, derr
+	case strings.HasPrefix(request, "queue:"):
+		res, derr := t.handleTurn(strings.TrimPrefix(request, "queue:"), true)
+		return true, res, derr
 	case strings.HasPrefix(request, "turn:"):
 		raw := strings.TrimPrefix(request, "turn:")
-		res, derr := t.handleTurn(raw)
+		res, derr := t.handleTurn(raw, false)
 		return true, res, derr
 	case request == "cancel":
 		res, derr := t.handleCancel()
@@ -1106,14 +1132,17 @@ func (t *Broker) rejectTurnLocked(name string) (string, *dbus.Error) {
 	return "", busError(name)
 }
 
-func (t *Broker) handleTurn(raw string) (string, *dbus.Error) {
-	var req struct {
-		Text        string
-		Items       []string
-		Confirm     bool
-		Token, Chat string
-		Edits       int
-	}
+type turnRequest struct {
+	After       string
+	Text        string
+	Items       []string
+	Confirm     bool
+	Token, Chat string
+	Edits       int
+}
+
+func (t *Broker) handleTurn(raw string, queue bool) (string, *dbus.Error) {
+	var req turnRequest
 	valid := json.Unmarshal([]byte(raw), &req) == nil && validToken(req.Token)
 	t.mu.Lock()
 	target := 0
@@ -1127,11 +1156,11 @@ func (t *Broker) handleTurn(raw string) (string, *dbus.Error) {
 	}
 	// The page of today names no conversation.
 	named := req.Token != "" || req.Chat != "" || req.Edits != 0
-	if valid && !named {
+	if valid && !named && !queue {
 		t.leaveOldChatLocked()
 	}
 	// 1. State, budget, recording lock and the conversation.
-	if !valid || !t.canSendLocked() || (named && req.Chat != t.chat) {
+	if !valid || queue && !t.canQueueLocked(req) || !queue && (!t.canSendLocked() || named && req.Chat != t.chat) {
 		return t.rejectTurnLocked("InvalidTurn")
 	}
 	// 2. Text.
@@ -1142,28 +1171,35 @@ func (t *Broker) handleTurn(raw string) (string, *dbus.Error) {
 	} else if len(req.Text) > worker.InputLimit || !utf8.ValidString(req.Text) || strings.ContainsRune(req.Text, 0) {
 		return t.rejectTurnLocked("InvalidTurn")
 	}
-	// 3. Items equal the staged list in order.
-	if len(req.Items) != len(t.staged) {
+	// Opening files still belong to the turn being written.
+	items := t.staged
+	if queue {
+		items = t.queueableStagedLocked()
+	}
+	if len(req.Items) != len(items) {
 		return t.rejectTurnLocked("ItemsChanged")
 	}
 	for i, id := range req.Items {
-		if t.staged[i].meta.ID != id {
+		if items[i].meta.ID != id {
 			return t.rejectTurnLocked("ItemsChanged")
 		}
 	}
 	// 4. Consent.
-	if len(t.staged) > 0 && !t.pref.ShareAccepted {
+	if len(items) > 0 && !t.pref.ShareAccepted {
 		return t.rejectTurnLocked("ConsentRequired")
 	}
 	// 5. Secret confirm.
 	if !req.Confirm {
-		for _, s := range t.staged {
+		for _, s := range items {
 			if s.meta.Warn == "secret" {
 				return t.rejectTurnLocked("SecretWarning")
 			}
 		}
 	}
 
+	if queue {
+		return t.enqueueLocked(req, items)
+	}
 	// Accepted. The items stay staged until the message goes out.
 	return t.startTurnLocked(req.Token, req.Text)
 }
@@ -1465,6 +1501,14 @@ func (t *Broker) handleScreenLock(active bool) {
 	defer t.voiceMu.Unlock()
 	t.mu.Lock()
 	t.screenLocked = active
+	if active && len(t.queue.messages) > 0 {
+		t.queue.held = true
+		if o := t.opening; o != nil && t.sup != nil && o.run == 0 && o.turn != nil && o.turn.queued {
+			t.opening = nil
+			t.refuseLocked(o.turn, reasonCancelled)
+			t.view.State = t.restingLocked()
+		}
+	}
 	t.mu.Unlock()
 	if !active {
 		return

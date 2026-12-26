@@ -507,7 +507,7 @@ func (t *Broker) armLocked(d time.Duration) {
 // inUseLocked reports what holds the CLI: a turn, a recording, an attachment
 // that waits or a download.
 func (t *Broker) inUseLocked() bool {
-	return t.pending != nil || t.opening != nil || t.live != nil || t.pendingModel ||
+	return len(t.queue.messages) > 0 && !t.queue.held || t.pending != nil || t.opening != nil || t.live != nil || t.pendingModel ||
 		t.view.Recording != nil || t.recDone != nil || len(t.reads) > 0 || t.draftCountLocked(t.chat) > 0 || len(t.drafts) > 0 ||
 		t.export != nil && t.export.view.State == exportRunning
 }
