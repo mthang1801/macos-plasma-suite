@@ -63,6 +63,11 @@ type Client struct {
 	shape        SetupShape
 	updates      int
 	report       TurnReport
+
+	// Immutable workspace binding set before initialize.
+	cwd                   string
+	additional            []string
+	additionalUnsupported bool
 }
 
 func (c *Client) writeFrame(v any) error {
@@ -84,6 +89,10 @@ func (c *Client) write(v any) (missing int, err error) {
 }
 
 func New(in io.ReadCloser, out io.WriteCloser) *Client {
+	return newClient(in, out, defaultWorkspaceCWD, nil)
+}
+
+func newClient(in io.ReadCloser, out io.WriteCloser, cwd string, additional []string) *Client {
 	lines := bufio.NewScanner(in)
 	lines.Buffer(make([]byte, 4096), 16<<20)
 	lines.Split(func(data []byte, atEOF bool) (int, []byte, error) {
@@ -94,8 +103,16 @@ func New(in io.ReadCloser, out io.WriteCloser) *Client {
 		}
 		return n, line, err
 	})
-	return &Client{in: in, lines: lines, got: make(chan []byte), took: make(chan struct{}), quit: make(chan struct{}),
-		writer: out}
+	return &Client{
+		in:         in,
+		lines:      lines,
+		got:        make(chan []byte),
+		took:       make(chan struct{}),
+		quit:       make(chan struct{}),
+		writer:     out,
+		cwd:        cwd,
+		additional: additional,
+	}
 }
 
 // read takes the CLI's lines as they come, one at a time, until the pipe ends.
@@ -460,6 +477,9 @@ func jsonObject(raw json.RawMessage) bool {
 }
 
 func (c *Client) Open(ctx context.Context, session string) error {
+	if c.additionalUnsupported {
+		return ErrAdditionalDirectoriesUnsupported
+	}
 	if c.id != 0 {
 		return ErrProtocol
 	}
@@ -492,6 +512,11 @@ func (c *Client) Open(ctx context.Context, session string) error {
 			c.caps.TerminalLogin = true
 		}
 	}
+	if len(c.additional) > 0 && !c.caps.AdditionalDirectories {
+		// Fail closed so additional roots are never silently dropped.
+		c.additionalUnsupported = true
+		return ErrAdditionalDirectoriesUnsupported
+	}
 	c.auth = c.caps.OAuthPersonal
 	if session == "" {
 		return c.openSession(ctx, "session/new", "")
@@ -508,6 +533,9 @@ func (c *Client) SessionID() string { return c.session }
 // NewSession replaces the session in use on an open connection. The old one
 // stays in the CLI.
 func (c *Client) NewSession(ctx context.Context) error {
+	if c.additionalUnsupported {
+		return ErrAdditionalDirectoriesUnsupported
+	}
 	if c.id == 0 {
 		return ErrProtocol
 	}
@@ -517,6 +545,9 @@ func (c *Client) NewSession(ctx context.Context) error {
 // Resume continues an earlier session on an open connection, without its old
 // messages where the CLI can.
 func (c *Client) Resume(ctx context.Context, session string) error {
+	if c.additionalUnsupported {
+		return ErrAdditionalDirectoriesUnsupported
+	}
 	switch {
 	case c.id == 0 || session == "":
 		return ErrProtocol
@@ -530,8 +561,19 @@ func (c *Client) Resume(ctx context.Context, session string) error {
 }
 
 func (c *Client) openSession(ctx context.Context, method, session string) error {
+	if len(c.additional) > 0 && !c.caps.AdditionalDirectories {
+		c.additionalUnsupported = true
+		return ErrAdditionalDirectoriesUnsupported
+	}
 	var res sessionReply
-	params := map[string]any{"cwd": "/workspace", "mcpServers": []string{}}
+	cwd := c.cwd
+	if cwd == "" {
+		cwd = defaultWorkspaceCWD
+	}
+	params := map[string]any{"cwd": cwd, "mcpServers": []string{}}
+	if len(c.additional) > 0 {
+		params["additionalDirectories"] = c.additional
+	}
 	if session != "" {
 		params["sessionId"] = session
 		res.SessionID = session
@@ -562,6 +604,9 @@ func (c *Client) openSession(ctx context.Context, method, session string) error 
 }
 
 func (c *Client) SignIn(ctx context.Context) error {
+	if c.additionalUnsupported {
+		return ErrAdditionalDirectoriesUnsupported
+	}
 	if !c.auth {
 		return ErrSignIn
 	}
