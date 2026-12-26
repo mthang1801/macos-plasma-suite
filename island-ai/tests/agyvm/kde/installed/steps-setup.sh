@@ -107,6 +107,8 @@ step_setup_masked() {
     systemctl --user unmask --runtime "$UNIT"
     [[ $shown == *"LoadState=masked "* && $shown == *"UnitFileState=masked-runtime "* ]] || { fail unexpected-show; return 1; }
     ((ok)) || { fail mask-not-reported; return 1; }
+    # Refused setup already restarted Plasma: wait before replacing the package again.
+    shell_back || { fail no-panel-after-mask; return 1; }
     setup || { fail setup-after-unmask; return 1; }
     works q-unmask || { fail does-not-answer; return 1; }
 }
@@ -132,6 +134,8 @@ step_setup_unit_elsewhere() {
     ((N == 1)) && said "To lift the mask: systemctl --user unmask $UNIT" || ok=0
     systemctl --user unmask "$UNIT"
     ((ok)) || { drop_config_units; fail mask-not-reported; return 1; }
+    # Refused setup already restarted Plasma: wait before the next package replace.
+    shell_back || { drop_config_units; fail no-panel-after-mask; return 1; }
     mkdir -p "${other%/*}"
     printf '[Service]\nExecStart=/usr/bin/true\n' >"$other"
     systemctl --user daemon-reload
@@ -144,6 +148,7 @@ step_setup_unit_elsewhere() {
     systemctl --user daemon-reload
     drop_config_units
     ((ok)) || { fail other-file-not-reported; return 1; }
+    shell_back || { fail no-panel-after-other; return 1; }
     setup || { fail setup-after; return 1; }
     works q-unit || { fail does-not-answer; return 1; }
 }
@@ -361,6 +366,8 @@ step_broken_power_off_replaced() {
     has_tab || { fail no-tab; return 1; }
     "$SETUP" --status >"$T/status.out" 2>&1
     note "broken.power-off-replaced: status at the next start: $(head -n 1 "$T/status.out")"
+    # prepare only waits for the driver: wait for the Island before setup replaces it.
+    shell_back || { fail no-panel; return 1; }
     setup || { fail "setup-after:$(tail -n 1 "$SETUP_OUT")"; return 1; }
     said "Island AI is switched on" || { fail no-success-line; return 1; }
     works q-cut2 || { fail does-not-answer; return 1; }
@@ -382,6 +389,8 @@ step_broken_disk_full() {
         has_tab || { fail "no-tab-after-$leave"; return 1; }
         setup_on || { fail "status-not-on-after-$leave"; return 1; }
         ((code == 0)) || [[ $(island_sum) == "$before" ]] || { fail "island-differs-after-$leave"; return 1; }
+        # A setup that succeeded (or reached offer_restart) restarted Plasma: wait before the next one.
+        shell_back || { fail "no-panel-after-$leave"; return 1; }
     done
     N=$codes
     setup || { fail setup-with-room; return 1; }

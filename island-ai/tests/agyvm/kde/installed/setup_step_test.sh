@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# What two steps of the setup group demand, with stand-ins: setup.toggle against
-# systemd's start limit (and a setup that does or does not clear it), and
-# setup.text-console against a login that works or does not.
+# What steps of the setup group demand, with stand-ins: setup.toggle against
+# systemd's start limit (and a setup that does or does not clear it),
+# setup.text-console against a login that works or does not, the power-cut
+# hand-over, and waiting for Plasma between consecutive setups.
 # setup_step_test.sh [STEPS-SETUP.SH]
 # shellcheck disable=SC2034,SC2317  # read and called by the sourced step
 set -uo pipefail
@@ -151,6 +152,110 @@ for step in step_broken_power_off power_cut_replaced; do
     after_cut "$step: no shell" "$step" none gone 0 none
 done
 after_cut "an Island in the panel" step_broken_power_off island gone 1676 none
+
+# ---- waiting for Plasma between setups ----
+
+HOME=$work/home DATA=$work/data UNIT=macos-island-ai.service FILLER=$work/filler
+mkdir -p "$HOME" "$T/before" "$DATA/macos-plasma-suite/bin"
+: >"$T/before/files"
+echo '{}' >"$ISLAND/metadata.json"
+ensure_on() { :; }
+has_tab() { :; }
+setup_on() { :; }
+check_qml() { :; }
+island_sum() { echo sum; }
+fill_disk() { leave_now=$1; : >"$FILLER"; }
+works() { shell_back; }
+shell_back() {
+    shell_back_calls=$((shell_back_calls + 1))
+    ((shell_fails_at && shell_back_calls == shell_fails_at)) && return 1
+    shell=up
+}
+systemctl() {
+    case "$*" in
+        *" mask --runtime "*) runtime_masked=1 ;;
+        *" unmask --runtime "*) runtime_masked=0 ;;
+        *" mask "*)
+            masked=1
+            mkdir -p "$HOME/.config/systemd/user"
+            ln -sf /dev/null "$HOME/.config/systemd/user/$UNIT"
+            ;;
+        *" unmask "*)
+            masked=0
+            rm -f -- "$HOME/.config/systemd/user/$UNIT"
+            ;;
+        *daemon-reload*)
+            [[ -f $HOME/.config/systemd/user/$UNIT && ! -L $HOME/.config/systemd/user/$UNIT ]] &&
+                loaded_other=1 || loaded_other=0
+            ;;
+        *" show "*)
+            if ((runtime_masked)); then
+                printf 'LoadState=masked\nFragmentPath=/run/user/1000/systemd/user/%s\nUnitFileState=masked-runtime\n' "$UNIT"
+            elif ((masked)); then
+                printf 'LoadState=masked\nFragmentPath=%s/.config/systemd/user/%s\nUnitFileState=masked\n' "$HOME" "$UNIT"
+            elif ((loaded_other)); then
+                printf 'LoadState=loaded\nFragmentPath=%s/.config/systemd/user/%s\nUnitFileState=static\n' "$HOME" "$UNIT"
+            else
+                printf 'LoadState=loaded\nFragmentPath=%s/.local/share/systemd/user/%s\nUnitFileState=static\n' "$HOME" "$UNIT"
+            fi
+            ;;
+    esac
+}
+setup() {
+    setup_calls=$((setup_calls + 1))
+    [[ $shell == up ]] || rushed=$((rushed + 1))
+    shell=down
+    if ((runtime_masked)); then
+        [[ $report == omit-mask ]] && : >"$SETUP_OUT" ||
+            echo "To lift the mask: systemctl --user unmask --runtime $UNIT" >"$SETUP_OUT"
+        return 1
+    fi
+    if ((masked)); then
+        [[ $report == omit-mask ]] && : >"$SETUP_OUT" ||
+            echo "To lift the mask: systemctl --user unmask $UNIT" >"$SETUP_OUT"
+        return 1
+    fi
+    if ((loaded_other)); then
+        [[ $report == omit-other ]] && : >"$SETUP_OUT" ||
+            echo "Another file is used for $UNIT: $HOME/.config/systemd/user/$UNIT" >"$SETUP_OUT"
+        return 1
+    fi
+    if [[ $disk_mode == full && -e $FILLER && $leave_now == 0 ]]; then
+        # 0 KiB free fails before restarting Plasma; 3072 KiB may succeed and restart it.
+        shell=up
+        echo "No space left on device" >"$SETUP_OUT"
+        return 1
+    fi
+    echo "Island AI is switched on" >"$SETUP_OUT"
+}
+
+wait_case() { # name, step, expected why, shell_fails_at, report, expected setups, disk_mode, start_shell
+    shell=${8:-up} rushed=0 setup_calls=0 shell_back_calls=0
+    runtime_masked=0 masked=0 loaded_other=0 leave_now=0
+    shell_fails_at=$4 report=$5 disk_mode=${7:-none}
+    rm -rf -- "$HOME/.config" "$FILLER" "$FILLER".*
+    expect "$1" "$2" "$3"
+    ((rushed == 0)) || { echo "setup_step_test: $1: setup started $rushed time(s) while Plasma was not back"; failed=1; }
+    ((setup_calls == $6)) || { echo "setup_step_test: $1: $setup_calls setup runs, expected $6"; failed=1; }
+    ((runtime_masked == 0 && masked == 0 && loaded_other == 0)) ||
+        { echo "setup_step_test: $1: unit state left behind (runtime=$runtime_masked mask=$masked other=$loaded_other)"; failed=1; }
+    [[ ! -e $HOME/.config/systemd/user/$UNIT && ! -L $HOME/.config/systemd/user/$UNIT && ! -d $HOME/.config/systemd ]] ||
+        { echo "setup_step_test: $1: unit file or config folder left behind"; failed=1; }
+    [[ ! -e $FILLER ]] || { echo "setup_step_test: $1: filler left behind"; failed=1; }
+}
+
+wait_case "masked waits for Plasma" step_setup_masked - 0 ok 2
+wait_case "masked fails if Plasma stays down" step_setup_masked no-panel-after-mask 1 ok 1
+wait_case "masked still checks refusal" step_setup_masked mask-not-reported 0 omit-mask 1
+wait_case "unit-elsewhere waits for Plasma" step_setup_unit_elsewhere - 0 ok 3
+wait_case "unit-elsewhere fails if Plasma stays down after mask" step_setup_unit_elsewhere no-panel-after-mask 1 ok 1
+wait_case "unit-elsewhere fails if Plasma stays down after other file" step_setup_unit_elsewhere no-panel-after-other 2 ok 2
+wait_case "unit-elsewhere still checks mask refusal" step_setup_unit_elsewhere mask-not-reported 0 omit-mask 1
+wait_case "unit-elsewhere still checks other-file refusal" step_setup_unit_elsewhere other-file-not-reported 0 omit-other 2
+wait_case "disk-full waits for Plasma after restart" step_broken_disk_full - 0 ok 3 full
+wait_case "disk-full fails if Plasma stays down" step_broken_disk_full no-panel-after-3072 2 ok 2 full
+wait_case "power-off-replaced waits for Plasma" step_broken_power_off_replaced - 0 ok 1 none down
+wait_case "power-off-replaced fails if Plasma stays down" step_broken_power_off_replaced no-panel 1 ok 0 none down
 
 ((failed)) || echo "setup_step_test: ok"
 exit "$failed"
