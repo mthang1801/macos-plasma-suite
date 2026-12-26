@@ -106,6 +106,16 @@
       <default>368</default>
     </entry>
 
+    <entry name="expandedWidth" type="Int">
+      <label>User-resized expanded Dynamic Island body width in pixels (-1 = natural width).</label>
+      <default>-1</default>
+    </entry>
+
+    <entry name="expandedHeight" type="Int">
+      <label>User-resized expanded Dynamic Island body height in pixels (-1 = natural per-tab height).</label>
+      <default>-1</default>
+    </entry>
+
     <entry name="popupOpacity" type="Int">
       <label>Expanded popup glass opacity percentage (10-80).</label>
       <default>36</default>

@@ -11,3 +11,8 @@ Adaptive Liquid Glass Live Activity capsule for KDE Plasma 6 (Wayland), designed
 ## Multi-Activity Split Pill
 When 2 or more Live Activities are active simultaneously (for example Privacy + Media, or Timer + Shelf), the capsule splits cleanly into a primary pill plus a secondary quick-jump badge.
 
+## Resizing
+Resize the Island on any tab. For example, if you resize Play to 500 × 600, Live and AI open at the same size. The Island remembers both dimensions when you close and reopen it. Each tab needs enough room for its controls. The maximum size is 600 × 800 logical pixels, limited by the available screen area.
+
+- In **Monolithic Morph** on Wayland, drag either side, the bottom edge or a bottom corner. Each widget saves its own size across Plasma restarts.
+- In **Classic Detached Blur Popup**, drag a window edge or corner. Plasma remembers the popup size separately. If there is no saved popup size, the Island requests the size saved in Morph mode.

@@ -30,16 +30,13 @@ Glass.GlassSurface {
 
     readonly property bool fileDialogOpen: shelfModule.fileDialogOpen
     readonly property int clampedPopupWidth: Math.max(300, Math.min(440, popupWidth))
-    readonly property bool aiResizable: resolvedTab === "ai"
+    readonly property bool aiTabActive: resolvedTab === "ai"
 
     property Item dialogBgItem: null
     property Item dialogGlassBackdrop: null
     property Item _aiLoaderItem: null
     readonly property bool popupHookAttached: dialogBgItem !== null && dialogGlassBackdrop !== null
     readonly property var hostWindow: popupRoot.Window.window
-    property int windowSizeSyncRetries: 0
-    property int lastSyncedTargetW: 0
-    property int lastSyncedTargetH: 0
 
     readonly property var tabSpecs: {
         const tabs = [];
@@ -161,81 +158,7 @@ Glass.GlassSurface {
         }
         _aiLoaderItem = found;
         if (found) {
-            found.Layout.fillHeight = popupRoot.aiResizable;
-        }
-    }
-
-    function desiredWindowSize() {
-        const w = hostWindow;
-        if (aiResizable || !w || !attachWindowGlass || !w.visible) {
-            return null;
-        }
-        const minW = Math.round(w.minimumWidth || 0);
-        const maxW = Math.round(w.maximumWidth || 0);
-        const minH = Math.round(w.minimumHeight || 0);
-        const maxH = Math.round(w.maximumHeight || 0);
-        if (minW <= 0 || minH <= 0) {
-            return null;
-        }
-        const targetW = (maxW > 0 && maxW < minW) ? maxW : minW;
-        const targetH = (maxH > 0 && maxH < minH) ? maxH : minH;
-        return { w: targetW, h: targetH };
-    }
-
-    function scheduleWindowSizeSync() {
-        const target = desiredWindowSize();
-        const w = hostWindow;
-        if (!target || !w) {
-            windowSizeSyncTimer.stop();
-            windowSizeSyncRetries = 0;
-            return;
-        }
-        if (target.w !== lastSyncedTargetW || target.h !== lastSyncedTargetH) {
-            lastSyncedTargetW = target.w;
-            lastSyncedTargetH = target.h;
-            windowSizeSyncRetries = 0;
-        }
-        if (Math.abs(w.width - target.w) > 1 || Math.abs(w.height - target.h) > 1) {
-            if (windowSizeSyncRetries < 4) {
-                windowSizeSyncTimer.restart();
-            }
-        } else {
-            windowSizeSyncTimer.stop();
-            windowSizeSyncRetries = 0;
-        }
-    }
-
-    Timer {
-        id: windowSizeSyncTimer
-        interval: 20
-        repeat: false
-        onTriggered: {
-            const target = popupRoot.desiredWindowSize();
-            const w = popupRoot.hostWindow;
-            if (!target || !w || popupRoot.windowSizeSyncRetries >= 4) {
-                return;
-            }
-            if (Math.abs(w.width - target.w) > 1 || Math.abs(w.height - target.h) > 1) {
-                popupRoot.windowSizeSyncRetries += 1;
-                w.width = target.w;
-                w.height = target.h;
-            }
-        }
-    }
-
-    Connections {
-        target: popupRoot.hostWindow
-        function onWidthChanged() { popupRoot.scheduleWindowSizeSync(); }
-        function onHeightChanged() { popupRoot.scheduleWindowSizeSync(); }
-        function onVisibleChanged() {
-            if (popupRoot.hostWindow && popupRoot.hostWindow.visible) {
-                popupRoot.windowSizeSyncRetries = 0;
-                popupRoot.lastSyncedTargetW = 0;
-                popupRoot.lastSyncedTargetH = 0;
-                popupRoot.scheduleWindowSizeSync();
-            } else {
-                windowSizeSyncTimer.stop();
-            }
+            found.Layout.fillHeight = popupRoot.aiTabActive;
         }
     }
 
@@ -243,11 +166,6 @@ Glass.GlassSurface {
         if (visible) {
             Qt.callLater(tryAttachDialogGlass);
             Qt.callLater(function() { keyboardScope.forceActiveFocus(); });
-        } else {
-            windowSizeSyncTimer.stop();
-            windowSizeSyncRetries = 0;
-            lastSyncedTargetW = 0;
-            lastSyncedTargetH = 0;
         }
     }
     onHostWindowChanged: Qt.callLater(tryAttachDialogGlass)
@@ -258,21 +176,12 @@ Glass.GlassSurface {
             Qt.callLater(tryAttachDialogGlass);
         }
     }
-    onAiResizableChanged: {
-        syncAiLoaderLayout();
-        if (aiResizable) {
-            windowSizeSyncTimer.stop();
-            windowSizeSyncRetries = 0;
-        }
-    }
+    onAiTabActiveChanged: syncAiLoaderLayout()
     Component.onCompleted: {
         syncAiLoaderLayout();
         Qt.callLater(tryAttachDialogGlass);
     }
-    Component.onDestruction: {
-        windowSizeSyncTimer.stop();
-        detachDialogGlass();
-    }
+    Component.onDestruction: detachDialogGlass()
 
     FocusScope {
         id: keyboardScope
@@ -292,10 +201,8 @@ Glass.GlassSurface {
             anchors.top: parent.top
             anchors.margins: Glass.GlassTokens.paddingMenu
             spacing: 10
-            width: popupRoot.aiResizable
-                ? Math.max(popupRoot.clampedPopupWidth, parent.width - (Glass.GlassTokens.paddingMenu * 2))
-                : popupRoot.clampedPopupWidth
-            height: popupRoot.aiResizable
+            width: Math.max(popupRoot.clampedPopupWidth, parent.width - (Glass.GlassTokens.paddingMenu * 2))
+            height: (popupRoot.aiTabActive && popupRoot._aiLoaderItem !== null)
                 ? Math.max(mainCol.implicitHeight, parent.height - (Glass.GlassTokens.paddingMenu * 2))
                 : mainCol.implicitHeight
             onChildrenChanged: popupRoot.syncAiLoaderLayout()

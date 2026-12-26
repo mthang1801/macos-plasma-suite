@@ -22,13 +22,17 @@ QtObject {
     )
     readonly property bool dragging: _dragging
 
+    signal dragCompleted(int width, int height)
+
     property bool _dragging: false
+    property bool _dragMoved: false
     property real _startWidth: 0
     property real _startHeight: 0
 
     function begin() {
         _startWidth = effectiveWidth
         _startHeight = effectiveHeight
+        _dragMoved = false
         _dragging = true
     }
 
@@ -52,17 +56,35 @@ QtObject {
         } else {
             return
         }
-        if (widthFactor !== 0)
+        _dragMoved = true
+        // Remember both final dimensions on first single-edge drag without clobbering an existing axis preference.
+        if (widthFactor !== 0) {
             userWidth = Math.max(minWidth, Math.min(upperWidth, _startWidth + widthFactor * dx))
-        if (changesHeight)
+            if (userHeight < 0)
+                userHeight = _startHeight
+        }
+        if (changesHeight) {
             userHeight = Math.max(minHeight, Math.min(upperHeight, _startHeight + dy))
+            if (userWidth < 0)
+                userWidth = _startWidth
+        }
     }
 
     function end() {
+        if (!_dragging)
+            return
         _dragging = false
+        const moved = _dragMoved
+        _dragMoved = false
+        if (moved && userWidth > 0 && userHeight > 0) {
+            userWidth = Math.round(userWidth)
+            userHeight = Math.round(userHeight)
+            dragCompleted(userWidth, userHeight)
+        }
     }
 
     function reset() {
+        _dragMoved = false
         userWidth = -1
         userHeight = -1
     }

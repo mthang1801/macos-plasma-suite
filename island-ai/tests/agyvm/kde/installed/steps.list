@@ -38,6 +38,7 @@ desktop 1 sign-in
 desktop 1 fusion
 desktop 1 scale-1.5
 desktop 1 scale-2
+desktop 1 resize
 desktop 1 qml-errors
 
 setup 1 install

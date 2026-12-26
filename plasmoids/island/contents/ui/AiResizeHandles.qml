@@ -40,6 +40,14 @@ Item {
             property real _startSceneX: 0
             property real _startSceneY: 0
 
+            function updateDrag() {
+                if (active && handles.model) {
+                    const dx = (handles.windowOriginX - _startOriginX) + (centroid.scenePosition.x - _startSceneX)
+                    const dy = centroid.scenePosition.y - _startSceneY
+                    handles.model.dragTo(strip.edge, dx, dy)
+                }
+            }
+
             onActiveChanged: {
                 if (!handles.model)
                     return
@@ -57,13 +65,9 @@ Item {
                 }
             }
 
-            onTranslationChanged: {
-                if (active && handles.model) {
-                    const dx = (handles.windowOriginX - _startOriginX) + (centroid.scenePosition.x - _startSceneX)
-                    const dy = centroid.scenePosition.y - _startSceneY
-                    handles.model.dragTo(strip.edge, dx, dy)
-                }
-            }
+            // Listen to centroid too: returning straight to press position can keep translation at (0,0).
+            onCentroidChanged: updateDrag()
+            onTranslationChanged: updateDrag()
         }
     }
 

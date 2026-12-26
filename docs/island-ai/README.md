@@ -186,12 +186,12 @@ The colors follow the light or dark Plasma theme.
 | --- | --- |
 | ![A conversation in the light theme](../media/island-ai-light.png) | ![The same conversation in the dark theme](../media/island-ai-dark.png) |
 
-Drag the left, right or bottom edge, or a bottom corner, to resize the tab. The content reflows and the composer stays at the bottom. The other tabs keep their size.
+Drag the left, right or bottom edge, or a bottom corner, to resize the expanded Island. The composer stays at the bottom of the AI tab. All tabs share the size you choose, even after you close and reopen the Island. If a tab needs more room for its controls, the Island grows to fit them.
 
 ![The tab at 600 by 800](../media/island-ai-600x800.png)
 
-* The smallest size is the tab's natural size. The largest is 600 × 800 logical pixels, or the free screen area if that is smaller.
-* Dynamic Island on a panel grows evenly on both sides and keeps the size until Plasma restarts. An ordinary Plasma popup keeps the size Plasma saved.
+* The smallest size is the active tab's natural size. The largest is 600 × 800 logical pixels, or the free screen area if that is smaller.
+* Dynamic Island on a panel grows evenly on both sides and saves the size per widget across Plasma restarts. An ordinary Plasma popup keeps the size Plasma saved.
 
 ## What is not there yet
 

@@ -23,6 +23,7 @@ ISLAND_PREPARE_ONLY=1 ./run.sh $B/target.iso $B/guest.raw life   # no VM: are th
 ./run.sh $B/target.iso $B/guest.raw desktop wallet-locked wallet-stopped   # single steps
 ./run.sh $B/target.iso $B/guest.raw desktop edit
 ./run.sh $B/target.iso $B/guest.raw desktop queue
+./run.sh $B/target.iso $B/guest.raw desktop resize
 ./run.sh --list                                                            # every step
 ```
 
@@ -105,6 +106,18 @@ Review `not-tried.txt` and the pictures with the verdict.
   existing draft and is never delivered, and clearing the draft afterwards.
 - `desktop.do-not-disturb` requires silence through the picture before “Mở”.
   With the switch off, the same KWin observer must see a popup for a second answer.
+- `desktop.resize` saves `resize-morph-play.png`, `resize-morph-ai.png`,
+  `resize-morph-persisted.png`, `resize-classic-ai.png` and
+  `resize-classic-reopen.png` under `pictures/`. Its `n` counts verified
+  rendered-size checks across tabs, reopen and shell restart (14). In default
+  Wayland Morph mode it checks active handles, resizes Play to `500 × 600`
+  logical body pixels via the resize model, verifies stable rendered
+  `bodyWidth`/`bodyHeight` across Play, Live, Timer, Privacy, Shelf, loaded AI
+  (without Gemini requests), back to Play, close/reopen on Timer and a
+  `plasmashell` restart reopening on Privacy. It then switches the widget to
+  Classic (`expandStyle=1`), simulates a native popup resize to `520 × 610`
+  (including frame padding), checks tab switches and close/reopen without
+  overwriting Morph's saved size, and restores Morph mode with reset size.
 - `life.model` checks the selected model in the tab and the stand-in's reply
   in a fresh conversation after restarting the helper.
 - `life.disk-full` fills the disk during a slow answer so the question can

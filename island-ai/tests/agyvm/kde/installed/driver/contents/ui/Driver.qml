@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Layouts
 import QtQuick.Window
 import QtTest
 import org.kde.plasma.workspace.dbus as DBus
@@ -146,22 +147,54 @@ Item {
         return walk(tab, item => item.objectName === name && visibly(item), false)
     }
 
+    function isMorph(of, window) {
+        return window !== null && of.useMonolithicMorph !== false
+    }
+
+    function activeSurface(found) {
+        const window = morph(found)
+        if (isMorph(found, window))
+            return window.contentItem || null
+        return found.popupCardRef || found.fullRepresentationItem || null
+    }
+
+    function handlesReady(window) {
+        if (!window || !window.contentItem)
+            return false
+        const names = ["aiResizeLeft", "aiResizeRight", "aiResizeBottom", "aiResizeBottomLeft", "aiResizeBottomRight"]
+        for (let i = 0; i < names.length; ++i) {
+            const strip = walk(window.contentItem, item => item.objectName === names[i] && shown(item, window.contentItem), true)[0]
+            if (!strip || strip.width <= 0 || strip.height <= 0 || !strip.parent || strip.parent.active !== true)
+                return false
+        }
+        return true
+    }
+
+    function aiLoaderReady(surface) {
+        if (!surface)
+            return false
+        const loader = walk(surface, item => item.objectName === "aiTrialLoader", true)[0]
+        return !!loader && loader.active === true && loader.status === Loader.Ready
+            && !!loader.item && loader.showingPlaceholder !== true
+    }
+
     function state() {
         const found = island()
         if (!found)
             return { island: false }
         const window = morph(found)
+        const morphMode = isMorph(found, window)
         const tab = tabOf(found)
         const result = {
             island: true,
-            expanded: window ? window.isExpanded === true : found.expanded === true,
+            expanded: morphMode ? window.isExpanded === true : found.expanded === true,
             activeTab: String(found.activeTab),
-            monolithic: window !== null,
+            monolithic: morphMode,
             screen: driver.screenName,
             scale: driver.Screen.devicePixelRatio,
             width: driver.Screen.width,
             height: driver.Screen.height,
-            fits: !!window && window.visible && window.screen.name === driver.Screen.name
+            fits: morphMode && window.visible && !!window.screen && window.screen.name === driver.Screen.name
                 && window.anchorTopY >= 0 && window.anchorLeftX >= 0
                 && window.anchorTopY + window.height <= driver.Screen.height
                 && window.anchorLeftX + window.width <= driver.Screen.width,
@@ -292,6 +325,146 @@ Item {
         return press(button)
     }
 
+    function resizeState(found) {
+        const window = morph(found)
+        if (isMorph(found, window)) {
+            const m = window.aiResizeModel || null
+            const surface = window.contentItem || null
+            return {
+                mode: "morph",
+                expanded: window.isExpanded === true,
+                visible: window.visible === true,
+                popupSettled: window.popupSettled === true,
+                activeTab: String(found.activeTab),
+                resolvedTab: window.resolvedTab !== undefined ? String(window.resolvedTab) : String(found.activeTab),
+                bodyWidth: Number(window.bodyWidth || 0),
+                bodyHeight: Number(window.bodyHeight || 0),
+                windowWidth: Math.round(window.width || 0),
+                windowHeight: Math.round(window.height || 0),
+                anchorLeftX: Math.round(window.anchorLeftX || 0),
+                effectiveWidth: m ? Math.round(m.effectiveWidth || 0) : 0,
+                effectiveHeight: m ? Math.round(m.effectiveHeight || 0) : 0,
+                minWidth: m ? Math.round(m.minWidth || 0) : 0,
+                minHeight: m ? Math.round(m.minHeight || 0) : 0,
+                upperWidth: m ? Math.round(m.upperWidth || 0) : 0,
+                upperHeight: m ? Math.round(m.upperHeight || 0) : 0,
+                savedWidth: window.savedBodyWidth !== undefined ? Number(window.savedBodyWidth) : -1,
+                savedHeight: window.savedBodyHeight !== undefined ? Number(window.savedBodyHeight) : -1,
+                dragging: !!m && m.dragging === true,
+                handlesActive: handlesReady(window),
+                aiLoaded: aiLoaderReady(surface),
+                fits: window.visible === true && !!window.screen && window.screen.name === driver.Screen.name
+                    && window.anchorTopY >= 0 && window.anchorLeftX >= 0
+                    && window.anchorTopY + window.height <= driver.Screen.height
+                    && window.anchorLeftX + window.width <= driver.Screen.width
+            }
+        }
+        const fr = found.fullRootRef || null
+        const card = found.popupCardRef || null
+        const win = card ? card.hostWindow : null
+        const bodyW = card ? Math.round(card.width || 0) : 0
+        const bodyH = card ? Math.round(card.height || 0) : 0
+        const visible = !!win && win.visible === true
+        return {
+            mode: "classic",
+            expanded: found.expanded === true,
+            visible: visible,
+            popupSettled: found.expanded === true && visible && !!card && card.visible === true && bodyW > 0 && bodyH > 0,
+            activeTab: String(found.activeTab),
+            resolvedTab: card && card.resolvedTab !== undefined ? String(card.resolvedTab) : String(found.activeTab),
+            bodyWidth: bodyW,
+            bodyHeight: bodyH,
+            fullWidth: fr ? Math.round(fr.width || 0) : 0,
+            fullHeight: fr ? Math.round(fr.height || 0) : 0,
+            windowWidth: win ? Math.round(win.width || 0) : 0,
+            windowHeight: win ? Math.round(win.height || 0) : 0,
+            minWidth: fr ? Math.round(fr.Layout.minimumWidth || 0) : 0,
+            minHeight: fr ? Math.round(fr.Layout.minimumHeight || 0) : 0,
+            upperWidth: fr ? Math.round(fr.Layout.maximumWidth || 0) : 0,
+            upperHeight: fr ? Math.round(fr.Layout.maximumHeight || 0) : 0,
+            savedWidth: window && window.savedBodyWidth !== undefined ? Number(window.savedBodyWidth) : -1,
+            savedHeight: window && window.savedBodyHeight !== undefined ? Number(window.savedBodyHeight) : -1,
+            dragging: false,
+            handlesActive: false,
+            aiLoaded: aiLoaderReady(card),
+            fits: visible && (!win.screen || win.screen.name === driver.Screen.name)
+        }
+    }
+
+    function switchTab(found, tabId) {
+        if (!tabId)
+            return { error: "no-tab-id" }
+        const surface = activeSurface(found)
+        if (!surface)
+            return { error: "no-surface" }
+        const btn = walk(surface, item => item.isSelected !== undefined
+            && item.modelData && item.modelData.id === tabId
+            && typeof item.clicked === "function" && shown(item, surface), true)[0]
+        if (!btn)
+            return { error: "no-tab-button" }
+        return press(btn)
+    }
+
+    function resizeIsland(found, rawW, rawH) {
+        const wantW = Number(rawW)
+        const wantH = Number(rawH)
+        if (!isFinite(wantW) || !isFinite(wantH) || wantW <= 0 || wantH <= 0)
+            return { error: "bad-size" }
+        const window = morph(found)
+        if (isMorph(found, window)) {
+            if (!window.popupSettled)
+                return { error: "not-settled" }
+            if (!handlesReady(window))
+                return { error: "handles-inactive" }
+            const m = window.aiResizeModel
+            if (!m)
+                return { error: "no-resize-model" }
+            const minW = Math.round(m.minWidth || 0)
+            const minH = Math.round(m.minHeight || 0)
+            const upperW = Math.round(m.upperWidth || 0)
+            const upperH = Math.round(m.upperHeight || 0)
+            if (wantW < minW || wantW > upperW || wantH < minH || wantH > upperH)
+                return { error: "out-of-bounds", minW: minW, upperW: upperW, minH: minH, upperH: upperH }
+            const startW = m.effectiveWidth
+            const startH = m.effectiveHeight
+            // Symmetric horizontal delta matches AiResizeModel bottomRight widthFactor=2.
+            m.begin()
+            m.dragTo("bottomRight", (wantW - startW) / 2, wantH - startH)
+            m.end()
+            if (typeof window.update === "function")
+                window.update()
+            return {
+                mode: "morph",
+                width: Math.round(m.effectiveWidth),
+                height: Math.round(m.effectiveHeight)
+            }
+        }
+        const fr = found.fullRootRef || null
+        const card = found.popupCardRef || null
+        const win = card ? card.hostWindow : null
+        if (!fr || !card || !win || !win.visible)
+            return { error: "no-popup-window" }
+        const padW = Math.max(0, Math.round(fr.aiWindowPadWidth || 0))
+        const padH = Math.max(0, Math.round(fr.aiWindowPadHeight || 0))
+        const minW = Math.max(1, Math.round(fr.Layout.minimumWidth))
+        const minH = Math.max(1, Math.round(fr.Layout.minimumHeight))
+        const maxW = Math.max(minW, Math.round(fr.Layout.maximumWidth))
+        const maxH = Math.max(minH, Math.round(fr.Layout.maximumHeight))
+        if (wantW < minW || wantW > maxW || wantH < minH || wantH > maxH)
+            return { error: "out-of-bounds", minW: minW, maxW: maxW, minH: minH, maxH: maxH }
+        win.width = wantW + padW
+        win.height = wantH + padH
+        if (typeof win.update === "function")
+            win.update()
+        return {
+            mode: "classic",
+            width: wantW,
+            height: wantH,
+            padW: padW,
+            padH: padH
+        }
+    }
+
     // ---- acting ----
 
     function press(button) {
@@ -333,17 +506,23 @@ Item {
         if (!found)
             return { error: "no-island" }
         if (c.op === "open") {
-            found.openTab("ai")
+            found.openTab(c.tab || "ai")
             return {}
         }
         if (c.op === "close") {
             const window = morph(found)
-            if (window)
+            if (isMorph(found, window))
                 window.collapse()
             else
                 found.expanded = false
             return {}
         }
+        if (c.op === "tab")
+            return switchTab(found, c.tab)
+        if (c.op === "resize-state")
+            return resizeState(found)
+        if (c.op === "resize")
+            return resizeIsland(found, c.width, c.height)
         const tab = tabOf(found)
         if (!tab)
             return { error: "no-tab" }

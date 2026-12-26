@@ -306,11 +306,21 @@ PlasmoidItem {
         pillStyle: Plasmoid.configuration.pillStyle
         popupOpacity: Plasmoid.configuration.popupOpacity / 100.0
         popupWidth: Plasmoid.configuration.popupWidth
+        savedBodyWidth: Plasmoid.configuration.expandedWidth
+        savedBodyHeight: Plasmoid.configuration.expandedHeight
         keepOpen: root.keepPopupOpen
         availableScreenRect: root.availableScreenRect
 
         onTabSelected: function(tabId) { root.activeTab = tabId; }
         onCollapseAnchorRequested: root.syncMorphAnchorMetrics()
+        onBodySizeCommitted: function(nextWidth, nextHeight) {
+            if (Plasmoid.configuration.expandedWidth !== nextWidth) {
+                Plasmoid.configuration.expandedWidth = nextWidth;
+            }
+            if (Plasmoid.configuration.expandedHeight !== nextHeight) {
+                Plasmoid.configuration.expandedHeight = nextHeight;
+            }
+        }
     }
 
     compactRepresentation: IslandCompact {
@@ -392,15 +402,20 @@ PlasmoidItem {
             }
             return 800 + aiPreviewChromeHeight + aiWindowPadHeight;
         }
-        readonly property bool aiPopupActive: !root.useMonolithicMorph
+        readonly property bool popupResizable: !root.useMonolithicMorph
             && (root.inPanel || root.previewPopupOpen)
             && popupCardItem !== null
-            && popupCardItem.resolvedTab === "ai"
+        readonly property int preferredBodyWidth: popupResizable
+            ? Math.round(popupAiResizeModel.effectiveWidth)
+            : bodyWidth
+        readonly property int preferredBodyHeight: popupResizable
+            ? Math.round(popupAiResizeModel.effectiveHeight)
+            : bodyHeight
 
         implicitWidth: bodyWidth
         implicitHeight: bodyHeight
-        Layout.preferredWidth: bodyWidth
-        Layout.preferredHeight: bodyHeight
+        Layout.preferredWidth: preferredBodyWidth
+        Layout.preferredHeight: preferredBodyHeight
         Layout.minimumWidth: 1
         Layout.minimumHeight: 1
         Layout.maximumWidth: 2000
@@ -414,17 +429,22 @@ PlasmoidItem {
             maxHeight: 800 + fullRoot.aiPreviewChromeHeight
             availableWidth: Math.max(0, fullRoot.aiAvailableWidth - fullRoot.aiWindowPadWidth)
             availableHeight: Math.max(0, fullRoot.aiAvailableHeight - fullRoot.aiWindowPadHeight)
-            onUpperWidthChanged: if (fullRoot.aiPopupActive) fullRoot.syncLayoutBounds()
-            onUpperHeightChanged: if (fullRoot.aiPopupActive) fullRoot.syncLayoutBounds()
+            // Honor R1 Morph dimensions as initial preferred size when Plasma has no native saved popup size.
+            userWidth: Plasmoid.configuration.expandedWidth > 0
+                ? (Math.round(Plasmoid.configuration.expandedWidth) + fullRoot.aiPreviewChromeWidth)
+                : -1
+            userHeight: Plasmoid.configuration.expandedHeight > 0
+                ? (Math.round(Plasmoid.configuration.expandedHeight) + fullRoot.aiPreviewChromeHeight)
+                : -1
+            onUpperWidthChanged: if (fullRoot.popupResizable) fullRoot.syncLayoutBounds()
+            onUpperHeightChanged: if (fullRoot.popupResizable) fullRoot.syncLayoutBounds()
         }
 
         function syncLayoutBounds() {
-            const w = Math.max(1, Math.round(bodyWidth));
-            const h = Math.max(1, Math.round(bodyHeight));
-            const minW = w;
-            const minH = h;
-            const maxW = aiPopupActive ? Math.max(minW, Math.round(popupAiResizeModel.upperWidth)) : minW;
-            const maxH = aiPopupActive ? Math.max(minH, Math.round(popupAiResizeModel.upperHeight)) : minH;
+            const minW = Math.max(1, Math.round(bodyWidth));
+            const minH = Math.max(1, Math.round(bodyHeight));
+            const maxW = popupResizable ? Math.max(minW, Math.round(popupAiResizeModel.upperWidth)) : minW;
+            const maxH = popupResizable ? Math.max(minH, Math.round(popupAiResizeModel.upperHeight)) : minH;
             if (minW > Layout.maximumWidth) {
                 Layout.maximumWidth = maxW;
                 Layout.minimumWidth = minW;
@@ -439,14 +459,11 @@ PlasmoidItem {
                 Layout.minimumHeight = minH;
                 Layout.maximumHeight = maxH;
             }
-            if (!aiPopupActive && popupCardItem) {
-                popupCardItem.scheduleWindowSizeSync();
-            }
         }
 
         onBodyWidthChanged: syncLayoutBounds()
         onBodyHeightChanged: syncLayoutBounds()
-        onAiPopupActiveChanged: syncLayoutBounds()
+        onPopupResizableChanged: syncLayoutBounds()
         Component.onCompleted: {
             root.fullRootRef = fullRoot;
             root.popupCardRef = popupCardLoader.item;
@@ -525,8 +542,8 @@ PlasmoidItem {
                 active: !root.useMonolithicMorph
                 visible: active && (root.inPanel || root.previewPopupOpen)
                 Layout.alignment: Qt.AlignHCenter | Qt.AlignTop
-                Layout.fillWidth: fullRoot.aiPopupActive
-                Layout.fillHeight: fullRoot.aiPopupActive
+                Layout.fillWidth: fullRoot.popupResizable
+                Layout.fillHeight: fullRoot.popupResizable
                 Layout.preferredWidth: item ? item.implicitWidth : 340
                 Layout.preferredHeight: item ? item.implicitHeight : 160
 

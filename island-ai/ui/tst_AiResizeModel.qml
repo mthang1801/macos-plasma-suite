@@ -192,7 +192,8 @@ Item {
             m.dragTo("right", 10, 0)
             compare(m.userWidth, 388)
             compare(m.effectiveWidth, 388)
-            compare(m.userHeight, -1)
+            // Single-edge horizontal drag remembers both final dimensions.
+            compare(m.userHeight, 416)
             compare(m.effectiveHeight, 416)
             m.end()
 
@@ -200,8 +201,14 @@ Item {
             m.dragTo("left", -10, 0)
             compare(m.userWidth, 408)
             compare(m.effectiveWidth, 408)
-            compare(m.userHeight, -1)
+            compare(m.userHeight, 416)
             m.end()
+
+            // Switching to a shorter tab keeps the remembered height from the horizontal drag.
+            m.minHeight = 220
+            compare(m.effectiveWidth, 408)
+            compare(m.effectiveHeight, 416)
+            m.minHeight = 416
 
             m.begin()
             m.dragTo("left", 10, 0)
@@ -235,11 +242,18 @@ Item {
 
             m.begin()
             m.dragTo("bottom", 40, 50)
-            compare(m.userWidth, -1)
+            // Single-edge vertical drag remembers both final dimensions.
+            compare(m.userWidth, 368)
             compare(m.effectiveWidth, 368)
             compare(m.userHeight, 466)
             compare(m.effectiveHeight, 466)
             m.end()
+
+            // Switching to a narrower minWidth keeps the remembered width from the vertical drag.
+            m.minWidth = 320
+            compare(m.effectiveWidth, 368)
+            compare(m.effectiveHeight, 466)
+            m.minWidth = 368
 
             m.begin()
             m.dragTo("bottomRight", 15, 25)
@@ -307,7 +321,7 @@ Item {
             m.dragTo("bottom", 0, 50)
             m.dragTo("bottomLeft", -50, 50)
             compare(m.userWidth, 408)
-            compare(m.userHeight, -1)
+            compare(m.userHeight, 416)
             compare(m.effectiveWidth, 408)
             compare(m.effectiveHeight, 416)
         }
@@ -339,9 +353,19 @@ Item {
             compare(m.effectiveWidth, 480)
             compare(m.effectiveHeight, 500)
 
-            // Space returns -> user's requested size comes back
+            // Horizontal-only drag while height is screen-clamped must not overwrite userHeight.
+            m.begin()
+            m.dragTo("right", 10, 0)
+            m.end()
+            compare(m.userWidth, 480)
+            compare(m.userHeight, 616)
+
+            // Restore wider userWidth and verify height restores when space returns.
             m.availableWidth = 1920
             m.availableHeight = 1053
+            compare(m.effectiveWidth, 480)
+            compare(m.effectiveHeight, 616)
+            m.userWidth = 548
             compare(m.effectiveWidth, 548)
             compare(m.effectiveHeight, 616)
 
@@ -437,8 +461,82 @@ Item {
             m.begin()
             m.dragTo("bottomRight", 500, 500)
             m.end()
+            compare(m.userWidth, Math.round(m.userWidth))
+            compare(m.userHeight, Math.round(m.userHeight))
             compare(m.effectiveWidth, Math.round(m.effectiveWidth))
             compare(m.effectiveHeight, Math.round(m.effectiveHeight))
+        }
+
+        function test_drag_completed_signal_and_single_edge_persistence() {
+            failOnWarning(/.*/)
+            const m = createModel({
+                minWidth: 368,
+                minHeight: 298,
+                availableWidth: 1920,
+                availableHeight: 1053
+            })
+            const commits = []
+            verify(typeof m.dragCompleted === "function", "AiResizeModel must declare dragCompleted signal")
+            m.dragCompleted.connect((w, h) => commits.push({ w: w, h: h }))
+
+            // Stationary click (begin + end with no dragTo) must not lock size or emit dragCompleted.
+            m.begin()
+            m.end()
+            compare(commits.length, 0)
+            compare(m.userWidth, -1)
+            compare(m.userHeight, -1)
+
+            // Unknown edge drag must not lock size or emit dragCompleted.
+            m.begin()
+            m.dragTo("top", 20, 20)
+            m.end()
+            compare(commits.length, 0)
+            compare(m.userWidth, -1)
+            compare(m.userHeight, -1)
+
+            // Single-edge right drag: no commit during drag, exactly one commit on end() with both ints.
+            m.begin()
+            m.dragTo("right", 66, 0)
+            compare(commits.length, 0, "Must not commit before drag end")
+            m.end()
+            compare(commits.length, 1)
+            compare(commits[0].w, 500)
+            compare(commits[0].h, 298)
+            compare(m.userWidth, 500)
+            compare(m.userHeight, 298)
+
+            // Repeated end() is idempotent and must not double-commit.
+            m.end()
+            compare(commits.length, 1)
+
+            // Content/min/available changes and reset must never emit dragCompleted.
+            m.minHeight = 436
+            compare(m.effectiveHeight, 436)
+            compare(m.userHeight, 298)
+            m.minHeight = 220
+            compare(m.effectiveHeight, 298)
+            m.availableHeight = 250
+            compare(m.effectiveHeight, 250)
+            m.availableHeight = 1053
+            compare(m.effectiveHeight, 298)
+            compare(commits.length, 1)
+
+            // Reset mid-drag must not commit on end().
+            m.begin()
+            m.reset()
+            m.end()
+            compare(commits.length, 1)
+            compare(m.userWidth, -1)
+            compare(m.userHeight, -1)
+
+            // Single-edge bottom drag from natural defaults commits both final dimensions.
+            m.minHeight = 298
+            m.begin()
+            m.dragTo("bottom", 0, 202)
+            m.end()
+            compare(commits.length, 2)
+            compare(commits[1].w, 368)
+            compare(commits[1].h, 500)
         }
     }
 }

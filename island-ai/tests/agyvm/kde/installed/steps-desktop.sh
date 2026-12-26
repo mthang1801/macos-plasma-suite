@@ -509,3 +509,131 @@ scaled() { # scale
 }
 step_desktop_scale_1_5() { scaled 1.5; }
 step_desktop_scale_2() { scaled 2; }
+
+resize_is() { ui resize-state | jq -e "$@" >/dev/null 2>&1; }
+
+resize_set_style() { # expandStyle (0=morph, 1=classic), [reset_size=1]
+    local style=$1 reset=${2:-0} count js
+    js="let n = 0; const ps = panels(); for (let i = 0; i < ps.length; ++i) { const ws = ps[i].widgets('com.macosglass.island'); for (let j = 0; j < ws.length; ++j) { const w = ws[j]; w.currentConfigGroup = ['General']; w.writeConfig('expandStyle', $style);"
+    if ((reset)); then
+        js+=" w.writeConfig('expandedWidth', -1); w.writeConfig('expandedHeight', -1);"
+    fi
+    js+=" try { w.reloadConfig(); } catch (e) {} n += 1; } } print(n);"
+    count=$(shell_script "$js" | tr -dc '0-9')
+    [[ -n $count && $count -ge 1 ]]
+}
+
+resize_morph_at() { # tab, width, height, [need_ai]
+    local tab=$1 w=$2 h=$3 need_ai=${4:-0} filter
+    filter='.mode == "morph" and .expanded and .visible and .popupSettled and (.dragging | not)
+        and .handlesActive and .fits and .activeTab == $tab and .resolvedTab == $tab
+        and .bodyWidth == $w and .bodyHeight == $h
+        and .windowWidth >= ($w + 32) and .windowHeight >= ($h + 32)
+        and ($need_ai == 0 or .aiLoaded)'
+    wait_for 20 resize_is --arg tab "$tab" --argjson w "$w" --argjson h "$h" --argjson need_ai "$need_ai" "$filter" || return 1
+    nap 0.5
+    resize_is --arg tab "$tab" --argjson w "$w" --argjson h "$h" --argjson need_ai "$need_ai" "$filter"
+}
+
+resize_classic_at() { # tab, width, height, [need_ai], [tol]
+    local tab=$1 w=$2 h=$3 need_ai=${4:-0} tol=${5:-0} filter
+    filter='.mode == "classic" and .expanded and .visible and .popupSettled
+        and .activeTab == $tab and .resolvedTab == $tab
+        and ((.bodyWidth - $w) | fabs) <= $tol and ((.bodyHeight - $h) | fabs) <= $tol
+        and ((.fullWidth - .bodyWidth) | fabs) <= 1 and ((.fullHeight - .bodyHeight) | fabs) <= 1
+        and .windowWidth >= .bodyWidth and .windowHeight >= .bodyHeight
+        and ($need_ai == 0 or .aiLoaded)'
+    wait_for 20 resize_is --arg tab "$tab" --argjson w "$w" --argjson h "$h" --argjson need_ai "$need_ai" --argjson tol "$tol" "$filter" || return 1
+    nap 0.5
+    resize_is --arg tab "$tab" --argjson w "$w" --argjson h "$h" --argjson need_ai "$need_ai" --argjson tol "$tol" "$filter"
+}
+
+resize_flow() {
+    local cw ch
+    N=0
+    ui_quiet close || true
+    wait_for 10 resize_is '.mode == "morph" and (.expanded | not)' || { fail not-morph-default; return 1; }
+
+    # Default Wayland Morph: start at natural Play size, resize to 500x600 and check every tab.
+    ui_soon open tab=media || { fail no-open-media; return 1; }
+    wait_for 20 resize_is '.mode == "morph" and .expanded and .visible and .popupSettled and .handlesActive
+        and .activeTab == "media" and .resolvedTab == "media"
+        and .bodyWidth > 0 and .bodyHeight > 0 and .bodyWidth < 500 and .bodyHeight < 600' ||
+        { fail morph-natural-play; return 1; }
+    ui_soon resize width=500 height=600 || { fail morph-resize-failed; return 1; }
+    resize_morph_at media 500 600 || { fail morph-play-500x600; return 1; }
+    resize_is '.savedWidth == 500 and .savedHeight == 600' || { fail morph-config-not-saved; return 1; }
+    N=$((N + 1))
+    picture "$T/pictures/resize-morph-play.png" || { fail no-morph-play-picture; return 1; }
+
+    ui_soon tab tab=live && resize_morph_at live 500 600 || { fail morph-tab-live; return 1; }
+    N=$((N + 1))
+    ui_soon tab tab=timer && resize_morph_at timer 500 600 || { fail morph-tab-timer; return 1; }
+    N=$((N + 1))
+    ui_soon tab tab=privacy && resize_morph_at privacy 500 600 || { fail morph-tab-privacy; return 1; }
+    N=$((N + 1))
+    ui_soon tab tab=shelf && resize_morph_at shelf 500 600 || { fail morph-tab-shelf; return 1; }
+    N=$((N + 1))
+    ui_soon tab tab=ai && resize_morph_at ai 500 600 1 || { fail morph-tab-ai; return 1; }
+    N=$((N + 1))
+    picture "$T/pictures/resize-morph-ai.png" || { fail no-morph-ai-picture; return 1; }
+    ui_soon tab tab=media && resize_morph_at media 500 600 || { fail morph-tab-play-back; return 1; }
+    N=$((N + 1))
+
+    # Close and reopen on a different tab, then restart plasmashell to verify real config persistence.
+    close_tab && wait_for 10 resize_is '.expanded == false and .visible == false' || { fail morph-not-closed; return 1; }
+    ui_soon open tab=timer && resize_morph_at timer 500 600 || { fail morph-reopen-timer; return 1; }
+    N=$((N + 1))
+    close_tab && wait_for 10 resize_is '.expanded == false and .visible == false' || { fail morph-not-closed-restart; return 1; }
+    restart_shell || { fail morph-restart-shell; return 1; }
+    ui_soon open tab=privacy && resize_morph_at privacy 500 600 || { fail morph-persist-privacy; return 1; }
+    resize_is '.savedWidth == 500 and .savedHeight == 600' || { fail morph-persist-config; return 1; }
+    N=$((N + 1))
+    picture "$T/pictures/resize-morph-persisted.png" || { fail no-morph-persisted-picture; return 1; }
+    close_tab && wait_for 10 resize_is '.expanded == false and .visible == false' || { fail morph-not-closed-classic; return 1; }
+
+    # Classic Detached Blur Popup: switch via guest config, simulate native resize to 520x610, switch and reopen.
+    resize_set_style 1 0 || { fail classic-set-style; return 1; }
+    wait_for 15 resize_is '.mode == "classic" and (.expanded | not)' || { fail classic-mode-not-active; return 1; }
+    ui_soon open tab=media || { fail classic-open-media; return 1; }
+    wait_for 20 resize_is '.mode == "classic" and .expanded and .visible and .popupSettled
+        and .activeTab == "media" and .resolvedTab == "media"
+        and .upperWidth >= 520 and .upperHeight >= 610' || { fail classic-not-ready; return 1; }
+    ui_soon resize width=520 height=610 || { fail classic-resize-failed; return 1; }
+    resize_classic_at media 520 610 0 2 || { fail classic-play-520x610; return 1; }
+    cw=$(ui resize-state | jq -r '.bodyWidth // 0') || { fail classic-read-size; return 1; }
+    ch=$(ui resize-state | jq -r '.bodyHeight // 0') || { fail classic-read-size; return 1; }
+    [[ $cw =~ ^[0-9]+$ && $ch =~ ^[0-9]+$ && ($cw != 500 || $ch != 600) ]] || { fail classic-not-distinct; return 1; }
+    N=$((N + 1))
+
+    ui_soon tab tab=live && resize_classic_at live "$cw" "$ch" || { fail classic-tab-live; return 1; }
+    N=$((N + 1))
+    ui_soon tab tab=ai && resize_classic_at ai "$cw" "$ch" 1 || { fail classic-tab-ai; return 1; }
+    N=$((N + 1))
+    picture "$T/pictures/resize-classic-ai.png" || { fail no-classic-ai-picture; return 1; }
+    ui_soon tab tab=timer && resize_classic_at timer "$cw" "$ch" || { fail classic-tab-timer; return 1; }
+    N=$((N + 1))
+    close_tab && wait_for 10 resize_is '.expanded == false and .visible == false' || { fail classic-not-closed; return 1; }
+    ui_soon open tab=media && resize_classic_at media "$cw" "$ch" || { fail classic-reopen-media; return 1; }
+    resize_is '.savedWidth == 500 and .savedHeight == 600' || { fail classic-clobbered-morph-config; return 1; }
+    N=$((N + 1))
+    picture "$T/pictures/resize-classic-reopen.png" && ship pictures || { fail no-classic-reopen-picture; return 1; }
+}
+
+step_desktop_resize() {
+    local ok=0
+    resize_flow && ok=1
+    if ((!ok)); then
+        note "desktop.resize failed (${WHY}): $(ui resize-state 2>/dev/null || echo unavailable)"
+        picture "$T/pictures/resize-failed.png" && ship pictures
+    fi
+    ui_quiet close || true
+    wait_for 10 resize_is '.expanded == false' || true
+    if ! resize_set_style 0 1 || ! wait_for 15 resize_is '.mode == "morph" and (.expanded | not) and .savedWidth == -1 and .savedHeight == -1'; then
+        if ((ok)); then
+            fail mode-not-restored
+            ok=0
+        fi
+    fi
+    ((ok))
+}

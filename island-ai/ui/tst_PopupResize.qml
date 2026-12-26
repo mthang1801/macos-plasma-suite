@@ -29,6 +29,9 @@ Item {
         property int desktopAvailH: 1044
         property int popupWidth: 368
         property int paddingMenu: 6
+        property int expandedWidth: -1
+        property int expandedHeight: -1
+        property bool includeAiTab: true
 
         function resolvePanelScreen() {
             return {
@@ -111,15 +114,20 @@ Item {
                     return sc.desktopAvailableHeight > 0 ? Math.min(sc.height, sc.desktopAvailableHeight) : sc.height
                 return 800 + aiPreviewChromeHeight + aiWindowPadHeight
             }
-            readonly property bool aiPopupActive: !rootStub.useMonolithicMorph
+            readonly property bool popupResizable: !rootStub.useMonolithicMorph
                 && (rootStub.inPanel || rootStub.previewPopupOpen)
                 && popupCardItem !== null
-                && popupCardItem.resolvedTab === "ai"
+            readonly property int preferredBodyWidth: popupResizable
+                ? Math.round(popupAiResizeModel.effectiveWidth)
+                : bodyWidth
+            readonly property int preferredBodyHeight: popupResizable
+                ? Math.round(popupAiResizeModel.effectiveHeight)
+                : bodyHeight
 
             implicitWidth: bodyWidth
             implicitHeight: bodyHeight
-            Layout.preferredWidth: bodyWidth
-            Layout.preferredHeight: bodyHeight
+            Layout.preferredWidth: preferredBodyWidth
+            Layout.preferredHeight: preferredBodyHeight
             Layout.minimumWidth: 1
             Layout.minimumHeight: 1
             Layout.maximumWidth: 2000
@@ -135,17 +143,22 @@ Item {
                 maxHeight: 800 + fullRoot.aiPreviewChromeHeight
                 availableWidth: Math.max(0, fullRoot.aiAvailableWidth - fullRoot.aiWindowPadWidth)
                 availableHeight: Math.max(0, fullRoot.aiAvailableHeight - fullRoot.aiWindowPadHeight)
-                onUpperWidthChanged: if (fullRoot.aiPopupActive) fullRoot.syncLayoutBounds()
-                onUpperHeightChanged: if (fullRoot.aiPopupActive) fullRoot.syncLayoutBounds()
+                userWidth: rootStub.expandedWidth > 0
+                    ? (Math.round(rootStub.expandedWidth) + fullRoot.aiPreviewChromeWidth)
+                    : -1
+                userHeight: rootStub.expandedHeight > 0
+                    ? (Math.round(rootStub.expandedHeight) + fullRoot.aiPreviewChromeHeight)
+                    : -1
+                onUpperWidthChanged: if (fullRoot.popupResizable) fullRoot.syncLayoutBounds()
+                onUpperHeightChanged: if (fullRoot.popupResizable) fullRoot.syncLayoutBounds()
             }
 
             function syncLayoutBounds() {
-                const w = Math.max(1, Math.round(bodyWidth))
-                const h = Math.max(1, Math.round(bodyHeight))
-                const minW = w
-                const minH = h
-                const maxW = aiPopupActive ? Math.max(minW, Math.round(popupAiResizeModel.upperWidth)) : minW
-                const maxH = aiPopupActive ? Math.max(minH, Math.round(popupAiResizeModel.upperHeight)) : minH
+                syncCalls += 1
+                const minW = Math.max(1, Math.round(bodyWidth))
+                const minH = Math.max(1, Math.round(bodyHeight))
+                const maxW = popupResizable ? Math.max(minW, Math.round(popupAiResizeModel.upperWidth)) : minW
+                const maxH = popupResizable ? Math.max(minH, Math.round(popupAiResizeModel.upperHeight)) : minH
                 if (minW > Layout.maximumWidth) {
                     Layout.maximumWidth = maxW
                     Layout.minimumWidth = minW
@@ -170,15 +183,11 @@ Item {
                 rootStub.activeHostWindow.minimumHeight = Layout.minimumHeight + padH
                 rootStub.activeHostWindow.maximumWidth = Layout.maximumWidth + padW
                 rootStub.activeHostWindow.maximumHeight = Layout.maximumHeight + padH
-                if (!aiPopupActive && popupCardItem) {
-                    syncCalls += 1
-                    popupCardItem.scheduleWindowSizeSync()
-                }
             }
 
             onBodyWidthChanged: syncLayoutBounds()
             onBodyHeightChanged: syncLayoutBounds()
-            onAiPopupActiveChanged: syncLayoutBounds()
+            onPopupResizableChanged: syncLayoutBounds()
             Component.onCompleted: syncLayoutBounds()
 
             ColumnLayout {
@@ -200,8 +209,8 @@ Item {
                     active: !rootStub.useMonolithicMorph
                     visible: active && (rootStub.inPanel || rootStub.previewPopupOpen)
                     Layout.alignment: Qt.AlignHCenter | Qt.AlignTop
-                    Layout.fillWidth: fullRoot.aiPopupActive
-                    Layout.fillHeight: fullRoot.aiPopupActive
+                    Layout.fillWidth: fullRoot.popupResizable
+                    Layout.fillHeight: fullRoot.popupResizable
                     Layout.preferredWidth: item ? item.implicitWidth : 340
                     Layout.preferredHeight: item ? item.implicitHeight : 160
 
@@ -215,16 +224,20 @@ Item {
                             property int popupWidth: rootStub.popupWidth
                             property bool attachWindowGlass: rootStub.inPanel
                             readonly property int clampedPopupWidth: Math.max(300, Math.min(440, popupWidth))
-                            readonly property bool aiResizable: resolvedTab === "ai"
+                            readonly property bool aiTabActive: resolvedTab === "ai"
                             readonly property var hostWindow: rootStub.activeHostWindow
-                            readonly property var tabSpecs: [
-                                { id: "media" },
-                                { id: "live" },
-                                { id: "privacy" },
-                                { id: "timer" },
-                                { id: "shelf" },
-                                { id: "ai" }
-                            ]
+                            readonly property var tabSpecs: {
+                                const tabs = [
+                                    { id: "media" },
+                                    { id: "live" },
+                                    { id: "privacy" },
+                                    { id: "timer" },
+                                    { id: "shelf" }
+                                ]
+                                if (rootStub.includeAiTab)
+                                    tabs.push({ id: "ai" })
+                                return tabs
+                            }
                             readonly property string resolvedTab: {
                                 for (let i = 0; i < tabSpecs.length; ++i) {
                                     if (tabSpecs[i].id === activeTab)
@@ -234,8 +247,6 @@ Item {
                             }
 
                             property int windowSyncCalls: 0
-                            property int lastSyncedW: 0
-                            property int lastSyncedH: 0
                             property Item _aiLoaderItem: null
 
                             implicitWidth: mainCol.implicitWidth + (rootStub.paddingMenu * 2)
@@ -252,35 +263,30 @@ Item {
                                 }
                                 _aiLoaderItem = found
                                 if (found)
-                                    found.Layout.fillHeight = popupRoot.aiResizable
+                                    found.Layout.fillHeight = popupRoot.aiTabActive
                             }
 
-                            function desiredWindowSize() {
-                                const w = hostWindow
-                                if (aiResizable || !w || !attachWindowGlass || !w.visible)
-                                    return null
-                                const minW = Math.round(w.minimumWidth || 0)
-                                const maxW = Math.round(w.maximumWidth || 0)
-                                const minH = Math.round(w.minimumHeight || 0)
-                                const maxH = Math.round(w.maximumHeight || 0)
-                                if (minW <= 0 || minH <= 0)
-                                    return null
-                                const targetW = (maxW > 0 && maxW < minW) ? maxW : minW
-                                const targetH = (maxH > 0 && maxH < minH) ? maxH : minH
-                                return { w: targetW, h: targetH }
+                            Component {
+                                id: aiLoaderComponent
+                                AiChatLoader {
+                                    objectName: "aiTrialLoader"
+                                    Layout.fillWidth: true
+                                    active: popupRoot.resolvedTab === "ai"
+                                    visible: active
+                                    availableHeight: 350
+                                    Component.onCompleted: setSource("TrialChat.qml", {
+                                        transportEnabled: false,
+                                        availableHeight: 350
+                                    })
+                                }
                             }
 
-                            function scheduleWindowSizeSync() {
-                                const target = desiredWindowSize()
-                                if (!target)
-                                    return
-                                windowSyncCalls += 1
-                                lastSyncedW = target.w
-                                lastSyncedH = target.h
+                            onAiTabActiveChanged: syncAiLoaderLayout()
+                            Component.onCompleted: {
+                                if (rootStub.includeAiTab)
+                                    aiLoaderComponent.createObject(mainCol)
+                                syncAiLoaderLayout()
                             }
-
-                            onAiResizableChanged: syncAiLoaderLayout()
-                            Component.onCompleted: syncAiLoaderLayout()
 
                             ColumnLayout {
                                 id: mainCol
@@ -289,10 +295,8 @@ Item {
                                 anchors.top: parent.top
                                 anchors.margins: rootStub.paddingMenu
                                 spacing: 10
-                                width: popupRoot.aiResizable
-                                    ? Math.max(popupRoot.clampedPopupWidth, parent.width - (rootStub.paddingMenu * 2))
-                                    : popupRoot.clampedPopupWidth
-                                height: popupRoot.aiResizable
+                                width: Math.max(popupRoot.clampedPopupWidth, parent.width - (rootStub.paddingMenu * 2))
+                                height: (popupRoot.aiTabActive && popupRoot._aiLoaderItem !== null)
                                     ? Math.max(mainCol.implicitHeight, parent.height - (rootStub.paddingMenu * 2))
                                     : mainCol.implicitHeight
                                 onChildrenChanged: popupRoot.syncAiLoaderLayout()
@@ -306,40 +310,37 @@ Item {
                                 }
 
                                 Item {
+                                    objectName: "mediaStub"
                                     visible: popupRoot.resolvedTab === "media"
+                                    Layout.preferredWidth: popupRoot.clampedPopupWidth
                                     Layout.fillWidth: true
                                     implicitHeight: 190
                                 }
                                 Item {
+                                    objectName: "liveStub"
                                     visible: popupRoot.resolvedTab === "live"
+                                    Layout.preferredWidth: popupRoot.clampedPopupWidth
                                     Layout.fillWidth: true
                                     implicitHeight: 165
                                 }
                                 Item {
+                                    objectName: "privacyStub"
                                     visible: popupRoot.resolvedTab === "privacy"
+                                    Layout.preferredWidth: popupRoot.clampedPopupWidth
                                     Layout.fillWidth: true
                                     implicitHeight: 150
                                 }
                                 Item {
+                                    objectName: "timerStub"
                                     visible: popupRoot.resolvedTab === "timer"
+                                    Layout.preferredWidth: popupRoot.clampedPopupWidth
                                     Layout.fillWidth: true
                                     implicitHeight: 210
                                 }
-                                Loader {
-                                    id: aiTrialLoader
-                                    objectName: "aiTrialLoader"
-                                    Layout.fillWidth: true
-                                    active: popupRoot.resolvedTab === "ai"
-                                    visible: active
-                                    sourceComponent: Component {
-                                        TrialChat {
-                                            transportEnabled: false
-                                            availableHeight: 350
-                                        }
-                                    }
-                                }
                                 Item {
+                                    objectName: "shelfStub"
                                     visible: popupRoot.resolvedTab === "shelf"
+                                    Layout.preferredWidth: popupRoot.clampedPopupWidth
                                     Layout.fillWidth: true
                                     implicitHeight: 140
                                 }
@@ -389,11 +390,83 @@ Item {
             waitFrames(1)
         }
 
+        property int nativeSavedBodyW: -1
+        property int nativeSavedBodyH: -1
+
+        function hostPadW() {
+            return rootStub.inPanel && !rootStub.usePlainHostWindow
+                ? Math.ceil(hostWindowStub.leftPadding + hostWindowStub.rightPadding)
+                : 0
+        }
+
+        function hostPadH() {
+            return rootStub.inPanel && !rootStub.usePlainHostWindow
+                ? Math.ceil(hostWindowStub.topPadding + hostWindowStub.bottomPadding)
+                : 0
+        }
+
+        // Mirrors Plasma AppletPopup clamping current size to [Layout.minimum, Layout.maximum]
+        // without snapping back to minimum.
+        function applyPlasmaBoundsClamp() {
+            const clampedW = Math.max(fullRoot.Layout.minimumWidth,
+                Math.min(fullRoot.Layout.maximumWidth, Math.round(fullRoot.width)))
+            const clampedH = Math.max(fullRoot.Layout.minimumHeight,
+                Math.min(fullRoot.Layout.maximumHeight, Math.round(fullRoot.height)))
+            fullRoot.width = clampedW
+            fullRoot.height = clampedH
+            rootStub.activeHostWindow.width = clampedW + hostPadW()
+            rootStub.activeHostWindow.height = clampedH + hostPadH()
+        }
+
+        // Mirrors user resizing AppletPopup natively and Plasma saving that popup size.
+        function simulateNativeResize(targetBodyW, targetBodyH) {
+            const clampedW = Math.max(fullRoot.Layout.minimumWidth,
+                Math.min(fullRoot.Layout.maximumWidth, Math.round(targetBodyW)))
+            const clampedH = Math.max(fullRoot.Layout.minimumHeight,
+                Math.min(fullRoot.Layout.maximumHeight, Math.round(targetBodyH)))
+            nativeSavedBodyW = clampedW
+            nativeSavedBodyH = clampedH
+            fullRoot.width = clampedW
+            fullRoot.height = clampedH
+            rootStub.activeHostWindow.width = clampedW + hostPadW()
+            rootStub.activeHostWindow.height = clampedH + hostPadH()
+            settle()
+        }
+
+        // Mirrors Plasma AppletPopup close & reopen: restores native saved size when present,
+        // otherwise falls back to Layout.preferredWidth/Height, always clamped to [min, max].
+        function simulateCloseAndReopen(nextTab) {
+            rootStub.activeHostWindow.visible = false
+            settle()
+            if (nextTab !== undefined)
+                rootStub.activeTab = nextTab
+            rootStub.activeHostWindow.visible = true
+            settle()
+            const wantW = nativeSavedBodyW > 0 ? nativeSavedBodyW : fullRoot.Layout.preferredWidth
+            const wantH = nativeSavedBodyH > 0 ? nativeSavedBodyH : fullRoot.Layout.preferredHeight
+            const clampedW = Math.max(fullRoot.Layout.minimumWidth,
+                Math.min(fullRoot.Layout.maximumWidth, Math.round(wantW)))
+            const clampedH = Math.max(fullRoot.Layout.minimumHeight,
+                Math.min(fullRoot.Layout.maximumHeight, Math.round(wantH)))
+            fullRoot.width = clampedW
+            fullRoot.height = clampedH
+            rootStub.activeHostWindow.width = clampedW + hostPadW()
+            rootStub.activeHostWindow.height = clampedH + hostPadH()
+            settle()
+        }
+
         function init() {
             rootStub.inPanel = true
             rootStub.useMonolithicMorph = false
             rootStub.previewPopupOpen = true
             rootStub.usePlainHostWindow = false
+            rootStub.includeAiTab = true
+            rootStub.expandedWidth = -1
+            rootStub.expandedHeight = -1
+            nativeSavedBodyW = -1
+            nativeSavedBodyH = -1
+            hostWindowStub.visible = true
+            plainWindowStub.visible = true
             hostWindowStub.leftPadding = 4
             hostWindowStub.rightPadding = 4
             hostWindowStub.topPadding = 4
@@ -401,132 +474,295 @@ Item {
             rootStub.popupWidth = 368
             rootStub.availableScreenRect = Qt.rect(0, 0, 1920, 1080)
             rootStub.activeTab = "media"
-            fullRoot.width = fullRoot.bodyWidth
-            fullRoot.height = fullRoot.bodyHeight
+            popupCardLoader.active = false
+            popupCardLoader.active = Qt.binding(() => !rootStub.useMonolithicMorph)
+            settle()
+            fullRoot.width = fullRoot.Layout.preferredWidth
+            fullRoot.height = fullRoot.Layout.preferredHeight
+            rootStub.activeHostWindow.width = fullRoot.width + hostPadW()
+            rootStub.activeHostWindow.height = fullRoot.height + hostPadH()
             fullRoot.syncCalls = 0
+            if (fullRoot.popupCardItem)
+                fullRoot.popupCardItem.windowSyncCalls = 0
             settle()
         }
 
-        function test_non_ai_tabs_locked_to_body() {
+        function test_all_tabs_resizable_bounds_and_default_fit() {
             failOnWarning(/.*/)
             const tabs = [
                 { id: "media", h: 190 },
                 { id: "live", h: 165 },
                 { id: "privacy", h: 150 },
                 { id: "timer", h: 210 },
-                { id: "shelf", h: 140 }
+                { id: "shelf", h: 140 },
+                { id: "ai", h: 350 }
             ]
             for (let i = 0; i < tabs.length; ++i) {
                 rootStub.activeTab = tabs[i].id
                 settle()
+                if (tabs[i].id === "ai") {
+                    const aiLoader = findOne(fullRoot, "aiTrialLoader")
+                    verify(aiLoader !== null, "aiTrialLoader must exist in 6-tab overlay mode")
+                    tryVerify(() => aiLoader.status === Loader.Ready && aiLoader.item !== null, 5000)
+                    settle()
+                }
                 const expectedW = 368 + 12
                 const expectedH = 30 + 10 + tabs[i].h + 12
-                compare(fullRoot.aiPopupActive, false)
                 compare(fullRoot.bodyWidth, expectedW, "tab=" + tabs[i].id)
                 compare(fullRoot.bodyHeight, expectedH, "tab=" + tabs[i].id)
-                compare(fullRoot.Layout.minimumWidth, expectedW, "minW locked on " + tabs[i].id)
-                compare(fullRoot.Layout.maximumWidth, expectedW, "maxW locked on " + tabs[i].id)
-                compare(fullRoot.Layout.minimumHeight, expectedH, "minH locked on " + tabs[i].id)
-                compare(fullRoot.Layout.maximumHeight, expectedH, "maxH locked on " + tabs[i].id)
-                compare(fullRoot.Layout.preferredWidth, expectedW, "prefW on " + tabs[i].id)
-                compare(fullRoot.Layout.preferredHeight, expectedH, "prefH on " + tabs[i].id)
-                compare(popupCardLoader.Layout.fillWidth, false)
-                compare(popupCardLoader.Layout.fillHeight, false)
-                const desired = fullRoot.popupCardItem.desiredWindowSize()
-                verify(desired !== null, "non-AI tab must keep window sync active")
-                compare(desired.w, expectedW + 8)
-                compare(desired.h, expectedH + 8)
+                compare(fullRoot.Layout.minimumWidth, expectedW, "minW on " + tabs[i].id)
+                compare(fullRoot.Layout.minimumHeight, expectedH, "minH on " + tabs[i].id)
+                compare(fullRoot.Layout.maximumWidth, 600, "maxW on " + tabs[i].id)
+                compare(fullRoot.Layout.maximumHeight, 800, "maxH on " + tabs[i].id)
+                compare(hostWindowStub.minimumWidth, expectedW + 8, "win minW on " + tabs[i].id)
+                compare(hostWindowStub.minimumHeight, expectedH + 8, "win minH on " + tabs[i].id)
+                compare(hostWindowStub.maximumWidth, 608, "win maxW on " + tabs[i].id)
+                compare(hostWindowStub.maximumHeight, 808, "win maxH on " + tabs[i].id)
+                compare(fullRoot.Layout.preferredWidth, expectedW, "default prefW on " + tabs[i].id)
+                compare(fullRoot.Layout.preferredHeight, expectedH, "default prefH on " + tabs[i].id)
+                verify(fullRoot.Layout.minimumWidth < fullRoot.Layout.maximumWidth, "minW < maxW on " + tabs[i].id)
+                verify(fullRoot.Layout.minimumHeight < fullRoot.Layout.maximumHeight, "minH < maxH on " + tabs[i].id)
+                compare(popupCardLoader.Layout.fillWidth, true, "fillWidth on " + tabs[i].id)
+                compare(popupCardLoader.Layout.fillHeight, true, "fillHeight on " + tabs[i].id)
+                compare(fullRoot.popupCardItem.windowSyncCalls, 0,
+                    "no forced sync to minimum on " + tabs[i].id)
             }
 
-            // Screen rect changes on a non-AI tab must not trigger extra syncLayoutBounds/windowSync calls.
-            const syncBefore = fullRoot.syncCalls
-            rootStub.availableScreenRect = Qt.rect(0, 36, 1366, 732)
-            settle()
-            compare(fullRoot.syncCalls, syncBefore, "non-AI tab must not re-sync when availableScreenRect changes")
+            // Screen-bound clamping applies to both non-AI (Play) and AI tabs with Plasma frame padding.
+            const clampTabs = [
+                { id: "media", naturalH: 30 + 10 + 190 + 12 },
+                { id: "ai", naturalH: 30 + 10 + 350 + 12 }
+            ]
+            for (let c = 0; c < clampTabs.length; ++c) {
+                rootStub.availableScreenRect = Qt.rect(0, 0, 1920, 1080)
+                rootStub.usePlainHostWindow = false
+                rootStub.activeTab = clampTabs[c].id
+                settle()
+                if (clampTabs[c].id === "ai") {
+                    const aiLoader = findOne(fullRoot, "aiTrialLoader")
+                    tryVerify(() => aiLoader !== null && aiLoader.status === Loader.Ready && aiLoader.item !== null, 5000)
+                    settle()
+                }
+                const naturalW = 368 + 12
+                const naturalH = clampTabs[c].naturalH
+
+                // KVM 1280x800 with top+bottom panels -> available height 686 clamps outer window to 686 (body 678).
+                rootStub.availableScreenRect = Qt.rect(0, 41, 1280, 686)
+                settle()
+                compare(fullRoot.Layout.maximumWidth, 600, "KVM maxW on " + clampTabs[c].id)
+                compare(fullRoot.Layout.maximumHeight, 686 - 8, "KVM maxH on " + clampTabs[c].id)
+                compare(hostWindowStub.maximumWidth, 608)
+                compare(hostWindowStub.maximumHeight, 686)
+
+                // Laptop 1366x768 with 36 px top panel -> available height 732 clamps outer window to 732 (body 724).
+                rootStub.availableScreenRect = Qt.rect(0, 36, 1366, 732)
+                settle()
+                compare(fullRoot.Layout.maximumWidth, 600)
+                compare(fullRoot.Layout.maximumHeight, 732 - 8)
+                compare(hostWindowStub.maximumHeight, 732)
+
+                // Available area smaller than minimum -> minimum wins (max == min).
+                rootStub.availableScreenRect = Qt.rect(0, 36, 320, 200)
+                settle()
+                compare(fullRoot.Layout.minimumWidth, naturalW)
+                compare(fullRoot.Layout.maximumWidth, naturalW)
+                compare(fullRoot.Layout.minimumHeight, naturalH)
+                compare(fullRoot.Layout.maximumHeight, naturalH)
+
+                // Plain host window without padding properties works with 0 QWARN.
+                rootStub.usePlainHostWindow = true
+                rootStub.availableScreenRect = Qt.rect(0, 36, 1366, 732)
+                settle()
+                compare(fullRoot.Layout.maximumWidth, 600)
+                compare(fullRoot.Layout.maximumHeight, 732)
+            }
         }
 
-        function test_ai_tab_min_lt_max_and_clamps_to_screen() {
+        function test_user_resize_500x600_across_tabs_async_ai_and_reopen() {
             failOnWarning(/.*/)
+            const mainCol = findOne(fullRoot, "popupMainCol")
+            const tabBar = findOne(fullRoot, "popupTabBar")
+            verify(mainCol !== null && tabBar !== null)
+
+            // Start on Play (media) and user-resize natively to 500 x 600.
+            rootStub.activeTab = "media"
+            settle()
+            const syncBeforeResize = fullRoot.syncCalls
+            simulateNativeResize(500, 600)
+            compare(Math.round(fullRoot.width), 500, "Play body width after native resize")
+            compare(Math.round(fullRoot.height), 600, "Play body height after native resize")
+            compare(hostWindowStub.width, 508, "Play window width includes frame padding")
+            compare(hostWindowStub.height, 608, "Play window height includes frame padding")
+            compare(fullRoot.syncCalls, syncBeforeResize, "resize must not trigger syncLayoutBounds loop")
+            compare(fullRoot.popupCardItem.windowSyncCalls, 0, "no forced sync to minimum during resize")
+
+            // Verify every non-AI tab stays 500 x 600, uses extra width, and never stretches vertically.
+            const nonAiTabs = [
+                { id: "media", stub: "mediaStub", h: 190 },
+                { id: "live", stub: "liveStub", h: 165 },
+                { id: "privacy", stub: "privacyStub", h: 150 },
+                { id: "timer", stub: "timerStub", h: 210 },
+                { id: "shelf", stub: "shelfStub", h: 140 }
+            ]
+            for (let i = 0; i < nonAiTabs.length; ++i) {
+                const t = nonAiTabs[i]
+                rootStub.activeTab = t.id
+                settle()
+                applyPlasmaBoundsClamp()
+                settle()
+                const modStub = findOne(fullRoot, t.stub)
+                verify(modStub !== null, "missing stub " + t.stub)
+                compare(Math.round(fullRoot.width), 500, "body width preserved on " + t.id)
+                compare(Math.round(fullRoot.height), 600, "body height preserved on " + t.id)
+                compare(hostWindowStub.width, 508, "window width preserved on " + t.id)
+                compare(hostWindowStub.height, 608, "window height preserved on " + t.id)
+                compare(Math.round(popupCardLoader.width), 500, "card fills width on " + t.id)
+                compare(Math.round(popupCardLoader.height), 600, "card fills height on " + t.id)
+                compare(Math.round(mainCol.width), 500 - 12, "mainCol uses extra width on " + t.id)
+                compare(Math.round(tabBar.width), 500 - 12, "tab bar fills extra width on " + t.id)
+                compare(Math.round(tabBar.height), 30, "tab bar height stays fixed on " + t.id)
+                compare(Math.round(modStub.width), 500 - 12, "non-AI module uses extra width on " + t.id)
+                compare(Math.round(modStub.height), t.h, "non-AI module keeps natural height on " + t.id)
+                compare(Math.round(mainCol.height), 30 + 10 + t.h, "mainCol keeps natural height on " + t.id)
+                compare(fullRoot.popupCardItem.windowSyncCalls, 0, "no forced sync on " + t.id)
+            }
+
+            // Switch to AI tab: must remain 500 x 600 through async Loading -> Ready transition.
+            const aiLoader = findOne(fullRoot, "aiTrialLoader")
+            verify(aiLoader !== null)
+            const placeholder = findOne(aiLoader, "aiLoadingPlaceholder")
+            verify(placeholder !== null)
             rootStub.activeTab = "ai"
-            settle()
-            const naturalW = 368 + 12
-            const naturalH = 30 + 10 + 350 + 12
-            compare(fullRoot.aiPopupActive, true)
-            compare(fullRoot.bodyWidth, naturalW)
-            compare(fullRoot.bodyHeight, naturalH)
-            compare(fullRoot.Layout.minimumWidth, naturalW)
-            compare(fullRoot.Layout.minimumHeight, naturalH)
-            // Decision 2: 600 x 800 applies to the island body, matching IslandMorphWindow.
-            compare(fullRoot.Layout.maximumWidth, 600)
-            compare(fullRoot.Layout.maximumHeight, 800)
-            compare(hostWindowStub.minimumWidth, naturalW + 8)
-            compare(hostWindowStub.minimumHeight, naturalH + 8)
-            compare(hostWindowStub.maximumWidth, 608)
-            compare(hostWindowStub.maximumHeight, 808)
-            compare(fullRoot.Layout.preferredWidth, naturalW)
-            compare(fullRoot.Layout.preferredHeight, naturalH)
-            verify(fullRoot.Layout.minimumWidth < fullRoot.Layout.maximumWidth)
-            verify(fullRoot.Layout.minimumHeight < fullRoot.Layout.maximumHeight)
-            compare(fullRoot.popupCardItem.desiredWindowSize(), null,
-                "desiredWindowSize must return null on AI tab so Plasma controls popup size")
+            compare(aiLoader.status, Loader.Loading, "AI tab must load asynchronously")
+            compare(aiLoader.item, null)
+            compare(placeholder.visible, true)
+            applyPlasmaBoundsClamp()
+            waitForPolish(mainCol)
+            compare(Math.round(fullRoot.width), 500, "body width preserved during async AI loading")
+            compare(Math.round(fullRoot.height), 600, "body height preserved during async AI loading")
+            compare(Math.round(mainCol.width), 500 - 12)
+            compare(Math.round(mainCol.height), 600 - 12)
+            compare(Math.round(aiLoader.width), 500 - 12)
+            compare(Math.round(aiLoader.height), 600 - 12 - 30 - 10)
+            if (aiLoader.status === Loader.Loading) {
+                compare(Math.round(placeholder.width), 500 - 12)
+                compare(Math.round(placeholder.height), 600 - 12 - 30 - 10)
+            }
 
-            // KVM 1280x800 with top+bottom panels -> available height 686 clamps outer window to 686 (body 678)
-            // while body width still reaches 600 (window 608).
-            rootStub.availableScreenRect = Qt.rect(0, 41, 1280, 686)
+            tryVerify(() => aiLoader.status === Loader.Ready && aiLoader.item !== null, 5000,
+                "AiChatLoader must reach Ready")
             settle()
-            compare(fullRoot.Layout.maximumWidth, 600)
-            compare(fullRoot.Layout.maximumHeight, 686 - 8)
-            compare(hostWindowStub.maximumWidth, 608)
-            compare(hostWindowStub.maximumHeight, 686)
-
-            // Laptop 1366x768 with 36 px top panel -> available height 732 clamps outer window to 732 (body 724).
-            rootStub.availableScreenRect = Qt.rect(0, 36, 1366, 732)
+            applyPlasmaBoundsClamp()
             settle()
-            compare(fullRoot.Layout.maximumWidth, 600)
-            compare(fullRoot.Layout.maximumHeight, 732 - 8)
-            compare(hostWindowStub.maximumHeight, 732)
+            compare(placeholder.visible, false)
+            compare(Math.round(fullRoot.width), 500, "body width preserved when AI Ready")
+            compare(Math.round(fullRoot.height), 600, "body height preserved when AI Ready")
+            compare(hostWindowStub.width, 508)
+            compare(hostWindowStub.height, 608)
+            compare(Math.round(mainCol.width), 500 - 12)
+            compare(Math.round(mainCol.height), 600 - 12)
+            compare(Math.round(aiLoader.height), 600 - 12 - 30 - 10)
+            compare(Math.round(aiLoader.item.height), 600 - 12 - 30 - 10)
 
-            // Available area smaller than minimum -> minimum wins (max == min).
-            rootStub.availableScreenRect = Qt.rect(0, 36, 320, 300)
-            settle()
-            compare(fullRoot.Layout.minimumWidth, naturalW)
-            compare(fullRoot.Layout.maximumWidth, naturalW)
-            compare(fullRoot.Layout.minimumHeight, naturalH)
-            compare(fullRoot.Layout.maximumHeight, naturalH)
-
-            // Plain host window without leftPadding/rightPadding/topPadding/bottomPadding must work with 0 QWARN.
-            rootStub.usePlainHostWindow = true
-            rootStub.availableScreenRect = Qt.rect(0, 36, 1366, 732)
-            settle()
-            compare(fullRoot.Layout.maximumWidth, 600)
-            compare(fullRoot.Layout.maximumHeight, 732)
-        }
-
-        function test_ai_to_timer_restores_lock_and_syncs() {
-            failOnWarning(/.*/)
-            rootStub.activeTab = "ai"
-            settle()
-            verify(fullRoot.Layout.minimumWidth < fullRoot.Layout.maximumWidth)
-            verify(fullRoot.Layout.minimumHeight < fullRoot.Layout.maximumHeight)
-            compare(popupCardLoader.Layout.fillWidth, true)
-            compare(popupCardLoader.Layout.fillHeight, true)
-
-            const syncBefore = fullRoot.popupCardItem.windowSyncCalls
+            // Switch back from AI -> Timer -> Play: 500 x 600 stays intact, AI unloads cleanly.
             rootStub.activeTab = "timer"
             settle()
-            const timerW = 368 + 12
-            const timerH = 30 + 10 + 210 + 12
-            compare(fullRoot.aiPopupActive, false)
-            compare(fullRoot.Layout.minimumWidth, timerW)
-            compare(fullRoot.Layout.maximumWidth, timerW)
-            compare(fullRoot.Layout.minimumHeight, timerH)
-            compare(fullRoot.Layout.maximumHeight, timerH)
-            compare(popupCardLoader.Layout.fillWidth, false)
-            compare(popupCardLoader.Layout.fillHeight, false)
-            verify(fullRoot.popupCardItem.windowSyncCalls > syncBefore,
-                "switching AI -> Timer must invoke scheduleWindowSizeSync")
-            compare(fullRoot.popupCardItem.lastSyncedW, timerW + 8)
-            compare(fullRoot.popupCardItem.lastSyncedH, timerH + 8)
+            applyPlasmaBoundsClamp()
+            settle()
+            compare(aiLoader.active, false)
+            compare(aiLoader.item, null)
+            compare(Math.round(fullRoot.width), 500)
+            compare(Math.round(fullRoot.height), 600)
+            compare(fullRoot.popupCardItem.windowSyncCalls, 0)
+
+            rootStub.activeTab = "media"
+            settle()
+            applyPlasmaBoundsClamp()
+            settle()
+            compare(Math.round(fullRoot.width), 500)
+            compare(Math.round(fullRoot.height), 600)
+
+            // Close and reopen preserves Plasma's natively remembered 500 x 600 across tabs.
+            simulateCloseAndReopen("media")
+            compare(Math.round(fullRoot.width), 500, "reopen on Play keeps native 500 width")
+            compare(Math.round(fullRoot.height), 600, "reopen on Play keeps native 600 height")
+            compare(hostWindowStub.width, 508)
+            compare(hostWindowStub.height, 608)
+
+            simulateCloseAndReopen("ai")
+            tryVerify(() => aiLoader.status === Loader.Ready && aiLoader.item !== null, 5000)
+            settle()
+            applyPlasmaBoundsClamp()
+            settle()
+            compare(Math.round(fullRoot.width), 500, "reopen on AI keeps native 500 width")
+            compare(Math.round(fullRoot.height), 600, "reopen on AI keeps native 600 height")
+            compare(Math.round(aiLoader.item.height), 600 - 12 - 30 - 10)
+
+            // Transient screen shrink clamps window cleanly without mutating R1 config keys.
+            rootStub.availableScreenRect = Qt.rect(0, 41, 1280, 520)
+            settle()
+            applyPlasmaBoundsClamp()
+            settle()
+            compare(fullRoot.Layout.maximumHeight, 520 - 8)
+            compare(Math.round(fullRoot.height), 520 - 8)
+            compare(rootStub.expandedWidth, -1, "Classic Detached must not write transient width to R1 config")
+            compare(rootStub.expandedHeight, -1, "Classic Detached must not write transient height to R1 config")
+
+            // Restoring screen size allows native remembered 500 x 600 on reopen.
+            rootStub.availableScreenRect = Qt.rect(0, 0, 1920, 1080)
+            simulateCloseAndReopen("media")
+            compare(Math.round(fullRoot.width), 500)
+            compare(Math.round(fullRoot.height), 600)
+        }
+
+        function test_r1_config_preferred_size_when_no_native_saved_value() {
+            failOnWarning(/.*/)
+            rootStub.expandedWidth = 500
+            rootStub.expandedHeight = 600
+            settle()
+
+            const tabs = ["media", "live", "privacy", "timer", "shelf", "ai"]
+            for (let i = 0; i < tabs.length; ++i) {
+                rootStub.activeTab = tabs[i]
+                settle()
+                if (tabs[i] === "ai") {
+                    const aiLoader = findOne(fullRoot, "aiTrialLoader")
+                    tryVerify(() => aiLoader !== null && aiLoader.status === Loader.Ready && aiLoader.item !== null, 5000)
+                    settle()
+                }
+                compare(fullRoot.Layout.preferredWidth, 500, "R1 prefW honored on " + tabs[i])
+                compare(fullRoot.Layout.preferredHeight, 600, "R1 prefH honored on " + tabs[i])
+                verify(fullRoot.Layout.minimumWidth <= fullRoot.Layout.preferredWidth)
+                verify(fullRoot.Layout.preferredWidth <= fullRoot.Layout.maximumWidth)
+                verify(fullRoot.Layout.minimumHeight <= fullRoot.Layout.preferredHeight)
+                verify(fullRoot.Layout.preferredHeight <= fullRoot.Layout.maximumHeight)
+            }
+
+            // Reopen with no native saved size opens at R1 preferred 500 x 600.
+            simulateCloseAndReopen("media")
+            compare(Math.round(fullRoot.width), 500)
+            compare(Math.round(fullRoot.height), 600)
+
+            // Smaller screen clamps preferredHeight to upperHeight without mutating expandedHeight.
+            rootStub.availableScreenRect = Qt.rect(0, 41, 1280, 520)
+            settle()
+            compare(fullRoot.Layout.maximumHeight, 520 - 8)
+            compare(fullRoot.Layout.preferredHeight, 520 - 8)
+            compare(rootStub.expandedHeight, 600)
+
+            // Expanded preview adds preview chrome so inner body honors R1 500 x 600.
+            rootStub.availableScreenRect = Qt.rect(0, 0, 1920, 1080)
+            rootStub.inPanel = false
+            rootStub.previewPopupOpen = true
+            settle()
+            compare(fullRoot.Layout.preferredWidth, 500 + 28)
+            compare(fullRoot.Layout.preferredHeight, 600 + 34 + 10 + 28)
+
+            // Collapsed preview ignores R1 expanded dimensions and stays compact.
+            rootStub.previewPopupOpen = false
+            settle()
+            compare(fullRoot.Layout.preferredWidth, fullRoot.bodyWidth)
+            compare(fullRoot.Layout.preferredHeight, 34 + 28)
         }
 
         function test_ai_content_fills_extra_height_and_width() {
@@ -535,11 +771,14 @@ Item {
             rootStub.popupWidth = 410
             rootStub.activeTab = "ai"
             settle()
+            fullRoot.width = fullRoot.bodyWidth
+            fullRoot.height = fullRoot.bodyHeight
+            settle()
             const mainCol = findOne(fullRoot, "popupMainCol")
             const tabBar = findOne(fullRoot, "popupTabBar")
             const aiLoader = findOne(fullRoot, "aiTrialLoader")
             verify(mainCol !== null && tabBar !== null && aiLoader !== null)
-            tryVerify(() => aiLoader.status === Loader.Ready && aiLoader.item !== null)
+            tryVerify(() => aiLoader.status === Loader.Ready && aiLoader.item !== null, 5000)
             settle()
 
             const chat = aiLoader.item
@@ -556,10 +795,15 @@ Item {
                 chat: chat.height
             }
 
-            // Simulate Plasma resizing AppletPopup to 540 x 680.
+            // Simulate Plasma resizing AppletPopup across multiple steps without loops.
+            const syncBefore = fullRoot.syncCalls
+            fullRoot.width = 480
+            fullRoot.height = 560
+            settle()
             fullRoot.width = 540
             fullRoot.height = 680
             settle()
+            compare(fullRoot.syncCalls, syncBefore, "resizing fullRoot must not trigger syncLayoutBounds loop")
 
             compare(Math.round(popupCardLoader.width), 540)
             compare(Math.round(popupCardLoader.height), 680)
@@ -580,34 +824,125 @@ Item {
             verify(Math.abs((transcript.height - hAtMin.transcript) - (deltaChat - 8 - 4)) <= 2,
                 "transcript must grow by full extra height: transcriptDelta="
                 + (transcript.height - hAtMin.transcript) + " chatDelta=" + deltaChat)
-            compare(fullRoot.popupCardItem.desiredWindowSize(), null)
+            compare(fullRoot.popupCardItem.windowSyncCalls, 0)
         }
 
-        function test_preview_mode_chrome_and_fill() {
+        function test_preview_mode_all_tabs_and_collapsed_lock() {
             failOnWarning(/.*/)
             rootStub.inPanel = false
             rootStub.previewPopupOpen = true
-            rootStub.activeTab = "ai"
             settle()
 
             const previewChromeW = 28
             const previewChromeH = 34 + 10 + 28
-            const naturalW = 368 + 12 + 28
-            const naturalH = 30 + 10 + 350 + 12 + (34 + 10 + 28)
-            compare(fullRoot.Layout.minimumWidth, naturalW)
-            compare(fullRoot.Layout.minimumHeight, naturalH)
-            // Preview mode adds only preview chrome so popupCardLoader (IslandPopup body) caps at 600 x 800.
-            compare(fullRoot.Layout.maximumWidth, 600 + previewChromeW)
-            compare(fullRoot.Layout.maximumHeight, 800 + previewChromeH)
+            const tabs = [
+                { id: "media", stub: "mediaStub", h: 190 },
+                { id: "live", stub: "liveStub", h: 165 },
+                { id: "privacy", stub: "privacyStub", h: 150 },
+                { id: "timer", stub: "timerStub", h: 210 },
+                { id: "shelf", stub: "shelfStub", h: 140 },
+                { id: "ai", stub: null, h: 350 }
+            ]
+            const mainCol = findOne(fullRoot, "popupMainCol")
+            verify(mainCol !== null)
 
-            const aiLoader = findOne(fullRoot, "aiTrialLoader")
-            tryVerify(() => aiLoader !== null && aiLoader.status === Loader.Ready && aiLoader.item !== null)
-            fullRoot.width = 560
-            fullRoot.height = 720
+            for (let i = 0; i < tabs.length; ++i) {
+                const t = tabs[i]
+                rootStub.activeTab = t.id
+                settle()
+                if (t.id === "ai") {
+                    const aiLoader = findOne(fullRoot, "aiTrialLoader")
+                    tryVerify(() => aiLoader !== null && aiLoader.status === Loader.Ready && aiLoader.item !== null, 5000)
+                    settle()
+                }
+                const naturalW = 368 + 12 + previewChromeW
+                const naturalH = 30 + 10 + t.h + 12 + previewChromeH
+                compare(fullRoot.Layout.minimumWidth, naturalW, "preview minW on " + t.id)
+                compare(fullRoot.Layout.minimumHeight, naturalH, "preview minH on " + t.id)
+                // Preview mode adds only preview chrome so IslandPopup body caps at 600 x 800.
+                compare(fullRoot.Layout.maximumWidth, 600 + previewChromeW, "preview maxW on " + t.id)
+                compare(fullRoot.Layout.maximumHeight, 800 + previewChromeH, "preview maxH on " + t.id)
+
+                fullRoot.width = 500 + previewChromeW
+                fullRoot.height = 600 + previewChromeH
+                settle()
+                compare(Math.round(popupCardLoader.width), 500, "preview card width on " + t.id)
+                compare(Math.round(popupCardLoader.height), 600, "preview card height on " + t.id)
+                compare(Math.round(mainCol.width), 500 - 12, "preview mainCol width on " + t.id)
+                if (t.stub) {
+                    const modStub = findOne(fullRoot, t.stub)
+                    compare(Math.round(modStub.width), 500 - 12, "preview module width on " + t.id)
+                    compare(Math.round(modStub.height), t.h, "preview module natural height on " + t.id)
+                } else {
+                    const aiLoader = findOne(fullRoot, "aiTrialLoader")
+                    compare(Math.round(aiLoader.item.height), 600 - 12 - 30 - 10)
+                }
+            }
+
+            // Collapsed preview stays locked to preview strip height and does not re-sync on screen changes.
+            rootStub.activeTab = "media"
+            rootStub.previewPopupOpen = false
             settle()
-            compare(Math.round(popupCardLoader.width), 560 - 28)
-            compare(Math.round(popupCardLoader.height), 720 - 28 - 34 - 10)
-            compare(Math.round(aiLoader.item.height), 720 - 28 - 34 - 10 - 12 - 30 - 10)
+            const collapsedW = 368 + 12 + previewChromeW
+            const collapsedH = 34 + 28
+            compare(fullRoot.Layout.minimumWidth, collapsedW)
+            compare(fullRoot.Layout.maximumWidth, collapsedW)
+            compare(fullRoot.Layout.minimumHeight, collapsedH)
+            compare(fullRoot.Layout.maximumHeight, collapsedH)
+            compare(popupCardLoader.visible, false)
+            compare(popupCardLoader.Layout.fillWidth, false)
+            compare(popupCardLoader.Layout.fillHeight, false)
+
+            const syncBefore = fullRoot.syncCalls
+            rootStub.availableScreenRect = Qt.rect(0, 36, 1366, 732)
+            settle()
+            compare(fullRoot.syncCalls, syncBefore, "collapsed preview must not re-sync on screen changes")
+
+            // Re-expanding preview restores all-tab resize bounds.
+            rootStub.previewPopupOpen = true
+            settle()
+            compare(fullRoot.Layout.maximumWidth, 600 + previewChromeW)
+            compare(fullRoot.Layout.maximumHeight, 732)
+            compare(popupCardLoader.Layout.fillWidth, true)
+            compare(popupCardLoader.Layout.fillHeight, true)
+        }
+
+        function test_standard_five_tab_install_without_ai_loader() {
+            failOnWarning(/.*/)
+            rootStub.includeAiTab = false
+            popupCardLoader.active = false
+            popupCardLoader.active = Qt.binding(() => !rootStub.useMonolithicMorph)
+            settle()
+
+            verify(findOne(fullRoot, "aiTrialLoader") === null,
+                "Standard 5-tab install must not instantiate AiChatLoader")
+            compare(fullRoot.popupCardItem._aiLoaderItem, null)
+            compare(fullRoot.popupCardItem.tabSpecs.length, 5)
+
+            const mainCol = findOne(fullRoot, "popupMainCol")
+            const tabs = [
+                { id: "media", stub: "mediaStub", h: 190 },
+                { id: "live", stub: "liveStub", h: 165 },
+                { id: "privacy", stub: "privacyStub", h: 150 },
+                { id: "timer", stub: "timerStub", h: 210 },
+                { id: "shelf", stub: "shelfStub", h: 140 }
+            ]
+            simulateNativeResize(500, 600)
+            for (let i = 0; i < tabs.length; ++i) {
+                const t = tabs[i]
+                rootStub.activeTab = t.id
+                settle()
+                applyPlasmaBoundsClamp()
+                settle()
+                compare(fullRoot.Layout.maximumWidth, 600, "5-tab maxW on " + t.id)
+                compare(fullRoot.Layout.maximumHeight, 800, "5-tab maxH on " + t.id)
+                compare(Math.round(fullRoot.width), 500, "5-tab bodyW on " + t.id)
+                compare(Math.round(fullRoot.height), 600, "5-tab bodyH on " + t.id)
+                compare(Math.round(mainCol.width), 500 - 12, "5-tab mainCol width on " + t.id)
+                compare(Math.round(mainCol.height), 30 + 10 + t.h, "5-tab mainCol height on " + t.id)
+                compare(Math.round(findOne(fullRoot, t.stub).width), 500 - 12)
+                compare(Math.round(findOne(fullRoot, t.stub).height), t.h)
+            }
         }
     }
 }
