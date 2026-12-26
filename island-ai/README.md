@@ -37,6 +37,37 @@ The correction goes to the same session as one new message, exactly as typed.
 **Chưa xác nhận** means the tab still lacks confirmation that a message went
 through. See the [composer](../docs/island-ai/composer.md#edit-a-sent-message).
 
+### Thinking sign and message queue
+
+Once `agy` has a message and before the first words arrive, the live answer
+header shows **Đang suy luận…** and switches in place to **Đang trả lời…** when
+words start. It stays shown after reopening during the wait and clears after
+Stop or an error.
+
+While an answer runs, `Enter` or **Gửi** queues up to 5 messages in the helper
+under **Đang chờ gửi** and clears the composer; a sixth stays in the composer
+with **Hàng đợi đã đủ 5 tin.** Correcting a sent message still waits for the
+running answer (`Chờ Gemini trả lời xong để gửi bản sửa.`). While the composer
+holds text or files during an answer, **Dừng trả lời** moves beside **Gửi** in
+the microphone's spot. After a normal answer end, the helper sends the next
+queued message in order, one at a time, also while the Island is closed.
+
+Only a normal end advances the queue automatically. After **Dừng trả lời**, an
+error, a cut or refused answer, a limit, a lock, or switching conversations at
+turn end, queued messages stay held as **Chưa gửi** (first with **Gửi** and
+**Hủy**, others with **Hủy**). **Gửi** sends the head and resumes automatic
+delivery after later normal ends; sending a new message while held sends it at
+once and leaves the held queue held. **Hủy** removes a waiting message before it
+starts and restores its text (before any existing draft) and files to the
+composer.
+
+The queue lives in helper memory, not on disk, and does not outlive the helper.
+Active queued messages keep `agy` in use against the 30-minute idle release;
+held ones do not. If the helper stops or restarts, texts it no longer knows
+return to their conversation's composer. Signing out or deleting the
+conversation drops the queue and deletes its staged files. See the
+[composer](../docs/island-ai/composer.md#thinking-and-message-queue).
+
 ### Program and parts
 
 `cmd/island-ai` is one program: `serve` (the service), `check` (checks the `agy`

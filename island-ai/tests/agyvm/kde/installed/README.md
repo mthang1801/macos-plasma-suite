@@ -22,6 +22,7 @@ ISLAND_PREPARE_ONLY=1 ./run.sh $B/target.iso $B/guest.raw life   # no VM: are th
 
 ./run.sh $B/target.iso $B/guest.raw desktop wallet-locked wallet-stopped   # single steps
 ./run.sh $B/target.iso $B/guest.raw desktop edit
+./run.sh $B/target.iso $B/guest.raw desktop queue
 ./run.sh --list                                                            # every step
 ```
 
@@ -94,6 +95,14 @@ Review `not-tried.txt` and the pictures with the verdict.
   bubble gets **Đã sửa**, also after restarting the helper and reopening it
   from history. Escape must leave the Island open with the draft back and
   the count unchanged.
+- `desktop.queue` saves `queue-thinking.png`, `queue-waiting.png` and
+  `queue-held.png` under `pictures/`. Its `n` counts new prompts across all
+  sessions for the step (4: A, B, C and D). It checks **Đang suy luận…**,
+  queuing B under **Đang chờ gửi** with the composer cleared, delivering B once
+  while the Island is closed before reopening, holding D and E as **Chưa gửi**
+  after Stop without automatic delivery, sending head D once with **Gửi**,
+  cancelling E with **Hủy** before D finishes so E's text returns before the
+  existing draft and is never delivered, and clearing the draft afterwards.
 - `desktop.do-not-disturb` requires silence through the picture before “Mở”.
   With the switch off, the same KWin observer must see a popup for a second answer.
 - `life.model` checks the selected model in the tab and the stand-in's reply
@@ -133,6 +142,7 @@ KWallet with this computer's `ksecretd` in a sandbox (`wallet_test.sh`). Also th
 full disk (`fill_test.sh`), the cut network (`net_test.sh`), the host's watching
 of a guest (`watch_test.sh`), the taking away of the second panel
 (`panel_test.sh`), the draft, marks and prompt files (`edit_step_test.sh`),
+the thinking sign, closed queue delivery, hold, resume and cancel checks (`queue_step_test.sh`),
 what the wallet steps demand (`wallet_step_test.sh`), and,
 with `ISLAND_QMLTESTRUNNER`, two driver widgets on one
 screen (`driver_test.sh`).

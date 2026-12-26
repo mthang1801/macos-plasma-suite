@@ -77,7 +77,7 @@ Item {
                     for (let j = 0; j < list.length; ++j)
                         more.push(list[j])
             }
-            for (const name of ["contentItem", "item"]) {
+            for (const name of ["contentItem", "item", "footerItem"]) {
                 const child = item[name]
                 if (child && typeof child === "object")
                     more.push(child)
@@ -124,6 +124,13 @@ Item {
         return item.visible !== false
     }
 
+    function shown(item, root) {
+        for (let p = item; p && p !== root; p = p.parent)
+            if (p.visible === false)
+                return false
+        return !root || root.visible !== false
+    }
+
     // ---- what the tab shows ----
 
     function panelOf(tab) {
@@ -163,7 +170,16 @@ Item {
         if (!tab)
             return result
         const composer = composerOf(tab)
+        const panel = panelOf(tab)
         const editStrip = walk(tab, item => item.objectName === "aiEditStrip" && visibly(item), true)[0]
+        const liveHeader = panel && shown(panel, tab)
+            ? walk(panel, item => item.objectName === "assistantLabel" && item.live === true && shown(item, panel), true)[0]
+            : null
+        const liveStatus = liveHeader
+            ? walk(liveHeader, item => item.objectName === "assistantStatus" && shown(item, liveHeader), true)[0]
+            : null
+        const sendBtn = walk(tab, item => item.objectName === "aiSend" && shown(item, tab), true)[0]
+        const stopBesideBtn = walk(tab, item => item.objectName === "aiStopBeside" && shown(item, tab), true)[0]
         const strip = tab.stripSpec
         const trouble = tab.troubleSpec
         Object.assign(result, {
@@ -174,6 +190,9 @@ Item {
             note: String(tab.note),
             strip: strip ? String(strip.text) : "",
             editStrip: editStrip ? String(editStrip.text) : "",
+            liveStatus: liveStatus ? String(liveStatus.text) : "",
+            stopButton: !!sendBtn && sendBtn.showStopButton === true,
+            stopBeside: !!stopBesideBtn && stopBesideBtn.enabled === true,
             title: trouble ? String(trouble.title) : "",
             words: trouble ? String(trouble.text) : "",
             starting: tab.starting === true,
@@ -226,6 +245,51 @@ Item {
             users.unshift({ text: block.body, marks: marks.map(m => m.text) })
         }
         return hover ? { error: "no-message" } : { users: users }
+    }
+
+    function queuedRows(panel) {
+        if (!panel || !shown(panel, panel))
+            return []
+        return walk(panel, item => item.objectName === "queuedMessage" && shown(item, panel), false)
+            .sort((a, b) => Number(a.index) - Number(b.index))
+    }
+
+    function queueState(tab) {
+        const panel = panelOf(tab)
+        if (!panel)
+            return { error: "no-panel" }
+        const items = queuedRows(panel).map(row => {
+            const textNode = walk(row, item => item.objectName === "queuedUserText" && shown(item, row), true)[0]
+            const statusNode = walk(row, item => item.objectName === "queuedStatus" && shown(item, row), true)[0]
+            const sendBtn = walk(row, item => item.objectName === "queueSend" && shown(item, row), true)[0]
+            const cancelBtn = walk(row, item => item.objectName === "queueCancel" && shown(item, row), true)[0]
+            return {
+                text: textNode ? String(textNode.text) : "",
+                status: statusNode ? String(statusNode.text) : "",
+                send: sendBtn ? String(sendBtn.text) : "",
+                sendEnabled: !!sendBtn && sendBtn.enabled === true,
+                cancel: cancelBtn ? String(cancelBtn.text) : "",
+                cancelEnabled: !!cancelBtn && cancelBtn.enabled === true
+            }
+        })
+        return { held: panel.queueHeld === true, items: items }
+    }
+
+    function queueAct(tab, buttonName, text) {
+        const panel = panelOf(tab)
+        if (!panel)
+            return { error: "no-panel" }
+        const rows = queuedRows(panel)
+        const row = text
+            ? rows.find(r => {
+                const t = walk(r, item => item.objectName === "queuedUserText" && shown(item, r), true)[0]
+                return t && String(t.text) === text
+            })
+            : rows[0]
+        if (!row)
+            return { error: "no-queued-row" }
+        const button = walk(row, item => item.objectName === buttonName && shown(item, row), true)[0]
+        return press(button)
     }
 
     // ---- acting ----
@@ -293,6 +357,12 @@ Item {
         }
         if (c.op === "hover" || c.op === "marks")
             return messages(tab, c.text)
+        if (c.op === "queue")
+            return queueState(tab)
+        if (c.op === "queue-send")
+            return queueAct(tab, "queueSend", c.text)
+        if (c.op === "queue-cancel")
+            return queueAct(tab, "queueCancel", c.text)
         if (c.op === "click" && c.name === "editMessage") {
             const pencil = named(tab, c.name)[0]
             if (!pencil || !pointer.mouseClick(pencil, pencil.width / 2, pencil.height / 2, Qt.LeftButton, Qt.NoModifier, 0))

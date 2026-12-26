@@ -55,6 +55,188 @@ step_desktop_edit() {
     edit_prompts "$dir" "$before" "$id" || { fail sent-on-escape; return 1; }
 }
 
+prompt_count() { # folder
+    local files=("$1"/*.db)
+    if [[ ! -e ${files[0]} ]]; then
+        echo 0
+        return 0
+    fi
+    awk 'END {print NR + 0}' "${files[@]}"
+}
+
+# Count all sessions too: a stray or duplicate send need not land in this chat.
+queue_prompts() { # folder, count before step, session, expected lines...
+    local dir=$1 before=$2 id=$3 now
+    shift 3
+    now=$(prompt_count "$dir") || return 1
+    N=$((now - before))
+    ((N == $#)) && [[ -f $dir/$id.db ]] &&
+        printf '%s\n' "$@" | cmp -s - "$dir/$id.db"
+}
+
+closed_delivered() { # folder, count before step
+    local now
+    now=$(prompt_count "$1") || return 1
+    ((now > $2 + 1))
+}
+
+tab_is() { ui state | jq -e "$@" >/dev/null 2>&1; }
+queue_is() { ui queue | jq -e "$@" >/dev/null 2>&1; }
+answer_begun() { ui answer "tag=$1" | jq -e --argjson n "$2" '.heads + .live == 1 and .turn == $n' >/dev/null 2>&1; }
+
+queue_msg() { # text, chat
+    ui_soon type "text=$1" &&
+        wait_for 10 tab_is --arg t "$1" --arg c "$2" \
+            '.expanded and .tab and .shown and .chat == $c and .phase == "streaming" and .text == $t and (.stopButton | not) and .stopBeside' &&
+        ui_soon click name=aiSend &&
+        wait_for 10 tab_is --arg c "$2" '.expanded and .tab and .shown and .chat == $c and .text == "" and (.pending | not)'
+}
+
+queue_cleanup() {
+    if state_is '.expanded == false'; then
+        open_tab >/dev/null 2>&1 || return 0
+    fi
+    if state_is '.phase == "streaming"'; then
+        if state_is '.stopBeside == true'; then
+            ui_quiet click name=aiStopBeside || true
+        else
+            ui_quiet click name=aiSend || true
+        fi
+        wait_for 10 state_is '.phase != "streaming"' || true
+    fi
+    ui_quiet type "text=" || true
+    for _ in 1 2 3 4 5; do
+        queue_is '(.items | length) > 0' || break
+        ui_quiet queue-cancel || break
+        ui_quiet type "text=" || true
+    done
+    ui_quiet type "text=" || true
+}
+
+queue_flow() {
+    local dir=$STATE/cli/.gemini/island/conversations before id chat
+    local msg_a='q-qa [quiet=6] [slow=22]'
+    local msg_b='q-qb chờ khi đóng'
+    local msg_c='q-qc [slow=30]'
+    local msg_d='q-qd [slow=16]'
+    local msg_e='q-qe hủy bỏ'
+    local draft='Bản nháp cũ'
+    local restored="${msg_e}"$'\n\n'"${draft}"
+    local held_jq='.held == true and (.items | length) == 2 and .items[0].text == $d and .items[0].status == "Chưa gửi" and .items[0].send == "Gửi" and .items[0].sendEnabled and .items[0].cancel == "Hủy" and .items[0].cancelEnabled and .items[1].text == $e and .items[1].status == "Chưa gửi" and .items[1].send == "" and (.items[1].sendEnabled | not) and .items[1].cancel == "Hủy" and .items[1].cancelEnabled'
+
+    before=$(prompt_count "$dir") || { fail no-count; return 1; }
+    new_chat || { fail no-new-chat; return 1; }
+    state_is '.text == ""' || ui_soon type "text=" || { fail stale-draft; return 1; }
+    wait_for 10 queue_is '.held == false and (.items | length) == 0' || { fail stale-queue; return 1; }
+
+    # Slow A with quiet lead so the thinking header is visible before words arrive.
+    send "$msg_a" || { fail no-send; return 1; }
+    wait_for 30 state_is '.expanded and .tab and .shown and .phase == "streaming" and .chat != "" and .liveStatus == "Đang suy luận…"' ||
+        { fail no-thinking; return 1; }
+    chat=$(state_of .chat)
+    id=$(cli_id q-qa)
+    [[ -n $chat && -n $id ]] || { fail no-session; return 1; }
+    queue_prompts "$dir" "$before" "$id" "$msg_a" && received_once q-qa 1 || { fail wrong-initial-prompts; return 1; }
+    ui answer tag=q-qa | jq -e '.ends == 0' >/dev/null || { fail a-ended-early; return 1; }
+    picture "$T/pictures/queue-thinking.png" || { fail no-thinking-picture; return 1; }
+
+    # Enqueue B while A is busy and close the Island before B can be sent.
+    queue_msg "$msg_b" "$chat" || { fail queue-not-cleared; return 1; }
+    wait_for 10 queue_is --arg b "$msg_b" \
+        '.held == false and (.items | length) == 1 and .items[0].text == $b and .items[0].status == "Đang chờ gửi" and .items[0].send == "" and (.items[0].sendEnabled | not) and .items[0].cancel == "Hủy" and .items[0].cancelEnabled' ||
+        { fail not-waiting; return 1; }
+    picture "$T/pictures/queue-waiting.png" || { fail no-waiting-picture; return 1; }
+    tab_is --arg c "$chat" '.chat == $c and .phase == "streaming" and .text == ""' &&
+        ui answer tag=q-qa | jq -e '.ends == 0' >/dev/null || { fail a-ended-before-close; return 1; }
+    queue_prompts "$dir" "$before" "$id" "$msg_a" || { fail sent-before-close; return 1; }
+    close_tab || { fail not-closed; return 1; }
+    state_is '.expanded == false' && queue_prompts "$dir" "$before" "$id" "$msg_a" ||
+        { fail sent-before-close; return 1; }
+
+    # Prove B reaches fake-agy exactly once while the Island stays closed.
+    wait_for 45 closed_delivered "$dir" "$before" || { fail not-sent-while-closed; return 1; }
+    state_is '.expanded == false' || { fail reopened-early; return 1; }
+    nap 2
+    state_is '.expanded == false' || { fail reopened-early; return 1; }
+    queue_prompts "$dir" "$before" "$id" "$msg_a" "$msg_b" && received_once q-qb 2 ||
+        { fail wrong-closed-prompts; return 1; }
+
+    open_ready || { fail not-reopened; return 1; }
+    tab_is --arg c "$chat" '.expanded and .tab and .shown and .chat == $c and .text == ""' ||
+        { fail wrong-chat; return 1; }
+    answered q-qa 30 1 || { fail a-not-answered; return 1; }
+    answered q-qb 30 2 || { fail b-not-answered; return 1; }
+    wait_for 10 queue_is '.held == false and (.items | length) == 0' || { fail stale-queue; return 1; }
+    tab_is --arg c "$chat" '.chat == $c and .phase == "ready" and .liveStatus == ""' || { fail stale-status; return 1; }
+    queue_prompts "$dir" "$before" "$id" "$msg_a" "$msg_b" || { fail wrong-closed-prompts; return 1; }
+
+    # Slow C, queue D and E, keep an existing draft, then Stop via aiStopBeside.
+    send "$msg_c" && wait_for 30 begun q-qc 3 || { fail no-third-start; return 1; }
+    tab_is --arg c "$chat" '.chat == $c and .phase == "streaming"' &&
+        ui answer tag=q-qc | jq -e '.ends == 0' >/dev/null &&
+        queue_prompts "$dir" "$before" "$id" "$msg_a" "$msg_b" "$msg_c" ||
+        { fail wrong-third-state; return 1; }
+    queue_msg "$msg_d" "$chat" || { fail d-not-queued; return 1; }
+    queue_msg "$msg_e" "$chat" || { fail e-not-queued; return 1; }
+    wait_for 10 queue_is --arg d "$msg_d" --arg e "$msg_e" \
+        '.held == false and (.items | length) == 2 and .items[0].text == $d and .items[0].status == "Đang chờ gửi" and .items[1].text == $e and .items[1].status == "Đang chờ gửi"' ||
+        { fail two-not-waiting; return 1; }
+    queue_prompts "$dir" "$before" "$id" "$msg_a" "$msg_b" "$msg_c" || { fail sent-before-stop; return 1; }
+    ui_soon type "text=$draft" &&
+        wait_for 10 tab_is --arg c "$chat" --arg t "$draft" \
+            '.chat == $c and .phase == "streaming" and .text == $t and (.stopButton | not) and .stopBeside' &&
+        ui answer tag=q-qc | jq -e '.ends == 0' >/dev/null || { fail no-draft-before-stop; return 1; }
+    ui_soon click name=aiStopBeside || { fail no-stop-click; return 1; }
+    wait_for 15 tab_is --arg c "$chat" '.chat == $c and .phase == "ready"' || { fail not-stopped; return 1; }
+    ui answer tag=q-qc | jq -e '.stopped and .heads == 1 and .ends == 0 and .turn == 3' >/dev/null ||
+        { fail not-stopped-answer; return 1; }
+
+    # Both queued rows stay held as Chưa gửi and are not delivered automatically.
+    wait_for 10 queue_is --arg d "$msg_d" --arg e "$msg_e" "$held_jq" || { fail not-held; return 1; }
+    nap 2
+    tab_is --arg c "$chat" --arg t "$draft" '.chat == $c and .phase == "ready" and .text == $t' ||
+        { fail held-state-changed; return 1; }
+    queue_is --arg d "$msg_d" --arg e "$msg_e" "$held_jq" || { fail not-held; return 1; }
+    queue_prompts "$dir" "$before" "$id" "$msg_a" "$msg_b" "$msg_c" || { fail delivered-while-held; return 1; }
+    picture "$T/pictures/queue-held.png" && ship pictures || { fail no-held-picture; return 1; }
+
+    # Send head D once via Gửi, then cancel E before D finishes so E never sends.
+    ui_soon queue-send "text=$msg_d" || { fail no-queue-send; return 1; }
+    wait_for 30 answer_begun q-qd 4 || { fail head-not-sent; return 1; }
+    queue_prompts "$dir" "$before" "$id" "$msg_a" "$msg_b" "$msg_c" "$msg_d" && received_once q-qd 4 ||
+        { fail wrong-head-prompts; return 1; }
+    tab_is --arg c "$chat" --arg t "$draft" '.chat == $c and .phase == "streaming" and .text == $t' &&
+        ui answer tag=q-qd | jq -e '.ends == 0' >/dev/null || { fail head-ended-early; return 1; }
+    wait_for 10 queue_is --arg e "$msg_e" \
+        '.held == false and (.items | length) == 1 and .items[0].text == $e and .items[0].status == "Đang chờ gửi" and .items[0].send == "" and (.items[0].sendEnabled | not) and .items[0].cancel == "Hủy" and .items[0].cancelEnabled' ||
+        { fail tail-not-waiting; return 1; }
+    ui_soon queue-cancel "text=$msg_e" || { fail no-queue-cancel; return 1; }
+    wait_for 10 queue_is '.held == false and (.items | length) == 0' || { fail cancel-not-cleared; return 1; }
+    wait_for 10 tab_is --arg c "$chat" --arg t "$restored" '.chat == $c and .text == $t' ||
+        { fail draft-not-restored; return 1; }
+
+    answered q-qd 45 4 || { fail head-not-answered; return 1; }
+    nap 2
+    tab_is --arg c "$chat" --arg t "$restored" '.chat == $c and .phase == "ready" and .text == $t and .liveStatus == ""' ||
+        { fail stale-after-cancel; return 1; }
+    queue_is '.held == false and (.items | length) == 0' || { fail stale-queue; return 1; }
+    queue_prompts "$dir" "$before" "$id" "$msg_a" "$msg_b" "$msg_c" "$msg_d" &&
+        received_once q-qa 1 && received_once q-qb 2 && received_once q-qc 3 && received_once q-qd 4 ||
+        { fail wrong-prompts; return 1; }
+    ui_soon type "text=" && wait_for 10 tab_is --arg c "$chat" '.chat == $c and .phase == "ready" and .text == ""' ||
+        { fail draft-not-cleared; return 1; }
+}
+
+step_desktop_queue() {
+    local ok=0
+    queue_flow && ok=1
+    if ((!ok)); then
+        picture "$T/pictures/queue-failed.png" && ship pictures
+        queue_cleanup
+    fi
+    ((ok))
+}
+
 shell_script() { # JavaScript of the desktop's shell; prints what it prints
     busctl --user --json=short --timeout=60 call org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell evaluateScript s "$1" | jq -r '.data[0]'
 }

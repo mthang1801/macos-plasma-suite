@@ -4,7 +4,7 @@ set -uo pipefail
 cd "$(dirname "$0")" || exit 1
 failed=0
 need() { grep -Eq -- "$2" "$1" || { echo "FAIL $1 lacks $2"; failed=1; }; }
-for pair in desktop:edit life:reopen life:stop life:attachments life:model life:disconnect life:three-deaths life:limits life:emergency \
+for pair in desktop:edit desktop:queue life:reopen life:stop life:attachments life:model life:disconnect life:three-deaths life:limits life:emergency \
     setup:uninstall setup:delete-history setup:new-login slow:send-at-release; do
     need steps.list "^${pair%:*} [12] ${pair#*:}$"
 done
@@ -25,6 +25,11 @@ need steps-life.sh 'fail .*old-version|fail .*run-changed'
 need steps-desktop.sh 'KWallet đang khóa hoặc chưa chạy'
 need steps-desktop.sh 'N > 0.*fail .*fusion'
 need steps-desktop.sh 'mode\.'
+need steps-desktop.sh '^step_desktop_queue\(\)'
+need steps-desktop.sh 'closed_delivered.*not-sent-while-closed'
+need steps-desktop.sh 'Chưa gửi.*Gửi.*Hủy'
+need steps-desktop.sh 'queue-held\.png.*ship pictures'
+need driver/contents/ui/Driver.qml 'objectName === "queuedMessage"'
 need steps-setup.sh 'ship .*after-power-cut.png'
 need session.sh 'open_wallet .*return 1'
 if grep -E 'WALLET=fake|N=\$\(prompters\)' session.sh steps-desktop.sh; then failed=1; fi

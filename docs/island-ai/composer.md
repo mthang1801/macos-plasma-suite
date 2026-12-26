@@ -13,15 +13,27 @@ The clip uses a scripted stand-in for the service. Files and answers are invente
 
 A box that reads **Chỉ đọc** means you cannot write here now: the [conversation is read-only](history.md#go-on-with-a-conversation), the session was interrupted or has stopped, or, in the [trial VM](README.md#limits-of-the-trial), the messages are used up.
 
-While Gemini answers, you can write or edit. `Enter` neither sends nor adds a line. Wait for the answer to end or press **Dừng trả lời** (stop answering), then send. If you stop the answer, the text received so far stays, followed by **Đã dừng.** (stopped). Closing the tab lets the answer [go on](README.md#how-it-behaves).
+While Gemini answers, you can write or edit. After a message reaches `agy` and before the first words come back, the answer header shows **Đang suy luận…** (thinking) and changes in place to **Đang trả lời…** (answering) when words arrive. No model thoughts are shown. It stays shown if you close and reopen the Island during the wait, and clears after Stop or an error.
+
+Pressing `Enter` (also on the number pad) or **Gửi** while Gemini answers queues the message below the answer and clears the box at once. With an empty box the round button is **Dừng trả lời** (stop answering); with text or files in the box it becomes **Gửi**, and **Dừng trả lời** moves into the microphone's place beside it. If you stop the answer, the text received so far stays, followed by **Đã dừng.** (stopped). Closing the tab lets the answer and waiting queue [go on](README.md#how-it-behaves).
 
 The text and files you have not sent stay with their conversation when you move to another one. They are not saved to disk.
+
+## Thinking and message queue
+
+Messages queued during an answer appear below it with **Đang chờ gửi** (waiting to send) and **Hủy** (cancel). When the answer ends normally, the helper sends the next queued message in order, one at a time, also while the Island is closed.
+
+* **Limit:** at most 5 messages wait in the queue. A sixth keeps its text in the box and says **Hàng đợi đã đủ 5 tin.**
+* **Files:** attached files wait with their message. The [consent and secret checks](#the-first-files-consent) are asked before the message enters the queue.
+* **Cancel:** pressing **Hủy** removes a waiting message before it starts and returns its text and files to the box: its text goes before the current draft (separated by a blank line), and its files follow any files already attached. If there is no room for all of its files, the message stays in the queue.
+* **Stop and interruptions:** only a normal end advances the queue automatically. After **Dừng trả lời**, an error, a cut or refused answer, a limit, a lock, or switching to another conversation when the answer ends, waiting messages stay held as **Chưa gửi** (not sent) and nothing goes out by itself. The first waiting message shows **Gửi** and **Hủy**; the others keep **Hủy**. Pressing **Gửi** sends the first message, and the rest follow again after normal ends. Sending a new message from the box while the queue is held sends that new message at once and leaves the held ones held.
+* **Lifetime:** the queue lives in the helper's memory, not on disk, and does not outlive the helper. Active (non-held) queued messages keep `agy` from idle release; held ones do not. If the helper stops or restarts, texts it no longer knows return to their conversation's composer. Signing out or deleting the conversation drops the queued messages and removes their waiting files.
 
 ## Edit a sent message
 
 1. Point at any message you wrote. Press the pencil **Sửa tin** (edit message) on its left. You can also reach it with `Tab` and press `Enter`.
 2. The strip **Đang sửa tin đã gửi** (editing a sent message) appears above the box. The old text is in the box, with the cursor at the end. If the message had files, the strip reads **Đang sửa tin đã gửi · tệp cũ không gửi kèm**. The history keeps only their names. Attach any files you want to send again.
-3. Change the text and press `Enter` to send. `Shift+Enter` starts a new line. To cancel, press `Escape` or **Hủy**. If a menu or the `@` list is open, the first `Escape` closes it.
+3. Change the text and press `Enter` to send. `Shift+Enter` starts a new line. To cancel, press `Escape` or **Hủy**. If a menu or the `@` list is open, the first `Escape` closes it. Correcting a sent message still waits for a running answer to end: pressing `Enter` while Gemini answers shows **Chờ Gemini trả lời xong để gửi bản sửa.** instead of queuing the correction.
 
 The draft and files you had waiting come back after you send or cancel. If you cancel, files you added while editing stay with the draft too. Moving to another conversation while editing cancels the edit: the waiting draft comes back and the unfinished correction is dropped. A voice clip without text has no pencil. Neither do messages in archived or [read-only conversations](history.md#go-on-with-a-conversation).
 
@@ -96,6 +108,8 @@ The check looks for private keys, some common key formats and lines such as `pas
 | Danh sách tệp vừa thay đổi. Kiểm tra lại rồi gửi. | The items changed. Check them and send again. |
 | Không thể thêm thư mục này. Hãy chọn một thư mục nhỏ hơn bên trong. | Choose a smaller folder inside. |
 | Chưa gửi được. Tin nhắn trống hoặc quá dài, hãy sửa rồi gửi lại. | The message is empty or too long. |
+| Hàng đợi đã đủ 5 tin. | Already 5 messages waiting in the queue; the new text stays in the box. |
+| Chờ Gemini trả lời xong để gửi bản sửa. | A correction to a sent message waits until the running answer finishes. |
 | Câu trả lời bị ngắt. Tin nhắn không tự gửi lại. | The answer was cut off. The message is not sent again. In the trial VM it reads **Câu trả lời bị ngắt. Lượt này vẫn được tính và không tự gửi lại.** (it also counts). |
 | Chưa mở được Gemini. Tin nhắn chưa được gửi và vẫn còn ở dưới. | `agy` could not be started. The message is still in the box. |
 | Phiên Gemini đã dừng. Gửi lại để tiếp tục. | `agy` stopped before it could take the message. Send it again. |
