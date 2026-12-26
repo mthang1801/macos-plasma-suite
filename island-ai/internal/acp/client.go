@@ -133,7 +133,9 @@ func isUpdate(line []byte) bool {
 // Capabilities contains only advertised flags, never account or prompt data.
 // A supported method does not establish an authenticated session.
 type Capabilities struct {
-	Image, Audio, Embedded, LoadSession, Resume, OAuthPersonal, TerminalLogin bool
+	Image, Audio, Embedded, LoadSession              bool
+	Resume, List, Fork, Close, AdditionalDirectories bool
+	OAuthPersonal, TerminalLogin                     bool
 }
 
 func (c *Client) Capabilities() Capabilities { return c.caps }
@@ -424,22 +426,47 @@ func (f *frame) decode(result any) error {
 	return nil
 }
 
+type agentCapabilities struct {
+	LoadSession        bool
+	PromptCapabilities struct {
+		Image           bool
+		Audio           bool
+		EmbeddedContext bool `json:"embeddedContext"`
+	}
+	sessionCapabilities map[string]json.RawMessage
+}
+
+func (a *agentCapabilities) UnmarshalJSON(raw []byte) error {
+	type plain agentCapabilities
+	if err := json.Unmarshal(raw, (*plain)(a)); err != nil {
+		return err
+	}
+	a.sessionCapabilities = nil
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return nil
+	}
+	// Ignore a malformed sessionCapabilities container so chat can still open.
+	var sc map[string]json.RawMessage
+	if json.Unmarshal(fields["sessionCapabilities"], &sc) == nil {
+		a.sessionCapabilities = sc
+	}
+	return nil
+}
+
+func jsonObject(raw json.RawMessage) bool {
+	var obj map[string]json.RawMessage
+	return json.Unmarshal(raw, &obj) == nil && obj != nil
+}
+
 func (c *Client) Open(ctx context.Context, session string) error {
 	if c.id != 0 {
 		return ErrProtocol
 	}
 	var hello struct {
 		ProtocolVersion   int
-		AgentCapabilities struct {
-			LoadSession         bool
-			SessionCapabilities struct{ Resume json.RawMessage }
-			PromptCapabilities  struct {
-				Image           bool
-				Audio           bool
-				EmbeddedContext bool `json:"embeddedContext"`
-			}
-		}
-		AuthMethods []struct{ ID string }
+		AgentCapabilities agentCapabilities
+		AuthMethods       []struct{ ID string }
 	}
 	if err := c.call(ctx, "initialize", map[string]any{"protocolVersion": 1, "clientCapabilities": struct{}{}}, &hello); err != nil {
 		return err
@@ -451,8 +478,12 @@ func (c *Client) Open(ctx context.Context, session string) error {
 	c.caps.Audio = hello.AgentCapabilities.PromptCapabilities.Audio
 	c.caps.Embedded = hello.AgentCapabilities.PromptCapabilities.EmbeddedContext
 	c.caps.LoadSession = hello.AgentCapabilities.LoadSession
-	resume := hello.AgentCapabilities.SessionCapabilities.Resume
-	c.caps.Resume = present(resume) && string(resume) != "false"
+	sc := hello.AgentCapabilities.sessionCapabilities
+	c.caps.Resume = jsonObject(sc["resume"])
+	c.caps.List = jsonObject(sc["list"])
+	c.caps.Fork = jsonObject(sc["fork"])
+	c.caps.Close = jsonObject(sc["close"])
+	c.caps.AdditionalDirectories = jsonObject(sc["additionalDirectories"])
 	for _, m := range hello.AuthMethods {
 		switch m.ID {
 		case "oauth-personal":
