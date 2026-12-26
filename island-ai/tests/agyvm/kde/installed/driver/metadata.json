@@ -1,0 +1,10 @@
+{
+    "KPlugin": {
+        "Id": "com.macosglass.islandtrial",
+        "Name": "Island AI VM trial driver",
+        "Category": "System Information",
+        "Version": "1"
+    },
+    "KPackageStructure": "Plasma/Applet",
+    "X-Plasma-API-Minimum-Version": "6.0"
+}

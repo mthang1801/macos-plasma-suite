@@ -1,0 +1,17 @@
+Not tried in this VM:
+- the real agy: its sign-in page, its models, its errors and quota, what "agy login" does when signed in
+- the real Google hosts and a real change of network (another Wi-Fi): only a link that goes down and up
+- memory with the real CLI (at most 1 GiB together); the stand-in is a few MiB
+- suspend of real hardware: the VM's own S3 or freeze, for 210 seconds
+- KWallet opened by the password typed at SDDM (the guest logs in by itself; the wallet is opened as
+  kwallet's PAM module does it), and a wallet with the owner's settings
+- a text console typed at by hand: setup.text-console is a login of its own on tty6, run by a unit
+- two real monitors: the second one is forced on a virtual card; no GPU, no real scaling hardware
+- clicks of a pointer and keys of a keyboard: buttons are pressed by calling them, "Mở" through the
+  notification model, the file dialog of an export is answered for it
+- sound: the microphone records silence
+- a power cut with the disk's own write cache: the VM is killed, what qemu had written stays
+- first-answer times the stand-in, including recovery after killing its worker, with no time from Google
+- only slow measures the real 30-minute idle release and a send during a second release
+- cycles/cycles-verdict: it needs lines of the QA overlay, which the installed product has not; its
+  slope rule (at most 128 KiB per opening) is applied to plasmashell's Private_Dirty instead

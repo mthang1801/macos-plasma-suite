@@ -1,0 +1,80 @@
+# group stage step: the one list of what a run prints. run.sh expects a result
+# line "group.step" for each, and session.sh runs step_<group>_<step>.
+# "install" prepares its group and runs even when single steps are asked for.
+life 1 install
+life 1 first-start
+life 1 answer-closed
+life 1 limits
+life 1 reopen
+life 1 stop
+life 1 attachments
+life 1 model
+life 1 disconnect
+life 1 close-no-start
+life 1 kill-turn
+life 1 cli-died
+life 1 kill-record
+life 1 kill-export
+life 1 agy-replaced
+life 1 disk-full
+life 1 network
+life 1 home-5000
+life 1 delete-chat
+life 1 three-deaths
+life 1 emergency
+life 1 suspend
+life 1 qml-errors
+
+desktop 1 install
+desktop 1 two-screens
+desktop 1 do-not-disturb
+desktop 1 open-later
+desktop 1 shell-restart
+desktop 1 wallet-locked
+desktop 1 wallet-stopped
+desktop 1 sign-in
+desktop 1 fusion
+desktop 1 scale-1.5
+desktop 1 scale-2
+desktop 1 qml-errors
+
+setup 1 install
+setup 1 first
+setup 1 again
+setup 1 running-answer
+setup 1 masked
+setup 1 unit-elsewhere
+setup 1 toggle
+setup 1 installer
+setup 1 remove-open
+setup 1 after-remove
+setup 1 text-console
+setup 1 reinstall
+setup 1 delete-history
+setup 1 uninstall
+setup 1 qml-errors
+setup 2 new-login
+
+# Runs that do not end as they should. The host cuts the power twice: while setup
+# is half way through replacing the Island, seen by "power-off" at the second boot,
+# and right after it has replaced it, seen by "power-off-replaced" at the third.
+broken 1 install
+broken 1 ctrl-c
+broken 1 tee
+broken 1 kill-9
+broken 1 kill-then-install
+broken 1 disk-full
+broken 1 qml-errors
+broken 2 power-off
+broken 3 power-off-replaced
+
+numbers 1 install
+numbers 1 first-answer
+numbers 1 helper-alone
+numbers 1 cycles
+numbers 1 qml-errors
+
+slow 1 install
+slow 1 release-30min
+slow 1 send-at-release
+slow 1 qml-errors
