@@ -67,3 +67,17 @@ Qua `agy --version`, `agy --help` và trợ giúp của `acp`, `conversations`, 
 3. **Project** — Dùng ID CLI của Project A và tạo Project B trùng tên trong môi trường thử. Chỉ lưu ID khi đã xác minh. Mở lại từng Project và kiểm tra đúng thư mục, quyền và lịch sử đã chọn. Nếu chỉ có đường dẫn thì dừng ở khả năng thư mục làm việc.
 4. **Remote** — Chỉ khi có căn cứ chính thức cho cùng phiên và được phép kết nối, dùng một cuộc thử, một cuộc đối chứng và một thiết bị đủ điều kiện. Đối chiếu từng tin theo hai hướng, thử đóng popup, phê duyệt một lần và thu hồi liên kết. Không chạy đồng thời hai phiên agy để giả lập đồng bộ.
 5. **Báo cáo** — Ghi môi trường, phiên bản, nguồn, kết quả thật và giới hạn cho từng cổng. Chỉ đánh dấu đạt khi có đủ bằng chứng. Chưa có cổng tích hợp trực tiếp nào được đánh dấu đạt ở lượt nghiên cứu này.
+
+## Bổ sung kiểm chứng ngày 27/12/2026
+
+**Đã đo ngoại tuyến** trên Linux với agy 1.6.4 nguyên bản. Dùng đúng yêu cầu `initialize` có sẵn trong `island-ai/tests/acp_test.go` với ACP v1 trong bubblewrap, cách ly mạng, thư mục tạm rỗng, không gắn tài khoản, KWallet hay D-Bus. Không gửi `session/new`, lời nhắc hay yêu cầu cấp quyền. Không truy vấn lịch sử. Máy chủ trả về `loadSession: true` và các đối tượng `resume`, `close`, `load`, `list`, `additionalDirectories`, `fork` trong `sessionCapabilities`. Không có cờ công khai cho chọn Project theo ID hoặc bật Remote tại đó.
+
+| G0 theo thao tác | Kết quả và giới hạn |
+| --- | --- |
+| Khởi tạo và đọc khả năng | Đã xác minh phản hồi thật khi không dùng tài khoản. [ACP](https://antigravity.google/docs/ide/extensions/acp/) xác nhận các thao tác phiên, còn [ACP v1](https://agentclientprotocol.com/protocol/v1/session-list) yêu cầu kiểm tra khả năng trước khi gọi. Chỉ xử lý khả năng thực sự được công bố. |
+| Mở, nối, liệt kê và Fork | Có căn cứ kiểm thử ngoại tuyến bằng dữ liệu tổng hợp. Phản hồi khởi tạo không chứng minh tài khoản sử dụng được, không xác minh phạm vi dữ liệu, quyền hay Fork sang Project khác. |
+| Quyền Agent | Có căn cứ cho yêu cầu duyệt và sự kiện công cụ trong giao thức chính thức. Giữ nguyên Isolated Chat. Chưa cho phép mở tác vụ trên máy chính, cấp quyền, đọc kho phiên hay gửi lời nhắc thật. |
+| Project ID và Remote theo phiên | Chưa xác minh có giao diện để điều khiển từ ACP. Không kích hoạt kết nối. CLI tương tác có chức năng riêng. |
+| Thiết bị và tài khoản | Chưa thử trực tuyến. Trước thử nghiệm cần xác nhận quyền sử dụng, tín dụng tắt và xin phép theo từng thao tác đã quy định. |
+
+**Kiểm tra nền** — Trên mã gốc `935ced9`, các gói `internal/acp`, `internal/history`, `internal/pref` đã qua kiểm tra với bộ phát hiện tranh chấp dữ liệu. Việc chuẩn bị đĩa công cụ cho kịch bản máy ảo desktop edit và queue đã thành công. Đây chưa phải kết quả chạy các kịch bản đó.
