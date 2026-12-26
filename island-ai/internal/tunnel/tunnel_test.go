@@ -2,11 +2,14 @@ package tunnel
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"io"
 	"net"
 	"net/netip"
+	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -54,5 +57,136 @@ func TestChannelRefusesBeforeAnyDial(t *testing.T) {
 	b.Close()
 	if err != nil || string(data) != Forbidden || <-done != "policy" || len(far) != 0 {
 		t.Fatal("refusal", err, string(data), len(far))
+	}
+}
+
+// Repeated policy refusals within a CLI run are all rejected with 403, while
+// logging once per run and then at most once per 10 minutes with the count of
+// refusals since and never a host name.
+func TestPolicyRefusalLogRateLimitedPerRun(t *testing.T) {
+	far := offline(t)
+	var clockMu sync.Mutex
+	cur := time.Date(2026, 12, 26, 3, 0, 0, 0, time.UTC)
+	advance := func(d time.Duration) {
+		clockMu.Lock()
+		cur = cur.Add(d)
+		clockMu.Unlock()
+	}
+	oldNow := now
+	t.Cleanup(func() { now = oldNow })
+	now = func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return cur
+	}
+
+	run := func(host string) (ask func(), lines func() []string, stop func()) {
+		t.Helper()
+		socket := filepath.Join(t.TempDir(), "proxy")
+		l, err := net.Listen("unix", socket)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		var mu sync.Mutex
+		var logged []string
+		served := make(chan error, 1)
+		go func() {
+			served <- Serve(ctx, l, Slots, func(parent context.Context, c net.Conn) {
+				if reason := Channel(parent, c, func(line string) {
+					mu.Lock()
+					logged = append(logged, line)
+					mu.Unlock()
+				}); reason != "" {
+					mu.Lock()
+					logged = append(logged, "tunnel="+reason)
+					mu.Unlock()
+				}
+			})
+		}()
+		ask = func() {
+			t.Helper()
+			c, err := net.Dial("unix", socket)
+			if err != nil {
+				t.Fatal(err)
+			}
+			c.SetDeadline(time.Now().Add(2 * time.Second))
+			fmt.Fprintf(c, "CONNECT %s:443 HTTP/1.1\r\nHost: %s:443\r\n\r\n", host, host)
+			data, err := io.ReadAll(c)
+			c.Close()
+			if err != nil || string(data) != Forbidden {
+				t.Fatalf("refusal %s: err=%v data=%q", host, err, string(data))
+			}
+		}
+		lines = func() []string {
+			mu.Lock()
+			defer mu.Unlock()
+			return append([]string(nil), logged...)
+		}
+		var stopOnce sync.Once
+		stop = func() {
+			stopOnce.Do(func() {
+				cancel()
+				<-served
+			})
+		}
+		return ask, lines, stop
+	}
+
+	const host = "telemetry.secret.invalid"
+	ask, lines, stop := run(host)
+	defer stop()
+
+	// First refusal logs once; 9 more within 10 minutes are still refused without logging.
+	ask()
+	for range 9 {
+		advance(5 * time.Second)
+		ask()
+	}
+	advance(9*time.Minute + 14*time.Second) // 9m59s total since first refusal
+	ask()
+	if got := lines(); len(got) != 1 || got[0] != "tunnel=policy" {
+		t.Fatalf("within 10m: got %v, want [tunnel=policy]", got)
+	}
+
+	// At 10m00s, the next refusal logs one summary line with the count since the last log (10 + 1 = 11).
+	advance(1 * time.Second)
+	ask()
+	got := lines()
+	if len(got) != 2 || got[1] != "tunnel=policy count=11" {
+		t.Fatalf("at 10m: got %v, want second line tunnel=policy count=11", got)
+	}
+
+	// More refusals within the next 10m stay quiet; after 10m, logs only the count since the previous log (4).
+	for range 3 {
+		advance(1 * time.Minute)
+		ask()
+	}
+	if got := lines(); len(got) != 2 {
+		t.Fatalf("during second window: got %v", got)
+	}
+	advance(7 * time.Minute)
+	ask()
+	got = lines()
+	if len(got) != 3 || got[2] != "tunnel=policy count=4" {
+		t.Fatalf("at 20m: got %v, want third line tunnel=policy count=4", got)
+	}
+	for _, line := range got {
+		if strings.Contains(line, host) {
+			t.Fatalf("log leaked host: %q", line)
+		}
+	}
+	if len(far) != 0 {
+		t.Fatalf("refused host dialed upstream: %d", len(far))
+	}
+	stop()
+
+	// A new run of the CLI gets its own fresh initial log line.
+	ask2, lines2, stop2 := run(host)
+	defer stop2()
+	ask2()
+	ask2()
+	if got := lines2(); len(got) != 1 || got[0] != "tunnel=policy" {
+		t.Fatalf("new run: got %v, want [tunnel=policy]", got)
 	}
 }

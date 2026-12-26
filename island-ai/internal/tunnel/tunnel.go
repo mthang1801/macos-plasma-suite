@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -87,10 +88,40 @@ func pin(ips []netip.Addr) netip.Addr {
 
 // Replaced by tests, which reach no network.
 var (
-	lookup    = net.DefaultResolver.LookupNetIP
-	dialUp    = (&net.Dialer{Control: giveUp}).DialContext
-	idleLimit = 5 * time.Minute
+	lookup          = net.DefaultResolver.LookupNetIP
+	dialUp          = (&net.Dialer{Control: giveUp}).DialContext
+	idleLimit       = 5 * time.Minute
+	policyLogWindow = 10 * time.Minute
+	now             = time.Now
 )
+
+type policyLogKey struct{}
+
+// policyLog rate-limits repeated policy refusal logs per Serve run so a chatty
+// CLI cannot flood the journal while every refusal still returns 403.
+type policyLog struct {
+	mu         sync.Mutex
+	seen       bool
+	last       time.Time
+	suppressed int
+}
+
+func (p *policyLog) record() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	t := now()
+	if !p.seen {
+		p.seen, p.last = true, t
+		return "policy"
+	}
+	p.suppressed++
+	if t.Sub(p.last) < policyLogWindow {
+		return ""
+	}
+	n := p.suppressed
+	p.suppressed, p.last = 0, t
+	return "policy count=" + strconv.Itoa(n)
+}
 
 // giveUp ends an upstream connection on which what was sent stays unanswered for
 // 30 s: one that died while the computer slept would else be held for many
@@ -211,6 +242,9 @@ func Channel(ctx context.Context, c net.Conn, log func(line string)) string {
 	host := target(r)
 	if host == "" {
 		io.WriteString(c, Forbidden)
+		if pl, ok := ctx.Value(policyLogKey{}).(*policyLog); ok {
+			return pl.record()
+		}
 		return "policy"
 	}
 	// host has passed the exact-name allowlist. Never log unparsed input.
@@ -229,7 +263,7 @@ const Slots = 32
 // One more is not taken until there is a place, and waits in the kernel's queue
 // till then. It closes l.
 func Serve(parent context.Context, l net.Listener, limit int, handle func(context.Context, net.Conn)) error {
-	ctx, cancel := context.WithCancel(parent)
+	ctx, cancel := context.WithCancel(context.WithValue(parent, policyLogKey{}, &policyLog{}))
 	var active sync.WaitGroup
 	stop := context.AfterFunc(ctx, func() { l.Close() })
 	defer func() { cancel(); stop(); l.Close(); active.Wait() }()
