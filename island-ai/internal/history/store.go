@@ -77,6 +77,7 @@ type Message struct {
 	Status string    // answers: done, empty, stopped, interrupted, limit (too long)
 	Rating string    // answers: "", up, down
 	Edited bool      // questions replaced by a later one
+	Unsent bool      // closing record of an edit the worker never received
 }
 
 // Session points at the CLI session of a conversation.
@@ -100,6 +101,7 @@ type record struct {
 	Msg    int       `json:"msg,omitempty"`
 	Value  string    `json:"value,omitempty"`
 	Edits  int       `json:"edits,omitempty"`
+	Unsent bool      `json:"unsent,omitempty"`
 }
 
 // conversation is what the lines of one file add up to.
@@ -652,7 +654,7 @@ func (s *Store) EndTurn(chat string, answer Message) (int, error) {
 	if e.question+1 >= maxSeq {
 		return 0, ErrDamaged
 	}
-	line := record{Seq: e.question + 1, At: at.UTC(), Type: "answer", Text: answer.Text, Items: answer.Items, Millis: answer.Millis, Status: answer.Status}
+	line := record{Seq: e.question + 1, At: at.UTC(), Type: "answer", Text: answer.Text, Items: answer.Items, Millis: answer.Millis, Status: answer.Status, Unsent: answer.Unsent}
 	data, err := encode(line)
 	if err != nil {
 		return 0, err
@@ -1098,6 +1100,7 @@ func parse(src io.Reader, messages bool) (*conversation, error) {
 	r := bufio.NewReaderSize(src, 32<<10)
 	var buf []byte
 	var asked time.Time
+	newMark := -1
 	interrupted := func() {
 		if messages && c.question != 0 {
 			c.msgs = append(c.msgs, Message{ID: c.question + 1, Role: "assistant", Status: "interrupted", At: asked})
@@ -1147,11 +1150,13 @@ func parse(src io.Reader, messages bool) (*conversation, error) {
 			c.seq = max(c.seq, v.Seq+1)
 			c.model, c.effort = v.Model, v.Effort
 			touch(asked)
+			newMark = -1
 			if messages && v.Edits > 0 {
 				i, ok := slices.BinarySearchFunc(c.msgs, v.Edits, func(m Message, id int) int {
 					return cmp.Compare(m.ID, id)
 				})
-				if ok && c.msgs[i].Role == "user" {
+				if ok && c.msgs[i].Role == "user" && !c.msgs[i].Edited {
+					newMark = i
 					c.msgs[i].Edited = true
 				}
 			}
@@ -1159,11 +1164,15 @@ func parse(src io.Reader, messages bool) (*conversation, error) {
 				c.msgs = append(c.msgs, Message{ID: v.Seq, Role: "user", Text: v.Text, Items: v.Items, At: asked})
 			}
 		case "answer":
+			// A failed write only undoes its own mark.
+			if v.Unsent && newMark >= 0 && reserved {
+				c.msgs[newMark].Edited = false
+			}
 			c.question = 0
 			touch(v.At.UTC())
 			if messages {
 				c.answers[v.Seq] = len(c.msgs)
-				c.msgs = append(c.msgs, Message{ID: v.Seq, Role: "assistant", Text: v.Text, Items: v.Items, At: v.At.UTC(), Millis: v.Millis, Status: v.Status})
+				c.msgs = append(c.msgs, Message{ID: v.Seq, Role: "assistant", Text: v.Text, Items: v.Items, At: v.At.UTC(), Millis: v.Millis, Status: v.Status, Unsent: v.Unsent})
 			}
 		case "rate":
 			if i, ok := c.answers[v.Msg]; ok {

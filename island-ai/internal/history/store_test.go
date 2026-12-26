@@ -1475,3 +1475,42 @@ func TestMissingChatFolderIsMadeAgain(t *testing.T) {
 	chat, _ := ask(t, s, "", "một")
 	read(t, s, chat)
 }
+
+func TestUnsentEditDoesNotMark(t *testing.T) {
+	dir, c := t.TempDir(), newClock()
+	s := open(t, dir, c)
+	chat, _ := ask(t, s, "", "original")
+	reply(t, s, chat, "answer")
+	closeStore(t, s)
+	path := chatPath(t, dir, chat)
+	put(t, path, append(contents(t, path), []byte(`{"v":1,"seq":4,"type":"user","text":"sent","edits":2}
+{"v":1,"seq":5,"type":"answer","status":"interrupted"}
+{"v":1,"seq":6,"type":"user","text":"failed","edits":4}
+{"v":1,"seq":7,"type":"answer","status":"interrupted","unsent":true}
+{"v":1,"seq":8,"type":"user","text":"also failed","edits":2}
+{"v":1,"seq":9,"type":"answer","status":"interrupted","unsent":true}
+`)...))
+	meta, ms := read(t, open(t, dir, c), chat)
+	if meta.Damaged || len(ms) != 8 || !ms[0].Edited || ms[2].Edited {
+		t.Fatalf("marks after reopen: %+v", ms)
+	}
+}
+
+func TestUnsentRepeatKeepsTheFirstMark(t *testing.T) {
+	s := open(t, t.TempDir(), newClock())
+	chat, q := ask(t, s, "", "original")
+	reply(t, s, chat, "answer")
+	for _, text := range []string{"sent", "failed"} {
+		if _, _, err := s.BeginEdit(chat, "m", "", text, nil, q); err != nil {
+			t.Fatal(err)
+		}
+		if text == "sent" {
+			reply(t, s, chat, "done")
+		} else if _, err := s.EndTurn(chat, Message{Status: "interrupted", Unsent: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, ms := read(t, s, chat); len(ms) != 6 || !ms[0].Edited || ms[2].Edited {
+		t.Fatalf("repeat: %+v", ms)
+	}
+}

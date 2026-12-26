@@ -454,8 +454,12 @@ func (t *Broker) hearsLocked() {
 		return
 	}
 	t.view.CanRecord = false
-	// A clip that is there, or on its way, will be refused.
-	if t.view.Recording != nil || slices.ContainsFunc(t.staged, isClip) {
+	t.warnAudioLocked()
+}
+
+// A draft may return after the run has announced its capabilities.
+func (t *Broker) warnAudioLocked() {
+	if t.sup != nil && !t.hasAudioCap && (t.view.Recording != nil || slices.ContainsFunc(t.staged, isClip)) {
 		t.view.VoiceNotice = "audio"
 	}
 }
@@ -504,7 +508,7 @@ func (t *Broker) armLocked(d time.Duration) {
 // that waits or a download.
 func (t *Broker) inUseLocked() bool {
 	return t.pending != nil || t.opening != nil || t.live != nil || t.pendingModel ||
-		t.view.Recording != nil || t.recDone != nil || len(t.reads) > 0 || len(t.staged) > 0 || len(t.drafts) > 0 ||
+		t.view.Recording != nil || t.recDone != nil || len(t.reads) > 0 || t.draftCountLocked(t.chat) > 0 || len(t.drafts) > 0 ||
 		t.export != nil && t.export.view.State == exportRunning
 }
 

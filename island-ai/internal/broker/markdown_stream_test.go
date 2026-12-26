@@ -389,7 +389,7 @@ func TestPollBeyondEndReplays(t *testing.T) {
 	var b Broker
 	b.panel.appendMessage("user", "text", "first", "")
 	for _, cursor := range [][2]int{{2, 0}, {1, 9}} {
-		data, ok := b.page(cursor[0], cursor[1])
+		data, ok := b.pollPage(cursor[0], cursor[1], false)
 		var r struct {
 			Reset  bool
 			Blocks []trialBlock

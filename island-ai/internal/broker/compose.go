@@ -177,12 +177,21 @@ func (t *Broker) rebuildItemsLocked() {
 	t.view.Items = items
 }
 
-// draftLocked returns what is staged for a conversation, viewed or not.
-func (t *Broker) draftLocked(chat string) []internalStaged {
-	if chat == t.chat {
-		return t.staged
+func (t *Broker) stageLocked(readTok uint64, item internalStaged) {
+	if t.editing != nil && readTok <= t.asideThrough {
+		t.aside = append(t.aside, item)
+		return
 	}
-	return t.drafts[chat]
+	t.staged = append(t.staged, item)
+	t.rebuildItemsLocked()
+}
+
+// Files put aside still need their slots when the edit ends.
+func (t *Broker) draftCountLocked(chat string) int {
+	if chat == t.chat {
+		return len(t.staged) + len(t.aside)
+	}
+	return len(t.drafts[chat])
 }
 
 func (t *Broker) beginReadLocked(chat string) uint64 {
@@ -231,6 +240,9 @@ func (t *Broker) dropReadsLocked(ids []string, deleteAll bool) {
 // stagedBytesLocked counts every conversation's items: the limit is on memory.
 func (t *Broker) stagedBytesLocked() int {
 	total := 0
+	for _, s := range t.aside {
+		total += len(s.att.Data)
+	}
 	for _, s := range t.staged {
 		total += len(s.att.Data)
 	}
@@ -259,6 +271,7 @@ func (t *Broker) endStagingLocked() {
 // takeStageCleanupLocked invalidates in-flight staging, drops every draft and
 // returns paths to delete outside t.mu.
 func (t *Broker) takeStageCleanupLocked() (string, []string) {
+	t.endEditLocked()
 	t.endStagingLocked()
 	dir := t.stageDir
 	t.stageDir = ""
@@ -455,7 +468,7 @@ func (t *Broker) commitItem(startGen uint64, chat string, readTok uint64, item a
 		}
 		return true, nil
 	}
-	slots, total := len(t.draftLocked(chat)), t.stagedBytesLocked()
+	slots, total := t.draftCountLocked(chat), t.stagedBytesLocked()
 	if t.view.Recording != nil {
 		slots++
 		total += voice.MaxClipWAVBytes
@@ -484,8 +497,7 @@ func (t *Broker) commitItem(startGen uint64, chat string, readTok uint64, item a
 	}
 	staged := internalStaged{meta: meta, att: item.Attachment, thumbPath: thumbPath}
 	if chat == t.chat {
-		t.staged = append(t.staged, staged)
-		t.rebuildItemsLocked()
+		t.stageLocked(readTok, staged)
 	} else {
 		if t.drafts == nil {
 			t.drafts = map[string][]internalStaged{}
@@ -801,7 +813,7 @@ func (t *Broker) handleAttach(raw string) (string, *dbus.Error) {
 			t.mu.Unlock()
 			break
 		}
-		if len(t.draftLocked(chat)) >= worker.MaxItems {
+		if t.draftCountLocked(chat) >= worker.MaxItems {
 			t.mu.Unlock()
 			rejected = append(rejected, rejectedItem{Name: base, Reason: "count"})
 			continue
@@ -846,7 +858,7 @@ func (t *Broker) handleMention(raw string) (string, *dbus.Error) {
 	}
 	t.view.VoiceNotice = ""
 	startGen, chat := t.gen, t.chat
-	if len(t.staged) >= worker.MaxItems {
+	if t.draftCountLocked(t.chat) >= worker.MaxItems {
 		t.mu.Unlock()
 		rejected = append(rejected, rejectedItem{Name: base, Reason: "count"})
 		data, _ := json.Marshal(attachReply{trialView: t.snapshotView(), Rejected: rejected})
@@ -883,7 +895,7 @@ func (t *Broker) handlePaste() (string, *dbus.Error) {
 	t.view.VoiceNotice = ""
 	startGen, chat := t.gen, t.chat
 	pasteFn := t.pasteCmd
-	if len(t.staged) >= worker.MaxItems {
+	if t.draftCountLocked(t.chat) >= worker.MaxItems {
 		t.mu.Unlock()
 		rejected = append(rejected, rejectedItem{Name: "clipboard", Reason: "count"})
 		data, _ := json.Marshal(attachReply{trialView: t.snapshotView(), Rejected: rejected})
@@ -1085,62 +1097,69 @@ func (t *Broker) handleShareAccept() (string, *dbus.Error) {
 	return string(data), nil
 }
 
+// Like startTurnLocked, this releases mu before returning.
+func (t *Broker) rejectTurnLocked(name string) (string, *dbus.Error) {
+	if t.editing != nil {
+		t.rev++
+	}
+	t.mu.Unlock()
+	return "", busError(name)
+}
+
 func (t *Broker) handleTurn(raw string) (string, *dbus.Error) {
 	var req struct {
 		Text        string
 		Items       []string
 		Confirm     bool
 		Token, Chat string
+		Edits       int
 	}
-	if json.Unmarshal([]byte(raw), &req) != nil {
-		return "", busError("InvalidTurn")
-	}
-	if !validToken(req.Token) {
-		return "", busError("InvalidTurn")
-	}
+	valid := json.Unmarshal([]byte(raw), &req) == nil && validToken(req.Token)
 	t.mu.Lock()
+	target := 0
+	if t.editing != nil {
+		target = t.editing.Message
+	}
+	if req.Edits != target {
+		t.rev++ // The other screen may already have ended the edit.
+		t.mu.Unlock()
+		return "", busError("InvalidTurn")
+	}
 	// The page of today names no conversation.
-	named := req.Token != "" || req.Chat != ""
-	if !named {
+	named := req.Token != "" || req.Chat != "" || req.Edits != 0
+	if valid && !named {
 		t.leaveOldChatLocked()
 	}
 	// 1. State, budget, recording lock and the conversation.
-	if !t.canSendLocked() || (named && req.Chat != t.chat) {
-		t.mu.Unlock()
-		return "", busError("InvalidTurn")
+	if !valid || !t.canSendLocked() || (named && req.Chat != t.chat) {
+		return t.rejectTurnLocked("InvalidTurn")
 	}
 	// 2. Text.
 	if len(req.Items) == 0 {
 		if !worker.ValidText(req.Text) {
-			t.mu.Unlock()
-			return "", busError("InvalidTurn")
+			return t.rejectTurnLocked("InvalidTurn")
 		}
 	} else if len(req.Text) > worker.InputLimit || !utf8.ValidString(req.Text) || strings.ContainsRune(req.Text, 0) {
-		t.mu.Unlock()
-		return "", busError("InvalidTurn")
+		return t.rejectTurnLocked("InvalidTurn")
 	}
 	// 3. Items equal the staged list in order.
 	if len(req.Items) != len(t.staged) {
-		t.mu.Unlock()
-		return "", busError("ItemsChanged")
+		return t.rejectTurnLocked("ItemsChanged")
 	}
 	for i, id := range req.Items {
 		if t.staged[i].meta.ID != id {
-			t.mu.Unlock()
-			return "", busError("ItemsChanged")
+			return t.rejectTurnLocked("ItemsChanged")
 		}
 	}
 	// 4. Consent.
 	if len(t.staged) > 0 && !t.pref.ShareAccepted {
-		t.mu.Unlock()
-		return "", busError("ConsentRequired")
+		return t.rejectTurnLocked("ConsentRequired")
 	}
 	// 5. Secret confirm.
 	if !req.Confirm {
 		for _, s := range t.staged {
 			if s.meta.Warn == "secret" {
-				t.mu.Unlock()
-				return "", busError("SecretWarning")
+				return t.rejectTurnLocked("SecretWarning")
 			}
 		}
 	}
@@ -1331,7 +1350,7 @@ func (t *Broker) handleVoice(request string) (string, *dbus.Error) {
 
 func (t *Broker) startRecording() (string, *dbus.Error) {
 	t.mu.Lock()
-	if t.view.State != "ready" && t.view.State != "idle" || !t.view.CanRecord || t.screenLocked || t.view.Recording != nil || len(t.staged) >= worker.MaxItems || t.isMutatingLocked(t.chat) {
+	if t.view.State != "ready" && t.view.State != "idle" || !t.view.CanRecord || t.screenLocked || t.view.Recording != nil || t.draftCountLocked(t.chat) >= worker.MaxItems || t.isMutatingLocked(t.chat) {
 		t.mu.Unlock()
 		return "", busError("InvalidAction")
 	}
@@ -1413,8 +1432,7 @@ func (t *Broker) collectRecording(gen, readTok uint64, r *voice.Recorder, done <
 	if info.Silent {
 		meta.Warn = "silent"
 	}
-	t.staged = append(t.staged, internalStaged{meta: meta, att: att})
-	t.rebuildItemsLocked()
+	t.stageLocked(readTok, internalStaged{meta: meta, att: att})
 	if info.Reason != "" {
 		t.unseenClip = meta.ID
 	}

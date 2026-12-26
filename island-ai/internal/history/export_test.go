@@ -153,6 +153,11 @@ func TestExportSaysEdited(t *testing.T) {
 		t.Fatal(err)
 	}
 	reply(t, s, chat, "answer")
+	if _, _, err := s.BeginEdit(chat, "m", "", "sent", nil, q); err != nil {
+		t.Fatal(err)
+	}
+	reply(t, s, chat, "received")
+	// Another edit in progress must leave the earlier mark intact.
 	if _, _, err := s.BeginEdit(chat, "m", "", "new", nil, q); err != nil {
 		t.Fatal(err)
 	}
@@ -247,7 +252,8 @@ func TestExportIgnoresStrayEdits(t *testing.T) {
 }
 
 func TestExportEditedQuestionWithoutText(t *testing.T) {
-	s := open(t, t.TempDir(), newClock())
+	dir, c := t.TempDir(), newClock()
+	s := open(t, dir, c)
 	chat, q, err := s.BeginTurn("", "m", "", "", []Item{{Name: "old.pdf", Kind: "pdf"}})
 	if err != nil {
 		t.Fatal(err)
@@ -256,7 +262,9 @@ func TestExportEditedQuestionWithoutText(t *testing.T) {
 	if _, _, err := s.BeginEdit(chat, "m", "", "new", nil, q); err != nil {
 		t.Fatal(err)
 	}
-	body := exportedMarkdown(t, s, chat)
+	// After a crash there is no running turn to wait for.
+	closeStore(t, s)
+	body := exportedMarkdown(t, open(t, dir, c), chat)
 	if !strings.Contains(body, "*Đã sửa.*\n\n📎 old.pdf\n") {
 		t.Fatalf("export = %q", body)
 	}
@@ -1943,4 +1951,48 @@ func benchmarkZip(b *testing.B, text func() string) {
 	b.ReportMetric(float64(maxGrowth)/(1<<20), "heap-MiB")
 	b.ReportMetric(float64(zipBytes)/(1<<20), "zip-MiB")
 	percentiles(b, samples)
+}
+
+func TestExportUnsentEdit(t *testing.T) {
+	s := open(t, t.TempDir(), newClock())
+	chat, first := ask(t, s, "", "first")
+	reply(t, s, chat, "ok")
+	_, second := ask(t, s, chat, "second")
+	reply(t, s, chat, "ok")
+	edit := func(q int) {
+		t.Helper()
+		if _, _, err := s.BeginEdit(chat, "m", "", "replacement", nil, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	edit(first)
+	reply(t, s, chat, "ok")
+	for _, q := range []int{second, first} {
+		edit(q)
+		for _, state := range []string{"running", "unsent"} {
+			if state == "unsent" {
+				if _, err := s.EndTurn(chat, Message{Status: "interrupted", Unsent: true}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			check := func(format, body string) {
+				t.Helper()
+				if strings.Count(body, "*Đã sửa.*") != 1 || !strings.Contains(body, "\nfirst\n\n*Đã sửa.*\n") {
+					t.Errorf("%s %s target %d: %q", format, state, q, body)
+				}
+			}
+			check("md", exportedMarkdown(t, s, chat))
+			path := filepath.Join(t.TempDir(), "out.zip")
+			if r, err := s.ExportZip(t.Context(), nil, path, nil); err != nil || r.Damaged != 0 {
+				t.Fatal(r, err)
+			}
+			entries := readZip(t, path)
+			if len(entries) != 1 {
+				t.Fatal(len(entries))
+			}
+			for _, e := range entries {
+				check("zip", e.body)
+			}
+		}
+	}
 }

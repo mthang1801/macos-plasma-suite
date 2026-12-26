@@ -63,9 +63,17 @@ type turnStatus struct {
 	Reason string `json:",omitempty"`
 }
 
+type editView struct {
+	Message   int
+	Text      string `json:",omitempty"`
+	Files     bool
+	wasEdited bool // reopening during a write must preserve earlier marks
+}
+
 // ChatView is what every reply says about the conversations.
 // Empty fields are left out: the answer is polled many times a second.
 type ChatView struct {
+	Editing   *editView  `json:",omitempty"`
 	View      int        `json:",omitempty"`
 	Chat      string     `json:",omitempty"`
 	Title     string     `json:",omitempty"`
@@ -89,6 +97,7 @@ type ChatView struct {
 
 // pendingTurn is an accepted text that the worker has not been given yet.
 type pendingTurn struct {
+	edit        *editView
 	chat        string // "" is a new conversation
 	view        int    // tells one new conversation from the next
 	token, text string
@@ -120,18 +129,19 @@ type openStep struct {
 
 // liveTurn collects the answer, whatever is viewed meanwhile.
 type liveTurn struct {
-	chat      string
-	msg       int // the question; the answer is stored as the next number
-	text      strings.Builder
-	started   time.Time
-	run       int    // the run it is written to, 0 while no CLI has any part of it
-	writing   bool   // the worker may not have the message yet
-	cancelled bool   // "cancel" came during the write
-	stopped   bool   // the owner asked for it to stop
-	notice    string // to show after the answer
-	gone      bool   // the run that had it is over
-	asked     *askedTurn
-	moved     bool // it has had its one move to another run
+	chat       string
+	msg        int // the question; the answer is stored as the next number
+	text       strings.Builder
+	started    time.Time
+	run        int    // the run it is written to, 0 while no CLI has any part of it
+	writing    bool   // the worker may not have the message yet
+	cancelled  bool   // "cancel" came during the write
+	stopped    bool   // the owner asked for it to stop
+	notice     string // to show after the answer
+	gone       bool   // the run that had it is over
+	asked      *askedTurn
+	unsentEdit bool // sign-out can drop asked before the answer is stored
+	moved      bool // it has had its one move to another run
 	// To write it to another run: the message, until the answer begins, and the
 	// session it was for, which is fresh if it has had no turn.
 	send    worker.Message
@@ -161,6 +171,7 @@ type histStore interface {
 	Meta(chat string) (history.Meta, error)
 	Session(chat string) (history.Session, error)
 	List(q history.Query) (history.Page, error)
+	BeginEdit(chat, model, effort, text string, items []history.Item, edits int) (string, int, error)
 	BeginTurn(chat, model, effort, text string, items []history.Item) (string, int, error)
 	EndTurn(chat string, answer history.Message) (int, error)
 	SetSession(chat string, v history.Session) error
@@ -239,7 +250,7 @@ func (t *Broker) chatViewLocked() *ChatView {
 	if !t.records {
 		return nil
 	}
-	v := &ChatView{View: t.viewNo, Chat: t.chat, Title: t.title, Rev: t.rev, Turn: t.turn, Access: t.accessLocked(), Run: t.run,
+	v := &ChatView{Editing: t.editing, View: t.viewNo, Chat: t.chat, Title: t.title, Rev: t.rev, Turn: t.turn, Access: t.accessLocked(), Run: t.run,
 		Lazy: t.sup != nil, Unlimited: t.limit == 0, Starting: t.sup != nil && t.sup.state == runStarting}
 	if t.sup != nil && t.sup.stopped {
 		v.Lock = t.sup.lock
@@ -280,18 +291,25 @@ func (t *Broker) chatsAllowedLocked() bool {
 
 // forgetViewLocked leaves an empty new conversation on the page.
 func (t *Broker) forgetViewLocked() {
+	t.clearChatLocked()
 	t.viewNo++
-	t.chat, t.title, t.session = "", "", history.Session{}
-	t.damaged, t.resumeFailed, t.startAfresh = false, false, false
 	t.panel.clear()
 }
 
-// switchLocked views another conversation. Staged items stay with theirs.
-func (t *Broker) switchLocked(chat string) {
-	if t.drafts == nil {
-		t.drafts = map[string][]internalStaged{}
+func (t *Broker) clearChatLocked() {
+	t.chat, t.title, t.session = "", "", history.Session{}
+	t.archived, t.damaged, t.resumeFailed, t.startAfresh = false, false, false, false
+}
+
+// Reset switches drafts but keeps the transcript above the separator.
+func (t *Broker) switchDraftLocked(chat string) {
+	if chat != t.chat {
+		t.endEditLocked()
 	}
-	if len(t.staged) > 0 {
+	if len(t.staged) != 0 {
+		if t.drafts == nil {
+			t.drafts = map[string][]internalStaged{}
+		}
 		t.drafts[t.chat] = append(t.drafts[t.chat], t.staged...)
 	}
 	t.staged = t.drafts[chat]
@@ -300,11 +318,16 @@ func (t *Broker) switchLocked(chat string) {
 		t.drafts = nil
 	}
 	t.rebuildItemsLocked()
+	t.view.VoiceNotice, t.view.Playing, t.unseenClip = "", "", ""
+	t.warnAudioLocked()
+}
+
+func (t *Broker) switchLocked(chat string) {
+	t.switchDraftLocked(chat)
 	t.forgetViewLocked()
 	t.chat = chat
 	// The separator of "reset" belongs to what was on the page then.
 	t.noSeparator = true
-	t.view.VoiceNotice, t.view.Playing, t.unseenClip = "", "", ""
 }
 
 // leaveView ends what belongs to the conversation on the page. The caller holds
@@ -322,6 +345,19 @@ func (t *Broker) leaveView() {
 func (t *Broker) dispatchChat(request string) (bool, string, *dbus.Error) {
 	id, open := strings.CutPrefix(request, "chat-open:")
 	switch {
+	case request == "edit-end":
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		t.endEditLocked()
+		return true, t.replyLocked(), nil
+	case strings.HasPrefix(request, "edit:"):
+		reply, derr := t.beginEdit(strings.TrimPrefix(request, "edit:"))
+		if derr != nil {
+			t.mu.Lock()
+			t.rev++
+			t.mu.Unlock()
+		}
+		return true, reply, derr
 	case open:
 		reply, derr := t.openChat(id)
 		return true, reply, derr
@@ -362,6 +398,67 @@ func (t *Broker) dispatchChat(request string) (bool, string, *dbus.Error) {
 	return false, "", nil
 }
 
+func (t *Broker) editableLocked() bool {
+	return t.chatsAllowedLocked() && t.chat != "" && !t.archived && t.accessLocked() == "open" &&
+		!t.workerGone && !t.full(t.view.Used) && !t.startAfresh && (t.sup == nil || !t.sup.stopped)
+}
+
+func (t *Broker) beginEdit(raw string) (string, *dbus.Error) {
+	var req struct {
+		Chat    string
+		Message int
+	}
+	invalid := busError("InvalidEdit")
+	if !decodeStrictObject(raw, maxAnswerReqBytes, &req) || !validChatID(req.Chat) || req.Message <= 0 {
+		return "", invalid
+	}
+	t.histMu.Lock()
+	defer t.histMu.Unlock()
+	t.mu.Lock()
+	store, view := t.hist, t.viewNo
+	allowed := req.Chat == t.chat && t.editableLocked()
+	t.mu.Unlock()
+	if !allowed {
+		return "", invalid
+	}
+	meta, messages, err := store.Read(req.Chat)
+	if err != nil || meta.Archived || meta.Damaged {
+		return "", invalid
+	}
+	i := slices.IndexFunc(messages, func(m history.Message) bool { return m.ID == req.Message })
+	if i < 0 || messages[i].Role != "user" || strings.TrimSpace(messages[i].Text) == "" {
+		return "", invalid
+	}
+	m := messages[i]
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if view != t.viewNo || req.Chat != t.chat || !t.editableLocked() ||
+		t.pending != nil || t.live != nil && t.live.asked != nil {
+		return "", invalid
+	}
+	if t.editing == nil {
+		t.aside, t.staged = t.staged, nil
+		t.asideThrough = t.readSeq
+		t.rebuildItemsLocked()
+	}
+	t.editing = &editView{Message: m.ID, Files: len(m.Items) > 0, wasEdited: m.Edited}
+	v := t.copyView()
+	// Only the pencil may replace the composer's text.
+	edit := *t.editing
+	edit.Text = m.Text
+	v.Editing = &edit
+	data, _ := json.Marshal(v)
+	return string(data), nil
+}
+
+func (t *Broker) endEditLocked() {
+	if len(t.aside) > 0 {
+		t.restoreLocked(t.chat, t.aside)
+		t.warnAudioLocked()
+	}
+	t.aside, t.editing = nil, nil
+}
+
 // newChat is local, but like "＋ Cuộc mới" of today it brings a lost session back.
 func (t *Broker) newChat(carry bool) (string, *dbus.Error) {
 	t.voiceMu.Lock()
@@ -378,6 +475,7 @@ func (t *Broker) newChat(carry bool) (string, *dbus.Error) {
 		t.mu.Unlock()
 		return "", busError("InvalidAction")
 	}
+	carry = carry && t.editing == nil
 	from, items, carried := t.chat, t.staged, false
 	t.switchLocked("")
 	if carry && from != "" && len(t.staged) == 0 {
@@ -406,10 +504,14 @@ func (t *Broker) openChat(id string) (string, *dbus.Error) {
 	defer t.histMu.Unlock()
 	t.mu.Lock()
 	allowed, running, unasked := t.chatsAllowedLocked(), 0, 0
+	hideMark := 0
 	if t.live != nil && t.live.chat == id {
 		running = t.live.msg + 1
 		if t.live.asked != nil {
 			unasked = t.live.msg
+			if p := t.live.asked.p; p.edit != nil && !p.edit.wasEdited {
+				hideMark = p.edit.Message
+			}
 		}
 	}
 	kept := t.kept[id]
@@ -429,6 +531,11 @@ func (t *Broker) openChat(id string) (string, *dbus.Error) {
 		messages = slices.DeleteFunc(messages, func(m history.Message) bool { return m.ID >= unasked })
 	}
 	panel := storedPanel(messages, running, kept)
+	if hideMark != 0 {
+		if b := panel.question(hideMark); b != nil {
+			b.Edited = false
+		}
+	}
 	t.leaveView()
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -436,7 +543,7 @@ func (t *Broker) openChat(id string) (string, *dbus.Error) {
 		return "", refused
 	}
 	t.switchLocked(id)
-	t.title, t.session, t.damaged = meta.Title, session, meta.Damaged
+	t.title, t.session, t.damaged, t.archived = meta.Title, session, meta.Damaged, meta.Archived
 	t.panel = panel
 	if t.live != nil && t.live.chat == id {
 		t.panel.preview = &t.live.text
@@ -471,6 +578,11 @@ func storedPanel(messages []history.Message, running int, kept []keptAnswer) tri
 			from := len(p.blocks)
 			p.appendMessage("user", "text", questionText(m.Text, names), "")
 			p.number(from, m.ID)
+			if len(p.blocks) > from {
+				last := &p.blocks[len(p.blocks)-1]
+				last.Edited = m.Edited
+				last.Editable = strings.TrimSpace(m.Text) != ""
+			}
 		case running == 0 || m.ID != running:
 			if i := slices.IndexFunc(kept, func(k keptAnswer) bool { return k.message.ID == m.ID }); i >= 0 {
 				k := kept[i]
@@ -488,6 +600,15 @@ func (p *trialPanel) number(from, message int) {
 	for i := from; i < len(p.blocks); i++ {
 		p.blocks[i].Message = message
 	}
+}
+
+func (p *trialPanel) question(message int) *trialBlock {
+	for i := len(p.blocks) - 1; i >= 0; i-- {
+		if p.blocks[i].Message == message && p.blocks[i].Role == "user" {
+			return &p.blocks[i]
+		}
+	}
+	return nil
 }
 
 func (p *trialPanel) setRating(message int, rating string) {
@@ -553,7 +674,7 @@ func (p *trialPanel) appendAnswer(m history.Message, notice, kind, unsaved strin
 // canSendLocked: one answer at a time, and only into a session that can go on.
 func (t *Broker) canSendLocked() bool {
 	return !t.workerGone && (t.view.State == "ready" || t.view.State == "idle") && !t.full(t.view.Used) && t.view.Recording == nil &&
-		t.pending == nil && t.live == nil && t.accessLocked() == "open" && !t.isMutatingLocked(t.chat)
+		t.pending == nil && t.live == nil && t.accessLocked() == "open" && !t.isMutatingLocked(t.chat) && (t.editing == nil || !t.archived)
 }
 
 func (t *Broker) isMutatingLocked(chat string) bool {
@@ -612,8 +733,7 @@ func (t *Broker) modelNeedsOpenLocked() bool {
 // next text does not go on in the old one.
 func (t *Broker) leaveOldChatLocked() {
 	if t.startAfresh && t.view.State == "ready" && t.pending == nil {
-		t.chat, t.title, t.session = "", "", history.Session{}
-		t.damaged, t.resumeFailed, t.startAfresh = false, false, false
+		t.clearChatLocked()
 	}
 }
 
@@ -622,7 +742,7 @@ func (t *Broker) leaveOldChatLocked() {
 // to say whether the turn was taken, so it waits for the disk.
 func (t *Broker) startTurnLocked(token, text string) (string, *dbus.Error) {
 	v := &t.view
-	p := &pendingTurn{chat: t.chat, view: t.viewNo, token: token, text: text, session: t.session, gen: t.gen}
+	p := &pendingTurn{edit: t.editing, chat: t.chat, view: t.viewNo, token: token, text: text, session: t.session, gen: t.gen}
 	for _, s := range t.staged {
 		p.ids = append(p.ids, s.meta.ID)
 	}
@@ -682,6 +802,10 @@ func (t *Broker) refuseLocked(p *pendingTurn, reason string) {
 	}
 	t.pending = nil
 	t.turn = turnStatus{p.token, turnRefused, reason}
+	if p.edit != nil {
+		// Even ErrInvalid may mean the conversation vanished.
+		t.rev++
+	}
 	if reason != reasonCancelled {
 		// Distinct from cutText so the owner knows nothing went out.
 		t.notifyLocked(unsentText)
@@ -788,6 +912,9 @@ func (t *Broker) showQuestionLocked(p *pendingTurn, chat, title string, session 
 	from := len(t.panel.blocks)
 	t.panel.appendMessage("user", "text", question, "")
 	t.panel.number(from, msg)
+	if msg > 0 && len(t.panel.blocks) > from {
+		t.panel.blocks[len(t.panel.blocks)-1].Editable = strings.TrimSpace(p.text) != ""
+	}
 }
 
 func refusalOf(err error) string {
@@ -838,10 +965,14 @@ func (t *Broker) runTurn(p *pendingTurn) string {
 	chat, msg, title := p.chat, 0, ""
 	if store != nil {
 		var err error
-		chat, msg, err = store.BeginTurn(p.chat, model, effort, p.text, stored)
+		if p.edit != nil {
+			chat, msg, err = store.BeginEdit(p.chat, model, effort, p.text, stored, p.edit.Message)
+		} else {
+			chat, msg, err = store.BeginTurn(p.chat, model, effort, p.text, stored)
+		}
 		if err != nil {
 			var meta *history.Meta
-			if p.chat != "" && mayHaveChanged(err, false) {
+			if p.chat != "" && (p.edit != nil || mayHaveChanged(err, false)) {
 				if m, merr := store.Meta(p.chat); merr == nil {
 					meta = &m
 				}
@@ -855,7 +986,7 @@ func (t *Broker) runTurn(p *pendingTurn) string {
 			if errors.Is(err, history.ErrDamaged) && t.chat == p.chat {
 				t.damaged = true
 			}
-			if mayHaveChanged(err, false) {
+			if p.edit == nil && mayHaveChanged(err, false) {
 				t.rev++
 			}
 			return t.replyLocked()
@@ -896,7 +1027,7 @@ func (t *Broker) runTurn(p *pendingTurn) string {
 	for i, s := range items {
 		atts[i] = s.att
 	}
-	lt := &liveTurn{chat: chat, msg: msg, started: started, writing: true,
+	lt := &liveTurn{chat: chat, msg: msg, started: started, writing: true, unsentEdit: p.edit != nil,
 		asked: &askedTurn{p: p, title: title, question: question, session: session, recorded: store != nil},
 		send:  worker.Message{Kind: "send", Text: p.text, Items: atts}, session: session, fresh: fresh, moved: p.moved}
 	t.live = lt
@@ -949,12 +1080,17 @@ func (t *Broker) retitle(lt *liveTurn) {
 	}
 }
 
+// A parked edit can still be refused before its first write.
+func (lt *liveTurn) publishable() bool {
+	return lt != nil && lt.asked != nil && !(lt.unsentEdit && lt.moved && lt.run == 0)
+}
+
 // delivered publishes a turn: the worker has its message, as the write or an
 // event of the worker says. A writer names its turn, which may be over and
 // followed by another; an event is nil and speaks of the live one.
 func (t *Broker) delivered(wrote *liveTurn) {
 	t.mu.Lock()
-	waiting := t.live != nil && t.live.asked != nil
+	waiting := t.live.publishable()
 	t.mu.Unlock()
 	if !waiting {
 		return
@@ -967,10 +1103,14 @@ func (t *Broker) delivered(wrote *liveTurn) {
 	t.retitle(live)
 	t.mu.Lock()
 	var thumbs []string
-	if lt := t.live; lt != nil && lt.asked != nil && (wrote == nil || wrote == lt) {
+	if lt := t.live; lt.publishable() && (wrote == nil || wrote == lt) {
 		q := lt.asked
 		lt.asked = nil
+		lt.unsentEdit = false
 		thumbs = takeThumbs(t.stagedLocked(q.p.ids, true))
+		if q.p.edit != nil && t.editing == q.p.edit {
+			t.endEditLocked()
+		}
 		v := &t.view
 		v.Used++
 		if v.State == "connecting" && !lt.gone { // the worker may have ended meanwhile
@@ -978,6 +1118,12 @@ func (t *Broker) delivered(wrote *liveTurn) {
 		}
 		t.turn = turnStatus{Token: q.p.token, State: turnSent}
 		t.showQuestionLocked(q.p, lt.chat, q.title, q.session, lt.msg, q.question)
+		if q.p.edit != nil && t.chat == lt.chat {
+			if b := t.panel.question(q.p.edit.Message); b != nil {
+				b.Edited = true
+				t.panel.blocks[len(t.panel.blocks)-1].Edits = q.p.edit.Message
+			}
+		}
 		if q.recorded {
 			t.rev++
 		}
@@ -990,7 +1136,7 @@ func (t *Broker) delivered(wrote *liveTurn) {
 // caller holds histMu.
 func (t *Broker) abandonTurn(p *pendingTurn, chat, title string, session history.Session, msg int, question, reason string) string {
 	at := t.clock()
-	answer := history.Message{At: at.UTC(), Status: "interrupted"}
+	answer := history.Message{At: at.UTC(), Status: "interrupted", Unsent: p.edit != nil}
 	id, err := t.hist.EndTurn(chat, answer)
 	if err == nil {
 		answer.ID = id
@@ -1008,7 +1154,9 @@ func (t *Broker) abandonTurn(p *pendingTurn, chat, title string, session history
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.refuseLocked(p, reason)
-	t.rev++
+	if p.edit == nil {
+		t.rev++
+	}
 	if t.view.State != "closed" {
 		from := len(t.panel.blocks)
 		t.showQuestionLocked(p, chat, title, kept, msg, question)
@@ -1056,7 +1204,11 @@ func (t *Broker) unsentTurn(lt *liveTurn, n int) string {
 		session.ACP = "" // see dropNewSession
 	}
 	// The page follows the disk, and a new conversation takes the draft along.
-	items := t.stagedLocked(q.p.ids, true)
+	var items []internalStaged
+	// An edit's files may already follow the restored draft.
+	if q.p.edit == nil {
+		items = t.stagedLocked(q.p.ids, true)
+	}
 	t.showQuestionLocked(q.p, lt.chat, q.title, session, lt.msg, q.question)
 	t.restoreLocked(lt.chat, items)
 	if q.recorded {
@@ -1082,7 +1234,7 @@ func (t *Broker) unsentTurn(lt *liveTurn, n int) string {
 	t.mu.Unlock()
 	if store != nil {
 		t.dropNewSession(lt)
-		_, _ = store.EndTurn(lt.chat, history.Message{Status: "interrupted"})
+		_, _ = store.EndTurn(lt.chat, history.Message{Status: "interrupted", Unsent: q.p.edit != nil})
 	}
 	t.histMu.Unlock()
 	then()
@@ -1134,10 +1286,10 @@ type storedAnswer struct {
 // shows it only afterwards.
 func (t *Broker) storeAnswer(lt *liveTurn, status string) storedAnswer {
 	t.mu.Lock()
-	text, store := lt.text.String(), t.hist
+	text, store, unsent := lt.text.String(), t.hist, lt.unsentEdit
 	t.mu.Unlock()
 	at := t.clock()
-	a := storedAnswer{message: history.Message{Text: text, At: at.UTC(), Millis: max(0, at.Sub(lt.started).Milliseconds()), Status: status}}
+	a := storedAnswer{message: history.Message{Unsent: unsent, Text: text, At: at.UTC(), Millis: max(0, at.Sub(lt.started).Milliseconds()), Status: status}}
 	if store == nil {
 		return a
 	}
@@ -1156,6 +1308,15 @@ func (t *Broker) storeAnswer(lt *liveTurn, status string) storedAnswer {
 // showAnswerLocked ends the live turn. The page changes only if it shows that
 // conversation.
 func (t *Broker) showAnswerLocked(lt *liveTurn, a storedAnswer, notice, kind string) {
+	if q := lt.asked; q != nil && lt.unsentEdit {
+		reason := reasonWorker
+		if lt.stopped || lt.cancelled {
+			reason = reasonCancelled
+		}
+		t.turn = turnStatus{q.p.token, turnRefused, reason}
+		t.showQuestionLocked(q.p, lt.chat, q.title, q.session, lt.msg, q.question)
+		lt.asked = nil
+	}
 	t.live = nil
 	if t.opening != nil && t.opening.live == lt {
 		t.opening = nil
@@ -1559,7 +1720,7 @@ func (t *Broker) endSessionLocked(notice string, keep bool) (then func()) {
 		return func() {}
 	}
 	lt := t.live
-	keep = keep || lt != nil || t.pending != nil || t.opening != nil || t.pendingModel || t.pendingReset
+	keep = keep || t.editing != nil || lt != nil || t.pending != nil || t.opening != nil || t.pendingModel || t.pendingReset
 	t.workerGone = true
 	t.opening = nil
 	t.pendingModel, t.pendingReset = false, false
@@ -2125,6 +2286,7 @@ func (t *Broker) reconcileStore(store histStore, ids []string, deleteAll, bumpRe
 	}
 	if cur != "" && t.chat == cur {
 		if gone[cur] {
+			t.endEditLocked()
 			thumbs = append(thumbs, takeThumbs(t.staged)...)
 			t.staged = nil
 			t.switchLocked("")
@@ -2133,7 +2295,7 @@ func (t *Broker) reconcileStore(store histStore, ids []string, deleteAll, bumpRe
 			if t.title != curMeta.Title || t.damaged != curMeta.Damaged {
 				changed = true
 			}
-			t.title, t.damaged = curMeta.Title, curMeta.Damaged
+			t.title, t.damaged, t.archived = curMeta.Title, curMeta.Damaged, curMeta.Archived
 		}
 	}
 	if len(t.drafts) == 0 {

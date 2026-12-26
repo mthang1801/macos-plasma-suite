@@ -297,6 +297,18 @@ type chatHead struct {
 	edited       map[int][]uint32
 }
 
+// Group by the high byte to keep each target to four bytes.
+func (h *chatHead) markEdit(id int) {
+	if id == 0 {
+		return
+	}
+	if h.edited == nil {
+		h.edited = make(map[int][]uint32)
+	}
+	hi := id >> 32
+	h.edited[hi] = append(h.edited[hi], uint32(id))
+}
+
 func (h *chatHead) isEdited(id int) bool {
 	_, ok := slices.BinarySearch(h.edited[id>>32], uint32(id))
 	return ok
@@ -305,7 +317,7 @@ func (h *chatHead) isEdited(id int) bool {
 func scanChatHead(ctx context.Context, src *io.SectionReader, st unix.Stat_t, running bool) (chatHead, error) {
 	var head chatHead
 	var created, asked time.Time
-	var seq, question int
+	var seq, question, pendingEdit int
 	var hasMsg, valid bool
 	recordTime := func(at time.Time) {
 		if at.IsZero() {
@@ -354,23 +366,27 @@ func scanChatHead(ctx context.Context, src *io.SectionReader, st unix.Stat_t, ru
 		case "title":
 			head.title = v.Title
 		case "user":
-			// The writer will only look up questions, never answers or gaps.
+			// A later question closes an interrupted turn.
+			head.markEdit(pendingEdit)
+			pendingEdit = 0
 			if v.Edits > 0 && v.Edits < v.Seq {
-				// Group by the high byte so even a file of edits costs four bytes per target.
-				if head.edited == nil {
-					head.edited = make(map[int][]uint32)
-				}
-				hi := v.Edits >> 32
-				head.edited[hi] = append(head.edited[hi], uint32(v.Edits))
+				pendingEdit = v.Edits
 			}
 			question, asked = v.Seq, v.At.UTC()
 			seq = max(seq, v.Seq+1)
 			head.model = v.Model
 			recordTime(asked)
 		case "answer":
+			if !reserved || !v.Unsent {
+				head.markEdit(pendingEdit)
+			}
+			pendingEdit = 0
 			question = 0
 			recordTime(v.At.UTC())
 		}
+	}
+	if !running {
+		head.markEdit(pendingEdit)
 	}
 	for _, ids := range head.edited {
 		slices.Sort(ids)

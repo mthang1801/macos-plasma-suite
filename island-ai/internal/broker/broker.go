@@ -102,6 +102,9 @@ type Broker struct {
 	pendingModel   bool
 	pendingReset   bool
 	gen            uint64
+	editing        *editView
+	aside          []internalStaged
+	asideThrough   uint64                      // reads begun before the edit belong to the draft
 	staged         []internalStaged            // of the viewed conversation
 	drafts         map[string][]internalStaged // of the others, "" is a new one
 
@@ -116,6 +119,7 @@ type Broker struct {
 	viewNo       int
 	chat, title  string
 	session      history.Session // stored with chat
+	archived     bool
 	damaged      bool
 	resumeFailed bool
 	startAfresh  bool // "reset": the next "send" begins a new conversation
@@ -189,7 +193,8 @@ func (t *Broker) Dispatch(sender dbus.Sender, request string) (string, *dbus.Err
 	v := &t.view
 	switch {
 	case strings.HasPrefix(request, "poll:"):
-		view, n, k, ok := parsePoll(strings.TrimPrefix(request, "poll:"))
+		raw, edits := strings.CutPrefix(strings.TrimPrefix(request, "poll:"), "edit:")
+		view, n, k, ok := parsePoll(raw)
 		if !ok {
 			t.mu.Unlock()
 			return "", busError("InvalidAction")
@@ -208,7 +213,7 @@ func (t *Broker) Dispatch(sender dbus.Sender, request string) (string, *dbus.Err
 		if view >= 0 && view != t.viewNo {
 			n, k = 0, 0
 		}
-		data, ok := t.page(n, k)
+		data, ok := t.pollPage(n, k, edits)
 		if ok {
 			t.unseenClip = ""
 			t.pagedLocked()
@@ -301,6 +306,10 @@ func (t *Broker) Dispatch(sender dbus.Sender, request string) (string, *dbus.Err
 		t.mu.Unlock()
 		return string(data), nil
 	case request == "reset" && v.State == "interrupted" && !t.full(v.Used) && v.Recording == nil:
+		if t.editing != nil {
+			t.switchDraftLocked("")
+			t.clearChatLocked()
+		}
 		t.reconnectLocked()
 		t.startAfresh, t.noSeparator = t.hist != nil, false
 		data, _ := json.Marshal(t.copyView())
@@ -316,13 +325,11 @@ func (t *Broker) Dispatch(sender dbus.Sender, request string) (string, *dbus.Err
 	case strings.HasPrefix(request, "send:"):
 		text := strings.TrimPrefix(request, "send:")
 		t.leaveOldChatLocked()
-		if !t.canSendLocked() || !worker.ValidText(text) {
-			t.mu.Unlock()
-			return "", busError("InvalidTurn")
+		if t.editing != nil || !t.canSendLocked() || !worker.ValidText(text) {
+			return t.rejectTurnLocked("InvalidTurn")
 		}
 		if len(t.staged) > 0 {
-			t.mu.Unlock()
-			return "", busError("ItemsChanged")
+			return t.rejectTurnLocked("ItemsChanged")
 		}
 		return t.startTurnLocked("", text)
 	default:

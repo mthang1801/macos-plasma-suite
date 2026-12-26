@@ -173,6 +173,9 @@ func (t *Broker) sendAgain(o *openStep) {
 	if t.chat == lt.chat {
 		t.session = session
 	}
+	if lt.asked != nil {
+		lt.asked.session = session
+	}
 	t.opening = nil
 	n, send := o.run, lt.send
 	lt.run, lt.writing = n, true
@@ -180,6 +183,8 @@ func (t *Broker) sendAgain(o *openStep) {
 	t.histMu.Unlock()
 	if t.sendWorkerMsg(n, send) != nil {
 		t.failWrite(n, unsentNotice)
+	} else {
+		t.delivered(lt)
 	}
 	t.writtenTurn(lt, n)
 }

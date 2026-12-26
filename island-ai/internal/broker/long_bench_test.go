@@ -22,7 +22,7 @@ func BenchmarkLongAnswer(b *testing.B) {
 		name := fmt.Sprintf("%dKiB", size>>10)
 		every := func(b *testing.B, p *Broker) {
 			for n, k, more := 0, 0, true; more; {
-				data, ok := p.page(n, k)
+				data, ok := p.pollPage(n, k, false)
 				if !ok {
 					b.Fatal("page", n, k)
 				}
@@ -39,7 +39,7 @@ func BenchmarkLongAnswer(b *testing.B) {
 				for _, c := range chunks {
 					live.WriteString(c)
 					p.panel.preview = &live
-					data, ok := p.page(n, k)
+					data, ok := p.pollPage(n, k, false)
 					if !ok {
 						b.Fatal("page", n, k)
 					}

@@ -22,6 +22,9 @@ type trialBlock struct {
 	Role, Kind, Text string
 	Language         string `json:",omitempty"`
 	Message          int    `json:",omitempty"` // as stored, for rating
+	Editable         bool   `json:",omitempty"`
+	Edited           bool   `json:",omitempty"`
+	Edits            int    `json:",omitempty"` // tells a page past the original which message to mark
 	// The last block of a finished answer.
 	Ended  int64  `json:",omitempty"` // Unix ms
 	Millis int64  `json:",omitempty"`
@@ -53,13 +56,14 @@ type tailPatch struct {
 
 type trialPage struct {
 	trialViewWire
-	Reset  bool `json:",omitempty"`
-	Next   string
-	More   bool
-	Blocks []trialBlock `json:",omitempty"`
-	Delta  string       `json:",omitempty"`
-	Tail   *tailPatch   `json:",omitempty"`
-	Export *exportView  `json:",omitempty"`
+	CanEdit bool `json:",omitempty"`
+	Reset   bool `json:",omitempty"`
+	Next    string
+	More    bool
+	Blocks  []trialBlock `json:",omitempty"`
+	Delta   string       `json:",omitempty"`
+	Tail    *tailPatch   `json:",omitempty"`
+	Export  *exportView  `json:",omitempty"`
 }
 
 type tailSync struct {
@@ -233,7 +237,8 @@ func tailSnapshot(prev, cur []trialBlock, patch *tailPatch) []trialBlock {
 	return out
 }
 
-func (t *Broker) page(n, k int) ([]byte, bool) {
+// Existing tabs get the original wire format until an edit is sent.
+func (t *Broker) pollPage(n, k int, edits bool) ([]byte, bool) {
 	p := &t.panel
 	p.syncStream()
 	base := len(p.blocks)
@@ -279,9 +284,26 @@ func (t *Broker) page(n, k int) ([]byte, bool) {
 		textBytes += len(blockAt(nextN).Text)
 	}
 	includeCatalog := t.hasCatalog && ((n == 0 && k == 0) || t.catalogDirty)
-	res := trialPage{Reset: reset, trialViewWire: t.copyViewWireLocked(includeCatalog), Export: t.exportViewLocked()}
+	res := trialPage{CanEdit: edits && t.editableLocked(), Reset: reset, trialViewWire: t.copyViewWireLocked(includeCatalog), Export: t.exportViewLocked()}
 	if nextN > n {
 		res.Blocks = sliceBlocks(n, nextN)
+		if !edits {
+			// Hide pencils only while encoding a legacy page under mu.
+			var hidden [trialPageRows]*trialBlock
+			count := 0
+			for i := range res.Blocks {
+				if b := &res.Blocks[i]; b.Editable {
+					hidden[count] = b
+					count++
+					b.Editable = false
+				}
+			}
+			defer func() {
+				for _, b := range hidden[:count] {
+					b.Editable = true
+				}
+			}()
+		}
 	}
 	nextK := 0
 	moreTail := false

@@ -169,7 +169,7 @@ func checkLiveAnswer(t *testing.T, prefix string) {
 		t.Helper()
 		x.tr.mu.Lock()
 		defer x.tr.mu.Unlock()
-		if _, ok := x.tr.page(0, 0); !ok {
+		if _, ok := x.tr.pollPage(0, 0, false); !ok {
 			t.Fatal("poll refused")
 		}
 		whole, page := x.tr.live.text.String(), x.tr.panel.preview.String()
@@ -215,7 +215,7 @@ func TestLiveCodePagesBorrowCurrentAnswer(t *testing.T) {
 	for _, size := range []int{3400, 5400, 500 << 10} {
 		b.panel.appendPreview(strings.Repeat("x", size-b.panel.preview.Len()))
 		for more := true; more; {
-			raw, ok := b.page(n, k)
+			raw, ok := b.pollPage(n, k, false)
 			var p trialPage
 			if !ok || json.Unmarshal(raw, &p) != nil || p.Reset || p.More && p.Next == formatCursor(n, k) {
 				t.Fatal("stalled code page")
