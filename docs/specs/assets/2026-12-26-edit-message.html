@@ -1,0 +1,458 @@
+<!doctype html><html lang="vi"><head><meta charset="utf-8"><title>Island AI · Sửa tin đã gửi</title><style>
+:root, .light {
+  --panel: #F5F7FA;
+  --raised: #FFFFFF;
+  --bubble: #E0ECFF;
+  --code: #EAEFF5;
+  --hover: #E9EEF6;
+  --warnTint: #FDF3E6;
+  --errTint: #FDECEC;
+  --hairline: #D7DFE9;
+  --outline: #727F93;
+  --text: #141C2B;
+  --secondary: #475569;
+  --disabled: #647084;
+  --accent: #005CC5;
+  --accentText: #FFFFFF;
+  --selection: #B4D7FF;
+  --warning: #8C4600;
+  --error: #B41C2B;
+  --success: #0F6B3B;
+  --tabAI: #005CC5;
+  --tabInk: #FFFFFF;
+  --glass: #DFE4EE;
+  --glint: #F1F5FB;
+  --shade: #C8D0E2;
+  --tile: #D9DFE9;
+  --tileEdge: #B8BFCC;
+  --tileInk: #292E36;
+  --grip: #B9BFC9;
+}
+.dark {
+  --panel: #161A22;
+  --raised: #212733;
+  --bubble: #1D3556;
+  --code: #0F131A;
+  --hover: #2A3140;
+  --warnTint: #2C2418;
+  --errTint: #311D22;
+  --hairline: #303846;
+  --outline: #758398;
+  --text: #F2F5FA;
+  --secondary: #B2BED0;
+  --disabled: #8493A9;
+  --accent: #6BB4FF;
+  --accentText: #08182E;
+  --selection: #244E82;
+  --warning: #F5B245;
+  --error: #FF808B;
+  --success: #5AD98A;
+  --tabAI: #005CC5;
+  --tabInk: #FFFFFF;
+  --glass: #101218;
+  --glint: #242527;
+  --shade: #131728;
+  --tile: #121419;
+  --tileEdge: #51545C;
+  --tileInk: #C4CBD5;
+  --grip: #5B5D60;
+}
+:root {
+  --width: 366px;
+  --height: 350px;
+  --pad: 12px;
+  --header: 32px;
+  --gap: 8px;
+  --control: 28px;
+  --composer: 76px;
+  --inset: 8px;
+  --tools: 326px;
+  --step: 4px;
+  --model: 140px;
+  --review: 86px;
+  --small: 12px;
+  --icon: 16px;
+  --bar: 28px;
+  --gutter: 12px;
+  --thumb: 6px;
+  --over: 8px;
+  --minimum: 32px;
+  --file: 212px;
+  --card: 56px;
+  --target: 28px;
+  --search: 32px;
+  --item: 52px;
+  --unit: 4px;
+  --box: 20px;
+  --shelf: 36px;
+  --feedback: 48px;
+  --group: 24px;
+  --menu: 342px;
+  --attach-menu: 208px;
+  --review-menu: 144px;
+  --settings-menu: 176px;
+  --tip: 28px;
+  --mention: 342px;
+  --round: 16px;
+  --corner: 4px;
+  --radius: 12px;
+  --well: 10px;
+  --button: 8px;
+  --line: 1px;
+  --focus: 2px;
+  --tab: 30px;
+  --title: 16px/24px;
+  --body: 14px/21px;
+  --label: 13px/20px;
+  --meta: 12px/18px;
+  --mono: 13px/20px;
+  --limit: 85%;
+  --caption-ink: var(--secondary);
+  --sans: "Noto Sans", system-ui;
+  --fixed: "Noto Sans Mono", monospace;
+  --clear: transparent;
+  --ink: currentColor;
+  --shadow: color-mix(in srgb, var(--text) 15%, var(--clear));
+  --shine: color-mix(in srgb, var(--tabInk) 56%, var(--clear));
+}
+.wide {
+  --width: 600px;
+  --height: 472px;
+  --pad: 16px;
+  --control: 32px;
+  --composer: 80px;
+  --inset: 12px;
+  --tools: 544px;
+  --step: 8px;
+  --model: 196px;
+  --review: 108px;
+  --file: 244px;
+  --group: 20px;
+  --shelf: 48px;
+  --menu: 420px;
+  --mention: 384px;
+}
+/* Bảng mẫu */
+* { box-sizing:border-box }
+body { margin:0; background:var(--panel); color:var(--text); font:var(--body) var(--sans) }
+h1,h2,h3,p,figure,pre { margin:0 }
+b,strong,h1,h2,h3 { font-weight:600 }
+a { color:var(--accent); text-underline-offset:4px; text-decoration:none }
+a:hover { text-decoration:underline }
+a:focus-visible { outline:var(--focus) solid var(--accent); outline-offset:4px }
+main { padding:32px 16px 80px; max-width:1320px; margin:auto }
+header, #overview, section>h2, nav, #spec { max-width:816px; margin:auto }
+header, .spec, .caption, .section-label, .meta, .status, .notice, .record, .meter, .actions,
+.ap-head, .ap-head b, .ap-tools, .tool, .action, .strip, .file, .row, .bar, .search, .dialog-title,
+.history-row, .running, .gemini, .tabs, .tabs span, .type, .swatch, .heading, .footer-link {
+ display:flex; align-items:center; gap:8px
+}
+header { justify-content:space-between; flex-wrap:wrap; padding-bottom:16px; border-bottom:1px solid var(--hairline) }
+h1 { font:600 28px/36px var(--sans); letter-spacing:-.04em }
+header small { color:var(--secondary); font:500 var(--label) var(--sans); margin-left:12px; letter-spacing:0 }
+.links, nav { display:flex; flex-wrap:wrap; gap:8px 20px; font:500 var(--label) var(--sans) }
+.links a,nav a { display:flex; min-height:28px; align-items:center }
+figure { padding:32px 0; break-inside:avoid; scroll-margin-top:8px }
+figure+figure { border-top:1px solid var(--hairline) }
+#overview { padding:24px 0 40px }
+#overview .pair+.caption { margin-top:28px }
+.caption,figcaption,.pair { width:100%; max-width:816px; margin:auto }
+.caption { justify-content:space-between; margin-bottom:12px }
+.caption a { color:var(--text); font:600 var(--title) var(--sans) }
+.caption span,.spec,figcaption p { color:var(--caption-ink); font:var(--label) var(--sans) }
+.pair { display:grid; grid-template-columns:repeat(2,max-content); justify-content:center; gap:24px; align-items:start }
+.pair.large { max-width:1288px; margin-top:24px }
+.spec { justify-content:space-between; margin-bottom:8px; font-variant-numeric:tabular-nums }
+.sample { width:calc(var(--width) + 24px) }
+h2 { font-size:24px; line-height:32px; letter-spacing:-.02em }
+section>h2 { padding-top:48px }
+nav { padding-top:16px; gap:4px 16px }
+h3 { font-size:20px; line-height:28px; margin-bottom:4px }
+h3 a { font:500 var(--label) var(--fixed); margin-right:12px }
+figcaption { margin-bottom:20px }
+.footer-link { margin-left:auto; font-size:13px }
+table { width:100%; border-collapse:collapse; font:var(--label) var(--sans); margin:16px 0 }
+td,th { text-align:left; padding:8px; border-bottom:1px solid var(--hairline) }
+th { background:var(--hover) }
+td:not(:first-child) { font:var(--label) var(--fixed) }
+.swatch::before { content:""; width:20px; height:20px; border-radius:4px; background:var(--color); box-shadow:inset 0 0 0 1px var(--shadow) }
+@media(max-width:1319px) { .pair.large { grid-template-columns:max-content } }
+@media(max-width:835px) { .pair { grid-template-columns:max-content } }
+@media(max-width:655px) { main { padding-inline:8px } .pair.large { zoom:.74 } #spec { overflow:auto } }
+@media(max-width:479px) { .pair.large { zoom:.6 } .caption { flex-wrap:wrap } }
+@media(max-width:405px) { .pair { zoom:.87 } .pair.large { zoom:.54 } }
+@media(max-width:359px) { .pair { zoom:.76 } .pair.large { zoom:.48 } }
+/* Kính bao ngoài */
+.dark .shell { --shine: color-mix(in srgb, var(--tabInk) 28%, var(--clear)) }
+svg { display:block; flex:none; width:var(--icon); height:var(--icon); stroke:var(--ink); stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; fill:none }
+.defs { position:absolute; width:0; height:0 }
+.shell {
+ padding:12px 12px 20px; border-radius:24px;
+ background:radial-gradient(ellipse at 0 100%,var(--glint),var(--clear) 48%),linear-gradient(168deg,var(--glint),var(--glass) 36%,var(--shade));
+ box-shadow:0 12px 24px -8px var(--shadow),0 0 0 1px var(--tileEdge),inset 0 1px var(--shine)
+}
+.shell::before { content:""; display:block; width:32px; height:4px; margin:0 auto 12px; border-radius:4px; background:var(--grip) }
+.tabs { gap:4px; margin-bottom:8px }
+.tabs span {
+ flex:1; height:var(--tab); justify-content:center; gap:4px; color:var(--tileInk);
+ background:linear-gradient(var(--glass),var(--tile)); border-radius:100px;
+ box-shadow:inset 0 0 0 1px var(--tileEdge),inset 0 0 4px var(--shine),0 1px var(--shine)
+}
+.tabs svg { width:12px; height:12px }
+.tabs .ai { background:var(--tabAI); color:var(--tabInk); font:600 var(--meta) var(--sans); box-shadow:0 1px var(--shine) }
+.tabs .ai svg { width:16px; height:16px }
+/* Bảng trò chuyện */
+.ap-panel {
+ width:var(--width); height:var(--height); padding:var(--pad); position:relative; border-radius:var(--round);
+ display:flex; flex-direction:column; gap:var(--gap); background:var(--panel); color:var(--text);
+ font:var(--body) var(--sans); font-variant-numeric:tabular-nums
+}
+.ap-panel ::selection { background:var(--selection); color:var(--text) }
+.ap-panel>* { flex:none; min-width:0 }
+.ap-head { height:var(--header); gap:var(--step); color:var(--secondary) }
+.ap-head b { font:600 var(--title) var(--sans); color:var(--text); margin-right:auto; gap:4px }
+.ap-head .conversation-title { min-width:0 }
+.sample:not(.wide) .conversation-title ~ .action { padding-inline:4px }
+.conversation-title span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.ap-head b>svg { width:20px; height:20px }
+.ap-head.scrolled { box-shadow:0 1px var(--hairline) }
+.tool,.action { flex:none; height:var(--control); min-width:var(--control); gap:4px; justify-content:center; white-space:nowrap; border-radius:var(--button); font:500 var(--label) var(--sans) }
+.tool { width:var(--control) }
+.action { padding-inline:8px }
+.accent,.icon-spark,.active,.checked { color:var(--accent) }
+.ap-body { flex:1; position:relative; padding-right:var(--gutter); min-height:0; display:flex; flex-direction:column }
+.ap-body>* { flex:none }
+.scroll-frame { position:absolute; inset:0 0 0 auto; width:var(--gutter); display:flex; justify-content:center }
+.thumb { position:absolute; width:var(--thumb); min-height:var(--minimum); height:var(--length,64px); top:var(--offset,0); border-radius:8px; background:var(--outline) }
+.scroll-frame:is(:hover,.hover) .thumb { width:var(--over); background:var(--secondary) }
+.notice,.status,.meta,.section-label,.group,.hint,.muted,.location { color:var(--secondary) }
+.notice,.status,.meta,.section-label,.group,.location { font:var(--meta) var(--sans) }
+.notice { margin-bottom:12px; min-height:24px }
+.center { flex:1; display:grid; align-content:center; justify-items:center; gap:8px; text-align:center }
+.center b { font:600 var(--title) var(--sans) }
+.center>svg { width:24px; height:24px }
+.ap-question { background:var(--bubble); border-radius:var(--round) var(--round) var(--corner) var(--round); padding:8px 12px; width:fit-content; max-width:var(--limit); margin:0 0 12px auto }
+.gemini { font:600 14px/20px var(--sans); gap:4px; margin-bottom:4px }
+.status { margin-left:8px; font-weight:500 }
+.live { color:var(--accent) }
+ul { margin:0; padding-left:20px }
+li::marker { color:var(--accent) }
+.code { background:var(--code); border-radius:var(--well); margin-top:8px }
+.bar { height:var(--bar); padding-inline:12px; justify-content:space-between; font:500 var(--meta) var(--sans); color:var(--secondary); box-shadow:inset 0 -1px var(--hairline) }
+.bar .action { height:var(--bar); font:inherit; padding:0; color:var(--text) }
+pre { font:var(--mono) var(--fixed); padding:8px 12px 12px }
+.wide .lead { margin-bottom:8px }
+/* Ô soạn tin */
+.dock { position:relative; display:grid; gap:8px; grid-template-columns:minmax(0,1fr) }
+.ap-input { border-radius:var(--round); padding:8px var(--inset); background:var(--raised); box-shadow:inset 0 0 0 var(--line) var(--outline); min-height:var(--composer) }
+.ap-input.focused,.search.focused,.focus { box-shadow:inset 0 0 0 var(--focus) var(--accent) }
+.draft { min-height:24px; display:flex; align-items:center; padding-inline:calc(12px - var(--inset)); margin-bottom:8px }
+.focused .draft::after { content:""; height:20px; width:var(--focus); background:var(--accent) }
+.ap-tools { gap:var(--step); width:var(--tools) }
+.add svg,.send svg,.mic svg,.back svg { width:20px; height:20px }
+.tool.model,.tool.review { background:var(--panel); font:500 var(--meta) var(--sans) }
+.tool.model { width:var(--model) }
+.tool.review { width:var(--review) }
+.tool.active { background:var(--bubble) }
+.tool:is(.model,.review) svg { width:var(--small); height:var(--small); stroke-width:2.2 }
+.mic { margin-left:auto }
+.send,.primary { background:var(--accent); color:var(--accentText) }
+.send { border-radius:50% }
+.send.disabled { background:var(--panel) }
+.disabled,.disabled .tool,.disabled .hint { color:var(--disabled) }
+.strip { flex-wrap:wrap }
+.file,.dialog,.popup,.message,.running { border-radius:var(--radius); background:var(--raised) }
+.file { width:var(--file); height:var(--card); padding:8px; gap:8px }
+.type { flex:none; width:28px; height:32px; color:var(--accent); justify-content:center }
+.type svg { width:24px; height:24px }
+.file-name,.row,.history-row,.message,.running { font:500 var(--label) var(--sans) }
+.file-name,.history-row b { font-weight:600; white-space:nowrap }
+.remove { width:var(--target); height:var(--target); min-width:var(--target); margin-left:auto }
+.warning,.flag,.flag .meta,.flag .type { background:var(--warnTint); color:var(--warning) }
+.flag .file-name { color:var(--text) }
+.popup { position:absolute; z-index:2; width:var(--menu); padding:8px; box-shadow:inset 0 0 0 var(--line) var(--outline),0 4px 12px var(--shadow) }
+/* Nút mở xác định vị trí. Ở khung nhỏ, trình đơn mô hình vừa kín chiều rộng bên trong. */
+.dock {
+ --model-x:calc(var(--inset) + var(--control) + var(--step));
+ --review-x:calc(var(--model-x) + var(--model) + var(--step))
+}
+.ap-tools .popup {
+ --start:var(--inset);
+ bottom:calc(var(--gap) + var(--control) + var(--unit));
+ left:min(var(--start), 100% - var(--menu))
+}
+.ap-tools .model-menu { --start:var(--model-x) }
+.ap-tools .review-menu { --start:var(--review-x); --menu:var(--review-menu) }
+.ap-tools .attach-menu { --menu:var(--attach-menu) }
+.mention { width:var(--mention); left:0; bottom:calc(100% + var(--unit)) }
+.group { height:var(--group) }
+.section-label { height:24px }
+.section-label,.group { padding-inline:8px; font-weight:600 }
+.row { height:var(--control); padding-inline:8px; border-radius:var(--button) }
+.row svg.icon-check,.location { margin-left:auto }
+.row.checked,.efforts .checked,.running { background:var(--bubble) }
+.efforts { display:grid; grid-template-columns:repeat(4,1fr); gap:4px }
+.efforts .action { font-size:12px; padding:0 }
+.reset { margin-top:8px; justify-content:start }
+.mention .row { height:36px }
+.record { height:var(--control); font:500 var(--label) var(--sans) }
+.record b { display:flex; align-items:center; gap:4px; color:var(--error) }
+.meter { flex:1; gap:4px; justify-content:center; color:var(--accent) }
+.meter i { background:var(--accent); width:4px; border-radius:4px }
+.dialog,.message { padding:12px }
+.dialog-title { font:600 var(--title) var(--sans); margin-bottom:4px }
+.actions { justify-content:flex-end; margin-top:8px }
+.actions .action { padding-inline:12px }
+.danger { color:var(--error) }
+.destructive { color:var(--accentText); background:var(--error) }
+.failure { background:var(--errTint); color:var(--error) }
+.message .action { width:fit-content; margin-top:4px }
+.message .heading { align-items:flex-start }
+.message .heading svg { margin-top:4px }
+.message .actions { margin-top:4px }
+.message .actions .action { margin:0 }
+.message .heading { text-wrap:pretty }
+.dialog, .message { text-wrap:pretty }
+/* Lịch sử */
+.search { height:var(--search); border-radius:var(--button); padding:0 8px; background:var(--raised); font:var(--label) var(--sans) }
+.search .tool { margin-left:auto; width:28px; height:28px; min-width:28px }
+.history-row { height:var(--item); padding:0 8px; border-radius:var(--button) }
+.history-row .meta { margin:0 }
+.history-row.current { background:var(--bubble) }
+.tail { margin-top:8px }
+.mark { margin-left:auto; color:var(--accent) }
+.hovered { background:var(--hover) }
+.history-row .actions { margin:0 0 0 auto; gap:4px }
+.confirm { background:var(--errTint) }
+.history-row .actions .action { padding:0 8px }
+.running { padding:4px 8px; gap:4px; font:500 var(--meta) var(--sans) }
+.running .action { padding:0 4px; font:inherit }
+.running .action:first-of-type { margin-left:auto }
+/* Trình đơn nổi ngay dưới nút mở. */
+.history-menu,.settings-menu {
+ top:calc(var(--pad) + (var(--header) + var(--control)) / 2 + var(--unit));
+ right:var(--pad); width:max-content
+}
+.settings-menu { min-width:var(--settings-menu) }
+.settings-menu .row:first-child { white-space:pre; box-shadow:0 1px var(--hairline); border-radius:0; margin-bottom:4px }
+.kept { color:var(--text); user-select:text }
+/* 21 cuộc trong lịch sử và 3 cuộc đã lưu trữ. */
+.history-list { overflow:clip }
+.sample:not(.wide) .ap-panel > .message:has(.dialog-title) { padding-block:8px }
+.wide .running + .history-list { margin-bottom:4px }
+.sample:not(.wide) .history-list { margin-bottom:calc(-1 * var(--pad)) }
+.history-row + :is(.group,.history-row) { margin-top:var(--gap) }
+.history-list .entries { transform:translateY(calc(-1 * var(--scroll,0px))) }
+.history-row .summary { flex:1; min-width:0 }
+.history-row .summary b { display:block; white-space:nowrap; text-overflow:ellipsis; overflow:hidden }
+.history-row .row-button,.history-row .box {
+ width:var(--target); height:var(--target); min-width:var(--target)
+}
+.pin { color:var(--secondary); padding-inline:calc((var(--target) - var(--icon)) / 2) }
+.history-row .tool.active { background:var(--raised); color:var(--accent) }
+.history-row .meta { gap:var(--unit) }
+/* Trình đơn nổi bên ngoài vùng cuộn, cách nút mở 4 px. */
+.row-menu {
+ --first:calc(var(--pad) + var(--header) + var(--search) + 2 * var(--gap) + var(--group));
+ --pitch:calc(var(--group) + var(--item) + var(--gap));
+ --edge:calc((var(--item) - var(--target)) / 2 - var(--unit));
+ width:max-content; right:var(--pad)
+}
+.row-menu.below { top:calc(var(--first) + var(--item) - var(--edge)) }
+.row-menu.above { bottom:calc(var(--height) - var(--first) - 2 * var(--pitch) - var(--edge)) }
+/* Lề phải giới hạn các trình đơn ở cuối hàng. */
+@supports (anchor-scope: --trigger) and (top:anchor(bottom)) {
+ .ap-panel { anchor-scope:--trigger }
+ .tool.active,.ap-input:has(+ .mention) { anchor-name:--trigger }
+ .popup { position-anchor:--trigger }
+ .ap-tools .popup { bottom:calc(anchor(top) + var(--unit)); left:min(anchor(left), 100% - var(--menu)) }
+ .history-menu,.settings-menu,.row-menu.below { top:calc(anchor(bottom) + var(--unit)) }
+ .row-menu.above { bottom:calc(anchor(top) + var(--unit)) }
+ .mention { bottom:calc(anchor(top) + var(--unit)); left:anchor(left) }
+}
+.rule { height:var(--line); background:var(--hairline); margin:var(--unit) var(--gap) }
+.menu-note { padding:var(--unit) var(--gap); color:var(--secondary); font:var(--meta) var(--sans) }
+.renaming { background:var(--raised); gap:var(--unit); box-shadow:inset 0 0 0 var(--focus) var(--accent) }
+.rename-field { flex:1; padding-inline:var(--unit); font-weight:600 }
+.selected-name { background:var(--selection) }
+.renaming .hint { font-weight:400; border-left:var(--focus) solid var(--accent); padding-left:var(--unit) }
+.chosen { background:var(--bubble) }
+.box svg { width:var(--box); height:var(--box) }
+/* Thanh thao tác và thông báo chiếm cùng một vị trí dưới vùng cuộn. */
+.sample:not(.wide) .history-list:has(+ .shelf) { margin-bottom:0 }
+.shelf {
+ display:flex; align-items:center; gap:var(--gap); min-height:var(--shelf); padding:var(--unit) var(--gap);
+ background:var(--raised); border-radius:var(--radius); font:500 var(--label) var(--sans)
+}
+.shelf .action { padding-inline:var(--gap) }
+.shelf:not(.bulk)>.action,.shelf .actions { margin:0 0 0 auto }
+.shelf:not(.bulk)>.action { margin-right:calc(-1 * var(--unit)) }
+.shelf.bulk { justify-content:space-between; padding-inline:var(--unit); gap:var(--unit) }
+.bulk .action { flex:1 }
+.bulk .action:first-child { flex:1.1 }
+.shelf.confirm { background:var(--errTint) }
+.shelf .actions { gap:var(--unit) }
+.shelf.failure,.shelf.done { min-height:var(--feedback) }
+.shelf.failure { background:var(--errTint); text-wrap:balance }
+.shelf.done>svg { color:var(--success) }
+.shelf.progress>svg { color:var(--accent) }
+.shelf.progress {
+ background:linear-gradient(to right,var(--accent) 50%,var(--hairline) 50%) center bottom / 100% var(--focus) no-repeat,var(--raised)
+}
+.sample:not(.wide) .menu-note { padding-inline:0 }
+/* Bản vẽ ở cuối cuộc trò chuyện. Chừa chỗ bên trái cho vùng bấm của nút sao chép. */
+.transcript { timeline-scope:--answers }
+.transcript .viewport {
+ flex:1; min-height:0; margin-left:calc(-1 * var(--gap)); padding-left:var(--gap);
+ display:flex; flex-direction:column-reverse; overflow:auto; scrollbar-width:none; scroll-timeline:--answers
+}
+.transcript .entries { flex:none }
+.transcript .thumb { top:auto; bottom:0 }
+@supports (animation-timeline:scroll()) {
+ .transcript .thumb { animation:follow-scroll linear both; animation-timeline:--answers }
+ @keyframes follow-scroll { from { bottom:0 } to { bottom:calc(100% - var(--length)) } }
+}
+.previous { padding-bottom:24px }
+.transcript .entries:has(.code) { padding-bottom:var(--gap) }
+.sample:not(.wide) .previous + .ap-question { margin-bottom:20px }
+
+/* Thao tác của từng câu trả lời */
+.answer-actions {
+ display:flex; position:relative; align-items:center; gap:var(--unit); margin:var(--unit) 0 0 calc(-1 * var(--gap));
+ color:var(--secondary); font:var(--meta) var(--sans); font-variant-numeric:tabular-nums
+}
+.answer-action {
+ display:grid; place-items:center; width:var(--target); height:var(--target);
+ border-radius:var(--button); list-style:none
+}
+.answer-action:is(:hover,:focus-visible),.rating[open] .show-tip { background:var(--hover) }
+.answer-action:focus-visible { outline:var(--focus) solid var(--accent) }
+.answer-action.copied { color:var(--success) }
+.rating summary { cursor:pointer }
+.rating[open] summary { color:var(--accent) }
+.rating[open] .outline,.rating:not([open]) .filled { display:none }
+.answer-time { margin-left:var(--unit) }
+.answer-action::after {
+ content:attr(aria-label); display:none; position:absolute; z-index:1; left:var(--gap);
+ bottom:calc(100% + var(--unit)); align-items:center; height:var(--tip); padding-inline:var(--gap);
+ white-space:nowrap; background:var(--text); color:var(--panel); font:var(--meta) var(--sans);
+ border-radius:var(--button); box-shadow:0 var(--unit) var(--gap) var(--shadow); pointer-events:none
+}
+.rating[open] .answer-action::after { content:attr(aria-label) " · chỉ lưu trong Island" }
+.rating .answer-action::after { left:calc(var(--target) + var(--unit)) }
+.rating + .rating .answer-action::after { left:calc(2 * (var(--target) + var(--unit))) }
+.answer-actions:has(.show-tip) .answer-action::after { bottom:auto; top:calc(100% + var(--unit)) }
+.answer-action:is(:hover,:focus-visible)::after,
+.rating[open] .show-tip::after { display:flex }
+.answer-actions:has(.answer-action:is(:hover,:focus-visible)) .show-tip:not(:hover,:focus-visible)::after { display:none }
+
+body{margin:0;padding:20px;background:#fff;font-family:"Noto Sans",sans-serif}
+.g{display:grid;grid-template-columns:repeat(3,max-content);gap:20px 24px}
+.cap{width:400px;color:#141C2B}.cap b{font:600 15px "Noto Sans"}.cap p{font:13px/1.45 "Noto Sans";margin:4px 0 0;color:#475569}
+.qrow{display:flex;justify-content:flex-end;align-items:center;gap:4px;margin-bottom:12px}
+.qrow .ap-question{margin:0}.qrow .edit{position:relative}
+.edit.on{background:var(--hover)}.answer-action::after{display:none!important}
+.tipx{position:absolute;right:0;top:calc(100% + 4px);z-index:2;font:500 12px "Noto Sans";font-style:normal;white-space:nowrap;padding:4px 8px;border-radius:8px;background:var(--raised);color:var(--text);box-shadow:inset 0 0 0 1px var(--outline)}
+.qrow.e{margin-bottom:4px}.edited{text-align:right;font:12px/16px "Noto Sans";color:var(--secondary);margin-bottom:12px}
+.qrow.n{margin-top:12px}.dock .running{margin:0}
+</style></head><body><svg width="0" height="0" style="position:absolute"><symbol id="i-spark" viewBox="0 0 24 24"><path fill="var(--ink)" d="M12 2C13.5 9 15 10.5 22 12C15 13.5 13.5 15 12 22C10.5 15 9 13.5 2 12C9 10.5 10.5 9 12 2Z"/></symbol><symbol id="i-history" viewBox="0 0 24 24"><path d="M3 5v5h5 M3.5 10a9 9 0 1 1 1 7M12 7v5l3 2"/></symbol><symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol><symbol id="i-gear" viewBox="0 0 24 24"><path d="M10 2h4l.6 2.6 2 .9 2.5-1.1 2.2 3.8-2 1.9v3.8l2 1.9-2.2 3.8-2.5-1.1-2 .9L14 22h-4l-.6-2.6-2-.9-2.5 1.1-2.2-3.8 2-1.9v-3.8l-2-1.9 2.2-3.8 2.5 1.1 2-.9ZM15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0Z"/></symbol><symbol id="i-back" viewBox="0 0 24 24"><path d="M20 12H4m7-7-7 7 7 7"/></symbol><symbol id="i-more" viewBox="0 0 24 24"><path fill="var(--ink)" d="M5 11a1 1 0 1 1 0 2 1 1 0 0 1 0-2M12 11a1 1 0 1 1 0 2 1 1 0 0 1 0-2M19 11a1 1 0 1 1 0 2 1 1 0 0 1 0-2"/></symbol><symbol id="i-search" viewBox="0 0 24 24"><path d="M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0ZM15 15l6 6"/></symbol><symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15m-8 4v7m4-7v7"/></symbol><symbol id="i-info" viewBox="0 0 24 24"><path d="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM12 11v6m0-10v.4"/></symbol><symbol id="i-warning" viewBox="0 0 24 24"><path d="M10.5 4q1.5-2.5 3 0l8 14q1.5 2.5-1.5 2.5H4q-3 0-1.5-2.5ZM12 9v4m0 3v.4"/></symbol><symbol id="i-error" viewBox="0 0 24 24"><path d="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM12 7v6m0 3v.4"/></symbol><symbol id="i-lock" viewBox="0 0 24 24"><path d="M6 10h12q2 0 2 2v7q0 2-2 2H6q-2 0-2-2v-7q0-2 2-2ZM8 10V7a4 4 0 0 1 8 0v3m-4 4v3"/></symbol><symbol id="i-caret" viewBox="0 0 24 24"><path d="M5 9l7 7 7-7"/></symbol><symbol id="i-mic" viewBox="0 0 24 24"><path d="M8.5 6a3.5 3.5 0 1 1 7 0v6a3.5 3.5 0 1 1-7 0ZM5 11v1a7 7 0 0 0 14 0v-1M12 19v3"/></symbol><symbol id="i-arrow" viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7"/></symbol><symbol id="i-stop" viewBox="0 0 24 24"><path fill="var(--ink)" d="M7 5h10q2 0 2 2v10q0 2-2 2H7q-2 0-2-2V7q0-2 2-2Z"/></symbol><symbol id="i-copy" viewBox="0 0 24 24"><path d="M10 8h9q2 0 2 2v10q0 2-2 2h-9q-2 0-2-2V10q0-2 2-2ZM4 16H3V2h12v2"/></symbol><symbol id="i-thumb-up" viewBox="0 0 24 24"><path d="M3 10h4v11H3zM7 10c3-2 4-5 4-8h1a3 3 0 0 1 3 3l-1 4h5a2.5 2.5 0 0 1 2.4 3.2l-2 7A2.5 2.5 0 0 1 17 21H7Z"/></symbol><symbol id="i-thumb-up-filled" viewBox="0 0 24 24"><path fill="var(--ink)" d="M3 10h4v11H3zM7 10c3-2 4-5 4-8h1a3 3 0 0 1 3 3l-1 4h5a2.5 2.5 0 0 1 2.4 3.2l-2 7A2.5 2.5 0 0 1 17 21H7Z"/></symbol><symbol id="i-thumb-down" viewBox="0 0 24 24"><path transform="rotate(180 12 12)" d="M3 10h4v11H3zM7 10c3-2 4-5 4-8h1a3 3 0 0 1 3 3l-1 4h5a2.5 2.5 0 0 1 2.4 3.2l-2 7A2.5 2.5 0 0 1 17 21H7Z"/></symbol><symbol id="i-thumb-down-filled" viewBox="0 0 24 24"><path transform="rotate(180 12 12)" fill="var(--ink)" d="M3 10h4v11H3zM7 10c3-2 4-5 4-8h1a3 3 0 0 1 3 3l-1 4h5a2.5 2.5 0 0 1 2.4 3.2l-2 7A2.5 2.5 0 0 1 17 21H7Z"/></symbol><symbol id="i-check" viewBox="0 0 24 24"><path d="M4 12l5 5L20 6"/></symbol><symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></symbol><symbol id="i-file" viewBox="0 0 24 24"><path d="M5 2h9l5 5v15H5ZM14 2v6h5M9 12h6m-6 4h5"/></symbol><symbol id="i-image" viewBox="0 0 24 24"><path d="M5 3h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2V5q0-2 2-2ZM3 17l6-6 7 7m-2-2 4-4 3 3M17 8a1.5 1.5 0 1 1-3 0 1.5 1.5 0 1 1 3 0Z"/></symbol><symbol id="i-pdf" viewBox="0 0 24 24"><path d="M5 10V2h9l5 5v3M14 2v6h5M3 21v-8h2a2 2 0 0 1 0 4H3m7-4v8h1a3 3 0 0 0 3-3v-2a3 3 0 0 0-3-3Zm7 8v-8h4m-4 4h3"/></symbol><symbol id="i-device" viewBox="0 0 24 24"><path d="M5 3h14v18H5ZM5 7h14M15 14a3 3 0 1 1-6 0 3 3 0 1 1 6 0Z"/></symbol><symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 20V4h7l2 3h9v4H7l-4 9Zm0 0h10m3-2h5m-2.5-2.5v5"/></symbol><symbol id="i-shield" viewBox="0 0 24 24"><path d="M4 6l8-3 8 3v5q0 6-8 10-8-4-8-10ZM2 12h5l3-5 4 10 3-5h5"/></symbol><symbol id="i-timer" viewBox="0 0 24 24"><path d="M20 14a8 8 0 1 1-16 0 8 8 0 1 1 16 0ZM10 2h4m-2 0v4m0 8 3-4m2-2 2-2"/></symbol><symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v13m-6-6 6 6 6-6M3 18v2h18v-2"/></symbol><symbol id="i-wand" viewBox="0 0 24 24"><path d="M3 18 15 6l3 3L6 21ZM12 9l3 3M6 3v4M4 5h4m12 8v4m-2-2h4M20 2v2m-1-1h2"/></symbol><symbol id="i-pin" viewBox="0 0 24 24"><path d="M7 3h10l-2 3v5l4 4v1H5v-1l4-4V6ZM12 16v6"/></symbol><symbol id="i-unpin" viewBox="0 0 24 24"><path d="M10 3h7l-2 3v5M9 9v2l-4 4v1h11M12 16v6M3 3l18 18"/></symbol><symbol id="i-pencil" viewBox="0 0 24 24"><path d="M4 15 16 3a2 2 0 0 1 3 0l2 2a2 2 0 0 1 0 3L9 20l-6 1ZM14 5l5 5M4 15l5 5"/></symbol><symbol id="i-archive" viewBox="0 0 24 24"><path d="M3 4h18v5H3zM5 9v11h14V9m-9 4h4"/></symbol><symbol id="i-unarchive" viewBox="0 0 24 24"><path d="M3 3h18v4H3zM5 7v13h14V7m-7 10v-7m-3 3 3-3 3 3"/></symbol><symbol id="i-checkbox-off" viewBox="0 0 24 24"><path d="M5 3h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2V5q0-2 2-2Z"/></symbol><symbol id="i-checkbox-on" viewBox="0 0 24 24"><path d="M5 3h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2V5q0-2 2-2Z M7 12l3 3 7-7"/></symbol></svg><div class="g"><div class="cap"><b>1 · Rê chuột vào tin đã gửi</b><p>Bút chì hiện bên trái tin. Bàn phím cũng tới được nút này.</p></div><div class="cap"><b>2 · Đang sửa</b><p>Nội dung cũ trở lại ô nhập. Esc hoặc Hủy trả lại chữ đang gõ dở trước đó.</p></div><div class="cap"><b>3 · Sau khi gửi</b><p>Tin mới nằm cuối cuộc trò chuyện. Tin cũ và câu trả lời của nó vẫn còn, có chữ “Đã sửa”.</p></div><div class="sample dark"><div class="shell"><div class="tabs" aria-hidden="true"><span><svg aria-hidden="true" class="icon-device"><use href="#i-device"/></svg></span><span><svg aria-hidden="true" class="icon-folder"><use href="#i-folder"/></svg></span><span><svg aria-hidden="true" class="icon-shield"><use href="#i-shield"/></svg></span><span><svg aria-hidden="true" class="icon-timer"><use href="#i-timer"/></svg></span><span><svg aria-hidden="true" class="icon-download"><use href="#i-download"/></svg></span><span class="ai"><svg aria-hidden="true" class="icon-wand"><use href="#i-wand"/></svg>AI</span></div><div class="ap-panel"><div class="ap-head"><b><svg aria-hidden="true" class="icon-spark"><use href="#i-spark"/></svg>Island AI</b><span class="action "><svg aria-hidden="true" class="icon-history"><use href="#i-history"/></svg>Lịch sử</span><span class="action "><svg aria-hidden="true" class="icon-plus"><use href="#i-plus"/></svg>Cuộc mới</span><span class="tool " role="img" aria-label="Cài đặt"><svg aria-hidden="true" class="icon-gear"><use href="#i-gear"/></svg></span></div><div class="ap-body"><div class="qrow"><span class="answer-action edit on"><svg aria-hidden="true" class="icon-pencil"><use href="#i-pencil"/></svg><i class="tipx">Sửa tin</i></span><div class="ap-question">Bây giờ là mấy giờ, ở đâu</div></div><div class="gemini"><svg aria-hidden="true" class="icon-spark"><use href="#i-spark"/></svg>Gemini</div><div class="reply">Bây giờ là 10:06, thứ Bảy 26/12/2026.</div><div class="answer-actions" role="group"><span class="answer-action"><svg aria-hidden="true" class="icon-copy"><use href="#i-copy"/></svg></span><span class="answer-action"><svg aria-hidden="true" class="icon-thumb-up"><use href="#i-thumb-up"/></svg></span><span class="answer-action"><svg aria-hidden="true" class="icon-thumb-down"><use href="#i-thumb-down"/></svg></span><span class="answer-time">10:06 · 6 giây</span></div></div><div class="dock"><div class="ap-input "><div class="draft hint">Nhập câu hỏi tiếp theo…</div><div class="ap-tools"><span class="tool add"><svg aria-hidden="true" class="icon-plus"><use href="#i-plus"/></svg></span><span class="tool model">Hydrogen · Medium<svg aria-hidden="true" class="icon-caret"><use href="#i-caret"/></svg></span><span class="tool review">Ask Review<svg aria-hidden="true" class="icon-caret"><use href="#i-caret"/></svg></span><span class="tool mic"><svg aria-hidden="true" class="icon-mic"><use href="#i-mic"/></svg></span><span class="tool send disabled"><svg aria-hidden="true" class="icon-arrow"><use href="#i-arrow"/></svg></span></div></div></div></div></div></div><div class="sample dark"><div class="shell"><div class="tabs" aria-hidden="true"><span><svg aria-hidden="true" class="icon-device"><use href="#i-device"/></svg></span><span><svg aria-hidden="true" class="icon-folder"><use href="#i-folder"/></svg></span><span><svg aria-hidden="true" class="icon-shield"><use href="#i-shield"/></svg></span><span><svg aria-hidden="true" class="icon-timer"><use href="#i-timer"/></svg></span><span><svg aria-hidden="true" class="icon-download"><use href="#i-download"/></svg></span><span class="ai"><svg aria-hidden="true" class="icon-wand"><use href="#i-wand"/></svg>AI</span></div><div class="ap-panel"><div class="ap-head"><b><svg aria-hidden="true" class="icon-spark"><use href="#i-spark"/></svg>Island AI</b><span class="action "><svg aria-hidden="true" class="icon-history"><use href="#i-history"/></svg>Lịch sử</span><span class="action "><svg aria-hidden="true" class="icon-plus"><use href="#i-plus"/></svg>Cuộc mới</span><span class="tool " role="img" aria-label="Cài đặt"><svg aria-hidden="true" class="icon-gear"><use href="#i-gear"/></svg></span></div><div class="ap-body"><div class="qrow"><div class="ap-question src">Bây giờ là mấy giờ, ở đâu</div></div><div class="gemini"><svg aria-hidden="true" class="icon-spark"><use href="#i-spark"/></svg>Gemini</div><div class="reply">Bây giờ là 10:06, thứ Bảy 26/12/2026.</div><div class="answer-actions" role="group"><span class="answer-action"><svg aria-hidden="true" class="icon-copy"><use href="#i-copy"/></svg></span><span class="answer-action"><svg aria-hidden="true" class="icon-thumb-up"><use href="#i-thumb-up"/></svg></span><span class="answer-action"><svg aria-hidden="true" class="icon-thumb-down"><use href="#i-thumb-down"/></svg></span><span class="answer-time">10:06 · 6 giây</span></div></div><div class="dock"><div class="running">Đang sửa tin đã gửi<span class="action accent">Hủy</span></div><div class="ap-input focused"><div class="draft ">Bây giờ là mấy giờ ở Tokyo</div><div class="ap-tools"><span class="tool add"><svg aria-hidden="true" class="icon-plus"><use href="#i-plus"/></svg></span><span class="tool model">Hydrogen · Medium<svg aria-hidden="true" class="icon-caret"><use href="#i-caret"/></svg></span><span class="tool review">Ask Review<svg aria-hidden="true" class="icon-caret"><use href="#i-caret"/></svg></span><span class="tool mic"><svg aria-hidden="true" class="icon-mic"><use href="#i-mic"/></svg></span><span class="tool send "><svg aria-hidden="true" class="icon-arrow"><use href="#i-arrow"/></svg></span></div></div></div></div></div></div><div class="sample dark"><div class="shell"><div class="tabs" aria-hidden="true"><span><svg aria-hidden="true" class="icon-device"><use href="#i-device"/></svg></span><span><svg aria-hidden="true" class="icon-folder"><use href="#i-folder"/></svg></span><span><svg aria-hidden="true" class="icon-shield"><use href="#i-shield"/></svg></span><span><svg aria-hidden="true" class="icon-timer"><use href="#i-timer"/></svg></span><span><svg aria-hidden="true" class="icon-download"><use href="#i-download"/></svg></span><span class="ai"><svg aria-hidden="true" class="icon-wand"><use href="#i-wand"/></svg>AI</span></div><div class="ap-panel"><div class="ap-head"><b><svg aria-hidden="true" class="icon-spark"><use href="#i-spark"/></svg>Island AI</b><span class="action "><svg aria-hidden="true" class="icon-history"><use href="#i-history"/></svg>Lịch sử</span><span class="action "><svg aria-hidden="true" class="icon-plus"><use href="#i-plus"/></svg>Cuộc mới</span><span class="tool " role="img" aria-label="Cài đặt"><svg aria-hidden="true" class="icon-gear"><use href="#i-gear"/></svg></span></div><div class="ap-body"><div class="qrow e"><div class="ap-question">Bây giờ là mấy giờ, ở đâu</div></div><div class="edited">Đã sửa</div><div class="gemini"><svg aria-hidden="true" class="icon-spark"><use href="#i-spark"/></svg>Gemini</div><div class="reply">Bây giờ là 10:06, thứ Bảy 26/12/2026.</div><div class="answer-actions" role="group"><span class="answer-action"><svg aria-hidden="true" class="icon-copy"><use href="#i-copy"/></svg></span><span class="answer-action"><svg aria-hidden="true" class="icon-thumb-up"><use href="#i-thumb-up"/></svg></span><span class="answer-action"><svg aria-hidden="true" class="icon-thumb-down"><use href="#i-thumb-down"/></svg></span><span class="answer-time">10:06 · 6 giây</span></div><div class="qrow n"><div class="ap-question">Bây giờ là mấy giờ ở Tokyo</div></div></div><div class="dock"><div class="ap-input "><div class="draft hint">Nhập câu hỏi tiếp theo…</div><div class="ap-tools"><span class="tool add"><svg aria-hidden="true" class="icon-plus"><use href="#i-plus"/></svg></span><span class="tool model">Hydrogen · Medium<svg aria-hidden="true" class="icon-caret"><use href="#i-caret"/></svg></span><span class="tool review">Ask Review<svg aria-hidden="true" class="icon-caret"><use href="#i-caret"/></svg></span><span class="tool mic"><svg aria-hidden="true" class="icon-mic"><use href="#i-mic"/></svg></span><span class="tool send disabled"><svg aria-hidden="true" class="icon-arrow"><use href="#i-arrow"/></svg></span></div></div></div></div></div></div><div class="sample light"><div class="shell"><div class="tabs" aria-hidden="true"><span><svg aria-hidden="true" class="icon-device"><use href="#i-device"/></svg></span><span><svg aria-hidden="true" class="icon-folder"><use href="#i-folder"/></svg></span><span><svg aria-hidden="true" class="icon-shield"><use href="#i-shield"/></svg></span><span><svg aria-hidden="true" class="icon-timer"><use href="#i-timer"/></svg></span><span><svg aria-hidden="true" class="icon-download"><use href="#i-download"/></svg></span><span class="ai"><svg aria-hidden="true" class="icon-wand"><use href="#i-wand"/></svg>AI</span></div><div class="ap-panel"><div class="ap-head"><b><svg aria-hidden="true" class="icon-spark"><use href="#i-spark"/></svg>Island AI</b><span class="action "><svg aria-hidden="true" class="icon-history"><use href="#i-history"/></svg>Lịch sử</span><span class="action "><svg aria-hidden="true" class="icon-plus"><use href="#i-plus"/></svg>Cuộc mới</span><span class="tool " role="img" aria-label="Cài đặt"><svg aria-hidden="true" class="icon-gear"><use href="#i-gear"/></svg></span></div><div class="ap-body"><div class="qrow"><span class="answer-action edit on"><svg aria-hidden="true" class="icon-pencil"><use href="#i-pencil"/></svg><i class="tipx">Sửa tin</i></span><div class="ap-question">Bây giờ là mấy giờ, ở đâu</div></div><div class="gemini"><svg aria-hidden="true" class="icon-spark"><use href="#i-spark"/></svg>Gemini</div><div class="reply">Bây giờ là 10:06, thứ Bảy 26/12/2026.</div><div class="answer-actions" role="group"><span class="answer-action"><svg aria-hidden="true" class="icon-copy"><use href="#i-copy"/></svg></span><span class="answer-action"><svg aria-hidden="true" class="icon-thumb-up"><use href="#i-thumb-up"/></svg></span><span class="answer-action"><svg aria-hidden="true" class="icon-thumb-down"><use href="#i-thumb-down"/></svg></span><span class="answer-time">10:06 · 6 giây</span></div></div><div class="dock"><div class="ap-input "><div class="draft hint">Nhập câu hỏi tiếp theo…</div><div class="ap-tools"><span class="tool add"><svg aria-hidden="true" class="icon-plus"><use href="#i-plus"/></svg></span><span class="tool model">Hydrogen · Medium<svg aria-hidden="true" class="icon-caret"><use href="#i-caret"/></svg></span><span class="tool review">Ask Review<svg aria-hidden="true" class="icon-caret"><use href="#i-caret"/></svg></span><span class="tool mic"><svg aria-hidden="true" class="icon-mic"><use href="#i-mic"/></svg></span><span class="tool send disabled"><svg aria-hidden="true" class="icon-arrow"><use href="#i-arrow"/></svg></span></div></div></div></div></div></div><div class="sample light"><div class="shell"><div class="tabs" aria-hidden="true"><span><svg aria-hidden="true" class="icon-device"><use href="#i-device"/></svg></span><span><svg aria-hidden="true" class="icon-folder"><use href="#i-folder"/></svg></span><span><svg aria-hidden="true" class="icon-shield"><use href="#i-shield"/></svg></span><span><svg aria-hidden="true" class="icon-timer"><use href="#i-timer"/></svg></span><span><svg aria-hidden="true" class="icon-download"><use href="#i-download"/></svg></span><span class="ai"><svg aria-hidden="true" class="icon-wand"><use href="#i-wand"/></svg>AI</span></div><div class="ap-panel"><div class="ap-head"><b><svg aria-hidden="true" class="icon-spark"><use href="#i-spark"/></svg>Island AI</b><span class="action "><svg aria-hidden="true" class="icon-history"><use href="#i-history"/></svg>Lịch sử</span><span class="action "><svg aria-hidden="true" class="icon-plus"><use href="#i-plus"/></svg>Cuộc mới</span><span class="tool " role="img" aria-label="Cài đặt"><svg aria-hidden="true" class="icon-gear"><use href="#i-gear"/></svg></span></div><div class="ap-body"><div class="qrow"><div class="ap-question src">Bây giờ là mấy giờ, ở đâu</div></div><div class="gemini"><svg aria-hidden="true" class="icon-spark"><use href="#i-spark"/></svg>Gemini</div><div class="reply">Bây giờ là 10:06, thứ Bảy 26/12/2026.</div><div class="answer-actions" role="group"><span class="answer-action"><svg aria-hidden="true" class="icon-copy"><use href="#i-copy"/></svg></span><span class="answer-action"><svg aria-hidden="true" class="icon-thumb-up"><use href="#i-thumb-up"/></svg></span><span class="answer-action"><svg aria-hidden="true" class="icon-thumb-down"><use href="#i-thumb-down"/></svg></span><span class="answer-time">10:06 · 6 giây</span></div></div><div class="dock"><div class="running">Đang sửa tin đã gửi<span class="action accent">Hủy</span></div><div class="ap-input focused"><div class="draft ">Bây giờ là mấy giờ ở Tokyo</div><div class="ap-tools"><span class="tool add"><svg aria-hidden="true" class="icon-plus"><use href="#i-plus"/></svg></span><span class="tool model">Hydrogen · Medium<svg aria-hidden="true" class="icon-caret"><use href="#i-caret"/></svg></span><span class="tool review">Ask Review<svg aria-hidden="true" class="icon-caret"><use href="#i-caret"/></svg></span><span class="tool mic"><svg aria-hidden="true" class="icon-mic"><use href="#i-mic"/></svg></span><span class="tool send "><svg aria-hidden="true" class="icon-arrow"><use href="#i-arrow"/></svg></span></div></div></div></div></div></div><div class="sample light"><div class="shell"><div class="tabs" aria-hidden="true"><span><svg aria-hidden="true" class="icon-device"><use href="#i-device"/></svg></span><span><svg aria-hidden="true" class="icon-folder"><use href="#i-folder"/></svg></span><span><svg aria-hidden="true" class="icon-shield"><use href="#i-shield"/></svg></span><span><svg aria-hidden="true" class="icon-timer"><use href="#i-timer"/></svg></span><span><svg aria-hidden="true" class="icon-download"><use href="#i-download"/></svg></span><span class="ai"><svg aria-hidden="true" class="icon-wand"><use href="#i-wand"/></svg>AI</span></div><div class="ap-panel"><div class="ap-head"><b><svg aria-hidden="true" class="icon-spark"><use href="#i-spark"/></svg>Island AI</b><span class="action "><svg aria-hidden="true" class="icon-history"><use href="#i-history"/></svg>Lịch sử</span><span class="action "><svg aria-hidden="true" class="icon-plus"><use href="#i-plus"/></svg>Cuộc mới</span><span class="tool " role="img" aria-label="Cài đặt"><svg aria-hidden="true" class="icon-gear"><use href="#i-gear"/></svg></span></div><div class="ap-body"><div class="qrow e"><div class="ap-question">Bây giờ là mấy giờ, ở đâu</div></div><div class="edited">Đã sửa</div><div class="gemini"><svg aria-hidden="true" class="icon-spark"><use href="#i-spark"/></svg>Gemini</div><div class="reply">Bây giờ là 10:06, thứ Bảy 26/12/2026.</div><div class="answer-actions" role="group"><span class="answer-action"><svg aria-hidden="true" class="icon-copy"><use href="#i-copy"/></svg></span><span class="answer-action"><svg aria-hidden="true" class="icon-thumb-up"><use href="#i-thumb-up"/></svg></span><span class="answer-action"><svg aria-hidden="true" class="icon-thumb-down"><use href="#i-thumb-down"/></svg></span><span class="answer-time">10:06 · 6 giây</span></div><div class="qrow n"><div class="ap-question">Bây giờ là mấy giờ ở Tokyo</div></div></div><div class="dock"><div class="ap-input "><div class="draft hint">Nhập câu hỏi tiếp theo…</div><div class="ap-tools"><span class="tool add"><svg aria-hidden="true" class="icon-plus"><use href="#i-plus"/></svg></span><span class="tool model">Hydrogen · Medium<svg aria-hidden="true" class="icon-caret"><use href="#i-caret"/></svg></span><span class="tool review">Ask Review<svg aria-hidden="true" class="icon-caret"><use href="#i-caret"/></svg></span><span class="tool mic"><svg aria-hidden="true" class="icon-mic"><use href="#i-mic"/></svg></span><span class="tool send disabled"><svg aria-hidden="true" class="icon-arrow"><use href="#i-arrow"/></svg></span></div></div></div></div></div></div></div></body></html>
