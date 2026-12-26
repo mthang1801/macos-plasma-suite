@@ -4,6 +4,7 @@ import QtQuick.Controls as C
 import QtQuick.Templates as T
 import QtQuick.Layouts
 import QtQuick.Window
+import "AiLinks.js" as AiLinks
 import "AiTable.js" as AiTable
 
 Item {
@@ -300,6 +301,7 @@ Item {
     property var pendingCopies: ({})
     property var pendingRatings: ({})
     property var nowFn: function() { return new Date() }
+    property var openUrl: url => Qt.openUrlExternally(url)
     property string todayKey: ""
     property bool skipBackRedirect: false
     property Item tipItem: null
@@ -411,6 +413,16 @@ Item {
             return true
         // Accept exactly the tags emitted by the guest parser.
         return !s.replace(/<\/?(?:b|i)>|<br>|<font face="monospace">|<\/font>/g, "").includes("<")
+    }
+
+    function openLinkTarget(link, targets) {
+        if (typeof openUrl !== "function")
+            return false
+        const url = AiLinks.lookupLink(targets, link)
+        if (url.length === 0)
+            return false
+        openUrl(url)
+        return true
     }
 
     function splitPoint(s, limit) {
@@ -2458,11 +2470,16 @@ Item {
                             Text {
                                 id: proseText
                                 objectName: "blockText"
+                                readonly property bool linkEligible: pRow.isAssistant && model.styled
+                                    && (model.kind === "text" || model.kind === "heading" || model.kind === "list")
+                                readonly property var linkView: linkEligible ? AiLinks.formatStyledLinks(model.body) : null
+                                readonly property bool hasLinks: linkView !== null && linkView.links.length > 0
                                 anchors.left: parent.left
                                 anchors.leftMargin: pRow.isList ? 20 : 0
                                 anchors.right: parent.right
-                                text: model.body
+                                text: hasLinks ? linkView.text : model.body
                                 textFormat: model.styled ? Text.StyledText : Text.PlainText
+                                linkColor: panel.theme.accent
                                 wrapMode: Text.Wrap
                                 font.family: panel.theme.sansFamily
                                 font.pixelSize: panel.theme.bodySize
@@ -2470,7 +2487,17 @@ Item {
                                 lineHeightMode: Text.FixedHeight
                                 lineHeight: panel.theme.bodyLine
                                 color: panel.theme.text
-                                onLinkActivated: {}
+                                onLinkActivated: link => {
+                                    if (proseText.hasLinks)
+                                        panel.openLinkTarget(link, proseText.linkView.links)
+                                }
+
+                                // Hover-only cursor hint so scrolling and flicking keep all mouse events.
+                                HoverHandler {
+                                    objectName: "linkHover"
+                                    enabled: proseText.hasLinks
+                                    cursorShape: proseText.hoveredLink.length > 0 ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                }
                             }
                         }
 

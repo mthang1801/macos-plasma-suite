@@ -96,6 +96,8 @@ The suite scripts know about the tab:
 
 Island formats the answer as it arrives, including headings, lists, tables, code and diffs. The last part can change as more text comes in.
 
+In paragraphs, headings and lists, a Markdown source link shows its label, such as **AccuWeather**. Click the label to open the original HTTP or HTTPS address in your browser. Island makes no request to the site while displaying the answer. **Sao chép** keeps the full address in the Markdown. Links in code and tables stay literal.
+
 | On screen | What it does |
 | --- | --- |
 | **Sao chép** on a code or diff box | Copies the box. It then reads **Đã sao chép** (copied). |

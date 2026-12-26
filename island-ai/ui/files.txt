@@ -17,6 +17,7 @@ AiHistory.js
 AiHistory.qml
 AiHistoryBar.qml
 AiHistoryRow.qml
+AiLinks.js
 AiMentionPopup.qml
 AiMenu.qml
 AiMenuEntry.qml
