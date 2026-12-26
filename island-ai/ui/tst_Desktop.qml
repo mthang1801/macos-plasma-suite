@@ -1125,7 +1125,7 @@ Item {
             c.text = "Câu một"
             chat.submit()
             compare(c.text, "Câu một")
-            chat.composing = true
+            chat.preedit = "gõ"
             scene.errorFor = { "turn:": "com.macosglass.IslandAI1.Error.ConsentRequired" }
             scene.hold = false
             scene.flushHeld()
@@ -1135,7 +1135,8 @@ Item {
                 Turn: { Token: token, State: "sent" } })
             chat.acceptShareNotice(false)
             tryVerify(() => requests("turn").length === 2 && !chat.pending)
-            chat.composing = false
+            chat.preedit = ""
+            wait(0)
             compare(c.text, "")
             compare(AiDraft.get("chat-a").text, "")
         }
@@ -1178,7 +1179,7 @@ Item {
             compare(c.text, d.second ? "" : "Câu một")
             if (d.second)
                 c.insert(0, "hai")
-            chat.composing = true
+            chat.preedit = d.edit || "gõ"
             scene.errorFor = { "turn:": "com.macosglass.IslandAI1.Error." + d.error }
             scene.hold = false
             scene.flushHeld()
@@ -1191,7 +1192,8 @@ Item {
                 compare(c.text, d.second ? "hai" : "Câu một")
                 if (d.edit)
                     c.insert(c.text.length, d.edit)
-                chat.composing = false
+                chat.preedit = ""
+                wait(0)
                 const want = d.second ? "Câu một\n\nhai" + d.edit : "Câu một" + d.edit
                 compare(c.text, want)
                 compare(AiDraft.get("chat-a").text, want)
@@ -1211,7 +1213,8 @@ Item {
             compare(c.text, d.second ? "hai" : "Câu một")
             if (d.edit)
                 c.insert(c.text.length, d.edit)
-            chat.composing = false
+            chat.preedit = ""
+            wait(0)
             if (d.endFirst) {
                 compare(c.text, "")
                 compare(AiDraft.get("chat-a").text, "")
@@ -1477,7 +1480,7 @@ Item {
             composerOf(chat).text = ime ? (d.tag === "first" ? "" : "xin ") : "xin chào"
             if (ime) {
                 chat.preedit = "chào"
-                chat.composing = true
+                compare(chat.composing, true)
             }
             scene.world = Object.assign({}, scene.world, { State: "idle",
                 Chat: d.tag === "assigned" ? "chat-n" : "chat-a",
@@ -1498,7 +1501,7 @@ Item {
                 compare(composerOf(chat).text, d.tag === "first" ? "" : "xin ")
                 composerOf(chat).text += "chào"
                 chat.preedit = ""
-                chat.composing = false
+                wait(0)
             }
             const want = "Câu một\n\n" + (d.tag === "first" ? "chào" : "xin chào")
             compare(composerOf(chat).text, want)

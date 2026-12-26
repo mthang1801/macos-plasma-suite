@@ -20,6 +20,7 @@ AiPopup {
     signal modelChosen(string value, string name, bool isCurrent)
     signal effortChosen(string value, string name, bool isCurrent)
     signal defaultChosen()
+    signal pointerChosen()
     signal closedByUser()
 
     readonly property int modelCount: Array.isArray(modelList) ? modelList.length : 0
@@ -489,7 +490,10 @@ AiPopup {
                     id: rowMouse
                     anchors.fill: parent
                     hoverEnabled: true
-                    onClicked: popup.chooseModel(rowRect.index)
+                    onClicked: {
+                        popup.chooseModel(rowRect.index)
+                        popup.pointerChosen()
+                    }
                 }
             }
         }
@@ -600,7 +604,10 @@ AiPopup {
                     id: cellMouse
                     anchors.fill: parent
                     hoverEnabled: true
-                    onClicked: popup.chooseEffort(cellRect.modelData.index)
+                    onClicked: {
+                        popup.chooseEffort(cellRect.modelData.index)
+                        popup.pointerChosen()
+                    }
                 }
             }
         }
@@ -639,7 +646,10 @@ AiPopup {
             id: resetMouse
             anchors.fill: parent
             hoverEnabled: true
-            onClicked: popup.chooseDefault()
+            onClicked: {
+                popup.chooseDefault()
+                popup.pointerChosen()
+            }
         }
     }
 }

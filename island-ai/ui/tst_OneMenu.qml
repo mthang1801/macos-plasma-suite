@@ -307,6 +307,31 @@ Item {
             compare(review.pressed, false)
         }
 
+        function test_choice_focus_data() {
+            return [{ tag: "auto", of: "review", name: "aiReviewAuto" },
+                    { tag: "model", of: "model", name: "aiModelRow" },
+                    { tag: "effort", of: "model", name: "aiEffortCell" },
+                    { tag: "reset", of: "model", name: "aiModelReset" },
+                    { tag: "review-key", of: "review" }, { tag: "model-key", of: "model" }]
+        }
+
+        function test_choice_focus(d) {
+            load(368, 350)
+            composer().forceActiveFocus()
+            if (d.name) {
+                open(d.of)
+                mouseClick(row(d.of, d.name))
+            } else {
+                byKey(d.of)
+                keyClick(Qt.Key_Down)
+                keyClick(Qt.Key_Return)
+            }
+            tryCompare(menu(d.of), "visible", false, 500)
+            if (d.of === "review")
+                compare(chat.autoDemo, true)
+            compare((d.name ? composer() : button(d.of)).activeFocus, true)
+        }
+
         function test_keys_go_on_from_the_row_under_the_pointer() {
             load(368, 350)
             const review = button("review")

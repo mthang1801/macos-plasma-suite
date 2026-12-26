@@ -786,6 +786,14 @@ Item {
             compare(composer.cursorPosition, 2)
         }
 
+        Component {
+            id: synchronousInput
+            QtObject {
+                property bool inputMethodComposing: true
+                property string preeditText: "đâu"
+            }
+        }
+
         function test_enter_during_ime_commits_and_sends_once_data() {
             return [
                 { tag: "return-preedit-first", key: Qt.Key_Return, order: "preedit-first" },
@@ -802,44 +810,37 @@ Item {
             chat.phase = "ready"
             chat.transportEnabled = true
             composer.forceActiveFocus()
-            verify(typeof composer.handleEnter === "function", "composer must expose shared handleEnter(event, composing)")
+            verify(typeof composer.handleEnter === "function", "composer must expose shared handleEnter(event)")
 
             const want = "Bây giờ là mấy giờ, ở đâu"
-            if (data.order === "already-emptied") {
+            composer.text = "Bây giờ là mấy giờ, ở "
+            composer.cursorPosition = composer.text.length
+            const ime = synchronousInput.createObject(chat)
+            chat.composerInput = ime
+            chat.commitInput = () => {
+                if (data.order === "already-emptied")
+                    ime.preeditText = ""
+                verify(chat.sendWanted.length > 0, "Enter during IME must arm sendWanted like pressSend")
+                compare(scene.sentRequests.length, 0, "must wait until composition ends before sending")
                 composer.text = want
                 composer.cursorPosition = want.length
-                chat.preedit = ""
-            } else {
-                composer.text = "Bây giờ là mấy giờ, ở "
-                composer.cursorPosition = composer.text.length
-                chat.preedit = "đâu"
+                if (data.order === "preedit-first") {
+                    ime.preeditText = ""
+                    compare(scene.sentRequests.length, 0, "must still wait while composing is true")
+                }
+                ime.inputMethodComposing = false
+                ime.preeditText = ""
             }
-            chat.composing = true
             scene.queuedReplies = [{ fn: function(req) {
                 const tok = JSON.parse(req.slice(5)).Token
                 return { isError: false, value: JSON.stringify({ State: "streaming", Model: "fixture", Used: 1, Turn: { Token: tok, State: "sent" } }) }
             } }]
 
             const ev = { key: data.key, modifiers: 0, accepted: false, isAutoRepeat: false }
-            composer.handleEnter(ev, true)
+            composer.handleEnter(ev)
             compare(ev.accepted, true, "Enter during IME must accept " + data.tag + " so no newline is inserted")
-            verify(chat.sendWanted.length > 0, "Enter during IME must arm sendWanted like pressSend")
-            compare(scene.sentRequests.length, 0, "must wait until composition ends before sending")
-
-            if (data.order === "preedit-first") {
-                composer.text = want
-                composer.cursorPosition = want.length
-                chat.preedit = ""
-                compare(scene.sentRequests.length, 0, "must still wait while composing is true")
-                chat.composing = false
-            } else if (data.order === "composing-first") {
-                composer.text = want
-                composer.cursorPosition = want.length
-                chat.composing = false
-                chat.preedit = ""
-            } else {
-                chat.composing = false
-            }
+            compare(ime.inputMethodComposing, false)
+            compare(chat.sendWanted, "")
 
             tryCompare(chat, "pending", false, 2000)
             compare(scene.sentRequests.length, 1, "one Enter during IME must send exactly once")
@@ -858,24 +859,31 @@ Item {
             composer.text = "Đang "
             composer.cursorPosition = composer.text.length
             chat.preedit = "gõ"
-            chat.composing = true
+            compare(chat.composing, true)
 
-            // Shift+Enter inserts a line break and does not arm send.
+            // A synchronous commit leaves the newline to TextEdit.
+            chat.commitInput = () => {
+                composer.insert(composer.cursorPosition, chat.preedit)
+                chat.preedit = ""
+            }
             let ev = { key: Qt.Key_Return, modifiers: Qt.ShiftModifier, accepted: true, isAutoRepeat: false }
-            composer.handleEnter(ev, true)
+            composer.handleEnter(ev)
             compare(ev.accepted, false, "Shift+Enter while composing must stay unaccepted")
             compare(chat.sendWanted, "")
 
+            compare(composer.text, "Đang gõ")
+            composer.text = "Đang "
+            chat.preedit = "gõ"
             // Auto-repeat is swallowed and does not send.
             ev = { key: Qt.Key_Return, modifiers: 0, accepted: false, isAutoRepeat: true }
-            composer.handleEnter(ev, true)
+            composer.handleEnter(ev)
             compare(ev.accepted, true, "auto-repeat Enter while composing must be accepted")
             compare(chat.sendWanted, "")
 
             // Open @ mention popup leaves Enter unaccepted and does not send.
             chat.mentionOpen = true
             ev = { key: Qt.Key_Return, modifiers: 0, accepted: true, isAutoRepeat: false }
-            composer.handleEnter(ev, true)
+            composer.handleEnter(ev)
             compare(ev.accepted, false, "Enter while composing with open @ list must stay unaccepted")
             compare(chat.sendWanted, "")
             chat.mentionOpen = false
@@ -883,14 +891,14 @@ Item {
             // Inactive tab swallows Enter and does not send.
             chat.visible = false
             ev = { key: Qt.Key_Return, modifiers: 0, accepted: false, isAutoRepeat: false }
-            composer.handleEnter(ev, true)
+            composer.handleEnter(ev)
             compare(ev.accepted, true, "Enter on inactive tab must be accepted")
             compare(chat.sendWanted, "")
             chat.visible = true
 
             composer.text = "Đang gõ"
             chat.preedit = ""
-            chat.composing = false
+            compare(chat.composing, false)
             wait(20)
             compare(scene.sentRequests.filter(r => r.indexOf("turn:") === 0).length, 0)
         }

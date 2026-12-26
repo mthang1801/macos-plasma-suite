@@ -5649,6 +5649,16 @@ Item {
             return scene.sentRequests.filter(r => r.indexOf("turn:") === 0).map(r => JSON.parse(r.slice(5)).Text)
         }
 
+        // Hold the cursor reset event to exercise cancellation while it is pending.
+        Component {
+            id: delayedInput
+            QtObject {
+                property bool inputMethodComposing: true
+                property string preeditText: ""
+                property int cursorPosition: -1
+            }
+        }
+
         function composingChat(text, preedit) {
             const chat = loadChat(false)
             chat.transportEnabled = true
@@ -5658,8 +5668,8 @@ Item {
             tryCompare(chat, "pending", false, 2000)
             composer.text = text
             composer.cursorPosition = text.length
-            chat.preedit = preedit
-            chat.composing = true
+            chat.composerInput = delayedInput.createObject(chat, { preeditText: preedit })
+            compare(chat.composing, preedit.length > 0)
             waitForPolish(popupLayout)
             scene.sentRequests = []
             scene.queuedReplies = standInBroker(1, "chat-a", [])
@@ -5669,8 +5679,9 @@ Item {
         // What an input method does when it commits.
         function commit(chat, text) {
             findComposer(chat, []).text = text
-            chat.preedit = ""
-            chat.composing = false
+            chat.composerInput.preeditText = ""
+            chat.composerInput.inputMethodComposing = false
+            wait(0)
         }
 
         function test_send_while_composing_goes_once_when_the_composition_ends_data() {
@@ -5700,7 +5711,7 @@ Item {
                                      { Turn: { Token: token, State: "sent" } }) }]
             chat.pollNow()
             tryVerify(() => !chat.pending && AiDraft.sent === null, 2000)
-            chat.composing = true
+            chat.composerInput.preeditText = "câu sau"
             commit(chat, "câu sau")
             wait(50)
             compare(turnsSent(), [d.want])
@@ -5737,7 +5748,7 @@ Item {
             } else {
                 mouseClick(findByName(chat, "aiSend", [], false))
                 if (d.tag === "types-on") {
-                    chat.preedit = "chào b"
+                    chat.composerInput.preeditText = "chào b"
                 } else if (d.tag === "stop") {
                     chat.requestStop()
                     tryVerify(() => !chat.pending, 2000)
@@ -5762,7 +5773,7 @@ Item {
             wait(50)
             compare(turnsSent(), [])
             // Nor does a later composition bring it back, even to the same screen.
-            chat.composing = true
+            chat.composerInput.preeditText = "câu sau"
             commit(chat, d.tag === "another-chat" ? composer.text : "chào")
             wait(50)
             compare(turnsSent(), [])
@@ -5839,7 +5850,7 @@ Item {
 
         function test_press_and_release_with_a_change_between(d) {
             const chat = composingChat("xin chào", "")
-            chat.composing = false
+            compare(chat.composing, false)
             const sendBtn = findByName(chat, "aiSend", [], false)
             if (d.was)
                 showOnScreen(chat, 1, "chat-a", null, d.was)
@@ -5906,7 +5917,7 @@ Item {
 
         function test_send_by_keyboard(d) {
             const chat = composingChat("xin chào", "")
-            chat.composing = false
+            compare(chat.composing, false)
             const sendBtn = findByName(chat, "aiSend", [], false)
             verify(sendBtn.activeFocusOnTab)
             sendBtn.forceActiveFocus(Qt.TabFocusReason)
@@ -5942,7 +5953,7 @@ Item {
             scene.sentRequests = []
             scene.queuedReplies = standInBroker(1, d.chatId, ["com.macosglass.IslandAI1.Error.ConsentRequired"])
             chat.submit()
-            chat.composing = true
+            chat.preedit = "thêm"
             scene.holdReplies = false
             scene.flushHeldReplies()
             tryVerify(() => !chat.pending && chat.shareNoticeOpen, 2000)
@@ -6130,14 +6141,15 @@ Item {
             chat.submit()
             tryVerify(() => !chat.pending && tok.length > 0, 2000)
 
-            chat.composing = true
+            chat.preedit = "thêm"
             scene.queuedReplies = [{ isError: false, value: pollViewReply("ready", 1, "", "0:0", null) }]
             chat.reconnect()
             tryVerify(() => !chat.pending && chat.viewNo === 1, 2000)
             compare(composer.text, "", "a reply must not rewrite a composing composer")
             compare(findByName(chat, "pendingUserBubble", [], false), null)
             composer.text = "thêm"
-            chat.composing = false
+            chat.preedit = ""
+            wait(0)
             compare(composer.text, "Câu\n\nthêm", "the committed word must stay")
             compare(AiDraft.get("new").text, "Câu\n\nthêm")
             compare(AiDraft.sent, null)
@@ -6159,7 +6171,7 @@ Item {
             chat.phase = "ready"
             chat.submit()
             tryVerify(() => !chat.pending && tokA.length > 0, 2000)
-            chat.composing = true
+            chat.preedit = "thêm"
             scene.queuedReplies = [{ isError: false, value: turnReply("done", { poll: true, view: 2, chat: "chat-a", token: tokA }) }]
             chat.pollNow()
             tryCompare(chat, "pending", false, 2000)
@@ -6169,7 +6181,8 @@ Item {
             ]
             verify(chat.openChat("chat-c"))
             tryVerify(() => !chat.pending && chat.viewedChat === "chat-c", 2000)
-            chat.composing = false
+            chat.preedit = ""
+            wait(0)
             compare(chat.currentDraftKey(), "chat-c")
             compare(composer.text, "")
             compare(AiDraft.get("chat-a").text, "")
@@ -7173,13 +7186,14 @@ Item {
             tryVerify(() => !collectHistoryLoader(chat).active, 1000)
 
             // 3. Pending IME sendWanted is cleared on open and never fires behind history.
-            chat.composing = true
+            chat.preedit = "thêm"
             chat.sendWanted = chat.screenPicture()
             scene.sentRequests = []
             scene.queuedReplies = [{ isError: false, value: historyListJson(rows, { rev: 1 }) }]
             chat.openHistory()
             compare(chat.sendWanted, "", "openHistory must clear pending sendWanted")
-            chat.composing = false
+            chat.preedit = ""
+            wait(0)
             wait(20)
             compare(scene.sentRequests.filter(r => r.indexOf("turn:") === 0).length, 0, "ending IME behind history must not send turn")
             chat.closeHistory(false)
@@ -7989,8 +8003,10 @@ Item {
             compare(turnsSent(), [], "nothing goes while composing")
             // End composing BEFORE clearing preedit.
             composer.text = d.want
-            chat.composing = false
-            chat.preedit = ""
+            chat.composerInput.inputMethodComposing = false
+            compare(chat.composing, true)
+            chat.composerInput.preeditText = ""
+            wait(0)
             tryVerify(() => !chat.pending, 2000)
             compare(turnsSent(), [d.want], "ending composing before clearing preedit must send once with the word once")
         }

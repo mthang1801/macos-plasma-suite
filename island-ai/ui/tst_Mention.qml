@@ -518,17 +518,18 @@ Item {
             verify(allTexts(ment2).indexOf("fresh.pdf") !== -1, "reply matching current query must show")
 
             // IME composition does not close popup and does not send find:.
-            verify(typeof chat2.updateMention === "function", "TrialChat must expose updateMention(composing)")
+            verify(typeof chat2.updateMention === "function", "TrialChat must expose updateMention()")
             scene.sentRequests = []
-            // Qt TestCase cannot synthesize QInputMethodEvent to flip composer.inputMethodComposing.
             comp2.text = "@baon"
             comp2.cursorPosition = 5
-            chat2.updateMention(true)
+            chat2.preedit = "gõ"
+            compare(ment2.composing, true)
             wait(160)
             compare(ment2.opened, true, "composition must keep @ popup open")
             compare(scene.sentRequests.length, 0, "composition must not dispatch find:")
             // Exiting composition schedules find: after debounce.
-            chat2.updateMention(false)
+            chat2.preedit = ""
+            compare(ment2.composing, false)
             compare(scene.sentRequests.length, 0)
             tryVerify(() => scene.sentRequests.length === 1, 500)
             compare(scene.sentRequests[0], "find:baon")
@@ -585,13 +586,15 @@ Item {
                 compare(n.textFormat, Text.PlainText)
 
             // IME composition ignores popup keys.
-            verify(typeof composer.handleMentionKey === "function", "composer must expose handleMentionKey(event, composing)")
+            verify(typeof composer.handleMentionKey === "function", "composer must expose handleMentionKey(event)")
+            chat.preedit = "gõ"
             for (const k of [Qt.Key_Up, Qt.Key_Down, Qt.Key_Return, Qt.Key_Enter, Qt.Key_Tab, Qt.Key_Escape]) {
                 const ev = { key: k, modifiers: 0, accepted: true }
-                composer.handleMentionKey(ev, true)
+                composer.handleMentionKey(ev)
                 compare(ev.accepted, false, "IME composition must not route key " + k + " to popup")
             }
 
+            chat.preedit = ""
             // Down moves to index 1, then Tab picks and removes exact "@bao cao" in middle of sentence.
             scene.sentRequests = []
             scene.queuedReplies = [{ isError: false, value: foldersReply(folders) }]

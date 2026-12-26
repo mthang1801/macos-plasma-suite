@@ -692,7 +692,7 @@ Item {
             c.text = "Đang sửa"
             c.cursorPosition = c.text.length
             if (d.ime)
-                chat.composing = true
+                chat.preedit = " thêm"
 
             chat.serviceOwned = false
             chat.serviceChanged(false)
@@ -701,7 +701,8 @@ Item {
             if (d.ime) {
                 compare(c.text, "Đang sửa", "must not overwrite composing text")
                 c.text = "Đang sửa thêm"
-                chat.composing = false
+                chat.preedit = ""
+                wait(0)
                 compare(c.text, "Đang sửa thêm\n\nNháp để riêng")
             } else {
                 compare(c.text, "Đang sửa\n\nNháp để riêng")
@@ -796,12 +797,12 @@ Item {
             compare(requests("edit-end").length, 0)
 
             // Escape while IME is composing belongs to the IME, not the edit.
-            chat.composing = true
+            chat.preedit = "gõ"
             keyClick(Qt.Key_Escape)
             wait(30)
             verify(find(chat, "aiEditStrip", true) !== null, "Escape while composing must not cancel edit")
             compare(requests("edit-end").length, 0)
-            chat.composing = false
+            chat.preedit = ""
 
             // Plain Escape cancels the edit, gives draft back, keeps composer focused, and does not leak to host.
             scene.hostEscapes = 0
@@ -811,6 +812,271 @@ Item {
             compare(c.cursorPosition, 4)
             compare(c.activeFocus, true, "composer must keep focus after Escape")
             compare(scene.hostEscapes, 0)
+        }
+
+        Component {
+            id: inputEvents
+            QtObject {
+                property bool inputMethodComposing: true
+                property string preeditText: ""
+                property int commits: 0
+                required property var editor
+                property int cursorPosition: editor.cursorPosition
+                onCursorPositionChanged: {
+                    if (cursorPosition !== editor.cursorPosition) {
+                        editor.cursorPosition = cursorPosition
+                        preeditText = ""
+                    }
+                }
+            }
+        }
+
+        function installInput(chat, c, underlined, synchronous) {
+            const ime = inputEvents.createObject(chat, { editor: c })
+            chat.composerInput = ime
+            chat.commitInput = () => {
+                ++ime.commits
+                if (!synchronous)
+                    return
+                const word = ime.preeditText
+                ime.preeditText = ""
+                c.insert(c.cursorPosition, word)
+            }
+            c.forceActiveFocus()
+            c.text = underlined ? "xin  nhé" : "xin chào nhé"
+            c.cursorPosition = underlined ? 4 : 8
+            ime.preeditText = underlined ? "chào" : ""
+            return ime
+        }
+
+        function test_input_method_order_data() {
+            return ["preedit-text-flag", "flag-text-preedit", "text-preedit-sticky"].map(tag => ({ tag }))
+        }
+
+        function test_input_method_order(d) {
+            const chat = loadTab()
+            const c = composerOf(chat)
+            const ime = installInput(chat, c, true, false)
+            scene.editing = { Message: 2 }
+            chat.pollNow()
+            tryVerify(() => !chat.pending && chat.editingMessage === 2)
+            compare(requests("edit:"), [])
+            for (const signal of d.tag.split("-")) {
+                if (signal === "preedit")
+                    ime.preeditText = ""
+                else if (signal === "flag")
+                    ime.inputMethodComposing = false
+                else if (signal === "text")
+                    c.insert(4, "chào")
+                if (ime.preeditText || c.text === "xin  nhé")
+                    compare(requests("edit:"), [], "no reload before both preedit and text settle")
+            }
+            tryCompare(c, "text", "Câu cũ đầu", 500)
+            compare(AiDraft.aside[scene.chatId].text, "xin chào nhé")
+            compare(requests("edit:").length, 1)
+        }
+
+        function test_input_method_mention() {
+            const chat = loadTab()
+            const c = composerOf(chat)
+            const ime = installInput(chat, c, false, false)
+            c.text = "@ba"
+            c.cursorPosition = 3
+            compare(chat.mentionOpen, true)
+            const popup = find(chat, "aiMention", false)
+            ime.preeditText = "o"
+            compare(popup.composing, true)
+            ime.preeditText = ""
+            compare(popup.composing, false)
+            keyClick(Qt.Key_Escape)
+            compare(chat.mentionOpen, false)
+        }
+
+        function test_word_started_while_pencil_pending() {
+            const chat = loadTab()
+            const c = composerOf(chat)
+            scene.hold = true
+            clickPencil(chat, 0)
+            compare(requests("edit:").length, 1)
+            const ime = installInput(chat, c, true, false)
+            scene.hold = false
+            scene.flushHeld()
+            tryVerify(() => !chat.pending)
+            compare(c.text, "xin  nhé", "the reply must not replace a word in progress")
+            compare(c.cursorPosition, 4)
+            compare(chat.editSynced, false)
+            ime.preeditText = ""
+            c.insert(4, "chào")
+            tryCompare(c, "text", "Câu cũ đầu")
+            compare(requests("edit:").length, 1)
+            compare(AiDraft.aside[scene.chatId].text, "xin chào nhé")
+            chat.cancelEdit()
+            tryCompare(c, "text", "xin chào nhé")
+        }
+
+        function test_text_arrives_before_cursor_reset() {
+            const chat = loadTab()
+            const c = composerOf(chat)
+            const ime = installInput(chat, c, true, false)
+            chat.commitInput = () => c.insert(c.cursorPosition, ime.preeditText)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => requests("turn:").length === 1, 500)
+            compare(JSON.parse(requests("turn:")[0].slice(5)).Text, "xin chào nhé")
+            compare(ime.preeditText, "")
+            compare(c.text, "")
+        }
+
+        function test_input_method_send_data() {
+            const rows = []
+            for (const kind of ["new", "follow-up", "correction"])
+                for (const action of ["Return", "Enter", "Send"])
+                    for (const word of ["committed", "underlined"])
+                        for (const method of ["silent", "sync"])
+                            rows.push({ tag: [kind, action, word, method].join("-"), kind, action,
+                                        underlined: word === "underlined", sync: method === "sync" })
+            return rows
+        }
+
+        function test_input_method_send(d) {
+            failOnWarning(/Binding loop|TypeError|ReferenceError/)
+            if (d.kind === "new") {
+                scene.chatId = ""
+                scene.blocks = []
+            }
+            if (d.kind === "correction")
+                scene.brokerState = "streaming"
+            const chat = loadTab()
+            const c = composerOf(chat)
+            const send = find(chat, "aiSend")
+            if (d.kind === "correction") {
+                clickPencil(chat, 0)
+                tryVerify(() => !chat.pending && chat.editSynced)
+                compare(send.showStopButton, true)
+                scene.brokerState = "ready"
+                chat.pollNow()
+                tryVerify(() => !chat.pending && !send.showStopButton)
+            }
+            const ime = installInput(chat, c, d.underlined, d.sync)
+            verify(send.enabled)
+            compare(c.activeFocus, true)
+            scene.sent = []
+            if (d.action === "Send")
+                mouseClick(send)
+            else
+                keyClick(d.action === "Return" ? Qt.Key_Return : Qt.Key_Enter)
+            if (d.underlined && !d.sync) {
+                compare(requests("turn:"), [])
+                compare(ime.preeditText, "chào")
+            } else {
+                compare(requests("turn:").length, 1)
+            }
+            tryVerify(() => !chat.pending && !chat.turnUnsettled && !chat.composing, 500)
+            wait(10)
+            compare(requests("turn:").length, 1, "lit Send must dispatch once without a focus change")
+            const payload = JSON.parse(requests("turn:")[0].slice(5))
+            compare(payload.Text, "xin chào nhé")
+            compare(payload.Chat, scene.chatId)
+            compare(payload.Edits || 0, d.kind === "correction" ? 2 : 0)
+            compare(ime.commits, d.underlined ? 1 : 0)
+            compare(ime.preeditText, "")
+            compare(chat.composing, false)
+            compare(c.text, "")
+            compare(AiDraft.get(chat.currentDraftKey()).text, "")
+        }
+
+        function test_edit_input_method_newline_data() {
+            return [true, false].map(underlined => ({ tag: underlined ? "underlined" : "committed", underlined }))
+        }
+
+        function test_edit_input_method_newline(d) {
+            const chat = loadTab()
+            clickPencil(chat, 0)
+            tryVerify(() => chat.editSynced && !chat.pending)
+            const c = composerOf(chat)
+            const ime = installInput(chat, c, d.underlined, false)
+            keyClick(Qt.Key_Return, Qt.ShiftModifier)
+            tryCompare(c, "text", "xin chào\n nhé", 500)
+            compare(c.cursorPosition, 9)
+            compare(ime.preeditText, "")
+            compare(requests("turn:"), [])
+            verify(chat.editSynced)
+        }
+
+        function test_input_method_leave_data() {
+            return ["pencil", "cancel", "escape", "hide"].map(tag => ({ tag }))
+        }
+
+        function test_input_method_leave(d) {
+            const chat = loadTab()
+            const c = composerOf(chat)
+            const ime = installInput(chat, c, d.tag === "pencil" || d.tag === "hide", false)
+            if (d.tag === "hide") {
+                chat.visible = false
+                compare(ime.preeditText, "")
+                compare(AiDraft.get(scene.chatId).text, "xin chào nhé")
+                compare(AiDraft.get(scene.chatId).cursor, 8)
+                return
+            }
+            clickPencil(chat, 0)
+            tryVerify(() => !chat.pending && !chat.composing, 500)
+            compare(c.text, "Câu cũ đầu")
+            compare(AiDraft.aside[scene.chatId].text, "xin chào nhé")
+            if (d.tag === "cancel") {
+                ime.preeditText = " thêm"
+                mouseClick(find(find(chat, "aiEditStrip"), "aiStripAction"))
+            } else {
+                keyClick(Qt.Key_Escape)
+            }
+            tryVerify(() => !chat.pending && !chat.composing, 500)
+            compare(requests("edit-end").length, 1)
+            compare(ime.preeditText, "")
+            compare(c.text, "xin chào nhé")
+            compare(c.cursorPosition, 8)
+            compare(requests("turn:"), [])
+        }
+
+        function test_changed_while_waiting_data() {
+            return ["send", "shift", "pencil", "cancel", "retyped"].map(tag => ({ tag }))
+        }
+
+        function test_changed_while_waiting(d) {
+            const chat = loadTab()
+            const c = composerOf(chat)
+            if (d.tag === "cancel") {
+                clickPencil(chat, 0)
+                tryVerify(() => chat.editSynced)
+            }
+            const ime = installInput(chat, c, true, false)
+            scene.sent = []
+            if (d.tag === "pencil")
+                clickPencil(chat, 0)
+            else if (d.tag === "cancel")
+                chat.cancelEdit()
+            else
+                keyClick(Qt.Key_Return, d.tag === "shift" ? Qt.ShiftModifier : Qt.NoModifier)
+            compare(ime.commits, 1)
+            verify(chat.sendWanted.length > 0)
+            ime.preeditText = "chào bạn"
+            if (d.tag === "retyped")
+                ime.preeditText = "chào"
+            wait(200)
+            if (d.tag === "retyped") {
+                compare(requests("turn:"), [])
+                compare(ime.preeditText, "chào")
+                compare(c.text, "xin  nhé")
+                compare(chat.sendWanted, "")
+                return
+            }
+            compare(chat.sendWanted, "")
+            compare(c.text, "xin  nhé")
+            compare(ime.preeditText, "chào bạn")
+            c.insert(4, ime.preeditText)
+            ime.preeditText = ""
+            wait(0)
+            compare(c.text, "xin chào bạn nhé")
+            compare(requests("turn:"), [])
+            compare(requests("edit:"), [])
+            compare(requests("edit-end"), [])
         }
 
         function test_enter_sends_edit_once_and_shift_enter_breaks_line() {
@@ -1692,7 +1958,7 @@ Item {
             cB.text = "nháp"
             cB.cursorPosition = 4
             chatB.preedit = " thêm"
-            chatB.composing = true
+            compare(chatB.composing, true)
             clickPencil(chatA, 0)
             tryVerify(() => !chatA.pending && find(chatA, "aiEditStrip", true) !== null, 2000)
             compare(cA.text, "Câu cũ đầu")
@@ -1709,7 +1975,7 @@ Item {
             // B commits the IME word -> its own draft (with committed word) goes aside, then B takes the edit text.
             cB.insert(cB.text.length, " thêm")
             chatB.preedit = ""
-            chatB.composing = false
+            compare(chatB.composing, false)
             tryVerify(() => find(chatB, "aiEditStrip", true) !== null && cB.text === "Câu cũ đầu", 2000)
             compare(AiDraft.aside[scene.chatId].text, "nháp thêm")
             compare(find(chatB, "aiSend", false).enabled, true)
@@ -1925,6 +2191,25 @@ Item {
             return b ? b.mapToItem(list, 0, 0).y : NaN
         }
 
+        function test_reset_before_pencils_return() {
+            failOnWarning(/Unable to assign \[undefined\]|TypeError|ReferenceError|Binding loop/)
+            const chat = setupLongTranscript("end", 366, 350)
+            const panel = panelOf(chat)
+            const list = find(chat, "transcript", false)
+            verify(find(chat, "editMessage", false) !== null)
+            for (let i = 0; i < 20; ++i) {
+                list.positionViewAtIndex(i % scene.blocks.length, ListView.Center)
+                list.forceLayout()
+                panel.acceptPage({ Reset: true, Next: "18:0", Blocks: scene.blocks }, true)
+                chat.serverCanEdit = false
+                chat.serverCanEdit = true
+                list.forceLayout()
+                wait(1)
+            }
+            compare(panel.blockCount, 18)
+            waitForPolish(chat)
+        }
+
         function test_reset_page_during_edit_data() {
             return [
                 { tag: "end-kept", place: "end", drop: "none" },
@@ -1935,6 +2220,7 @@ Item {
         }
 
         function test_reset_page_during_edit(d) {
+            failOnWarning(/Unable to assign \[undefined\]/)
             failOnWarning(/Binding loop|TypeError|ReferenceError/)
             const chat = setupLongTranscript(d.place, 366, 350)
             const panel = panelOf(chat)
@@ -2784,6 +3070,7 @@ Item {
                 { tag: "sent-in-b", action: "send", ime: false, pollBeforeCommit: false },
                 { tag: "pencil-in-b", action: "pencil", ime: false, pollBeforeCommit: false },
                 { tag: "ime-after-cancel", action: "cancel", ime: true, pollBeforeCommit: false },
+                { tag: "ime-after-cancel-preedit-first", action: "cancel", ime: true, clearFirst: true },
                 { tag: "ime-after-cancel-with-poll", action: "cancel", ime: true, pollBeforeCommit: true },
                 { tag: "ime-after-pencil", action: "pencil", ime: true, pollBeforeCommit: false },
                 { tag: "ime-after-pencil-with-poll", action: "pencil", ime: true, pollBeforeCommit: true }
@@ -2816,14 +3103,16 @@ Item {
             tabB.visible = false
 
             if (d.ime) {
-                a.composing = true
+                a.preedit = " VIET THEM"
                 if (d.pollBeforeCommit) {
                     a.pollNow()
                     tryVerify(() => !a.pending, 2000)
                     compare(ca.text, "câu sửa", d.tag + ": poll during IME must not reload composer")
                 }
+                if (d.clearFirst)
+                    a.preedit = ""
                 ca.insert(ca.text.length, " VIET THEM")
-                // While IME is still composing: nothing joined or reloaded under it.
+                // Wait for all signals of the same input event before reloading.
                 compare(ca.text, "câu sửa VIET THEM", d.tag + ": must not join or reload under IME")
                 if (d.action === "pencil") {
                     compare(AiDraft.aside[scene.chatId].text, "nháp", d.tag + ": aside must stay untouched while composing")
@@ -2833,7 +3122,8 @@ Item {
                 }
 
                 // Finish composing -> same join rule applies now.
-                a.composing = false
+                a.preedit = ""
+                wait(0)
                 if (d.action === "pencil") {
                     verify(AiDraft.aside[scene.chatId] !== undefined, d.tag + ": B's edit aside must stay alive")
                     compare(AiDraft.aside[scene.chatId].message, 4)
@@ -3038,6 +3328,7 @@ Item {
         }
 
         function test_reset_page_multipage_during_edit(d) {
+            failOnWarning(/Unable to assign \[undefined\]/)
             failOnWarning(/Binding loop|TypeError|ReferenceError/)
             const mk = (from, n) => {
                 const o = []
@@ -3160,8 +3451,8 @@ Item {
             compare(requests("edit:").length, 0, "poll while opening must not send doomed edit:")
 
             // Finish composing while the turn is still opening -> onComposingChanged calls canTryEditSync(2).
-            chat2.composing = true
-            chat2.composing = false
+            chat2.preedit = "gõ"
+            chat2.preedit = ""
             wait(50)
             compare(requests("edit:").length, 0, "canTryEditSync(!opening) must block sync on composing end while opening")
             compare(chat2.canTryEditSync(2), false)
@@ -3345,7 +3636,7 @@ Item {
                     words.push(w)
                     if (ending()) gone[w] = true
                     c.cursorPosition = c.text.length
-                    if (kind === "ime ") { chat.preedit = w; chat.composing = true; return w }
+                    if (kind === "ime ") { chat.preedit = w; return w }
                     c.insert(c.text.length, w)
                     return w
                 }
@@ -3355,7 +3646,8 @@ Item {
                     const c = composerOf(chat)
                     if (!c.readOnly) c.insert(c.text.length, word)
                     else gone[word] = true
-                    chat.preedit = ""; chat.composing = false; word = ""
+                    chat.preedit = ""; word = ""
+                    wait(0)
                 }
                 const quiet = () => {
                     if (h.slow || word || chat.composing || h.off) return

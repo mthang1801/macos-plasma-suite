@@ -371,18 +371,43 @@ Item {
     readonly property int queuedCount: requestQueue.length
     property string inFlightRequest: ""
     property bool draftReady: false
-    // A property of its own, so that a test can stand in for an input method.
-    property bool composing: composer.inputMethodComposing
-    property string preedit: composer.preeditText
+    // QtTest cannot synthesize a QInputMethodEvent.
+    property var composerInput: composer
+    property var commitInput: () => Qt.inputMethod.commit()
+    // Wayland can keep format attributes after the word has gone.
+    readonly property bool composing: preedit.length > 0
+    property string preedit: composerInput.preeditText
     // What Send was pressed on: a picture of the screen, or "stop".
     property string pressedOn: ""
-    // The picture of a click made while an input method holds a word. It goes
-    // when that ends, if the screen then still shows the same.
     property string sendWanted: ""
+    property var wordAction: null
+    property bool askingCommit: false
+    property string hiddenEcho: ""
+    onPreeditChanged: {
+        // Retyping the same word must not revive an earlier press.
+        if (wordAction && preedit && preedit !== wordAction.word)
+            sendWanted = ""
+    }
+    onSendWantedChanged: {
+        if (!sendWanted) {
+            commitTimeout.stop()
+            wordAction = null
+        }
+    }
     onChatAccessChanged: sendWanted = ""
+    property bool finishPending: false
     onComposingChanged: {
         if (!draftReady || disposed || composing)
             return
+        // The committed text can arrive after preeditTextChanged in the same event.
+        finishPending = true
+        Qt.callLater(finishComposition)
+    }
+
+    function finishComposition() {
+        if (askingCommit || !finishPending || !draftReady || disposed || composing)
+            return
+        finishPending = false
         const wasSent = AiDraft.sent !== null
         if (staleEditPending)
             storeStaleEdit(currentDraftKey(), composer.text, composer.cursorPosition, currentDraftKey() === shownDraftKey)
@@ -410,9 +435,10 @@ Item {
             }
         }
         const wanted = sendWanted
+        const action = wordAction
         sendWanted = ""
-        if (wanted && dockActive && wanted === screenPicture())
-            submit()
+        if (action && action.run && dockActive && wanted === screenPicture())
+            action.run()
     }
 
     function showDraft(res) {
@@ -1654,10 +1680,9 @@ Item {
         closeMention(true)
     }
 
-    function updateMention(composing) {
+    function updateMention() {
         if (!draftReady || disposed || pickingMention)
             return
-        mentionPopup.composing = Boolean(composing)
         if (!canAttach || !transportActive || folderPopup.opened || attachMenu.opened || modelMenu.opened) {
             if (mentionOpen)
                 closeMention(false)
@@ -1727,7 +1752,7 @@ Item {
         if (!disposed && dockActive)
             composer.forceActiveFocus()
         closeMention(false) // what is shown was searched without the new folder
-        updateMention(composer.inputMethodComposing)
+        updateMention()
     }
 
     function acceptMentionSelection() {
@@ -1920,6 +1945,9 @@ Item {
     }
 
     function storeComposerDraft(text, cursor, cursorOnly = false) {
+        // Only a hidden editor can distinguish this echo from deliberate repetition.
+        if (!isShown && hiddenEcho && text === hiddenEcho)
+            return
         const key = currentDraftKey()
         const otherAside = AiDraft.aside[key]
         const loadedHere = editLoadedMessage > 0 && editLoadedChat === key
@@ -1929,7 +1957,7 @@ Item {
         if (staleEdit) {
             if (cursorOnly)
                 return
-            if (composing) {
+            if (composing || finishPending) {
                 staleEditPending = true
                 return
             }
@@ -2030,7 +2058,7 @@ Item {
         if (isEditRequest(inFlightRequest) || editQueued)
             return
         if (composing)
-            Qt.inputMethod.commit()
+            return commitWord(() => requestEdit(msg))
         if (staleEditPending)
             storeStaleEdit(currentDraftKey(), composer.text, composer.cursorPosition, false)
         closeMenus(null)
@@ -2091,7 +2119,7 @@ Item {
         if (turnInFlight || turnHolds || openingTurn)
             return
         if (composing)
-            Qt.inputMethod.commit()
+            return commitWord(() => cancelEdit(restoreFocus))
         if (staleEditPending)
             storeStaleEdit(currentDraftKey(), composer.text, composer.cursorPosition, false)
         closeMenus(null)
@@ -3372,14 +3400,18 @@ Item {
                             chat.editSyncFailed = null
                             chat.editEndReloadPending = false
                             chat.staleEditPending = false
-                            chat.showDraft(AiDraft.applyBeginEdit(chat.viewedChat, chat.editingMessage, s.Editing.Text))
-                            chat.editLoadedMessage = chat.editingMessage
-                            chat.editLoadedChat = chat.viewedChat
-                            chat.editSyncPending = false
-                            if (!chat.composing) {
+                            const edit = AiDraft.applyBeginEdit(chat.viewedChat, chat.editingMessage, s.Editing.Text)
+                            if (chat.composing) {
+                                // A new word started during the request. Keep typing into the aside.
+                                chat.syncDraftState()
+                            } else {
+                                chat.showDraft(edit)
+                                chat.editLoadedMessage = chat.editingMessage
+                                chat.editLoadedChat = chat.viewedChat
                                 composer.deselect()
                                 composer.cursorPosition = composer.text.length
                             }
+                            chat.editSyncPending = false
                             if (focusAfter)
                                 chat.focusComposer()
                         } else {
@@ -3687,22 +3719,72 @@ Item {
     // the text with the composed word in its place.
     function screenPicture() {
         const at = composer.cursorPosition
-        const word = composing ? preedit : ""
         return JSON.stringify([viewNo, composerDraftKey, editingMessage, stagedIds(),
-                               composer.text.slice(0, at) + word + composer.text.slice(at)])
+                               composer.text.slice(0, at) + preedit + composer.text.slice(at)])
     }
 
-    // Nothing but what was pressed on is sent.
-    function pressSend(on) {
-        if (!dockActive)
+    // fcitx can answer on the next event loop turn. Keep only the latest action.
+    Timer {
+        id: commitTimeout
+        interval: 150
+        onTriggered: chat.completeWord()
+    }
+
+    function commitWord(after, picture = screenPicture()) {
+        if (!composing) {
+            finishComposition()
+            if (after && dockActive && picture === screenPicture())
+                after()
             return
-        if (composing) {
-            // Set first: a commit may end the composition before it returns.
-            sendWanted = on
-            Qt.inputMethod.commit()
-        } else if (on === screenPicture()) {
-            submit()
         }
+        const waiting = commitTimeout.running && sendWanted === picture
+        sendWanted = picture
+        wordAction = { run: after, word: preedit, before: composer.text, at: composer.cursorPosition }
+        if (!waiting) {
+            askingCommit = true
+            try {
+                commitInput()
+            } finally {
+                askingCommit = false
+            }
+        }
+        if (!composing)
+            finishComposition()
+        else if (!after)
+            completeWord()
+        else if (wordAction && !waiting)
+            commitTimeout.start()
+    }
+
+    function completeWord() {
+        const action = wordAction
+        if (!action || !composing)
+            return
+        const { word, before, at } = action
+        const committed = before.slice(0, at) + word + before.slice(at)
+        if (screenPicture() !== sendWanted && composer.text !== committed) {
+            sendWanted = ""
+            return
+        }
+        if (!isShown)
+            hiddenEcho = before.slice(0, at) + word + word + before.slice(at)
+        // Even an empty document needs a different cursor position to end preedit.
+        if (composer.text === before)
+            composer.insert(at, word)
+        if (composing)
+            composerInput.cursorPosition = composer.cursorPosition ? 0 : composer.length
+        composer.cursorPosition = at + word.length
+        if (composing) {
+            sendWanted = ""
+            showDockNotice(["Chưa thể kết thúc nhập chữ. Hãy bấm vào ô nhập rồi thử lại."], false)
+            return
+        }
+        finishComposition()
+    }
+
+    function pressSend(on) {
+        if (dockActive && on === screenPicture())
+            commitWord(submit, on)
     }
 
     function submit() {
@@ -3793,6 +3875,8 @@ Item {
     }
 
     Component.onDestruction: {
+        if (composing)
+            commitWord(null)
         if (staleEditPending)
             storeStaleEdit(currentDraftKey(), composer.text, composer.cursorPosition, false)
         tellSeen(false)
@@ -3933,6 +4017,9 @@ Item {
         if (!isShown && (reviewModeBox.popup.visible || reviewModeBox.popup.opened))
             reviewModeBox.popup.close()
         if (!isShown) {
+            if (composing)
+                commitWord(null)
+            sendWanted = ""
             if (staleEditPending)
                 storeStaleEdit(currentDraftKey(), composer.text, composer.cursorPosition, false)
             editEscapeHeld = false
@@ -3940,7 +4027,6 @@ Item {
             historyCallToken += 1
             if (historyLoader.item)
                 historyLoader.item.closeMenus()
-            sendWanted = ""
             dragActive = false
             closeShareNotice(false)
             closeMention(false)
@@ -3958,6 +4044,7 @@ Item {
             return
         }
         if (isShown && !wasShown) {
+            hiddenEcho = ""
             // Another view may have moved on. The poll still names the View this one
             // drew, which is what gets it the whole page.
             const drawn = viewNo
@@ -4016,7 +4103,7 @@ Item {
         autoRepeat: false
         enabled: chat.editingStripVisible && chat.dockActive
             && !chat.recordingActive && !chat.recEndRequested
-            && !chat.composing && !composer.inputMethodComposing
+            && !chat.composing
             && !chat.dragActive && !chat.anyPopupOpen
         onActivated: {
             chat.editEscapeHeld = true
@@ -4687,7 +4774,8 @@ Item {
                     panel: chat
                     anchorItem: aiComposer
                     bottomOffset: aiComposer.folderBottomOffset
-                    composing: composer.inputMethodComposing
+                    composing: chat.composing
+                    onComposingChanged: chat.updateMention()
                     matches: chat.mentionMatches
                     decoratedFolders: chat.decoratedFolders
                     hasReply: chat.mentionHasReply
@@ -4745,6 +4833,7 @@ Item {
                     onModelChosen: (value, name, isCurrent) => chat.chooseModel(value, name, isCurrent)
                     onEffortChosen: (value, name, isCurrent) => chat.chooseEffort(value, name, isCurrent)
                     onDefaultChosen: chat.chooseDefaultModel()
+                    onPointerChosen: chat.focusComposer()
                 }
 
                 AiMenu {
@@ -4811,8 +4900,8 @@ Item {
                         C.TextArea {
                             id: composer
                             onActiveFocusChanged: if (activeFocus) chat.closeModelMenu(false)
-                            function handleMentionKey(event, composing) {
-                                if (!chat.mentionOpen || composing) {
+                            function handleMentionKey(event) {
+                                if (!chat.mentionOpen || chat.composing) {
                                     event.accepted = false
                                     return false
                                 }
@@ -4844,14 +4933,13 @@ Item {
                                 event.accepted = false
                                 return false
                             }
-                            property var handleEnter: function (event, composing) {
+                            property var handleEnter: function (event) {
                                 if (!chat.dockActive) {
                                     event.accepted = true
                                     return
                                 }
-                                const ime = Boolean(composing) || chat.composing
                                 if (chat.mentionOpen) {
-                                    if (ime) {
+                                    if (chat.composing) {
                                         event.accepted = false
                                         return
                                     }
@@ -4861,6 +4949,16 @@ Item {
                                 }
                                 if (event.modifiers & Qt.ShiftModifier) {
                                     event.accepted = false
+                                    if (chat.composing) {
+                                        // TextEdit handles a synchronous newline itself.
+                                        let deferred = false
+                                        chat.commitWord(() => {
+                                            if (deferred)
+                                                composer.insert(composer.cursorPosition, "\n")
+                                        })
+                                        deferred = chat.composing
+                                        event.accepted = deferred
+                                    }
                                     return
                                 }
                                 // A key held since "Xong" must not send the new clip.
@@ -4870,11 +4968,7 @@ Item {
                                 }
                                 event.accepted = true
                                 // An IME that uses Enter itself consumes the key before it reaches here.
-                                if (ime) {
-                                    chat.pressSend(chat.screenPicture())
-                                    return
-                                }
-                                chat.submit()
+                                chat.pressSend(chat.screenPicture())
                             }
                             function handlePasteKey(event, canPasteText) {
                                 if (chat.editEnding) {
@@ -4902,18 +4996,13 @@ Item {
                                 if (chat.lazy && text.trim().length > 0)
                                     chat.warm()
                                 chat.trackSuppressedMention(prev, text)
-                                chat.updateMention(inputMethodComposing)
+                                chat.updateMention()
                             }
                             onCursorPositionChanged: {
                                 if (!chat.draftReady || chat.disposed || chat.updatingAccess)
                                     return
                                 chat.storeComposerDraft(composer.text, cursorPosition, true)
-                                chat.updateMention(inputMethodComposing)
-                            }
-                            onInputMethodComposingChanged: {
-                                if (!chat.draftReady || chat.disposed)
-                                    return
-                                chat.updateMention(inputMethodComposing)
+                                chat.updateMention()
                             }
                             textFormat: TextEdit.PlainText
                             wrapMode: TextEdit.Wrap
@@ -4943,7 +5032,7 @@ Item {
                                 font: composer.font
                             }
                             Keys.onPressed: event => {
-                                if (handleMentionKey(event, inputMethodComposing))
+                                if (handleMentionKey(event))
                                     return
                                 if (event.matches(StandardKey.Paste)
                                     || ((event.modifiers & Qt.ControlModifier)
@@ -4953,13 +5042,18 @@ Item {
                                     handlePasteKey(event, composer.canPaste)
                                     return
                                 }
+                                if (event.key === Qt.Key_Escape && chat.composing) {
+                                    event.accepted = true
+                                    chat.commitWord(() => {})
+                                    return
+                                }
                                 if (event.key === Qt.Key_Escape && chat.dragActive) {
                                     chat.dragActive = false
                                     event.accepted = true
                                 }
                             }
-                            Keys.onReturnPressed: event => handleEnter(event, chat.composing)
-                            Keys.onEnterPressed: event => handleEnter(event, chat.composing)
+                            Keys.onReturnPressed: event => handleEnter(event)
+                            Keys.onEnterPressed: event => handleEnter(event)
                         }
                     }
 
@@ -5329,6 +5423,8 @@ Item {
                             function pick(index) {
                                 currentIndex = index
                                 activated(index)
+                                // Keyboard choices go through ComboBox directly.
+                                chat.focusComposer()
                             }
                             popup: AiMenu {
                                 id: reviewMenu

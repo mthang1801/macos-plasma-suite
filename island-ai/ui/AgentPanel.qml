@@ -1909,7 +1909,7 @@ Item {
 
                         Loader {
                             id: pencil
-                            active: panel.canEdit && model.editable && model.conv === panel.lastConv
+                            active: panel.canEdit && model.editable === true && model.conv === panel.lastConv
                             x: uCol.x + userBubbleRect.x - panel.theme.unit - width
                             y: uCol.y + userBubbleRect.y + Math.round((userBubbleRect.height - height) / 2)
                             width: panel.theme.target

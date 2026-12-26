@@ -23,7 +23,7 @@ The text and files you have not sent stay with their conversation when you move 
 2. The strip **Đang sửa tin đã gửi** (editing a sent message) appears above the box. The old text is in the box, with the cursor at the end. If the message had files, the strip reads **Đang sửa tin đã gửi · tệp cũ không gửi kèm**. The history keeps only their names. Attach any files you want to send again.
 3. Change the text and press `Enter` to send. `Shift+Enter` starts a new line. To cancel, press `Escape` or **Hủy**. If a menu or the `@` list is open, the first `Escape` closes it.
 
-The draft and files you had waiting come back after you send or cancel. If you cancel, files you added while editing stay with the draft too. A voice clip without text has no pencil. Neither do messages in archived or [read-only conversations](history.md#go-on-with-a-conversation).
+The draft and files you had waiting come back after you send or cancel. If you cancel, files you added while editing stay with the draft too. Moving to another conversation while editing cancels the edit: the waiting draft comes back and the unfinished correction is dropped. A voice clip without text has no pencil. Neither do messages in archived or [read-only conversations](history.md#go-on-with-a-conversation).
 
 **Gemini remembers the old message and its answer.** Both stay where they were. Your correction is one new message at the end of the same conversation. Island adds no explanation. If it matters which words you meant to correct, say so in the message.
 
