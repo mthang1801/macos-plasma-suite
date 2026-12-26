@@ -31,7 +31,13 @@ Item {
                 Chat: scene.chatId, Access: "open", Rev: 1, Run: "1".repeat(32),
                 Lazy: true, Unlimited: true, Desktop: true, ShareAccepted: true, Items: []
             }
-            if (req.startsWith("poll:")) {
+            if (req.startsWith("history:")) {
+                v.Rows = [{ ID: scene.chatId, Title: scene.original, Model: "Hydrogen",
+                            Time: "14:32", Group: "today", Pinned: false, State: "current" }]
+                v.Next = ""
+                v.Total = 1
+                v.Archived = 0
+            } else if (req.startsWith("poll:")) {
                 v.CanEdit = true
                 v.Next = "1:0"
                 v.More = false
@@ -229,6 +235,78 @@ Item {
             compare(c.text, scene.original)
             c.forceActiveFocus()
             c.cursorPosition = c.length
+        }
+
+        function test_history_search_limit_after_commit() {
+            chat.openHistory()
+            tryCompare(chat.historyPage, "rowCount", 1, 500)
+            c = find(chat.historyPage, "aiHistorySearchInput")
+            c.forceActiveFocus()
+            c.text = "a".repeat(1021)
+            c.cursorPosition = c.length
+            ime("nay")
+            // Trimming the field resets Qt's flag, so check it at commit time.
+            let sticky = false
+            c.preeditTextChanged.connect(() => {
+                if (!c.preeditText && c.inputMethodComposing)
+                    sticky = true
+            })
+            post("", "nay!")
+            tryCompare(c, "preeditText", "", 300)
+            verify(sticky)
+            tryCompare(c, "text", "a".repeat(1021) + "nay", 300)
+        }
+
+        function test_history_data() {
+            const rows = []
+            for (const action of ["rename", "keypad", "cancel", "search"]) {
+                rows.push({ tag: action + "/committed", action, method: "never" })
+                rows.push(...methods([{ tag: action + "/underlined", action, underlined: true }]))
+            }
+            return rows
+        }
+
+        function test_history(d) {
+            mode = d.method
+            chat.openHistory()
+            const page = chat.historyPage
+            tryCompare(page, "rowCount", 1, 500)
+            const search = d.action === "search"
+            if (!search)
+                page.beginRename(scene.chatId)
+            c = find(page, search ? "aiHistorySearchInput" : "aiHistoryRenameInput")
+            tryCompare(c, "activeFocus", true, 500)
+            ime("hôm")
+            ime("", "hôm ")
+            ime("nay")
+            if (!d.underlined)
+                ime("", "nay")
+            const save = d.action === "rename" || d.action === "keypad"
+            keyClick(save ? (d.action === "keypad" ? Qt.Key_Enter : Qt.Key_Return) : Qt.Key_Escape)
+            if (d.underlined) {
+                tryCompare(c, "preeditText", "", 300)
+                compare(commits, 1)
+                if (!save) {
+                    compare(c.text, "hôm nay")
+                    compare(page.editingRowId, search ? "" : scene.chatId)
+                    keyClick(Qt.Key_Escape)
+                }
+            }
+            if (save) {
+                tryCompare(page, "editingRowId", "", 400)
+                wait(10)
+                compare(requests("chat-rename:").map(r => JSON.parse(r.slice(12))),
+                        [{ ID: scene.chatId, Title: "hôm nay" }])
+            } else {
+                compare(page.editingRowId, "")
+                compare(chat.historyOpen, true)
+                compare(requests("chat-rename:"), [])
+                if (search) {
+                    compare(c.text, "")
+                    keyClick(Qt.Key_Escape)
+                    compare(chat.historyOpen, false)
+                }
+            }
         }
 
         function test_send_data() {

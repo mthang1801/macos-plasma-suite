@@ -31,8 +31,9 @@ T.AbstractButton {
     // The list is one Tab stop: only this row and its button are in the Tab order.
     property bool tabStop: true
     property bool tipAllowed: true
-    // A property of its own, so that a test can stand in for an input method.
-    property bool composing: renameInput.inputMethodComposing
+    property alias renameIme: renameWord.input
+    property alias commitInput: renameWord.commitInput
+    readonly property alias composing: renameWord.composing
     property int rowIndex: 0
     property bool syncingRename: false
 
@@ -79,6 +80,21 @@ T.AbstractButton {
         syncingRename = false
     }
 
+    AiWordCommit {
+        id: renameWord
+        editor: renameInput
+    }
+
+    function enterRename(event) {
+        if (!event.isAutoRepeat) {
+            renameWord.commitWord(() => {
+                if (row.renaming && row.canSaveRename)
+                    row.renameSaveRequested(true)
+            })
+        }
+        event.accepted = !composing
+    }
+
     function reportRename() {
         if (!syncingRename && renaming)
             renameEdited(renameInput.text, renameInput.cursorPosition,
@@ -119,6 +135,8 @@ T.AbstractButton {
     onRenamingChanged: {
         if (renaming)
             applyRenameState()
+        else
+            renameWord.wantedPicture = ""
     }
 
     Component.onCompleted: {
@@ -519,35 +537,12 @@ T.AbstractButton {
                 onCursorPositionChanged: row.reportRename()
                 onSelectionStartChanged: row.reportRename()
                 onSelectionEndChanged: row.reportRename()
-                Keys.onReturnPressed: event => {
-                    if (row.composing) {
-                        event.accepted = false
-                        return
-                    }
-                    if (event.isAutoRepeat) {
-                        event.accepted = true
-                        return
-                    }
-                    if (row.canSaveRename)
-                        row.renameSaveRequested(true)
-                    event.accepted = true
-                }
-                Keys.onEnterPressed: event => {
-                    if (row.composing) {
-                        event.accepted = false
-                        return
-                    }
-                    if (event.isAutoRepeat) {
-                        event.accepted = true
-                        return
-                    }
-                    if (row.canSaveRename)
-                        row.renameSaveRequested(true)
-                    event.accepted = true
-                }
+                Keys.onReturnPressed: event => row.enterRename(event)
+                Keys.onEnterPressed: event => row.enterRename(event)
                 Keys.onEscapePressed: event => {
                     if (row.composing) {
-                        event.accepted = false
+                        renameWord.commitWord(() => {})
+                        event.accepted = !row.composing
                         return
                     }
                     row.renameCancelRequested(true)

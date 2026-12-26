@@ -31,4 +31,5 @@ AiShareNotice.qml
 AiStrip.qml
 AiTabPill.qml
 AiTheme.qml
+AiWordCommit.qml
 TrialChat.qml

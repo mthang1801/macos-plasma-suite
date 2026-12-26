@@ -30,8 +30,9 @@ Item {
     // null, or { State, Done, Total, Name, Folder, Damaged } as the broker sends it.
     property var exportState: null
     property string exportFormat: "zip"
-    // A property of its own, so that a test can stand in for an input method.
-    property bool searchComposing: searchInput.inputMethodComposing
+    property alias searchIme: searchWord.input
+    property alias commitInput: searchWord.commitInput
+    readonly property alias searchComposing: searchWord.composing
     readonly property bool listHovered: thumbHover.hovered
 
     readonly property int maxSearchBytes: 1024
@@ -1256,6 +1257,13 @@ Item {
         onConfirmRequested: byKey => history.confirmDeleteAll(byKey)
     }
 
+    AiWordCommit {
+        id: searchWord
+        editor: searchInput
+        // textChanged can precede the end of preedit.
+        onSettled: if (history.active) searchInput.cleanText()
+    }
+
     // Search bar.
     Rectangle {
         id: searchBox
@@ -1304,26 +1312,34 @@ Item {
             font.weight: Font.Normal
             Accessible.name: "Tìm theo tiêu đề…"
 
+            function cleanText() {
+                const cleaned = Logic.cleanSearch(text, history.maxSearchBytes)
+                if (cleaned !== text) {
+                    const pos = Math.min(cursorPosition, cleaned.length)
+                    history.suppressSearch = true
+                    text = cleaned
+                    cursorPosition = pos
+                    history.suppressSearch = false
+                }
+                return cleaned
+            }
+
             onTextChanged: {
                 if (history.suppressSearch || !history.active)
                     return
                 history.searchEdited = true
-                if (!inputMethodComposing) {
-                    const cleaned = Logic.cleanSearch(text, history.maxSearchBytes)
-                    if (cleaned !== text) {
-                        const pos = Math.min(cursorPosition, cleaned.length)
-                        history.suppressSearch = true
-                        text = cleaned
-                        cursorPosition = pos
-                        history.suppressSearch = false
-                    }
-                }
-                if (Logic.cleanSearch(text, history.maxSearchBytes) !== history.query)
+                const query = history.searchComposing ? Logic.cleanSearch(text, history.maxSearchBytes) : cleanText()
+                if (query !== history.query)
                     history.selectAllRun = null
                 searchDebounce.restart()
             }
             Keys.onEscapePressed: event => {
-                event.accepted = history.handleEscape()
+                if (history.searchComposing) {
+                    searchWord.commitWord(() => {})
+                    event.accepted = !history.searchComposing
+                } else {
+                    event.accepted = history.handleEscape()
+                }
             }
             // The field takes the key even with nothing of its own to undo.
             // A property, so that a test can stand in for a held key.
@@ -1633,6 +1649,7 @@ Item {
                     selected: history.selectMode && Boolean(history.selectedMap[slot.chatId])
                     menuOpen: history.rowMenuOpen && history.menuRowId === slot.chatId
                     renameSpec: history.renameState && history.renameState.id === slot.chatId ? history.renameState : null
+                    commitInput: history.commitInput
                     canSaveRename: history.editingRowId === slot.chatId && history.canSaveRename
                     confirming: history.confirmRowId === slot.chatId
                     tabStop: history.tabRowId === slot.chatId

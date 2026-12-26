@@ -371,43 +371,31 @@ Item {
     readonly property int queuedCount: requestQueue.length
     property string inFlightRequest: ""
     property bool draftReady: false
-    // QtTest cannot synthesize a QInputMethodEvent.
-    property var composerInput: composer
-    property var commitInput: () => Qt.inputMethod.commit()
-    // Wayland can keep format attributes after the word has gone.
-    readonly property bool composing: preedit.length > 0
-    property string preedit: composerInput.preeditText
+    property alias composerInput: composerWord.input
+    property alias commitInput: composerWord.commitInput
+    readonly property alias composing: composerWord.composing
+    property alias preedit: composerWord.preedit
     // What Send was pressed on: a picture of the screen, or "stop".
     property string pressedOn: ""
-    property string sendWanted: ""
-    property var wordAction: null
-    property bool askingCommit: false
+    property alias sendWanted: composerWord.wantedPicture
     property string hiddenEcho: ""
-    onPreeditChanged: {
-        // Retyping the same word must not revive an earlier press.
-        if (wordAction && preedit && preedit !== wordAction.word)
-            sendWanted = ""
-    }
-    onSendWantedChanged: {
-        if (!sendWanted) {
-            commitTimeout.stop()
-            wordAction = null
-        }
-    }
     onChatAccessChanged: sendWanted = ""
-    property bool finishPending: false
-    onComposingChanged: {
-        if (!draftReady || disposed || composing)
-            return
-        // The committed text can arrive after preeditTextChanged in the same event.
-        finishPending = true
-        Qt.callLater(finishComposition)
+
+    AiWordCommit {
+        id: composerWord
+        editor: composer
+        ready: chat.draftReady && !chat.disposed
+        allowAction: chat.dockActive
+        screenPicture: chat.screenPicture
+        onSettled: chat.finishComposition()
+        onFallingBack: (before, at, word) => {
+            if (!chat.isShown)
+                chat.hiddenEcho = before.slice(0, at) + word + word + before.slice(at)
+        }
+        onFailed: chat.showDockNotice(["Chưa thể kết thúc nhập chữ. Hãy bấm vào ô nhập rồi thử lại."], false)
     }
 
     function finishComposition() {
-        if (askingCommit || !finishPending || !draftReady || disposed || composing)
-            return
-        finishPending = false
         const wasSent = AiDraft.sent !== null
         if (staleEditPending)
             storeStaleEdit(currentDraftKey(), composer.text, composer.cursorPosition, currentDraftKey() === shownDraftKey)
@@ -434,11 +422,6 @@ Item {
                 loadDraft(currentDraftKey())
             }
         }
-        const wanted = sendWanted
-        const action = wordAction
-        sendWanted = ""
-        if (action && action.run && dockActive && wanted === screenPicture())
-            action.run()
     }
 
     function showDraft(res) {
@@ -1957,7 +1940,7 @@ Item {
         if (staleEdit) {
             if (cursorOnly)
                 return
-            if (composing || finishPending) {
+            if (composing || composerWord.finishPending) {
                 staleEditPending = true
                 return
             }
@@ -2058,7 +2041,7 @@ Item {
         if (isEditRequest(inFlightRequest) || editQueued)
             return
         if (composing)
-            return commitWord(() => requestEdit(msg))
+            return composerWord.commitWord(() => requestEdit(msg))
         if (staleEditPending)
             storeStaleEdit(currentDraftKey(), composer.text, composer.cursorPosition, false)
         closeMenus(null)
@@ -2119,7 +2102,7 @@ Item {
         if (turnInFlight || turnHolds || openingTurn)
             return
         if (composing)
-            return commitWord(() => cancelEdit(restoreFocus))
+            return composerWord.commitWord(() => cancelEdit(restoreFocus))
         if (staleEditPending)
             storeStaleEdit(currentDraftKey(), composer.text, composer.cursorPosition, false)
         closeMenus(null)
@@ -3723,68 +3706,9 @@ Item {
                                composer.text.slice(0, at) + preedit + composer.text.slice(at)])
     }
 
-    // fcitx can answer on the next event loop turn. Keep only the latest action.
-    Timer {
-        id: commitTimeout
-        interval: 150
-        onTriggered: chat.completeWord()
-    }
-
-    function commitWord(after, picture = screenPicture()) {
-        if (!composing) {
-            finishComposition()
-            if (after && dockActive && picture === screenPicture())
-                after()
-            return
-        }
-        const waiting = commitTimeout.running && sendWanted === picture
-        sendWanted = picture
-        wordAction = { run: after, word: preedit, before: composer.text, at: composer.cursorPosition }
-        if (!waiting) {
-            askingCommit = true
-            try {
-                commitInput()
-            } finally {
-                askingCommit = false
-            }
-        }
-        if (!composing)
-            finishComposition()
-        else if (!after)
-            completeWord()
-        else if (wordAction && !waiting)
-            commitTimeout.start()
-    }
-
-    function completeWord() {
-        const action = wordAction
-        if (!action || !composing)
-            return
-        const { word, before, at } = action
-        const committed = before.slice(0, at) + word + before.slice(at)
-        if (screenPicture() !== sendWanted && composer.text !== committed) {
-            sendWanted = ""
-            return
-        }
-        if (!isShown)
-            hiddenEcho = before.slice(0, at) + word + word + before.slice(at)
-        // Even an empty document needs a different cursor position to end preedit.
-        if (composer.text === before)
-            composer.insert(at, word)
-        if (composing)
-            composerInput.cursorPosition = composer.cursorPosition ? 0 : composer.length
-        composer.cursorPosition = at + word.length
-        if (composing) {
-            sendWanted = ""
-            showDockNotice(["Chưa thể kết thúc nhập chữ. Hãy bấm vào ô nhập rồi thử lại."], false)
-            return
-        }
-        finishComposition()
-    }
-
     function pressSend(on) {
         if (dockActive && on === screenPicture())
-            commitWord(submit, on)
+            composerWord.commitWord(submit, on)
     }
 
     function submit() {
@@ -3876,7 +3800,7 @@ Item {
 
     Component.onDestruction: {
         if (composing)
-            commitWord(null)
+            composerWord.commitWord(null)
         if (staleEditPending)
             storeStaleEdit(currentDraftKey(), composer.text, composer.cursorPosition, false)
         tellSeen(false)
@@ -4018,7 +3942,7 @@ Item {
             reviewModeBox.popup.close()
         if (!isShown) {
             if (composing)
-                commitWord(null)
+                composerWord.commitWord(null)
             sendWanted = ""
             if (staleEditPending)
                 storeStaleEdit(currentDraftKey(), composer.text, composer.cursorPosition, false)
@@ -4952,7 +4876,7 @@ Item {
                                     if (chat.composing) {
                                         // TextEdit handles a synchronous newline itself.
                                         let deferred = false
-                                        chat.commitWord(() => {
+                                        composerWord.commitWord(() => {
                                             if (deferred)
                                                 composer.insert(composer.cursorPosition, "\n")
                                         })
@@ -5044,7 +4968,7 @@ Item {
                                 }
                                 if (event.key === Qt.Key_Escape && chat.composing) {
                                     event.accepted = true
-                                    chat.commitWord(() => {})
+                                    composerWord.commitWord(() => {})
                                     return
                                 }
                                 if (event.key === Qt.Key_Escape && chat.dragActive) {
@@ -5622,6 +5546,7 @@ Item {
         z: 5
         sourceComponent: Component {
             AiHistory {
+                commitInput: chat.commitInput
                 desktop: chat.desktop
                 theme: aiTheme
                 wide: aiTheme.wide

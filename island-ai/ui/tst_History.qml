@@ -8154,7 +8154,7 @@ Item {
             compare(page.editingRowId, "", "rename closes after reply")
         }
 
-        function test_ime_enter_does_not_commit() {
+        function openImeHistory() {
             const chat = loadChat(false)
             chat.transportEnabled = true
             const rows = [
@@ -8166,7 +8166,78 @@ Item {
             scene.queuedReplies = [{ isError: false, value: historyListJson(rows, { rev: 1, total: 1 }) }]
             mouseClick(findByName(chat, "aiHeaderHistory", [], false))
             tryVerify(() => collectHistoryPage(chat) !== null && collectHistoryPage(chat).rowCount === 1, 2000)
-            const page = collectHistoryPage(chat)
+            return chat
+        }
+
+        function test_history_search_limits_text_when_preedit_ends_last() {
+            const chat = openImeHistory()
+            const page = chat.historyPage
+            const input = findByName(page, "aiHistorySearchInput", [], false)
+            const ime = delayedInput.createObject(page, { preeditText: "nay" })
+            page.searchIme = ime
+            const prefix = "a".repeat(1021)
+            input.text = prefix + "nay!"
+            compare(input.text, prefix + "nay!", "leave the word alone until the commit ends")
+            ime.preeditText = ""
+            tryCompare(input, "text", prefix + "nay", 300)
+        }
+
+        function test_history_word_data() {
+            const rows = []
+            for (const action of ["save", "cancel", "search"]) {
+                for (const underlined of [false, true])
+                    rows.push({ tag: action + (underlined ? "-underlined" : "-committed"), action, underlined })
+            }
+            return rows
+        }
+
+        function test_history_word(d) {
+            const chat = openImeHistory()
+            const page = chat.historyPage
+            const search = d.action === "search"
+            if (!search)
+                page.beginRename(hexId(1))
+            const row = visibleHistoryRows(page, chat)[0]
+            const input = findByName(page, search ? "aiHistorySearchInput" : "aiHistoryRenameInput", [], false)
+            const ime = delayedInput.createObject(page, { preeditText: d.underlined ? "nay" : "" })
+            if (search)
+                page.searchIme = ime
+            else
+                row.renameIme = ime
+            input.text = d.underlined ? "hôm " : "hôm nay"
+            input.cursorPosition = input.length
+            input.forceActiveFocus()
+            scene.sentRequests = []
+            scene.holdReplies = true
+            const renames = () => scene.sentRequests.filter(r => r.startsWith("chat-rename:"))
+            let commits = 0
+            chat.commitInput = () => ++commits
+            keyClick(d.action === "save" ? Qt.Key_Return : Qt.Key_Escape)
+            if (d.underlined) {
+                compare(commits, 1)
+                compare(renames(), [])
+                compare(input.text, "hôm ")
+                input.insert(4, "nay")
+                ime.preeditText = ""
+                wait(0)
+                if (d.action !== "save")
+                    keyClick(Qt.Key_Escape)
+            }
+            if (d.action === "save") {
+                tryVerify(() => renames().length === 1, 500)
+                compare(JSON.parse(renames()[0].slice(12)), { ID: hexId(1), Title: "hôm nay" })
+            } else {
+                compare(renames(), [])
+                compare(page.editingRowId, "")
+                compare(chat.historyOpen, true)
+                if (search)
+                    compare(input.text, "")
+            }
+        }
+
+        function test_ime_enter_does_not_commit() {
+            const chat = openImeHistory()
+            const page = chat.historyPage
             const rItems = visibleHistoryRows(page, chat)
             mouseClick(rItems[0], 40, rItems[0].height / 2, Qt.RightButton)
             tryCompare(page, "rowMenuOpen", true, 1000)
@@ -8175,7 +8246,7 @@ Item {
 
             const inp = findByName(rItems[0], "aiHistoryRenameInput", [], false)
             inp.text = "Tiêu đề mới"
-            rItems[0].composing = true
+            rItems[0].renameIme = delayedInput.createObject(page, { preeditText: "nay" })
             scene.sentRequests = []
             let acceptedByField = 0
             inp.accepted.connect(() => { acceptedByField += 1 })
@@ -8192,7 +8263,7 @@ Item {
             compare(JSON.stringify(escSeen), JSON.stringify([false]), "row and page must leave Esc unaccepted while composing")
 
             // Ending composition allows Enter to commit.
-            rItems[0].composing = false
+            rItems[0].renameIme.preeditText = ""
             scene.queuedReplies = [
                 { isError: false, value: viewReply("ready", 1, hexId(1), { Title: "Tiêu đề mới", Rev: 2 }) },
                 { isError: false, value: historyListJson([historyRowObj(1, "Tiêu đề mới", "today", { time: "14:32", state: "current" })], { rev: 2, total: 1 }) },
@@ -8207,7 +8278,7 @@ Item {
             const searchInp = findByName(page, "aiHistorySearchInput", [], false)
             searchInp.forceActiveFocus(Qt.TabFocusReason)
             searchInp.text = "tiêu"
-            page.searchComposing = true
+            page.searchIme = delayedInput.createObject(page, { preeditText: "đề" })
             keyClick(Qt.Key_Escape)
             wait(20)
             compare(searchInp.text, "tiêu", "Esc while search composing must not clear search")
@@ -10268,7 +10339,7 @@ Item {
             inp.select(10, 5) // backward selection: cursor at 5
             compare(inp.selectionStart, 5, "initial selectionStart")
             compare(inp.selectionEnd, 10, "initial selectionEnd")
-            oldRow2.composing = true
+            oldRow2.renameIme = delayedInput.createObject(oldRow2, { preeditText: "nay" })
             let focusDrops = 0
             inp.activeFocusChanged.connect(() => { if (!inp.activeFocus) focusDrops += 1 })
             tryCompare(inp, "activeFocus", true, 500)
@@ -10304,7 +10375,7 @@ Item {
             compare(inp.cursorPosition, 5)
             compare(inp.activeFocus, true, "renameInput must keep activeFocus after scroll + reload")
             compare(oldRow2.composing, true)
-            oldRow2.composing = false
+            oldRow2.renameIme.preeditText = ""
             page.cancelRename()
             compare(lv.currentIndex, -1, "currentIndex resets when rename ends")
 

@@ -3202,7 +3202,7 @@ Item {
             there.forceActiveFocus(Qt.TabFocusReason)
             if (d.where === "search") {
                 there.text = "Cu"
-                page.searchComposing = true
+                page.searchIme = { preeditText: "nay" }
             }
             const req = log.sent[0]
             let after = plainRows(5)
@@ -3268,7 +3268,7 @@ Item {
             page.beginRename(hexId(1))
             const input = findByName(rowOf(page, 1), "aiHistoryRenameInput")
             input.text = "Tên thứ hai"
-            rowOf(page, 1).composing = true
+            rowOf(page, 1).renameIme = { preeditText: "nay" }
             page.actionSucceeded(log.sent[0], 1, 2)
             compare(page.editingRowId, hexId(1))
             compare(input.text, "Tên thứ hai")
@@ -3364,7 +3364,7 @@ Item {
                 page.beginRename(hexId(2))
                 input = findByName(rowOf(page, 2), "aiHistoryRenameInput")
                 input.text = "Đang gõ"
-                rowOf(page, 2).composing = true
+                rowOf(page, 2).renameIme = { preeditText: "nay" }
             }
             if (d.tag.endsWith("scroll")) {
                 list.contentY = list.originY + list.contentHeight - list.height
@@ -3571,9 +3571,9 @@ Item {
             verify(hint !== null, "the hint must be an item of its own")
             verify(hint.visible && hint.width > 0 && hint.height > 0 && hint.opacity > 0)
             compare(hint.text, "Tìm theo tiêu đề…")
-            page.searchComposing = true
+            page.searchIme = { preeditText: "nay" }
             compare(hint.visible, false, "a composed word hides the hint")
-            page.searchComposing = false
+            page.searchIme = { preeditText: "" }
             compare(hint.visible, true)
             input.text = "a"
             compare(hint.visible, false, "text hides the hint")
@@ -3824,9 +3824,9 @@ Item {
                 compose: () => {
                     const row = rowUnder(focused())
                     if (focused() === search)
-                        page.searchComposing = !page.searchComposing
+                        page.searchIme = { preeditText: page.searchComposing ? "" : "nay" }
                     else if (row && row.renaming)
-                        row.composing = !row.composing
+                        row.renameIme = { preeditText: row.composing ? "" : "nay" }
                 },
                 scroll: () => {
                     if (page.rowCount > 0)
@@ -4302,10 +4302,10 @@ Item {
             const search = findByName(page, "aiHistorySearchInput")
             search.forceActiveFocus(Qt.TabFocusReason)
             search.text = "Cuộc"
-            page.searchComposing = true
+            page.searchIme = { preeditText: "nay" }
             keyClick(Qt.Key_Escape)
             compare(page.selecting, true)
-            page.searchComposing = false
+            page.searchIme = { preeditText: "" }
             keyClick(Qt.Key_Escape)
             compare(page.selecting, false)
             compare(search.text, "Cuộc")
@@ -7511,7 +7511,7 @@ Item {
                 verify(search.activeFocus)
                 page.rev += 1
             } else if (d.tag === "composing") {
-                page.searchComposing = true
+                page.searchIme = { preeditText: "nay" }
             } else {
                 search.text = "a"
                 tryVerify(() => requests.length === 1 && page.query === "a", 1000)

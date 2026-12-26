@@ -1035,6 +1035,33 @@ Item {
             compare(requests("turn:"), [])
         }
 
+        function test_second_enter_reuses_the_commit_request() {
+            const chat = loadTab()
+            const c = composerOf(chat)
+            const ime = installInput(chat, c, true, false)
+            keyClick(Qt.Key_Return)
+            keyClick(Qt.Key_Return)
+            compare(ime.commits, 1)
+            tryVerify(() => requests("turn:").length === 1, 500)
+            compare(JSON.parse(requests("turn:")[0].slice(5)).Text, "xin chào nhé")
+            compare(c.text, "")
+        }
+
+        function test_timeout_leaves_a_changed_document_alone() {
+            const chat = loadTab()
+            const c = composerOf(chat)
+            const ime = installInput(chat, c, true, false)
+            keyClick(Qt.Key_Return)
+            compare(ime.commits, 1)
+            c.insert(c.length, "!")
+            verify(chat.sendWanted.length > 0)
+            tryCompare(chat, "sendWanted", "", 500)
+            compare(ime.preeditText, "chào")
+            compare(c.text, "xin  nhé!")
+            compare(c.cursorPosition, 4)
+            compare(requests("turn:"), [])
+        }
+
         function test_changed_while_waiting_data() {
             return ["send", "shift", "pencil", "cancel", "retyped"].map(tag => ({ tag }))
         }
