@@ -145,6 +145,123 @@ func writeChats(t testing.TB, dir string, chats, turns int, answer func() string
 	return ids, total
 }
 
+func TestExportSaysEdited(t *testing.T) {
+	dir := t.TempDir()
+	s := open(t, dir, newClock())
+	chat, q, err := s.BeginTurn("", "m", "", "~~~\nold", []Item{{Name: "old.pdf", Kind: "pdf"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply(t, s, chat, "answer")
+	if _, _, err := s.BeginEdit(chat, "m", "", "new", nil, q); err != nil {
+		t.Fatal(err)
+	}
+
+	md, zipPath := filepath.Join(dir, "out.md"), filepath.Join(dir, "out.zip")
+	if damaged, err := s.ExportMarkdown(t.Context(), chat, md); err != nil || damaged != 0 {
+		t.Fatal(damaged, err)
+	}
+	if report, err := s.ExportZip(t.Context(), nil, zipPath, nil); err != nil || report.Damaged != 0 {
+		t.Fatal(report, err)
+	}
+	entries := readZip(t, zipPath)
+	if len(entries) != 1 {
+		t.Fatalf("entries = %d", len(entries))
+	}
+	check := func(body string) {
+		t.Helper()
+		if strings.Count(body, "*Đã sửa.*") != 1 || !strings.Contains(body, "old\n~~~\n\n*Đã sửa.*\n\n📎 old.pdf\n") ||
+			!strings.Contains(body, "\nanswer\n") || !strings.HasSuffix(body, "\nnew\n") {
+			t.Errorf("export = %q", body)
+		}
+	}
+	check(string(contents(t, md)))
+	for _, entry := range entries {
+		check(entry.body)
+	}
+}
+
+func exportedMarkdown(t *testing.T, s *Store, chat string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "out.md")
+	if damaged, err := s.ExportMarkdown(t.Context(), chat, path); err != nil || damaged != 0 {
+		t.Fatal(damaged, err)
+	}
+	return string(contents(t, path))
+}
+
+func TestExportEditsInReverseOrder(t *testing.T) {
+	s := open(t, t.TempDir(), newClock())
+	chat, first := ask(t, s, "", "first")
+	reply(t, s, chat, "one")
+	_, last := ask(t, s, chat, "last")
+	reply(t, s, chat, "two")
+	for _, q := range []int{last, first} {
+		if _, _, err := s.BeginEdit(chat, "m", "", "new", nil, q); err != nil {
+			t.Fatal(err)
+		}
+		reply(t, s, chat, "ok")
+	}
+	body := exportedMarkdown(t, s, chat)
+	if strings.Count(body, "*Đã sửa.*") != 2 || !strings.Contains(body, "\nfirst\n\n*Đã sửa.*\n") ||
+		!strings.Contains(body, "\nlast\n\n*Đã sửa.*\n") {
+		t.Fatalf("export = %q", body)
+	}
+}
+
+func TestExportEditedQuestionWithInterruptedAnswer(t *testing.T) {
+	dir, c := t.TempDir(), newClock()
+	s := open(t, dir, c)
+	chat, q := ask(t, s, "", "old")
+	closeStore(t, s)
+
+	s = open(t, dir, c)
+	if _, _, err := s.BeginEdit(chat, "m", "", "new", nil, q); err != nil {
+		t.Fatal(err)
+	}
+	reply(t, s, chat, "ok")
+	body := exportedMarkdown(t, s, chat)
+	if strings.Count(body, "*Đã sửa.*") != 1 || !strings.Contains(body, "\nold\n\n*Đã sửa.*\n") ||
+		strings.Count(body, "*Lượt bị ngắt.*") != 1 {
+		t.Fatalf("export = %q", body)
+	}
+}
+
+func TestExportIgnoresStrayEdits(t *testing.T) {
+	dir := t.TempDir()
+	s := open(t, dir, newClock())
+	chat, _ := ask(t, s, "", "old")
+	reply(t, s, chat, "answer")
+	path := chatPath(t, dir, chat)
+	// The missing target above 2^32 has the same low bits as the first question.
+	put(t, path, append(contents(t, path), []byte(`{"v":1,"seq":4,"type":"user","text":"answer target","edits":3}
+{"v":1,"seq":6,"type":"user","text":"self","edits":6}
+{"v":1,"seq":8,"type":"user","text":"forward","edits":10}
+{"v":1,"seq":10,"type":"user","text":"later"}
+{"v":1,"seq":4294967300,"type":"user","text":"wide","edits":4294967298}
+`)...))
+	body := exportedMarkdown(t, s, chat)
+	if strings.Contains(body, "*Đã sửa.*") || strings.Count(body, "## Bạn · ") != 6 || !strings.Contains(body, "\nwide\n") {
+		t.Fatalf("export = %q", body)
+	}
+}
+
+func TestExportEditedQuestionWithoutText(t *testing.T) {
+	s := open(t, t.TempDir(), newClock())
+	chat, q, err := s.BeginTurn("", "m", "", "", []Item{{Name: "old.pdf", Kind: "pdf"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply(t, s, chat, "answer")
+	if _, _, err := s.BeginEdit(chat, "m", "", "new", nil, q); err != nil {
+		t.Fatal(err)
+	}
+	body := exportedMarkdown(t, s, chat)
+	if !strings.Contains(body, "*Đã sửa.*\n\n📎 old.pdf\n") {
+		t.Fatalf("export = %q", body)
+	}
+}
+
 func TestMarkdownMatchesGoldenTTT(t *testing.T) {
 	useZone(t, "Asia/Ho_Chi_Minh")
 	dir := t.TempDir()

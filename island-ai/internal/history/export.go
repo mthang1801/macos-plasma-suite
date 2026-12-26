@@ -294,6 +294,12 @@ type chatHead struct {
 	title, model string
 	first, last  time.Time
 	damaged      bool // by the rule of parse
+	edited       map[int][]uint32
+}
+
+func (h *chatHead) isEdited(id int) bool {
+	_, ok := slices.BinarySearch(h.edited[id>>32], uint32(id))
+	return ok
 }
 
 func scanChatHead(ctx context.Context, src *io.SectionReader, st unix.Stat_t, running bool) (chatHead, error) {
@@ -348,6 +354,15 @@ func scanChatHead(ctx context.Context, src *io.SectionReader, st unix.Stat_t, ru
 		case "title":
 			head.title = v.Title
 		case "user":
+			// The writer will only look up questions, never answers or gaps.
+			if v.Edits > 0 && v.Edits < v.Seq {
+				// Group by the high byte so even a file of edits costs four bytes per target.
+				if head.edited == nil {
+					head.edited = make(map[int][]uint32)
+				}
+				hi := v.Edits >> 32
+				head.edited[hi] = append(head.edited[hi], uint32(v.Edits))
+			}
 			question, asked = v.Seq, v.At.UTC()
 			seq = max(seq, v.Seq+1)
 			head.model = v.Model
@@ -356,6 +371,9 @@ func scanChatHead(ctx context.Context, src *io.SectionReader, st unix.Stat_t, ru
 			question = 0
 			recordTime(v.At.UTC())
 		}
+	}
+	for _, ids := range head.edited {
+		slices.Sort(ids)
 	}
 	head.damaged = head.damaged || !valid
 	if !hasMsg {
@@ -395,6 +413,7 @@ func writeChatMarkdown(ctx context.Context, w io.Writer, src *io.SectionReader, 
 		return err
 	}
 
+	var seq, question int
 	writeMsg := func(role, text string, items []Item, at time.Time, status string) error {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -421,8 +440,14 @@ func writeChatMarkdown(ctx context.Context, w io.Writer, src *io.SectionReader, 
 				}
 			}
 		}
+		edited := role == "Bạn" && head.isEdited(question)
+		if edited {
+			if err := writeStr("\n*Đã sửa.*\n"); err != nil {
+				return err
+			}
+		}
 		if role == "Bạn" && len(items) > 0 {
-			if text != "" {
+			if text != "" || edited {
 				if err := writeStr("\n"); err != nil {
 					return err
 				}
@@ -453,7 +478,6 @@ func writeChatMarkdown(ctx context.Context, w io.Writer, src *io.SectionReader, 
 	}
 	r := bufio.NewReaderSize(src, exportBufCap)
 	var buf []byte
-	var seq, question int
 	var asked time.Time
 	for {
 		if err := ctx.Err(); err != nil {

@@ -62,6 +62,7 @@ type entry struct {
 	loaded   bool
 	seq      int
 	question int
+	users    []int // sorted question IDs, kept only in memory
 	session  Session
 	good     int64
 	torn     bool // something follows good that is not yet cut for certain
@@ -110,6 +111,7 @@ func (s *Store) apply(e *entry, c *conversation, st unix.Stat_t) {
 		s.dirty = true
 	}
 	e.loaded, e.seq, e.question, e.session = true, c.seq, c.question, c.session
+	e.users = c.users
 	e.unread = false
 	e.good, e.torn = c.good, e.torn || c.good < st.Size
 }

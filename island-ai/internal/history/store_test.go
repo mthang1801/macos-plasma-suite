@@ -156,6 +156,203 @@ func lines(data []byte) [][]byte {
 	return out
 }
 
+func TestEditKeepsVersionOne(t *testing.T) {
+	dir := t.TempDir()
+	s := open(t, dir, newClock())
+	chat, q := ask(t, s, "", "old")
+	reply(t, s, chat, "answer")
+	if _, _, err := s.BeginEdit(chat, "gemini-pro", "high", "new", nil, q); err != nil {
+		t.Fatal(err)
+	}
+	path := chatPath(t, dir, chat)
+	data := lines(contents(t, path))
+	if len(data) != 4 {
+		t.Fatalf("lines = %q", data)
+	}
+	// The installed reader ignores extra fields on a version 1 question.
+	for i, line := range data {
+		var old struct {
+			V, Seq                    int
+			Type, Text, Model, Effort string
+			At                        time.Time
+		}
+		if err := json.Unmarshal(line, &old); err != nil || old.V != 1 || old.Seq != i+1 {
+			t.Fatalf("line %d: %+v, %v", i, old, err)
+		}
+		if i == 3 && (old.Type != "user" || old.Text != "new" || old.At.IsZero() || old.Model != "gemini-pro" || old.Effort != "high") {
+			t.Fatalf("old reader got %+v", old)
+		}
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(line, &fields); err != nil {
+			t.Fatal(err)
+		}
+		if i == 3 {
+			if len(fields) != 8 || string(fields["edits"]) != "2" {
+				t.Errorf("edit = %s", line)
+			}
+		} else if fields["edits"] != nil {
+			t.Errorf("unexpected edits in %s", line)
+		}
+	}
+	if fi, err := os.Stat(path); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("edited file = %v, %v", fi, err)
+	}
+}
+
+func TestEditMarksTheOldMessage(t *testing.T) {
+	dir, c := t.TempDir(), newClock()
+	s := open(t, dir, c)
+	chat, q := ask(t, s, "", "first\n📎 typed")
+	reply(t, s, chat, "answer")
+	ask(t, s, chat, "other")
+	reply(t, s, chat, "kept")
+	closeStore(t, s)
+	s = open(t, dir, c)
+	id, replacement, err := s.BeginEdit(chat, "m", "", " corrected ", nil, q)
+	if err != nil || id != chat {
+		t.Fatal(id, err)
+	}
+	reply(t, s, chat, "new answer")
+	closeStore(t, s)
+	meta, msgs := read(t, open(t, dir, c), chat)
+	wantTexts(t, msgs, "first\n📎 typed", "answer", "other", "kept", " corrected ", "new answer")
+	if meta.Damaged || msgs[0].ID != q || msgs[4].ID != replacement || !msgs[0].Edited ||
+		slices.ContainsFunc(msgs[1:], func(m Message) bool { return m.Edited }) {
+		t.Fatalf("%+v, %+v", meta, msgs)
+	}
+}
+
+func TestStrayEditsIsIgnored(t *testing.T) {
+	dir := t.TempDir()
+	s := open(t, dir, newClock())
+	chat, _ := ask(t, s, "", "old")
+	reply(t, s, chat, "answer")
+	path := chatPath(t, dir, chat)
+	put(t, path, append(contents(t, path), []byte(`{"v":1,"seq":4,"type":"user","text":"answer target","edits":3}
+{"v":1,"seq":6,"type":"user","text":"later","edits":8}
+{"v":1,"seq":8,"type":"user","text":"self","edits":8}
+{"v":1,"seq":10,"type":"user","text":"negative","edits":-2}
+{"v":1,"seq":12,"type":"user","text":"missing","edits":99}
+{"v":1,"seq":14,"type":"user","text":"valid","edits":2}
+`)...))
+	meta, msgs := read(t, s, chat)
+	if meta.Damaged || len(msgs) != 14 {
+		t.Fatalf("%+v, %+v", meta, msgs)
+	}
+	for _, m := range msgs {
+		if m.Edited != (m.ID == 2) {
+			t.Errorf("wrong mark on %+v", m)
+		}
+	}
+}
+
+func TestEditOfUnknownMessageIsRefused(t *testing.T) {
+	dir := t.TempDir()
+	s := open(t, dir, newClock())
+	chat, q := ask(t, s, "", "kept")
+	answer := reply(t, s, chat, "answer")
+	other, _ := ask(t, s, "", "other")
+	reply(t, s, other, "other answer")
+	_, foreign := ask(t, s, other, "only there")
+	path := chatPath(t, dir, chat)
+	before, used := contents(t, path), onDisk(t, dir)
+	for _, tc := range []struct {
+		chat   string
+		target int
+	}{
+		{"", 0}, {"", q}, {chat, 0}, {chat, -1}, {chat, 1}, {chat, answer},
+		{chat, foreign}, {chat, 500}, {strings.Repeat("f", 32), q},
+	} {
+		id, msg, err := s.BeginEdit(tc.chat, "m", "", "refused", nil, tc.target)
+		if !errors.Is(err, ErrInvalid) || id != "" || msg != 0 {
+			t.Errorf("edit %+v = %q, %d, %v", tc, id, msg, err)
+		}
+	}
+	if !bytes.Equal(before, contents(t, path)) || used != onDisk(t, dir) || s.running[chat] {
+		t.Fatal("a refused edit changed history")
+	}
+	if err := s.LockProfile(); err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range []int{0, q} {
+		if err := second(s.BeginEdit(chat, "m", "", "locked", nil, target)); !errors.Is(err, ErrLocked) {
+			t.Errorf("locked edit = %v", err)
+		}
+	}
+}
+
+func TestEditOfAnswerAfterReopen(t *testing.T) {
+	dir, c := t.TempDir(), newClock()
+	s := open(t, dir, c)
+	chat, _ := ask(t, s, "", "question")
+	answer := reply(t, s, chat, "answer")
+	closeStore(t, s)
+
+	s = open(t, dir, c)
+	path := chatPath(t, dir, chat)
+	before := contents(t, path)
+	if err := second(s.BeginEdit(chat, "m", "", "refused", nil, answer)); !errors.Is(err, ErrInvalid) {
+		t.Errorf("edit of answer = %v", err)
+	}
+	if !bytes.Equal(before, contents(t, path)) || s.running[chat] {
+		t.Fatal("a refused edit changed history")
+	}
+}
+
+func TestEditTwice(t *testing.T) {
+	s := open(t, t.TempDir(), newClock())
+	chat, _ := ask(t, s, "", "first")
+	reply(t, s, chat, "one")
+	_, q := ask(t, s, chat, "second")
+	reply(t, s, chat, "two")
+	for _, text := range []string{"third", "fourth"} {
+		_, next, err := s.BeginEdit(chat, "m", "", text, nil, q)
+		if err != nil {
+			t.Fatalf("edit of %d: %v", q, err)
+		}
+		reply(t, s, chat, "ok")
+		q = next
+	}
+	_, msgs := read(t, s, chat)
+	wantTexts(t, msgs, "first", "one", "second", "two", "third", "ok", "fourth", "ok")
+	for i, m := range msgs {
+		if m.Edited != (i == 2 || i == 4) {
+			t.Errorf("wrong mark on %+v", m)
+		}
+	}
+}
+
+func TestEditChecksTheFileBeforeRepair(t *testing.T) {
+	dir := t.TempDir()
+	s := open(t, dir, newClock())
+	chat, q := ask(t, s, "", "first")
+	reply(t, s, chat, "answer")
+	path := chatPath(t, dir, chat)
+	before := contents(t, path)
+	_, lost := ask(t, s, chat, "lost")
+	torn := append(before, []byte(`{"v":1,"seq":4,"type":"user"`)...)
+	put(t, path, torn)
+	if err := second(s.BeginEdit(chat, "m", "", "missing", nil, lost)); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("edit of lost line = %v", err)
+	}
+	if !bytes.Equal(contents(t, path), torn) {
+		t.Fatal("invalid edit changed a torn file")
+	}
+	if err := second(s.BeginEdit(chat, "m", "", "valid", nil, q)); err != nil {
+		t.Fatal(err)
+	}
+	meta, msgs := read(t, s, chat)
+	wantTexts(t, msgs, "first", "answer", "valid", "(interrupted)")
+	if meta.Damaged || !msgs[0].Edited {
+		t.Fatalf("%+v, %+v", meta, msgs)
+	}
+	broken := append(contents(t, path), []byte("broken\n")...)
+	put(t, path, broken)
+	if err := second(s.BeginEdit(chat, "m", "", "rejected", nil, q)); !errors.Is(err, ErrDamaged) || !bytes.Equal(contents(t, path), broken) {
+		t.Fatalf("edit of damaged file = %v", err)
+	}
+}
+
 func TestConversationSurvivesReopen(t *testing.T) {
 	dir, c := t.TempDir(), newClock()
 	s := open(t, dir, c)

@@ -76,6 +76,7 @@ type Message struct {
 	Millis int64     // answers: how long it took
 	Status string    // answers: done, empty, stopped, interrupted, limit (too long)
 	Rating string    // answers: "", up, down
+	Edited bool      // questions replaced by a later one
 }
 
 // Session points at the CLI session of a conversation.
@@ -98,6 +99,7 @@ type record struct {
 	ACP    string    `json:"acp,omitempty"`
 	Msg    int       `json:"msg,omitempty"`
 	Value  string    `json:"value,omitempty"`
+	Edits  int       `json:"edits,omitempty"`
 }
 
 // conversation is what the lines of one file add up to.
@@ -112,6 +114,7 @@ type conversation struct {
 	good                 int64 // length up to the last newline
 	damaged              bool
 	msgs                 []Message
+	users                []int
 	answers              map[int]int // answers that have a line, by ID, to their place in msgs
 }
 
@@ -521,15 +524,36 @@ func (s *Store) BeginTurn(chat, model, effort, text string, items []Item) (strin
 	if err := s.ready(); err != nil {
 		return "", 0, err
 	}
+	return s.beginTurn(chat, model, effort, text, items, 0)
+}
+
+// BeginEdit records a new question that replaces an earlier one.
+func (s *Store) BeginEdit(chat, model, effort, text string, items []Item, edits int) (string, int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.ready(); err != nil {
+		return "", 0, err
+	}
+	if edits <= 0 || chat == "" {
+		return "", 0, ErrInvalid
+	}
+	id, msg, err := s.beginTurn(chat, model, effort, text, items, edits)
+	if errors.Is(err, ErrNotFound) {
+		return "", 0, ErrInvalid
+	}
+	return id, msg, err
+}
+
+func (s *Store) beginTurn(chat, model, effort, text string, items []Item, edits int) (string, int, error) {
 	if len(model) > maxField || len(effort) > maxField || len(text) > maxText || !validItems(items) ||
 		(strings.TrimSpace(text) == "" && len(items) == 0) {
 		return "", 0, ErrInvalid
 	}
-	question := record{At: s.now().UTC(), Type: "user", Text: text, Items: items, Model: model, Effort: effort}
+	question := record{At: s.now().UTC(), Type: "user", Text: text, Items: items, Model: model, Effort: effort, Edits: edits}
 	if chat == "" {
 		return s.create(question)
 	}
-	e, f, _, err := s.writable(chat, false)
+	e, f, _, err := s.writableFor(chat, false, edits)
 	if err != nil {
 		return "", 0, err
 	}
@@ -550,6 +574,7 @@ func (s *Store) BeginTurn(chat, model, effort, text string, items []Item) (strin
 	}
 	// The next number is kept for the answer.
 	e.question, e.seq = question.Seq, question.Seq+1
+	e.users = append(e.users, question.Seq)
 	e.Model, e.Effort = model, effort
 	e.touch(question.At)
 	s.running[chat] = true
@@ -586,7 +611,7 @@ func (s *Store) create(question record) (string, int, error) {
 	}
 	s.entries[id] = &entry{
 		cached: cached{stamp: stampOf(st), Title: title, Model: question.Model, Effort: question.Effort, Updated: question.At},
-		loaded: true, seq: 3, question: 2,
+		loaded: true, seq: 3, question: 2, users: []int{2},
 	}
 	s.used += st.Size
 	s.running[id] = true
@@ -868,6 +893,10 @@ func (s *Store) load(chat string, messages bool) (*entry, *conversation, error) 
 // comes from the file itself, never from the index. The conversation is nil if
 // the file did not have to be read again and the messages were not asked for.
 func (s *Store) writable(chat string, messages bool) (*entry, *os.File, *conversation, error) {
+	return s.writableFor(chat, messages, 0)
+}
+
+func (s *Store) writableFor(chat string, messages bool, edits int) (*entry, *os.File, *conversation, error) {
 	e, err := s.entryOf(chat)
 	if err != nil {
 		return nil, nil, nil, err
@@ -884,6 +913,12 @@ func (s *Store) writable(chat string, messages bool) (*entry, *os.File, *convers
 	}
 	if err == nil && (e.Damaged || e.broken) {
 		err = ErrDamaged
+	}
+	// A bad edit must not even cut a torn last line.
+	if err == nil && edits != 0 {
+		if _, ok := slices.BinarySearch(e.users, edits); !ok {
+			err = ErrInvalid
+		}
 	}
 	if err == nil && e.torn {
 		err = s.cut(e, f)
@@ -1107,10 +1142,19 @@ func parse(src io.Reader, messages bool) (*conversation, error) {
 			c.session = Session{Worker: v.Worker, ACP: v.ACP}
 		case "user":
 			interrupted()
+			c.users = append(c.users, v.Seq)
 			c.question, asked = v.Seq, v.At.UTC()
 			c.seq = max(c.seq, v.Seq+1)
 			c.model, c.effort = v.Model, v.Effort
 			touch(asked)
+			if messages && v.Edits > 0 {
+				i, ok := slices.BinarySearchFunc(c.msgs, v.Edits, func(m Message, id int) int {
+					return cmp.Compare(m.ID, id)
+				})
+				if ok && c.msgs[i].Role == "user" {
+					c.msgs[i].Edited = true
+				}
+			}
 			if messages {
 				c.msgs = append(c.msgs, Message{ID: v.Seq, Role: "user", Text: v.Text, Items: v.Items, At: asked})
 			}

@@ -1,6 +1,7 @@
 package history
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -123,6 +124,62 @@ func BenchmarkListFirstPage1000(b *testing.B) {
 		}
 		percentiles(b, samples)
 	})
+}
+
+func BenchmarkOpen1000Messages(b *testing.B) {
+	for _, edits := range []int{0, 100} {
+		b.Run(fmt.Sprintf("%d-edits", edits), func(b *testing.B) {
+			dir := benchDir(b)
+			ids, _ := write(b, dir, 1, 500, 1024)
+			path := chatPath(b, dir, ids[0])
+			data := lines(contents(b, path))
+			// Both versions must read the same bytes, even the one without Edits.
+			for i := range edits {
+				line := 1 + 2*(500-edits+i)
+				field := fmt.Sprintf(`"type":"user","edits":%d`, 2+2*i)
+				data[line] = bytes.Replace(data[line], []byte(`"type":"user"`), []byte(field), 1)
+			}
+			raw := bytes.Join(data, nil)
+			if bytes.Count(raw, []byte(`"edits":`)) != edits {
+				b.Fatal("wrong number of edits")
+			}
+			put(b, path, raw)
+			c := newClock()
+			closeStore(b, open(b, dir, c)) // build the index before the first read
+			check := func(b *testing.B, s *Store) {
+				meta, msgs, err := s.Read(ids[0])
+				if err != nil || meta.Damaged || len(msgs) != 1000 {
+					b.Fatal(meta, len(msgs), err)
+				}
+			}
+			b.Run("first", func(b *testing.B) {
+				b.ReportAllocs()
+				for b.Loop() {
+					b.StopTimer()
+					s, err := Open(dir, c.now)
+					if err != nil {
+						b.Fatal(err)
+					}
+					if s.entries[ids[0]].loaded {
+						b.Fatal("conversation already loaded")
+					}
+					b.StartTimer()
+					check(b, s)
+					b.StopTimer()
+					closeStore(b, s)
+					b.StartTimer()
+				}
+			})
+			b.Run("repeated", func(b *testing.B) {
+				s := open(b, dir, c)
+				check(b, s)
+				b.ReportAllocs()
+				for b.Loop() {
+					check(b, s)
+				}
+			})
+		})
+	}
 }
 
 func BenchmarkOpen1MiB(b *testing.B) {
