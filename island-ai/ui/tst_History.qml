@@ -10843,7 +10843,36 @@ Item {
             tryCompare(t.chat, "phase", "ready", 2000)
             wait(40)
             compare(continueButtons(t.chat).length, 0)
-            compare(cutNotes(t.chat).length, 2)
+            // The thinking header can evict offscreen row 1 from the 64px cache; bring each cut answer into view.
+            const list = findByName(t.chat, "transcript", [], false)
+            verify(list !== null)
+            verify(list.atYEnd, "stays at the end after Tiếp tục arrives")
+            const seenCut = []
+            for (const row of [{ idx: 1, msg: 2, body: "Đáp 2" }, { idx: 3, msg: 4, body: "Đáp 4" }]) {
+                list.positionViewAtIndex(row.idx, ListView.Beginning)
+                list.forceLayout()
+                list.positionViewAtIndex(row.idx, ListView.Beginning)
+                list.forceLayout()
+                waitForPolish(popupLayout)
+                const item = list.itemAtIndex(row.idx)
+                verify(item !== null, "cut answer row " + row.idx)
+                const body = findByName(item, "blockText", [], false)
+                verify(body !== null)
+                compare(body.text, row.body)
+                verify(item.answerActionsItem !== null)
+                compare(item.answerActionsItem.message, row.msg)
+                const note = findByName(item, "answerCut", [], false)
+                verify(note !== null, "cut note for " + row.body)
+                compare(note.text, cutSentence)
+                verify(cutNotes(t.chat).indexOf(note) !== -1, "cut note listed for " + row.body)
+                const y = note.mapToItem(list, 0, 0).y
+                verify(y >= 0 && y + note.height <= list.height, "cut note visible for " + row.body)
+                compare(findByName(item, "answerContinue", [], false), null)
+                compare(continueButtons(t.chat).length, 0)
+                if (seenCut.indexOf(item.answerActionsItem.message) === -1)
+                    seenCut.push(item.answerActionsItem.message)
+            }
+            compare(seenCut, [2, 4])
             compare(findComposer(t.chat, []).text, "")
         }
 

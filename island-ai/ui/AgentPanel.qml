@@ -28,6 +28,15 @@ Item {
     property bool pendingTaken: false
     property bool pendingUnconfirmed: false
     readonly property bool hasPendingSend: pendingBody.length > 0
+    property bool awaitingWords: false
+    property bool incompletePage: false
+    property bool stopping: false
+    readonly property bool thinking: awaitingWords && !stopping && !hasPreview && liveHeaderRow < 0
+        && (!hasPendingSend || pendingTaken)
+    readonly property bool showPreviewHeader: thinking || hasPreview
+    onThinkingChanged: if (thinking && isShown)
+        say("Đang suy luận…", Accessible.Polite)
+
     function readingY() { return transcript.contentY }
 
     function cancelSending(y) {
@@ -267,7 +276,7 @@ Item {
     property Item tipBtn: null
     property string tipText: ""
     property bool tipShown: false
-    readonly property bool isEmptyState: blockModel.count === 0 && !hasPreview && !hasPendingSend && errorNotice.length === 0
+    readonly property bool isEmptyState: blockModel.count === 0 && !showPreviewHeader && !hasPendingSend && errorNotice.length === 0
     // Measure at the available width, before the notice takes any height.
     readonly property real columnWidth: Math.max(0, width - theme.gutter)
     readonly property real emptyHeight: {
@@ -793,7 +802,10 @@ Item {
     onHeightChanged: updateTipGeometry()
     onTipOverhangChanged: updateTipGeometry()
 
-    function clearAll() {
+    function clearAll(keepAwaiting = false) {
+        if (!keepAwaiting)
+            awaitingWords = false
+        incompletePage = false
         const wasAuto = autoScrolling
         autoScrolling = true
         stopCopied()
@@ -1244,7 +1256,7 @@ Item {
     }
 
     function jumpToEnd() {
-        if (transcript.height <= 0 || (blockModel.count === 0 && !hasPreview && !hasPendingSend && notice.length === 0 && errorNotice.length === 0))
+        if (transcript.height <= 0 || (blockModel.count === 0 && !showPreviewHeader && !hasPendingSend && notice.length === 0 && errorNotice.length === 0))
             return
         autoScrolling = true
         if (needsLayoutPass) {
@@ -1365,10 +1377,33 @@ Item {
     }
 
     function acceptPage(p, isReplay) {
+        const hasPage = p.Next !== undefined
+        const more = hasPage ? Boolean(p.More) : incompletePage
+        const liveMatch = Boolean(p.State === "streaming" && !more && p.Turn
+            && p.Turn.State === "sent" && p.Live && p.Live === p.Chat)
+        // Status-only replies must not enter thinking before the page is hydrated,
+        // except when this tab's own optimistic send was just taken by the CLI.
+        const nextAwait = p.State !== undefined
+            ? (hasPage ? liveMatch : (liveMatch && (awaitingWords || (hasPendingSend && pendingTaken))))
+            : awaitingWords
+        if (hasPage) {
+            // Clear stale awaitingWords before rows change so clearing preview/tail
+            // or resetting cannot flash thinking and emit a duplicate announcement.
+            const keepThinking = thinking && nextAwait
+            if (!keepThinking && awaitingWords)
+                awaitingWords = false
+            applyRows(p, isReplay, keepThinking, liveMatch)
+            incompletePage = more
+        }
+        awaitingWords = nextAwait
+    }
+
+    function applyRows(p, isReplay, keepThinking = false, liveMatch = false) {
         const next = parseNext(p.Next)
         if (!next.valid)
             return
-        const resetHold = isReplay && p.Reset === true && holdingEdit && editedMessage > 0
+        const replay = Boolean(isReplay) || p.Reset === true
+        const resetHold = replay && p.Reset === true && holdingEdit && editedMessage > 0
             ? {
                 message: editedMessage,
                 saved: editSaved,
@@ -1377,8 +1412,8 @@ Item {
                 place: captureViewportPlace()
             }
             : null
-        if (isReplay)
-            clearAll()
+        if (replay)
+            clearAll(keepThinking)
         if (resetHold) {
             holdingEdit = true
             editedMessage = resetHold.message
@@ -1642,11 +1677,12 @@ Item {
             appendPreview(p.Delta)
         previewOffset = next.k
 
+        const liveCommitted = committedEnd > 0
+            && blockModel.get(committedEnd - 1).answerMsg === 0
+            && blockModel.get(committedEnd - 1).status === ""
         if (p.State === "streaming" && !hasPreview && blockModel.count > 0
                 && blockModel.get(blockModel.count - 1).role === "assistant"
-                && (tailCount > 0 || (p.More === true && committedEnd > 0
-                    && blockModel.get(committedEnd - 1).answerMsg === 0
-                    && blockModel.get(committedEnd - 1).status === ""))) {
+                && (tailCount > 0 || (liveCommitted && (p.More === true || (liveMatch && !hasPendingSend))))) {
             const sameAsCommitted = lastRole === "assistant" && lastMsgFirstIndex >= 0
                 && committedEnd > 0
                 && blockModel.get(committedEnd - 1).msgId === blockModel.get(blockModel.count - 1).msgId
@@ -2536,16 +2572,16 @@ Item {
                 width: transcript.width
                 readonly property real pendingTopGap: panel.hasPendingSend ? (panel.blockCount === 0 ? 0 : (panel.lastShowActions ? 24 : 12)) : 0
                 readonly property real pendingHeight: panel.hasPendingSend ? pendingCol.implicitHeight + pendingTopGap : 0
-                readonly property real previewTopGap: panel.hasPreview && (panel.blockCount > 0 || panel.hasPendingSend) ? 12 : 0
+                readonly property real previewTopGap: panel.showPreviewHeader && (panel.blockCount > 0 || panel.hasPendingSend) ? 12 : 0
                 readonly property real bodyTop: previewCol.y + previewBody.y
                 readonly property real bodyHeight: panel.hasPreview ? previewBody.height : 0
-                readonly property real previewHeight: panel.hasPreview ? previewCol.implicitHeight + previewTopGap : 0
-                readonly property real noticeTopGap: liveNoticeLoader.active && (panel.blockCount > 0 || panel.hasPendingSend || panel.hasPreview) ? 12 : 0
+                readonly property real previewHeight: panel.showPreviewHeader ? previewCol.implicitHeight + previewTopGap : 0
+                readonly property real noticeTopGap: liveNoticeLoader.active && (panel.blockCount > 0 || panel.hasPendingSend || panel.showPreviewHeader) ? 12 : 0
                 readonly property real noticeHeight: liveNoticeLoader.active ? liveNoticeLoader.implicitHeight : 0
-                readonly property real tailPad: !liveNoticeLoader.active && (panel.blockCount > 0 || panel.hasPendingSend || panel.hasPreview) ? panel.tailRoom : 0
+                readonly property real tailPad: !liveNoticeLoader.active && (panel.blockCount > 0 || panel.hasPendingSend || panel.showPreviewHeader) ? panel.tailRoom : 0
                 height: pendingHeight + previewHeight + noticeTopGap + noticeHeight + tailPad
                 implicitHeight: height
-                visible: panel.hasPendingSend || panel.hasPreview || liveNoticeLoader.active || tailPad > 0
+                visible: panel.hasPendingSend || panel.showPreviewHeader || liveNoticeLoader.active || tailPad > 0
 
                 onHeightChanged: panel.scheduleTailLayout()
                 onYChanged: panel.scheduleTailLayout()
@@ -2617,7 +2653,7 @@ Item {
 
                 Column {
                     id: previewCol
-                    visible: panel.hasPreview
+                    visible: panel.showPreviewHeader
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.leftMargin: panel.theme.gap
@@ -2626,11 +2662,11 @@ Item {
                     spacing: 4
 
                     Loader {
-                        active: panel.hasPreview
+                        active: panel.showPreviewHeader
                         visible: active
                         width: active ? parent.width : 0
                         sourceComponent: AssistantHeader {
-                            statusText: "Đang trả lời…"
+                            statusText: panel.thinking ? "Đang suy luận…" : "Đang trả lời…"
                             live: true
                         }
                     }

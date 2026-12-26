@@ -691,10 +691,10 @@ Item {
         }
         // Action acknowledgements contain status only. Advance the
         // cursor and change the transcript exclusively on poll replies.
+        panel.acceptPage(p, Boolean(isReplay) || p.Reset === true)
         if (p.Next === undefined)
             return
         chat.morePending = Boolean(p.More)
-        panel.acceptPage(p, Boolean(isReplay) || p.Reset === true)
         chat.cursor = panel.committedCount + ":" + panel.previewOffset
     }
 
@@ -4400,6 +4400,7 @@ Item {
                 && !chat.openingTurn && !chat.switchQueued
             onEditRequested: message => chat.requestEdit(message)
             pendingBody: chat.showingSendingTurn ? chat.sendingTurn.body : (chat.showingHeldTurn ? chat.heldTurnBody : "")
+            stopping: chat.stopQueued || chat.phase !== "streaming"
             pendingTaken: chat.showingSendingTurn && chat.sendingTurn.taken === true
             pendingUnconfirmed: !chat.showingSendingTurn && chat.showingHeldTurn
             notice: chat.autoDemo ? "Auto chỉ minh họa · Công cụ bị khóa" : "Chạy trong môi trường cách ly, không dùng công cụ."
