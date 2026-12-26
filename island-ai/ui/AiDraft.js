@@ -1,16 +1,10 @@
 .pragma library
 
-// Typed text that no reply has proven sent, by conversation: a stored chat ID,
-// "new", or "turn:<token>" while a turn from a new conversation is unsettled.
+// Drafts contain only composer text. A turn owns its backup until it gives it back.
 var drafts = Object.create(null)
-// The unsettled turn, at most one: { token, chat, key, view, text, to,
-// deferredClear, deferredRelease }. chat is "" for a new conversation, key is
-// where its draft is and view the View it was sent from. The deferred flags say
-// that a reply has reported it sent, or not sent.
-// lost: the helper that had it is gone, and the page of the conversation lostChat,
-// the turn's own, will tell; after is the number of the last message there when it
-// was sent.
 var sent = null
+// Lost turns waiting for their own page while another chat sends.
+var waiting = Object.create(null)
 // The draft of the conversation on screen, and the one the composer writes.
 // They differ only while an input method is composing.
 var shownKey = "new"
@@ -61,6 +55,7 @@ function emptyState() {
     return {
         drafts: Object.create(null),
         sent: null,
+        waiting: Object.create(null),
         shownKey: "new",
         composerKey: "new",
         viewedChat: "",
@@ -70,11 +65,9 @@ function emptyState() {
 }
 
 function cloneState(st) {
-    const map = Object.create(null)
-    for (const k in st.drafts)
-        map[k] = { text: st.drafts[k].text, cursor: st.drafts[k].cursor }
     return {
-        drafts: map,
+        drafts: Object.assign(Object.create(null), st.drafts),
+        waiting: Object.assign(Object.create(null), st.waiting),
         sent: st.sent ? Object.assign({}, st.sent) : null,
         shownKey: st.shownKey,
         composerKey: st.composerKey,
@@ -93,7 +86,7 @@ function mergeDrafts(older, newer) {
     if (!older || !older.text)
         return newer && newer.text ? { text: newer.text, cursor: newer.cursor } : null
     if (!newer || !newer.text)
-        return { text: older.text, cursor: older.cursor }
+        return older
     const sep = "\n\n"
     const text = older.text + sep + newer.text
     const raw = Number(newer.cursor)
@@ -128,14 +121,20 @@ function carry(st, from) {
 // one of them: it would write its old text back over the result.
 function settle(st, composing) {
     const turn = st.sent
-    if (!turn || !(turn.deferredClear || turn.deferredRelease))
+    if (!turn || (turn.state !== "sent" && turn.state !== "refused"))
         return
     const to = turn.chat === "" ? (turn.to || "new") : turn.key
     if (composing && (st.composerKey === turn.key || st.composerKey === to))
         return
-    // An edited draft is a new text and stays.
-    if (turn.deferredClear && textAt(st, turn.key) === turn.text)
-        delete st.drafts[turn.key]
+    const draft = st.drafts[turn.key]
+    if (turn.state === "refused" && !turn.given && turn.text)
+        st.drafts[turn.key] = mergeDrafts({ text: turn.text, cursor: turn.cursor }, draft)
+    if (draft && draft.returned === turn.token) {
+        if (turn.state === "sent")
+            delete st.drafts[turn.key]
+        else
+            st.drafts[turn.key] = { text: draft.text, cursor: draft.cursor }
+    }
     mergeKeyInto(st.drafts, turn.key, to)
     st.sent = null
 }
@@ -145,13 +144,20 @@ function screenKey(st) {
         return st.viewedChat
     const turn = st.sent
     // A lost turn of a new conversation waits on the new page, whatever its View.
-    const waitingHere = turn && turn.chat === "" && !turn.deferredClear && !turn.deferredRelease
-        && (turn.view === st.viewNo || turn.lost && turn.lostChat === "")
+    const waitingHere = turn && turn.chat === "" && turn.state !== "sent" && turn.state !== "refused"
+        && (turn.view === st.viewNo || turn.state === "lost")
     return waitingHere ? turn.key : "new"
 }
 
 // Every transition ends here: the composer follows the screen unless an input method holds it.
 function result(prev, next, composing) {
+    const here = next.waiting[next.viewedChat]
+    if (here && (!next.sent || next.sent.state === "lost")) {
+        if (next.sent)
+            next.waiting[next.sent.chat] = next.sent
+        next.sent = Object.assign({}, here)
+        delete next.waiting[next.viewedChat]
+    }
     next.shownKey = screenKey(next)
     if (!composing)
         next.composerKey = next.shownKey
@@ -160,94 +166,97 @@ function result(prev, next, composing) {
         shownKey: next.shownKey,
         composerKey: next.composerKey,
         loadComposer: !composing && (next.composerKey !== prev.composerKey
-            || textAt(next, next.composerKey) !== textAt(prev, prev.composerKey))
+            || next.drafts[next.composerKey] !== prev.drafts[prev.composerKey])
     }
 }
 
-// Whether this turn may go again: it was not taken, and that is not applied yet.
-function canResend(st, token) {
-    return Boolean(st.sent) && st.sent.deferredRelease && st.sent.token === String(token)
+// An edit replaces the record, so only an untouched return can be withdrawn.
+function giveBack(st) {
+    const t = st.sent
+    if (t && !t.given && t.text && t.key === st.composerKey && !st.drafts[t.key]) {
+        st.drafts[t.key] = { text: t.text, cursor: t.cursor, returned: t.token }
+        t.given = true
+    }
 }
 
-// Records the turn before any reply. Does nothing while another one is unsettled.
-function beginTurn(prev, token, text, chatId, after) {
+function takeBack(st) {
+    const t = st.sent
+    const draft = t && st.drafts[t.key]
+    if (draft && draft.returned === t.token) {
+        delete st.drafts[t.key]
+        t.given = false
+    }
+}
+
+function beginTurn(prev, token, text, chatId, after, options = {}) {
     const next = cloneState(prev)
-    // Another message goes while a lost one still waits for its page: that one
-    // stays a draft.
-    if (next.sent && next.sent.lost && !canResend(next, token)) {
-        mergeKeyInto(next.drafts, next.sent.key, next.sent.chat === "" ? "new" : next.sent.key)
+    const chat = chatId || ""
+    if (next.sent && next.sent.state === "lost" && next.sent.chat !== chat) {
+        next.waiting[next.sent.chat] = next.sent
         next.sent = null
     }
-    if (canResend(next, token)) {
-        next.sent.deferredRelease = false
-    } else if (!next.sent) {
-        const chat = chatId ? String(chatId) : ""
+    if (!next.sent) {
         const key = chat || "turn:" + token
-        // A new conversation has no ID yet, so its text goes by the token.
-        if (chat === "") {
-            mergeKeyInto(next.drafts, "new", key)
-            if (next.composerKey === "new")
-                next.composerKey = key
-        }
-        next.sent = {
-            token: String(token),
-            chat: chat,
-            key: key,
-            view: next.viewNo,
-            text: String(text),
-            to: "",
-            after: Number(after) || 0,
-            lost: false,
-            lostChat: "",
-            deferredClear: false,
-            deferredRelease: false
-        }
+        const draft = next.drafts[chat || "new"]
+        next.sent = { token: token, chat: chat, key: key, view: next.viewNo, text: text,
+                      cursor: draft ? draft.cursor : text.length, after: after || 0, given: !!options.synthetic }
+        if (!options.synthetic)
+            delete next.drafts[chat || "new"]
+        if (!chat && next.composerKey === "new")
+            next.composerKey = key
+    } else if (next.sent.state !== "question" || next.sent.token !== token) {
+        return result(prev, next, true)
     }
-    // The text only changes its key, so the composer is left as it is.
-    return result(prev, next, true)
+    const t = next.sent
+    t.state = options.queued ? "queued" : "opening"
+    t.withdraw = false
+    if (options.show) {
+        if (!options.composing)
+            giveBack(next)
+    } else if (options.composing && t.key === next.composerKey) {
+        const draft = next.drafts[t.key]
+        if (draft && draft.returned === token)
+            t.withdraw = true
+    } else {
+        takeBack(next)
+    }
+    return result(prev, next, options.composing)
 }
 
-// An error of the helper's own on D-Bus: the broker did not take the turn.
-function abortTurn(prev, composing) {
+// A question pauses the turn. Cancelling it releases the backup.
+function abortTurn(prev, composing, question = false) {
     const next = cloneState(prev)
-    if (next.sent)
-        next.sent.deferredRelease = true
+    if (next.sent) {
+        next.sent.state = question ? "question" : "refused"
+        next.sent.withdraw = false
+    }
     settle(next, composing)
     return result(prev, next, composing)
 }
 
-// The helper is gone and no reply will say what became of the turn.
-function loseTurn(prev, composing) {
+function loseTurn(prev, composing, waitForPage = true) {
     const next = cloneState(prev)
-    const turn = next.sent
-    if (turn && !turn.lost && !turn.deferredClear && !turn.deferredRelease) {
-        turn.lost = true
-        // Not the page on screen: another may have been opened while it waited. A
-        // first message gets its ID in the reply that says it was sent.
-        turn.lostChat = turn.chat
+    const t = next.sent
+    if (t && (t.state === "opening" || t.state === "lost")) {
+        if (waitForPage)
+            t.state = "lost"
+        t.withdraw = false
+        if (!composing)
+            giveBack(next)
     }
     return result(prev, next, composing)
 }
 
-// The page has been read: the lost message stands in it, or it does not.
 function settleLost(prev, stored, composing) {
     const next = cloneState(prev)
-    const turn = next.sent
-    if (turn && turn.lost) {
-        turn.lost = false
-        if (stored) {
-            turn.deferredClear = true
-            turn.to = turn.chat === "" ? turn.lostChat : turn.key
-        } else {
-            turn.deferredRelease = true
-        }
-    }
+    if (next.sent && next.sent.state === "lost")
+        next.sent.state = stored ? "sent" : "refused"
     settle(next, composing)
     return result(prev, next, composing)
 }
 
 function lostTurn() {
-    return sent && sent.lost && !sent.deferredClear && !sent.deferredRelease ? sent : null
+    return sent && sent.state === "lost" ? sent : null
 }
 
 // Pure transition deciding every draft movement from one broker reply.
@@ -278,10 +287,10 @@ function resolveDraftReply(prev, reply, req, firstReply, composing) {
     }
 
     const turn = next.sent
-    if (turn && !turn.deferredClear && !turn.deferredRelease) {
+    if (turn && (turn.state === "opening" || turn.state === "lost")) {
         const mine = Boolean(s.Turn) && String(s.Turn.Token) === turn.token
         if (mine) // a helper that has it is there after all
-            turn.lost = false
+            turn.state = "opening"
         // A broker without a history names no turn: streaming is its yes to the turn call.
         const taken = !hasView && String(req).indexOf("turn:") === 0 && s.State === "streaming"
         const state = mine ? String(s.Turn.State) : (taken ? "sent" : "")
@@ -296,18 +305,18 @@ function resolveDraftReply(prev, reply, req, firstReply, composing) {
             const onView = !hasView ? prev.shownKey === turn.key
                 : (turn.to ? chat === turn.to : sameNew)
             if (state === "sent") {
-                turn.deferredClear = true
+                turn.state = "sent"
                 extra.shouldScroll = onView
                 if (onView)
                     extra.refusal = ""
             } else {
-                turn.deferredRelease = true
+                turn.state = "refused"
                 if (onView)
                     extra.refusal = s.Turn.Reason && s.Turn.Reason !== "cancelled" ? String(s.Turn.Reason) : ""
             }
-        } else if (!mine && !turn.lost) {
+        } else if (!mine && turn.state !== "lost") {
             // Calls are answered in order: a reply that does not name the turn proves it was not taken.
-            turn.deferredRelease = true
+            turn.state = "refused"
         }
     }
     settle(next, composing)
@@ -336,6 +345,12 @@ function resolveDraftReply(prev, reply, req, firstReply, composing) {
 // Also for a reloaded tab: the composition of a destroyed composer is over.
 function finishComposing(prev) {
     const next = cloneState(prev)
+    const t = next.sent
+    if (t && t.withdraw) {
+        t.withdraw = false
+        if (t.state === "queued" || t.state === "opening")
+            takeBack(next)
+    }
     settle(next, false)
     if (next.carryFrom && next.viewedChat === "")
         carry(next, next.carryFrom)
@@ -344,7 +359,7 @@ function finishComposing(prev) {
 }
 
 function exportState() {
-    return { drafts: drafts, sent: sent, shownKey: shownKey, composerKey: composerKey,
+    return { drafts: drafts, sent: sent, waiting: waiting, shownKey: shownKey, composerKey: composerKey,
              viewedChat: viewedChat, viewNo: viewNo, carryFrom: carryFrom }
 }
 
@@ -353,6 +368,7 @@ function apply(res) {
     const st = res.state
     drafts = st.drafts
     sent = st.sent
+    waiting = st.waiting
     shownKey = st.shownKey
     composerKey = st.composerKey
     viewedChat = st.viewedChat
@@ -362,23 +378,28 @@ function apply(res) {
 }
 
 function mayResend(token) {
-    return canResend(exportState(), token)
+    return sent && sent.state === "question" && sent.token === token
 }
 
-function applyBeginTurn(token, text, chatId, after) {
-    return apply(beginTurn(exportState(), token, text, chatId, after))
+function applyBeginTurn(token, text, chatId, after, options) {
+    return apply(beginTurn(exportState(), token, text, chatId, after, options))
 }
 
-function applyLoseTurn(composing) {
-    return apply(loseTurn(exportState(), composing))
+function dispatched(after) {
+    if (sent && sent.state === "queued")
+        sent = Object.assign({}, sent, { state: "opening", view: viewNo, after: after })
+}
+
+function applyLoseTurn(composing, waitForPage = true) {
+    return apply(loseTurn(exportState(), composing, waitForPage))
 }
 
 function applySettleLost(stored, composing) {
     return apply(settleLost(exportState(), stored, composing))
 }
 
-function applyAbortTurn(composing) {
-    return apply(abortTurn(exportState(), composing))
+function applyAbortTurn(composing, question) {
+    return apply(abortTurn(exportState(), composing, question))
 }
 
 function applyReply(reply, req, firstReply, composing) {
@@ -394,7 +415,7 @@ function get(chat) {
     return d ? { text: d.text, cursor: d.cursor } : { text: "", cursor: 0 }
 }
 
-function set(chat, text, cursor) {
+function set(chat, text, cursor, cursorOnly = false) {
     const key = draftKey(chat)
     const s = typeof text === "string" ? text : ""
     if (s.length === 0) {
@@ -403,7 +424,8 @@ function set(chat, text, cursor) {
     }
     const raw = Number(cursor)
     const c = isFinite(raw) && raw >= 0 ? Math.min(Math.floor(raw), s.length) : s.length
-    drafts[key] = { text: s, cursor: c }
+    const prior = cursorOnly && drafts[key]
+    drafts[key] = prior ? Object.assign({}, prior, { cursor: c }) : { text: s, cursor: c }
 }
 
 function drop(chat) {
@@ -447,6 +469,7 @@ function takeRemovedFiles(chat) {
 function clearAll() {
     drafts = Object.create(null)
     sent = null
+    waiting = Object.create(null)
     shownKey = "new"
     composerKey = "new"
     viewedChat = ""
@@ -495,6 +518,10 @@ function clock(seconds) {
 // The unsent texts of the conversations a deletion request has removed.
 function dropDeleted(req) {
     if (req.indexOf("chat-delete-all") === 0) {
+        for (const key of Object.keys(waiting)) {
+            if (key)
+                delete waiting[key]
+        }
         for (const key of Object.keys(drafts)) {
             if (/^[0-9a-f]{32}$/.test(key))
                 drop(key)
@@ -502,8 +529,10 @@ function dropDeleted(req) {
         return
     }
     try {
-        for (const id of JSON.parse(req.slice("chat-delete:".length)).IDs)
+        for (const id of JSON.parse(req.slice("chat-delete:".length)).IDs) {
+            delete waiting[id]
             drop(String(id))
+        }
     } catch (e) {
     }
 }

@@ -20,6 +20,34 @@ Item {
     property string notice: ""
     property string errorNotice: ""
     property var errorActions: []
+    // Optimistic bubble for a turn waiting to be taken or hydrated from the broker.
+    property string pendingBody: ""
+    property bool pendingTaken: false
+    readonly property bool hasPendingSend: pendingBody.length > 0
+    function readingY() { return transcript.contentY }
+
+    function cancelSending(y) {
+        if (y !== null) {
+            atTail = false
+            transcript.contentY = y
+        }
+    }
+
+    // Only a press jumps and speaks. Reopening the page does neither.
+    function showSending() {
+        if (blockModel.count === 0)
+            emptyFooterRetry = true
+        if (!followTail) {
+            if (transcript.footerItem)
+                transcript.footerItem.layoutPending()
+            scrollToLatest()
+        } else {
+            needsLayoutPass = true
+            scheduleTailLayout()
+        }
+        say("Đang gửi…", Accessible.Polite)
+    }
+
     // What lies under the panel and may be covered by a tip.
     property real tipOverhang: 0
     // For the last error notice of the conversation, with no message after it.
@@ -199,6 +227,8 @@ Item {
     }
 
     property int committedCount: 0
+    property int tailCount: 0
+    property int liveHeaderRow: -1
     property int previewOffset: 0
     property int lastMsgId: -1
     property int lastMsgFirstIndex: -1
@@ -232,7 +262,7 @@ Item {
     property Item tipBtn: null
     property string tipText: ""
     property bool tipShown: false
-    readonly property bool isEmptyState: blockModel.count === 0 && !hasPreview && errorNotice.length === 0
+    readonly property bool isEmptyState: blockModel.count === 0 && !hasPreview && !hasPendingSend && errorNotice.length === 0
     // Measure at the available width, before the notice takes any height.
     readonly property real columnWidth: Math.max(0, width - theme.gutter)
     readonly property real emptyHeight: {
@@ -748,6 +778,8 @@ Item {
         clearPreview()
         heldRows = []
         committedCount = 0
+        tailCount = 0
+        liveHeaderRow = -1
         previewOffset = 0
         lastMsgId = -1
         lastMsgFirstIndex = -1
@@ -929,7 +961,7 @@ Item {
     function trimTail() {
         const n = blockModel.count
         let room = theme.gap
-        if (n > 0 && !hasPreview && blockModel.get(n - 1).role === "assistant" && lastMsgFirstIndex >= 0) {
+        if (n > 0 && !hasPreview && liveHeaderRow < 0 && blockModel.get(n - 1).role === "assistant" && lastMsgFirstIndex >= 0) {
             const first = transcript.itemAtIndex(lastMsgFirstIndex), last = transcript.itemAtIndex(n - 1)
             if (first && last) {
                 const row = blockModel.get(lastMsgFirstIndex)
@@ -975,7 +1007,7 @@ Item {
     }
 
     function jumpToEnd() {
-        if (transcript.height <= 0 || (blockModel.count === 0 && !hasPreview && notice.length === 0 && errorNotice.length === 0))
+        if (transcript.height <= 0 || (blockModel.count === 0 && !hasPreview && !hasPendingSend && notice.length === 0 && errorNotice.length === 0))
             return
         autoScrolling = true
         if (needsLayoutPass) {
@@ -1066,6 +1098,30 @@ Item {
         return total
     }
 
+    function rowViewType(role, kind) {
+        return role === "user"
+            ? "user"
+            : (role === "notice" && kind !== "error"
+                ? "notice"
+                : (kind === "error"
+                    ? "error"
+                    : (role === "assistant" && (kind === "code" || kind === "diff" || kind === "table")
+                        ? "code"
+                        : "prose")))
+    }
+
+    function putRow(idx, spec) {
+        if (idx >= blockModel.count) {
+            blockModel.append(spec)
+            return
+        }
+        const cur = blockModel.get(idx)
+        for (const k in spec) {
+            if (cur[k] !== spec[k])
+                blockModel.setProperty(idx, k, spec[k])
+        }
+    }
+
     function acceptPage(p, isReplay) {
         const next = parseNext(p.Next)
         if (!next.valid)
@@ -1077,7 +1133,8 @@ Item {
         // "connecting" too: a short answer may be done before the next poll.
         const awaits = (p.State === "streaming" || p.State === "connecting") && p.More !== true
         const waiting = heldRows.length > 0 && p.More !== true
-        if (added < 0 || added > blocks.length || (!added && next.k <= previewOffset && !waiting)) {
+        const endLive = p.State !== "streaming" && (liveHeaderRow >= 0 || tailCount > 0)
+        if (added < 0 || added > blocks.length || (!added && next.k <= previewOffset && !waiting && !endLive)) {
             if (awaits)
                 awaitedAfter = lastUserId
             return
@@ -1085,7 +1142,7 @@ Item {
         blocks = blocks.slice(blocks.length - added)
         // The rows of a finished answer come in pages. They take the preview's
         // place all at once, so that nothing moves under the reader meanwhile.
-        if (added && p.More === true && !p.Delta
+        if (added && p.More === true && !p.Delta && !p.Tail
                 && (heldRows.length > 0 || (hasPreview && p.State !== "streaming"))) {
             heldRows = heldRows.concat(blocks)
             committedCount = next.n
@@ -1100,7 +1157,8 @@ Item {
         let answered = false
         let answeredWith = ""
         const read = added && hasPreview && !atTail ? previewRead() : -1
-        const firstNew = blockModel.count
+        let writeIdx = Math.max(0, blockModel.count - tailCount)
+        const firstNew = writeIdx
         if (added) {
             clearPreview()
             previewOffset = 0
@@ -1129,20 +1187,12 @@ Item {
             const styled = role === "assistant"
                 && (kind === "text" || kind === "heading" || kind === "list")
                 && isSafeStyledHtml(body)
-            const newConv = blockModel.count > 0 && conv !== lastConv
-            const afterUser = blockModel.count > 0 && lastRole === "user"
-            const afterActions = blockModel.count > 0 && lastShowActions
-            const firstInMsg = blockModel.count === 0 || newConv || msgId !== lastMsgId || role !== lastRole
-            const viewType = role === "user"
-                ? "user"
-                : (role === "notice" && kind !== "error"
-                    ? "notice"
-                    : (kind === "error"
-                        ? "error"
-                        : (role === "assistant" && (kind === "code" || kind === "diff" || kind === "table")
-                            ? "code"
-                            : "prose")))
-            const rowIndex = blockModel.count
+            const rowIndex = writeIdx++
+            const newConv = rowIndex > 0 && conv !== lastConv
+            const afterUser = rowIndex > 0 && lastRole === "user"
+            const afterActions = rowIndex > 0 && lastShowActions
+            const firstInMsg = rowIndex === 0 || newConv || msgId !== lastMsgId || role !== lastRole
+            const viewType = rowViewType(role, kind)
             if (firstInMsg) {
                 lastMsgFirstIndex = rowIndex
                 lastMsgHasText = false
@@ -1151,7 +1201,7 @@ Item {
                 lastMsgHasText = true
             const showActions = role === "assistant" && (viewType === "prose" || viewType === "code")
                 && answerMsg > 0 && isFinishedStatus(status) && lastMsgHasText
-            blockModel.append({
+            putRow(rowIndex, {
                 msgId: msgId,
                 conv: conv,
                 role: role,
@@ -1218,12 +1268,113 @@ Item {
             lastShowActions = showActions
             lastRowIndex = rowIndex
         }
-        if (added)
-            needsLayoutPass = true
+
+        const committedEnd = writeIdx
         committedCount = next.n
-        if (p.State === "streaming" && next.k > previewOffset)
+        let tailUpdated = false
+        if (p.State === "streaming" && p.Tail && next.k > previewOffset) {
+            clearPreview()
+            const availTail = Math.max(0, blockModel.count - committedEnd)
+            const keep = Math.min(availTail, Math.max(0, Number(p.Tail.Keep) || 0))
+            const appendStr = p.Tail.Append !== undefined && p.Tail.Append !== null ? String(p.Tail.Append) : ""
+            if (appendStr.length > 0 && keep > 0) {
+                const target = committedEnd + keep - 1
+                const curRow = blockModel.get(target)
+                const nextBody = curRow.body + appendStr
+                blockModel.setProperty(target, "body", nextBody)
+                const nextStyled = curRow.role === "assistant"
+                    && (curRow.kind === "text" || curRow.kind === "heading" || curRow.kind === "list")
+                    && isSafeStyledHtml(nextBody)
+                if (curRow.styled !== nextStyled)
+                    blockModel.setProperty(target, "styled", nextStyled)
+            }
+            const tailBlocks = Array.isArray(p.Tail.Blocks) ? p.Tail.Blocks : []
+            let tIdx = committedEnd + keep
+            let pConv = -1, pRole = "", pKind = "", pMsgId = -1, pActions = false
+            if (tIdx > 0) {
+                const prevRow = blockModel.get(tIdx - 1)
+                pConv = prevRow.conv
+                pRole = prevRow.role
+                pKind = prevRow.kind
+                pMsgId = prevRow.msgId
+                pActions = prevRow.showActions
+            }
+            for (let j = 0; j < tailBlocks.length; ++j) {
+                const tb = tailBlocks[j]
+                if (!tb || typeof tb !== "object")
+                    continue
+                const msgId = Number(tb.ID) || 0
+                const conv = Number(tb.Conversation) || 0
+                const role = tb.Role !== undefined ? String(tb.Role) : ""
+                const kind = tb.Kind !== undefined ? String(tb.Kind) : ""
+                const body = tb.Text !== undefined ? String(tb.Text) : ""
+                const lang = tb.Language !== undefined ? String(tb.Language) : ""
+                const styled = role === "assistant"
+                    && (kind === "text" || kind === "heading" || kind === "list")
+                    && isSafeStyledHtml(body)
+                const rowIndex = tIdx++
+                const newConv = rowIndex > 0 && conv !== pConv
+                const afterUser = rowIndex > 0 && pRole === "user"
+                const afterActions = rowIndex > 0 && pActions
+                const firstInMsg = rowIndex === 0 || newConv || msgId !== pMsgId || role !== pRole
+                putRow(rowIndex, {
+                    msgId: msgId,
+                    conv: conv,
+                    role: role,
+                    kind: kind,
+                    prevKind: firstInMsg ? "" : pKind,
+                    body: body,
+                    lang: lang,
+                    status: "",
+                    styled: styled,
+                    firstInMsg: firstInMsg,
+                    newConv: newConv,
+                    afterUser: afterUser,
+                    afterActions: afterActions,
+                    viewType: rowViewType(role, kind),
+                    answerMsg: 0,
+                    ended: 0,
+                    millis: 0,
+                    rating: "",
+                    showActions: false
+                })
+                pConv = conv
+                pRole = role
+                pKind = kind
+                pMsgId = msgId
+                pActions = false
+            }
+            while (blockModel.count > tIdx)
+                blockModel.remove(blockModel.count - 1)
+            tailCount = tIdx - committedEnd
+            tailUpdated = true
+        } else if (p.State !== "streaming" || (added > 0 && p.More !== true)) {
+            while (blockModel.count > committedEnd)
+                blockModel.remove(blockModel.count - 1)
+            tailCount = 0
+        } else {
+            tailCount = Math.max(0, blockModel.count - committedEnd)
+        }
+
+        if (p.State === "streaming" && !p.Tail && p.Delta && next.k > previewOffset)
             appendPreview(p.Delta)
         previewOffset = next.k
+
+        if (p.State === "streaming" && !hasPreview && blockModel.count > 0
+                && blockModel.get(blockModel.count - 1).role === "assistant"
+                && (tailCount > 0 || (p.More === true && committedEnd > 0
+                    && blockModel.get(committedEnd - 1).answerMsg === 0
+                    && blockModel.get(committedEnd - 1).status === ""))) {
+            const sameAsCommitted = lastRole === "assistant" && lastMsgFirstIndex >= 0
+                && committedEnd > 0
+                && blockModel.get(committedEnd - 1).msgId === blockModel.get(blockModel.count - 1).msgId
+            liveHeaderRow = sameAsCommitted ? lastMsgFirstIndex : committedEnd
+        } else {
+            liveHeaderRow = -1
+        }
+
+        if (added || tailUpdated)
+            needsLayoutPass = true
         if (read >= 0)
             showRead(firstNew, read, blocks)
         // After the blocks: the answers of earlier turns are not the awaited one.
@@ -1387,6 +1538,8 @@ Item {
                 panel.updateTipGeometry()
             }
             onHeightChanged: {
+                if (panel.hasPendingSend && panel.followTail && !panel.autoScrolling)
+                    panel.jumpToEnd()
                 panel.scheduleTailLayout()
                 panel.updateTipGeometry()
             }
@@ -1601,8 +1754,9 @@ Item {
                         readonly property bool isAssistant: model.role === "assistant"
                         readonly property bool isList: isAssistant && model.kind === "list"
                         readonly property bool isHeading: isAssistant && model.kind === "heading"
+                        readonly property bool isLiveHeader: isAssistant && Boolean(model && model.firstInMsg) && index === panel.liveHeaderRow
                         readonly property string headerStatus: isAssistant && Boolean(model && model.firstInMsg)
-                            ? panel.headerStatusText(model.status) : ""
+                            ? (isLiveHeader ? "Đang trả lời…" : panel.headerStatusText(model.status)) : ""
                         readonly property int rowModelIndex: index
                         readonly property Item copyCodeBtn: null
                         readonly property Item answerActionsItem: pActionsLoader.item
@@ -1638,6 +1792,7 @@ Item {
                             y: pRow.contentTop
                             sourceComponent: AssistantHeader {
                                 statusText: pRow.headerStatus
+                                live: pRow.isLiveHeader
                             }
                         }
 
@@ -1738,8 +1893,9 @@ Item {
                     Item {
                         id: cRow
                         width: ListView.view ? ListView.view.width : 0
+                        readonly property bool isLiveHeader: Boolean(model && model.firstInMsg) && index === panel.liveHeaderRow
                         readonly property string headerStatus: Boolean(model && model.firstInMsg)
-                            ? panel.headerStatusText(model.status) : ""
+                            ? (isLiveHeader ? "Đang trả lời…" : panel.headerStatusText(model.status)) : ""
                         readonly property int rowModelIndex: index
                         readonly property Item copyCodeBtn: copyBtnLoader.item
                         readonly property Item answerActionsItem: cActionsLoader.item
@@ -1768,6 +1924,7 @@ Item {
                             y: cRow.contentTop
                             sourceComponent: AssistantHeader {
                                 statusText: cRow.headerStatus
+                                live: cRow.isLiveHeader
                             }
                         }
 
@@ -1995,19 +2152,88 @@ Item {
 
             footer: Item {
                 id: transcriptFooter
+                function layoutPending() { pendingCol.forceLayout() }
                 width: transcript.width
+                readonly property real pendingTopGap: panel.hasPendingSend ? (panel.blockCount === 0 ? 0 : (panel.lastShowActions ? 24 : 12)) : 0
+                readonly property real pendingHeight: panel.hasPendingSend ? pendingCol.implicitHeight + pendingTopGap : 0
+                readonly property real previewTopGap: panel.hasPreview && (panel.blockCount > 0 || panel.hasPendingSend) ? 12 : 0
                 readonly property real bodyTop: previewCol.y + previewBody.y
                 readonly property real bodyHeight: panel.hasPreview ? previewBody.height : 0
-                readonly property real previewHeight: panel.hasPreview ? previewCol.implicitHeight + (panel.blockCount > 0 ? 12 : 0) : 0
-                readonly property real noticeTopGap: liveNoticeLoader.active && (panel.blockCount > 0 || panel.hasPreview) ? 12 : 0
+                readonly property real previewHeight: panel.hasPreview ? previewCol.implicitHeight + previewTopGap : 0
+                readonly property real noticeTopGap: liveNoticeLoader.active && (panel.blockCount > 0 || panel.hasPendingSend || panel.hasPreview) ? 12 : 0
                 readonly property real noticeHeight: liveNoticeLoader.active ? liveNoticeLoader.implicitHeight : 0
-                readonly property real tailPad: !liveNoticeLoader.active && (panel.blockCount > 0 || panel.hasPreview) ? panel.tailRoom : 0
-                height: previewHeight + noticeTopGap + noticeHeight + tailPad
+                readonly property real tailPad: !liveNoticeLoader.active && (panel.blockCount > 0 || panel.hasPendingSend || panel.hasPreview) ? panel.tailRoom : 0
+                height: pendingHeight + previewHeight + noticeTopGap + noticeHeight + tailPad
                 implicitHeight: height
-                visible: panel.hasPreview || liveNoticeLoader.active || tailPad > 0
+                visible: panel.hasPendingSend || panel.hasPreview || liveNoticeLoader.active || tailPad > 0
 
                 onHeightChanged: panel.scheduleTailLayout()
                 onYChanged: panel.scheduleTailLayout()
+
+                Column {
+                    id: pendingCol
+                    visible: panel.hasPendingSend
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.leftMargin: panel.theme.gap
+                    anchors.rightMargin: panel.theme.gutter
+                    y: transcriptFooter.pendingTopGap
+                    spacing: 4
+                    readonly property real maxBubbleW: Math.floor(Math.max(0, width) * panel.theme.limit)
+
+                    Rectangle {
+                        id: pendingUserBubble
+                        objectName: "pendingUserBubble"
+                        anchors.right: parent.right
+                        width: Math.min(pendingCol.maxBubbleW, Math.ceil(pendingUserText.implicitWidth) + 24)
+                        height: Math.ceil(pendingUserText.implicitHeight) + 16
+                        radius: panel.theme.round
+                        color: panel.theme.bubble
+                        border.width: 0
+
+                        Rectangle {
+                            objectName: "userCornerPatch"
+                            anchors.right: parent.right
+                            anchors.bottom: parent.bottom
+                            readonly property real effR: Math.min(parent.radius, parent.width / 2, parent.height / 2)
+                            width: Math.min(effR + 4, Math.max(0, parent.width - effR))
+                            height: Math.min(effR + 4, Math.max(0, parent.height - effR))
+                            radius: panel.theme.corner
+                            color: parent.color
+                        }
+
+                        Text {
+                            id: pendingUserText
+                            objectName: "pendingUserText"
+                            x: 12
+                            y: 8
+                            width: Math.max(0, pendingUserBubble.width - 24)
+                            text: panel.pendingBody
+                            textFormat: Text.PlainText
+                            wrapMode: Text.Wrap
+                            font.family: panel.theme.sansFamily
+                            font.pixelSize: panel.theme.bodySize
+                            font.weight: Font.Normal
+                            lineHeightMode: Text.FixedHeight
+                            lineHeight: panel.theme.bodyLine
+                            color: panel.theme.text
+                        }
+                    }
+
+                    Text {
+                        objectName: "sendingStatus"
+                        visible: panel.hasPendingSend && !panel.pendingTaken
+                        anchors.right: parent.right
+                        text: "Đang gửi…"
+                        textFormat: Text.PlainText
+                        font.family: panel.theme.sansFamily
+                        font.pixelSize: panel.theme.metaSize
+                        font.weight: Font.Normal
+                        lineHeightMode: Text.FixedHeight
+                        lineHeight: panel.theme.metaLine
+                        color: panel.theme.secondary
+                    }
+                }
 
                 Column {
                     id: previewCol
@@ -2016,8 +2242,7 @@ Item {
                     anchors.right: parent.right
                     anchors.leftMargin: panel.theme.gap
                     anchors.rightMargin: panel.theme.gutter
-                    anchors.top: parent.top
-                    anchors.topMargin: panel.blockCount > 0 ? 12 : 0
+                    y: transcriptFooter.pendingHeight + transcriptFooter.previewTopGap
                     spacing: 4
 
                     Loader {
@@ -2072,7 +2297,7 @@ Item {
                     id: liveNoticeLoader
                     objectName: "liveNoticeLoader"
                     x: panel.theme.gap
-                    y: transcriptFooter.previewHeight + transcriptFooter.noticeTopGap
+                    y: transcriptFooter.pendingHeight + transcriptFooter.previewHeight + transcriptFooter.noticeTopGap
                     width: Math.max(0, transcriptFooter.width - panel.theme.gap - panel.theme.gutter)
                     active: panel.errorNotice.length > 0
                     sourceComponent: Component {

@@ -15,6 +15,22 @@ Item {
     property var world: ({})
     // Requests that change the world.
     property var turns: ({})
+    // Slow-helper seam: when hold is true, asyncCall holds replies until flushHeld().
+    property bool hold: false
+    property var held: []
+    property var errorFor: ({})
+
+    function flushOne() {
+        if (held.length === 0)
+            return false
+        const fn = held.shift()
+        fn()
+        return true
+    }
+
+    function flushHeld() {
+        while (flushOne()) {}
+    }
 
     Loader { id: first; width: 520; height: 500 }
     Loader { id: second; width: 520; height: 500 }
@@ -39,8 +55,8 @@ Item {
             const parts = req.slice(5).split(":")
             const from = parts.length === 3 && Number(parts[0]) !== state.View ? 0 : Number(parts[parts.length - 2])
             state.Next = blocks.length + ":0"
-            state.More = false
-            state.Blocks = blocks.slice(from)
+            state.More = state.More === true
+            state.Blocks = blocks.slice(state.Reset ? 0 : from)
         }
         return JSON.stringify(state)
     }
@@ -49,8 +65,23 @@ Item {
         asyncCall: function(msg, resolve, reject) {
             const req = String(msg.arguments[0])
             scene.sent.push(req)
-            const call = replyObj.createObject(scene, { value: scene.reply(req) })
-            Qt.callLater(() => resolve(call))
+            const deliver = () => {
+                const errName = scene.errorFor[req]
+                    || (req.indexOf("turn:") === 0 ? scene.errorFor["turn:"] : "")
+                    || (req.indexOf("chat-open:") === 0 ? scene.errorFor["chat-open:"] : "")
+                    || (req.indexOf("poll:") === 0 ? scene.errorFor["poll:"] : "")
+                if (errName) {
+                    const call = replyObj.createObject(scene, { isError: true, error: { name: errName } })
+                    reject(call)
+                    return
+                }
+                const call = replyObj.createObject(scene, { value: scene.reply(req) })
+                resolve(call)
+            }
+            if (scene.hold)
+                scene.held.push(deliver)
+            else
+                Qt.callLater(deliver)
         }
     })
 
@@ -74,9 +105,15 @@ Item {
             scene.sent = []
             scene.turns = ({})
             scene.world = ({})
+            scene.hold = false
+            scene.held = []
+            scene.errorFor = ({})
         }
 
         function cleanup() {
+            scene.hold = false
+            scene.held = []
+            scene.errorFor = ({})
             first.source = ""
             second.source = ""
             first.visible = true
@@ -812,6 +849,829 @@ Item {
             scene.world = ({ State: "login", Lazy: false, Unlimited: false, Desktop: false, Hint: "lời của máy thử" })
             const chat = load(first)
             tryVerify(() => page(chat).text === "lời của máy thử")
+        }
+
+        function findAll(node, name, out = [], seen = new Set()) {
+            if (!node || seen.has(node) || node.visible === false)
+                return out
+            seen.add(node)
+            if (node.objectName === name)
+                out.push(node)
+            for (const list of [node.children, node.data, node.contentItem ? [node.contentItem] : null]) {
+                for (let i = 0; list && i < list.length; ++i)
+                    findAll(list[i], name, out, seen)
+            }
+            return out
+        }
+
+        function test_slow_helper_immediate_bubble_in_every_state_data() {
+            return [
+                { tag: "cli-ready", world: { State: "ready", Model: "gemini-4-hydrogen" }, gone: false },
+                { tag: "cli-loading", world: { State: "idle", Starting: true }, gone: false },
+                { tag: "cli-released", world: { State: "idle", Starting: false }, gone: false },
+                { tag: "helper-not-running", world: { State: "idle", Chat: "c1",
+                    Blocks: [{ ID: 1, Conversation: 1, Role: "user", Kind: "text", Text: "câu cũ", Message: 1 }] },
+                  gone: true }
+            ]
+        }
+
+        function test_slow_helper_immediate_bubble_in_every_state(row) {
+            failOnWarning(/Binding loop|TypeError|ReferenceError/)
+            scene.world = row.world
+            const chat = load(first)
+            const composer = composerOf(chat)
+            const sendBtn = find(chat, "aiSend")
+            verify(composer !== null && sendBtn !== null)
+            chat.warmedAt = Date.now()
+            if (row.gone) {
+                chat.serviceOwned = false
+                chat.serviceChanged(false)
+            }
+
+            const msg = "Xin chào từ màn hình"
+            composer.text = msg
+            composer.cursorPosition = msg.length
+            composer.forceActiveFocus()
+            scene.sent = []
+            scene.hold = true
+
+            // Press Enter: within one frame composer is empty and bubble stands in conversation marked as sending.
+            keyClick(Qt.Key_Return)
+            waitForRendering(chat)
+            compare(composer.text, "", row.tag + ": composer must empty within one frame of Enter")
+            const pendingBubble = find(chat, "pendingUserBubble")
+            verify(pendingBubble !== null, row.tag + ": message bubble must appear within one frame")
+            const pendingText = find(pendingBubble, "pendingUserText")
+            verify(pendingText !== null && pendingText.text === msg, row.tag + ": bubble must show exact text")
+            const sendingMark = find(chat, "sendingStatus")
+            verify(sendingMark !== null && sendingMark.text === "Đang gửi…", row.tag + ": quiet sending mark must show")
+            compare(sendBtn.enabled, false, row.tag + ": one press, one turn")
+            // A second Enter while unsettled does nothing.
+            keyClick(Qt.Key_Return)
+            compare(requests("turn").length, row.gone ? 0 : 1, row.tag + ": must not send twice")
+
+            // When helper is still reviving, flush chat-open/poll first so turn: is dispatched.
+            if (row.gone) {
+                scene.world = Object.assign({}, row.world, { View: 2 })
+                scene.flushOne()
+                waitForRendering(chat)
+                verify(find(chat, "pendingUserBubble") !== null, "bubble must stay while reviving helper")
+                compare(composer.text, "")
+                compare(requests("turn").length, 0)
+                verify(scene.sent[scene.sent.length - 1].startsWith("poll:"))
+                verify(scene.flushOne())
+                compare(requests("turn").length, 1)
+            }
+
+            // Helper answers turn: with connecting + opening (still slow to take).
+            const turnReq = scene.sent.find(r => r.indexOf("turn:") === 0)
+            verify(turnReq !== undefined, row.tag + ": turn request must be sent")
+            const tok = JSON.parse(turnReq.slice(5)).Token
+            const baseBlocks = row.world.Blocks || []
+            const chatId = row.world.Chat || "c-new"
+            scene.world = Object.assign({}, row.world, {
+                State: "connecting",
+                Starting: row.tag !== "cli-ready",
+                View: row.gone ? 2 : 1,
+                Turn: { Token: tok, State: "opening" }
+            })
+            scene.flushHeld()
+            waitForRendering(chat)
+            compare(composer.text, "", row.tag + ": composer stays empty while opening")
+            verify(find(chat, "pendingUserBubble") !== null, row.tag + ": bubble stays while opening")
+            verify(find(chat, "sendingStatus") !== null, row.tag + ": sending mark stays while opening")
+
+            // Helper finally takes the turn and returns the real user block on poll: no doubling.
+            scene.hold = false
+            scene.world = {
+                State: "streaming",
+                Model: "gemini-4-hydrogen",
+                View: row.gone ? 2 : 1,
+                Chat: chatId,
+                Live: chatId,
+                Turn: { Token: tok, State: "sent" },
+                Blocks: baseBlocks.concat([{ ID: baseBlocks.length + 1, Conversation: 1, Role: "user", Kind: "text", Text: msg, Message: baseBlocks.length + 1 }])
+            }
+            chat.pollNow()
+            tryVerify(() => !chat.pending && find(chat, "pendingUserBubble") === null, 2000)
+            waitForRendering(chat)
+            const realBubbles = findAll(chat, "userBubble")
+            compare(realBubbles.length, baseBlocks.length + 1, row.tag + ": no doubled user bubble")
+            compare(composer.text, "", row.tag + ": composer stays empty after sent")
+        }
+
+        function test_slow_helper_refusal_and_follow_up_draft() {
+            failOnWarning(/Binding loop|TypeError|ReferenceError/)
+            scene.world = { State: "ready", Model: "gemini-4-hydrogen" }
+            const chat = load(first)
+            const composer = composerOf(chat)
+            chat.warmedAt = Date.now()
+
+            // 1. Plain refusal brings text back and removes pending bubble.
+            composer.text = "Tin bị từ chối"
+            composer.cursorPosition = composer.text.length
+            scene.hold = true
+            chat.submit()
+            waitForRendering(chat)
+            compare(composer.text, "")
+            verify(find(chat, "pendingUserBubble") !== null)
+            const tok1 = JSON.parse(scene.sent.find(r => r.indexOf("turn:") === 0).slice(5)).Token
+            scene.world = { State: "ready", Turn: { Token: tok1, State: "refused", Reason: "start" } }
+            scene.hold = false
+            scene.flushHeld()
+            tryCompare(chat, "pending", false, 2000)
+            waitForRendering(chat)
+            compare(find(chat, "pendingUserBubble"), null)
+            compare(composer.text, "Tin bị từ chối", "refused text must return to composer")
+
+            // 2. Typing new text while sending + refusal merges older before newer so nothing is lost.
+            scene.sent = []
+            composer.text = "Câu một"
+            composer.cursorPosition = 7
+            scene.hold = true
+            chat.submit()
+            waitForRendering(chat)
+            compare(composer.text, "")
+            composer.text = "Câu hai"
+            composer.cursorPosition = 7
+            const tok2 = JSON.parse(scene.sent.find(r => r.indexOf("turn:") === 0).slice(5)).Token
+            scene.world = { State: "ready", Turn: { Token: tok2, State: "refused", Reason: "start" } }
+            scene.hold = false
+            scene.flushHeld()
+            tryCompare(chat, "pending", false, 2000)
+            waitForRendering(chat)
+            compare(find(chat, "pendingUserBubble"), null)
+            compare(composer.text, "Câu một\n\nCâu hai", "refused turn must merge ahead of new draft")
+
+            // 3. Helper not running and cannot start restores text and clears pending bubble.
+            scene.sent = []
+            composer.text = "Khi tắt"
+            composer.cursorPosition = 7
+            chat.serviceOwned = false
+            chat.serviceChanged(false)
+            scene.hold = true
+            scene.errorFor = { "poll:": "org.freedesktop.systemd1.UnitMasked" }
+            chat.submit()
+            waitForRendering(chat)
+            compare(composer.text, "")
+            verify(find(chat, "pendingUserBubble") !== null)
+            scene.hold = false
+            scene.flushHeld()
+            tryVerify(() => !chat.pending && chat.dockNoticeLines.length > 0, 2000)
+            waitForRendering(chat)
+            compare(find(chat, "pendingUserBubble"), null)
+            compare(composer.text, "Khi tắt")
+
+            // 4. Staged file before share consent keeps draft and opens consent question.
+            scene.errorFor = ({})
+            scene.world = { State: "ready", ShareAccepted: false, Items: [file] }
+            chat.serviceOwned = true
+            chat.serviceChanged(true)
+            tryCompare(chat, "stagedCount", 1, 2000)
+            composer.text = "Gửi kèm tệp"
+            scene.hold = true
+            scene.errorFor = { "turn:": "com.macosglass.IslandAI1.Error.ConsentRequired" }
+            chat.submit()
+            waitForRendering(chat)
+            compare(find(chat, "pendingUserBubble"), null, "unconsented file turn must not show optimistic bubble before consent")
+            compare(composer.text, "Gửi kèm tệp")
+            scene.hold = false
+            scene.flushHeld()
+            tryCompare(chat, "shareNoticeMode", "consent", 2000)
+            compare(composer.text, "Gửi kèm tệp")
+        }
+
+        function readyChat(fields) {
+            scene.world = Object.assign({ Chat: "chat-a", Blocks: [
+                { ID: 1, Conversation: 1, Role: "user", Kind: "text", Text: "cũ", Message: 1 }
+            ] }, fields)
+            const chat = load(first)
+            chat.warmedAt = Date.now()
+            return chat
+        }
+
+        function startTurn(chat, state = "opening") {
+            scene.hold = true
+            composerOf(chat).text = "Câu một"
+            chat.submit()
+            const token = JSON.parse(requests("turn")[0].slice(5)).Token
+            scene.world = Object.assign({}, scene.world, { State: state === "sent" ? "streaming" : "connecting",
+                Turn: { Token: token, State: state } })
+            scene.hold = false
+            scene.flushHeld()
+            compare(composerOf(chat).text, "")
+            return token
+        }
+
+        function test_returnedEdit_data() {
+            return ["loss", "reload", "protocol", "transport"].map(tag => ({ tag: tag }))
+        }
+
+        function test_returnedEdit(d) {
+            let chat = readyChat({})
+            const token = startTurn(chat)
+            if (d.tag === "reload") {
+                first.source = ""
+                wait(0)
+                chat = load(first)
+            } else if (d.tag === "loss") {
+                chat.serviceOwned = false
+                chat.serviceChanged(false)
+            } else if (d.tag === "protocol") {
+                chat.protocolError()
+            } else {
+                chat.transportEnabled = false
+                chat.transportEnabled = true
+            }
+            const c = composerOf(chat)
+            compare(c.text, "Câu một")
+            c.insert(c.text.length, " thêm")
+            scene.world = Object.assign({}, scene.world, { State: "idle",
+                Turn: { Token: token, State: "refused", Reason: "start" } })
+            if (d.tag === "loss") {
+                delete scene.world.Turn
+                scene.world.Run = "c".repeat(32)
+                chat.serviceOwned = true
+                chat.serviceChanged(true)
+            } else {
+                chat.reconnect()
+            }
+            tryVerify(() => !chat.turnUnsettled && !chat.pending)
+            compare(c.text, "Câu một thêm")
+        }
+
+        function test_equalNextText_data() {
+            return [{ tag: "refused" }, { tag: "sent" }]
+        }
+
+        function test_equalNextText(d) {
+            const chat = readyChat({})
+            const token = startTurn(chat)
+            const c = composerOf(chat)
+            c.text = "Câu một"
+            scene.world = Object.assign({}, scene.world, { State: "idle",
+                Turn: { Token: token, State: d.tag } })
+            chat.pollNow()
+            tryVerify(() => !chat.turnUnsettled)
+            c.insert(c.text.length, " nữa")
+            compare(c.text, d.tag === "sent" ? "Câu một nữa" : "Câu một\n\nCâu một nữa")
+        }
+
+        function test_confirmWhileComposingLeavesNoStoredCopy() {
+            const file = { ID: "f1", Kind: "text", Name: "ghi.txt", Bytes: 10 }
+            const chat = readyChat({ ShareAccepted: false, Items: [file] })
+            const c = composerOf(chat)
+            scene.hold = true
+            c.text = "Câu một"
+            chat.submit()
+            compare(c.text, "Câu một")
+            chat.composing = true
+            scene.errorFor = { "turn:": "com.macosglass.IslandAI1.Error.ConsentRequired" }
+            scene.hold = false
+            scene.flushHeld()
+            scene.errorFor = ({})
+            const token = JSON.parse(requests("turn")[0].slice(5)).Token
+            scene.world = Object.assign({}, scene.world, { State: "idle", ShareAccepted: true,
+                Turn: { Token: token, State: "sent" } })
+            chat.acceptShareNotice(false)
+            tryVerify(() => requests("turn").length === 2 && !chat.pending)
+            chat.composing = false
+            compare(c.text, "")
+            compare(AiDraft.get("chat-a").text, "")
+        }
+
+        function test_questionWhileComposing_data() {
+            const rows = []
+            for (const kind of [
+                { name: "consent", error: "ConsentRequired", accepted: false, warn: "" },
+                { name: "secret", error: "SecretWarning", accepted: true, warn: "secret" }
+            ]) {
+                rows.push({ tag: kind.name + "-accept-sent", error: kind.error, accepted: kind.accepted, warn: kind.warn,
+                            second: false, action: "accept", outcome: "sent", endFirst: false, edit: "" })
+                rows.push({ tag: kind.name + "-accept-end-before-refused", error: kind.error, accepted: kind.accepted, warn: kind.warn,
+                            second: false, action: "accept", outcome: "refused", endFirst: true, edit: "" })
+                rows.push({ tag: kind.name + "-accept-edit-sent", error: kind.error, accepted: kind.accepted, warn: kind.warn,
+                            second: false, action: "accept", outcome: "sent", endFirst: false, edit: " thêm" })
+                rows.push({ tag: kind.name + "-accept-edit-refused", error: kind.error, accepted: kind.accepted, warn: kind.warn,
+                            second: false, action: "accept", outcome: "refused", endFirst: false, edit: " thêm" })
+                rows.push({ tag: kind.name + "-accept-second-sent", error: kind.error, accepted: true, warn: "",
+                            second: true, action: "accept", outcome: "sent", endFirst: false, edit: " ba" })
+                rows.push({ tag: kind.name + "-accept-second-refused", error: kind.error, accepted: true, warn: "",
+                            second: true, action: "accept", outcome: "refused", endFirst: false, edit: " ba" })
+                rows.push({ tag: kind.name + "-refuse-shown", error: kind.error, accepted: kind.accepted, warn: kind.warn,
+                            second: false, action: "refuse", outcome: "", endFirst: false, edit: "" })
+                rows.push({ tag: kind.name + "-refuse-shown-edit", error: kind.error, accepted: kind.accepted, warn: kind.warn,
+                            second: false, action: "refuse", outcome: "", endFirst: false, edit: " thêm" })
+                rows.push({ tag: kind.name + "-refuse-second", error: kind.error, accepted: true, warn: "",
+                            second: true, action: "refuse", outcome: "", endFirst: false, edit: " ba" })
+            }
+            return rows
+        }
+
+        function test_questionWhileComposing(d) {
+            const file = { ID: "f1", Kind: "text", Name: "ghi.txt", Bytes: 10, Warn: d.warn }
+            const chat = readyChat({ ShareAccepted: d.accepted, Items: [file] })
+            const c = composerOf(chat)
+            scene.hold = true
+            c.text = "Câu một"
+            chat.submit()
+            compare(c.text, d.second ? "" : "Câu một")
+            if (d.second)
+                c.insert(0, "hai")
+            chat.composing = true
+            scene.errorFor = { "turn:": "com.macosglass.IslandAI1.Error." + d.error }
+            scene.hold = false
+            scene.flushHeld()
+            scene.errorFor = ({})
+            tryVerify(() => chat.shareNoticeOpen)
+            const token = JSON.parse(requests("turn")[0].slice(5)).Token
+
+            if (d.action === "refuse") {
+                chat.closeShareNotice(true)
+                compare(c.text, d.second ? "hai" : "Câu một")
+                if (d.edit)
+                    c.insert(c.text.length, d.edit)
+                chat.composing = false
+                const want = d.second ? "Câu một\n\nhai" + d.edit : "Câu một" + d.edit
+                compare(c.text, want)
+                compare(AiDraft.get("chat-a").text, want)
+                compare(AiDraft.sent, null)
+                compare(AiDraft.drafts["chat-a"].returned, undefined)
+                return
+            }
+
+            scene.world = Object.assign({}, scene.world, {
+                State: d.endFirst ? "connecting" : "idle",
+                ShareAccepted: true,
+                Turn: { Token: token, State: d.endFirst ? "opening" : d.outcome }
+            })
+            chat.acceptShareNotice(false)
+            tryVerify(() => requests("turn").length === 2 && !chat.pending)
+            compare(JSON.parse(requests("turn")[1].slice(5)).Text, "Câu một")
+            compare(c.text, d.second ? "hai" : "Câu một")
+            if (d.edit)
+                c.insert(c.text.length, d.edit)
+            chat.composing = false
+            if (d.endFirst) {
+                compare(c.text, "")
+                compare(AiDraft.get("chat-a").text, "")
+                scene.world = Object.assign({}, scene.world, { State: "idle",
+                    Turn: { Token: token, State: d.outcome, Reason: "start" } })
+                chat.pollNow()
+                tryVerify(() => !chat.turnUnsettled && !chat.pending)
+                compare(c.text, "Câu một")
+                compare(AiDraft.get("chat-a").text, "Câu một")
+                return
+            }
+            const want = d.second
+                ? (d.outcome === "refused" ? "Câu một\n\nhai" + d.edit : "hai" + d.edit)
+                : (d.edit ? "Câu một" + d.edit : (d.outcome === "refused" ? "Câu một" : ""))
+            compare(c.text, want)
+            compare(AiDraft.get("chat-a").text, want)
+            compare(AiDraft.sent, null)
+        }
+
+        function test_returnedUntouchedClearedAndEditedKept_data() {
+            return [
+                { tag: "stored-here", away: false, edit: false },
+                { tag: "stored-away", away: true, edit: false },
+                { tag: "edited-reload-sent", away: false, edit: true }
+            ]
+        }
+
+        function test_returnedUntouchedClearedAndEditedKept(d) {
+            let chat = readyChat({})
+            const token = startTurn(chat)
+            if (d.edit) {
+                first.source = ""
+                wait(0)
+                chat = load(first)
+                const c = composerOf(chat)
+                compare(c.text, "Câu một")
+                c.insert(c.text.length, " thêm")
+                scene.world = Object.assign({}, scene.world, { State: "streaming",
+                    Turn: { Token: token, State: "sent" },
+                    Blocks: scene.world.Blocks.concat([{ ID: 2, Conversation: 1, Role: "user", Kind: "text", Text: "Câu một", Message: 2 }]) })
+                chat.pollNow()
+                tryVerify(() => !chat.turnUnsettled && !chat.pending)
+                compare(c.text, "Câu một thêm")
+                return
+            }
+            if (d.away) {
+                scene.world = Object.assign({}, scene.world, { View: 2, Chat: "chat-b", Blocks: [] })
+                chat.openChat("chat-b")
+                tryVerify(() => chat.viewedChat === "chat-b" && !chat.pending)
+            }
+            chat.serviceOwned = false
+            chat.serviceChanged(false)
+            scene.world = { State: "idle", View: 5, Run: "c".repeat(32), Chat: "", Blocks: [] }
+            chat.serviceOwned = true
+            chat.serviceChanged(true)
+            tryVerify(() => chat.hasHydrated && !chat.pending)
+            scene.world = { State: "idle", View: 6, Run: "c".repeat(32), Chat: "chat-a", Blocks: [
+                { ID: 1, Conversation: 1, Role: "user", Kind: "text", Text: "cũ", Message: 1 },
+                { ID: 2, Conversation: 1, Role: "user", Kind: "text", Text: "Câu một", Message: 2 }
+            ] }
+            chat.openChat("chat-a")
+            tryVerify(() => chat.viewedChat === "chat-a" && chat.hasHydrated && !chat.turnUnsettled && !chat.pending)
+            compare(composerOf(chat).text, "")
+            compare(AiDraft.get("chat-a").text, "")
+        }
+
+        function test_queuedSendWaitsForPage_data() {
+            return [
+                { tag: "visible-and-once" },
+                { tag: "poll-refused" },
+                { tag: "poll-refused-more" },
+                { tag: "poll-stalled" },
+                { tag: "poll-no-reply" }
+            ]
+        }
+
+        function test_queuedSendWaitsForPage(d) {
+            failOnWarning(/Binding loop|TypeError|ReferenceError/)
+            const chat = readyChat({})
+            const list = find(chat, "transcript")
+            let panel = list.parent
+            while (panel.said === undefined)
+                panel = panel.parent
+            scene.hold = true
+            const b1 = { ID: 1, Conversation: 1, Role: "user", Kind: "text", Text: "cũ 1", Message: 1 }
+            const b2 = { ID: 2, Conversation: 1, Role: "user", Kind: "text", Text: "cũ 2", Message: 2 }
+            scene.world = Object.assign({}, scene.world, { Chat: "chat-b", View: 2, Blocks: [b1], More: d.tag === "visible-and-once" || d.tag === "poll-refused-more" })
+            chat.openChat("chat-b")
+            scene.flushOne()
+            compare(chat.viewedChat, "chat-b")
+            verify(!chat.hasHydrated)
+            const c = composerOf(chat)
+            const sendBtn = find(chat, "aiSend")
+            scene.sent = []
+            panel.said = ""
+            c.text = "Câu mới"
+            c.cursorPosition = c.text.length
+            chat.submit()
+            waitForRendering(chat)
+
+            // Wait is immediately visible to the owner and Send is locked.
+            compare(c.text, "")
+            verify(find(chat, "pendingUserBubble") !== null)
+            compare(find(chat, "pendingUserText").text, "Câu mới")
+            compare(find(chat, "sendingStatus").text, "Đang gửi…")
+            compare(panel.said, "Đang gửi…")
+            compare(sendBtn.enabled, false)
+            chat.submit()
+            compare(requests("turn").length, 0)
+            compare(requests("poll").length, 1)
+
+            if (d.tag === "visible-and-once") {
+                // Page 1 arrives with More: true: bubble stays, turn still waits.
+                scene.flushOne()
+                waitForRendering(chat)
+                verify(find(chat, "pendingUserBubble") !== null)
+                compare(find(chat, "sendingStatus").text, "Đang gửi…")
+                compare(requests("turn").length, 0)
+                compare(requests("poll").length, 2)
+                // Page 2 finishes the conversation: turn dispatches once with askedBefore = 2.
+                scene.world = Object.assign({}, scene.world, { Blocks: [b1, b2], More: false })
+                scene.flushOne()
+                compare(requests("turn").length, 1)
+                compare(chat.askedBefore, 2)
+                const tok = JSON.parse(requests("turn")[0].slice(5)).Token
+                scene.world = Object.assign({}, scene.world, { State: "streaming", Turn: { Token: tok, State: "sent" },
+                    Blocks: [b1, b2, { ID: 3, Conversation: 1, Role: "user", Kind: "text", Text: "Câu mới", Message: 3 }] })
+                scene.hold = false
+                scene.flushHeld()
+                chat.pollNow()
+                tryVerify(() => !chat.turnUnsettled && !chat.pending && find(chat, "pendingUserBubble") === null)
+                compare(requests("turn").length, 1)
+                return
+            }
+
+            if (d.tag === "poll-refused") {
+                scene.errorFor = { "poll:": "com.macosglass.IslandAI1.Error.InvalidAction" }
+                scene.hold = false
+                scene.flushHeld()
+                tryVerify(() => !chat.pending && !chat.turnUnsettled, 1000)
+                wait(100)
+                compare(requests("poll").length, 1)
+                compare(requests("turn").length, 0)
+                compare(find(chat, "pendingUserBubble"), null)
+                compare(c.text, "Câu mới")
+                return
+            }
+
+            if (d.tag === "poll-refused-more") {
+                scene.flushOne()
+                scene.errorFor = { "poll:": "com.macosglass.IslandAI1.Error.InvalidAction" }
+                scene.hold = false
+                scene.flushHeld()
+                tryVerify(() => !chat.pending && !chat.turnUnsettled, 1000)
+                wait(100)
+                compare(requests("turn").length, 0)
+                compare(find(chat, "pendingUserBubble"), null)
+                compare(c.text, "Câu mới")
+                compare(chat.phase, "failed")
+                return
+            }
+
+            if (d.tag === "poll-stalled") {
+                scene.world = Object.assign({}, scene.world, { Blocks: [], More: true })
+                scene.hold = false
+                scene.flushHeld()
+                tryVerify(() => !chat.pending && !chat.turnUnsettled, 1000)
+                wait(100)
+                compare(requests("turn").length, 0)
+                compare(find(chat, "pendingUserBubble"), null)
+                compare(c.text, "Câu mới")
+                compare(chat.phase, "failed")
+                return
+            }
+
+            scene.errorFor = { "poll:": "org.freedesktop.DBus.Error.NoReply" }
+            scene.hold = false
+            scene.flushHeld()
+            tryVerify(() => !chat.pending && !chat.turnUnsettled, 1000)
+            compare(requests("turn").length, 0)
+            compare(find(chat, "pendingUserBubble"), null)
+            compare(c.text, "Câu mới")
+            compare(chat.phase, "offline")
+        }
+
+        function test_retryKeepsNextDraft_data() {
+            return [{ tag: "consent", error: "ConsentRequired" }, { tag: "secret", error: "SecretWarning" },
+                    { tag: "refused", error: "ConsentRequired" }]
+        }
+
+        function test_retryKeepsNextDraft(d) {
+            const file = { ID: "f1", Kind: "text", Name: "ghi.txt", Bytes: 10 }
+            const chat = readyChat({ ShareAccepted: true, Items: [file] })
+            const c = composerOf(chat)
+            scene.hold = true
+            c.text = "Câu một"
+            chat.submit()
+            c.insert(c.text.length, "hai")
+            scene.errorFor = { "turn:": "com.macosglass.IslandAI1.Error." + d.error }
+            scene.hold = false
+            scene.flushHeld()
+            scene.errorFor = ({})
+            const token = JSON.parse(requests("turn")[0].slice(5)).Token
+            scene.world = Object.assign({}, scene.world, { State: "connecting", Turn: { Token: token, State: "opening" } })
+            chat.acceptShareNotice(false)
+            tryVerify(() => requests("turn").length === 2 && !chat.pending)
+            compare(JSON.parse(requests("turn")[1].slice(5)).Text, "Câu một")
+            compare(c.text, "hai")
+            c.insert(c.text.length, " ba")
+            const refused = d.tag === "refused"
+            scene.world = Object.assign({}, scene.world, { State: "idle",
+                Turn: { Token: token, State: refused ? "refused" : "sent" } })
+            chat.pollNow()
+            tryVerify(() => !chat.turnUnsettled)
+            compare(c.text, refused ? "Câu một\n\nhai ba" : "hai ba")
+        }
+
+        function test_sendBeforePageNoReply_data() {
+            return [{ tag: "stored", stored: true }, { tag: "older", stored: false },
+                    { tag: "unowned", stored: true }]
+        }
+
+        function test_sendBeforePageNoReply(d) {
+            const chat = readyChat({})
+            scene.hold = true
+            scene.world = Object.assign({}, scene.world, { Chat: "chat-b", View: 2 })
+            chat.openChat("chat-b")
+            scene.flushOne()
+            compare(chat.viewedChat, "chat-b")
+            verify(!chat.hasHydrated)
+            const c = composerOf(chat)
+            c.text = "cũ"
+            chat.submit()
+            while (!requests("turn").length && scene.held.length)
+                scene.flushOne()
+            compare(requests("turn").length, 1)
+            c.text = "mới"
+            if (d.tag === "unowned")
+                chat.serviceOwned = false
+            scene.errorFor = { "turn:": "org.freedesktop.DBus.Error.NoReply" }
+            scene.flushHeld()
+            chat.serviceOwned = false
+            chat.serviceChanged(false)
+            if (d.stored)
+                scene.world.Blocks.push({ ID: 2, Conversation: 1, Role: "user", Kind: "text", Text: "cũ", Message: 2 })
+            scene.world = Object.assign({}, scene.world, { View: 5, Run: "c".repeat(32) })
+            scene.hold = false
+            chat.serviceOwned = true
+            chat.serviceChanged(true)
+            tryVerify(() => chat.hasHydrated && !chat.turnUnsettled && !chat.pending)
+            compare(c.text, d.stored ? "mới" : "cũ\n\nmới")
+            compare(chat.askedBefore, 1)
+        }
+
+        function test_refusalKeepsBothTexts_data() {
+            return ["first", "second", "reload", "transport", "assigned"].map(tag => ({ tag: tag }))
+        }
+
+        function test_refusalKeepsBothTexts(d) {
+            let chat = readyChat(d.tag === "assigned" ? { Chat: "", Blocks: [] } : {})
+            const token = startTurn(chat)
+            const ime = d.tag === "first" || d.tag === "second"
+            composerOf(chat).text = ime ? (d.tag === "first" ? "" : "xin ") : "xin chào"
+            if (ime) {
+                chat.preedit = "chào"
+                chat.composing = true
+            }
+            scene.world = Object.assign({}, scene.world, { State: "idle",
+                Chat: d.tag === "assigned" ? "chat-n" : "chat-a",
+                Turn: { Token: token, State: "refused", Reason: "start" } })
+            if (d.tag === "reload") {
+                first.source = ""
+                wait(0)
+                chat = load(first)
+            } else if (d.tag === "transport") {
+                chat.transportEnabled = false
+                chat.transportEnabled = true
+                chat.reconnect()
+            } else {
+                chat.pollNow()
+            }
+            tryVerify(() => chat.sendingTurn === null && !chat.pending)
+            if (ime) {
+                compare(composerOf(chat).text, d.tag === "first" ? "" : "xin ")
+                composerOf(chat).text += "chào"
+                chat.preedit = ""
+                chat.composing = false
+            }
+            const want = "Câu một\n\n" + (d.tag === "first" ? "chào" : "xin chào")
+            compare(composerOf(chat).text, want)
+            compare(Object.keys(AiDraft.drafts), [scene.world.Chat])
+            compare(AiDraft.get(scene.world.Chat).text, want)
+        }
+
+        function test_droppedTurn_data() {
+            return [{ tag: "disconnect" }, { tag: "queue" }, { tag: "transport" }]
+        }
+
+        function test_droppedTurn(d) {
+            const chat = readyChat({ Chat: "", Blocks: [] })
+            scene.hold = true
+            chat.pollNow()
+            const c = composerOf(chat)
+            c.text = "Câu một"
+            chat.submit()
+            compare(c.text, "")
+            verify(chat.turnQueued)
+            if (d.tag !== "disconnect") {
+                c.text = "Câu hai"
+                if (d.tag === "queue")
+                    chat.setQueue([])
+                else
+                    chat.transportEnabled = false
+            } else {
+                scene.turns = { logout: { State: "disconnected" } }
+                chat.enqueue("logout")
+            }
+            scene.hold = false
+            scene.flushHeld()
+            tryVerify(() => !chat.pending)
+            compare(c.text, d.tag !== "disconnect" ? "Câu một\n\nCâu hai" : "Câu một")
+            compare(requests("turn").length, 0)
+            compare(chat.sendingTurn, null)
+        }
+
+        function test_storedTurnStaysOutOfDraft_data() {
+            return [{ tag: "opening" }, { tag: "sent" }, { tag: "transport" }]
+        }
+
+        function test_storedTurnStaysOutOfDraft(d) {
+            const chat = readyChat({})
+            startTurn(chat, d.tag === "transport" ? "opening" : d.tag)
+            composerOf(chat).text = "Câu hai"
+            if (d.tag === "transport")
+                chat.transportEnabled = false
+            else {
+                chat.serviceOwned = false
+                chat.serviceChanged(false)
+            }
+            compare(composerOf(chat).text, "Câu hai")
+            scene.world = { View: 5, Chat: "chat-a", Run: "c".repeat(32), Blocks: scene.world.Blocks.concat([
+                { ID: 2, Conversation: 1, Role: "user", Kind: "text", Text: "Câu một", Message: 2 }
+            ]) }
+            if (d.tag === "transport") {
+                chat.transportEnabled = true
+                chat.reconnect()
+            } else {
+                chat.serviceOwned = true
+                chat.serviceChanged(true)
+            }
+            tryVerify(() => chat.hasHydrated && !chat.pending && !chat.turnUnsettled)
+            compare(composerOf(chat).text, "Câu hai")
+            chat.submit()
+            compare(JSON.parse(requests("turn")[1].slice(5)).Text, "Câu hai")
+        }
+
+        function test_sendFromAbove() {
+            const blocks = []
+            for (let i = 1; i < 40; ++i)
+                blocks.push({ ID: i, Conversation: 1, Role: "user", Kind: "text", Text: "câu " + i, Message: i })
+            const chat = readyChat({ Blocks: blocks })
+            const list = find(chat, "transcript")
+            waitForRendering(chat)
+            list.contentY = list.originY
+            let panel = list.parent
+            while (panel.said === undefined)
+                panel = panel.parent
+            tryCompare(panel, "atTail", false)
+            const token = startTurn(chat)
+            waitForRendering(chat)
+            const b = find(chat, "pendingUserBubble")
+            const y = b.mapToItem(list, 0, 0).y
+            verify(y >= 0 && y + b.height <= list.height, "bubble y=" + y + " h=" + b.height + " view=" + list.height + " gap=" + panel.endGap() + " atTail=" + panel.atTail + " foot=" + list.footerItem.height)
+            compare(panel.said, "Đang gửi…")
+            panel.said = ""
+            list.contentY = list.originY
+            scene.world = Object.assign({}, scene.world, { State: "streaming", Turn: { Token: token, State: "sent" } })
+            chat.pollNow()
+            tryCompare(chat, "phase", "streaming")
+            waitForRendering(chat)
+            compare(panel.atTail, false)
+            compare(panel.said, "")
+        }
+
+        function test_pollStartsOver_data() {
+            return [{ tag: "reset" }, { tag: "refused" }]
+        }
+
+        function test_pollStartsOver(d) {
+            const chat = readyChat({ State: "streaming" })
+            compare(chat.cursor, "1:0")
+            scene.sent = []
+            if (d.tag === "reset") {
+                scene.world = { Reset: true, Chat: "chat-a", Blocks: [
+                    { ID: 2, Conversation: 1, Role: "user", Kind: "text", Text: "mới", Message: 2 }
+                ] }
+                chat.cursor = "9:0"
+                chat.pollNow()
+                tryCompare(chat, "phase", "ready")
+                tryVerify(() => findAll(chat, "blockText").some(b => b.text === "mới"))
+                compare(findAll(chat, "userBubble").length, 1)
+                compare(chat.cursor, "1:0")
+            } else {
+                scene.errorFor = { "poll:": "com.macosglass.IslandAI1.Error.InvalidAction" }
+                chat.pollNow()
+                tryCompare(chat, "phase", "failed", 1000)
+                wait(150)
+                compare(requests("poll"), ["poll:1:1:0", "poll:1:0:0"])
+            }
+        }
+
+        function test_send_button_hover_and_pressed_look_data() {
+            return [
+                { tag: "light", dark: false },
+                { tag: "dark", dark: true }
+            ]
+        }
+
+        function test_send_button_hover_and_pressed_look(row) {
+            failOnWarning(/Binding loop|TypeError|ReferenceError/)
+            scene.world = { State: "ready", Model: "gemini-4-hydrogen" }
+            const chat = load(first)
+            chat.palette.window = row.dark ? "#161a22" : "#f5f7fa"
+            const composer = composerOf(chat)
+            const sendBtn = find(chat, "aiSend")
+            verify(composer !== null && sendBtn !== null)
+
+            // Disabled: no accent fill and unchanged on hover.
+            composer.text = ""
+            waitForRendering(chat)
+            const disabledColor = sendBtn.background.color.toString()
+            verify(Qt.colorEqual(disabledColor, chat.theme.panel))
+
+            // Enabled idle: accent fill.
+            composer.text = "Xin chào"
+            waitForRendering(chat)
+            mouseMove(chat, 2, 2)
+            wait(20)
+            const idleColor = sendBtn.background.color.toString()
+            verify(Qt.colorEqual(idleColor, chat.theme.accent), row.tag + ": idle must equal accent, got " + idleColor)
+
+            // Hovered: visible change from idle.
+            mouseMove(sendBtn, sendBtn.width / 2, sendBtn.height / 2)
+            tryCompare(sendBtn, "hovered", true, 1000)
+            waitForRendering(chat)
+            const hoverColor = sendBtn.background.color.toString()
+            verify(!Qt.colorEqual(hoverColor, idleColor), row.tag + ": hovered send button must differ from idle " + idleColor)
+
+            // Pressed: visible change from both idle and hovered.
+            scene.hold = true
+            mousePress(sendBtn, sendBtn.width / 2, sendBtn.height / 2)
+            tryCompare(sendBtn, "down", true, 1000)
+            waitForRendering(chat)
+            const downColor = sendBtn.background.color.toString()
+            verify(!Qt.colorEqual(downColor, idleColor), row.tag + ": pressed send button must differ from idle")
+            verify(!Qt.colorEqual(downColor, hoverColor), row.tag + ": pressed send button must differ from hover")
+            mouseMove(chat, 2, 2)
+            mouseRelease(chat, 2, 2)
+            scene.hold = false
+            scene.flushHeld()
         }
     }
 }

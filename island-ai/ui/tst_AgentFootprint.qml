@@ -1843,5 +1843,165 @@ Item {
             }
             chat.transportEnabled = false
         }
+
+        function test_live_formatted_streaming_blocks_and_tail() {
+            failOnWarning(/Binding loop|TypeError|ReferenceError|QQmlVMEMetaObject|Cannot read|Cannot assign/)
+            host.width = 368
+            loadChat(350)
+            const panel = findAgentPanel(chat, [])
+            const list = findTranscript()
+            verify(panel && list)
+
+            // User question committed.
+            chat.acceptPage({
+                State: "streaming", Model: "gemini", Used: 1, Next: "1:0", More: false,
+                Blocks: [{ ID: 1, Conversation: 1, Role: "user", Kind: "text", Text: "Mấy giờ rồi?" }]
+            }, true)
+            waitForPolish(popupLayout)
+            compare(panel.blockCount, 1)
+
+            // Live formatted list + bold arrives in Tail.
+            chat.acceptPage({
+                State: "streaming", Model: "gemini", Used: 1, Next: "1:1", More: false,
+                Tail: { Keep: 0, Blocks: [
+                    { ID: 2, Conversation: 1, Role: "assistant", Kind: "list", Text: "<b>Thờ</b>" }
+                ] }
+            }, false)
+            waitForPolish(popupLayout)
+            wait(40)
+            compare(panel.blockCount, 2, "live tail row must be rendered in blockModel")
+            compare(previewBodyTexts(list).length, 0, "formatted streaming must not render raw previewBody")
+            const listNodes = findAll(list, n => n.objectName === "blockText" && String(n.text) === "<b>Thờ</b>", [], [], false)
+            compare(listNodes.length, 1, "formatted bold list item must be visible during streaming")
+            compare(listNodes[0].textFormat, Text.StyledText)
+            const bullets = findAll(list, n => n instanceof Text && String(n.text) === "•", [], [], false)
+            compare(bullets.length, 1, "list bullet must be visible during streaming")
+            const liveStatuses = findAll(list, n => n.objectName === "assistantStatus", [], [], false)
+            compare(liveStatuses.length, 1, "live answer header must show status")
+            compare(liveStatuses[0].text, "Đang trả lời…")
+            verify(Qt.colorEqual(liveStatuses[0].color, chat.theme.accent), "live status must use accent color")
+            tryVerify(() => list.atYEnd && panel.followTail, 500)
+
+            // Published list row + Tail code block, then incremental Append.
+            chat.acceptPage({
+                State: "streaming", Model: "gemini", Used: 1, Next: "2:2", More: false,
+                Blocks: [{ ID: 2, Conversation: 1, Role: "assistant", Kind: "list", Text: "<b>Thời gian:</b> 03:06" }],
+                Tail: { Keep: 0, Blocks: [
+                    { ID: 2, Conversation: 1, Role: "assistant", Kind: "code", Language: "go", Text: "fmt.Println(1)" }
+                ] }
+            }, false)
+            waitForPolish(popupLayout)
+            compare(panel.blockCount, 3)
+            chat.acceptPage({
+                State: "streaming", Model: "gemini", Used: 1, Next: "2:3", More: false,
+                Tail: { Keep: 1, Append: "\nfmt.Println(2)" }
+            }, false)
+            waitForPolish(popupLayout)
+            wait(40)
+            compare(panel.blockCount, 3)
+            const codeNodes = findAll(list, n => n instanceof TextEdit && String(n.text) === "fmt.Println(1)\nfmt.Println(2)", [], [], false)
+            compare(codeNodes.length, 1, "Tail.Append must update live code block in place")
+            compare(findAll(list, n => n.objectName === "assistantLabel", [], [], false).length, 1, "single Gemini header per answer")
+            compare(findAll(list, n => n.objectName === "assistantStatus", [], [], false)[0].text, "Đang trả lời…")
+            tryVerify(() => list.atYEnd && panel.followTail, 500)
+
+            // Answer finishes: Tail clears, final committed block brings actions & clears live status.
+            chat.acceptPage({
+                State: "ready", Model: "gemini", Used: 1, Next: "3:0", More: false,
+                Blocks: [{
+                    ID: 2, Conversation: 1, Role: "assistant", Kind: "code", Language: "go",
+                    Text: "fmt.Println(1)\nfmt.Println(2)", Message: 2, Ended: 1700000000000, Millis: 420, Status: "done"
+                }]
+            }, false)
+            waitForPolish(popupLayout)
+            wait(40)
+            compare(panel.blockCount, 3)
+            compare(findAll(list, n => n.objectName === "assistantStatus", [], [], false).length, 0, "live status must clear when done")
+            const actions = findAll(list, n => n.objectName === "answerActionsLoader" && n.active, [], [], false)
+            compare(actions.length, 1, "finished answer must show actions")
+            tryVerify(() => list.atYEnd && panel.followTail, 500)
+
+            // Stopped answer keeps formatted rows and sets header status to "Đã dừng.".
+            chat.acceptPage({
+                State: "streaming", Model: "gemini", Used: 2, Next: "4:1", More: false,
+                Blocks: [{ ID: 3, Conversation: 1, Role: "user", Kind: "text", Text: "Dừng giữa chừng" }],
+                Tail: { Keep: 0, Blocks: [
+                    { ID: 4, Conversation: 1, Role: "assistant", Kind: "heading", Text: "Tiêu đề" },
+                    { ID: 4, Conversation: 1, Role: "assistant", Kind: "list", Text: "<b>Phần đầu</b>" }
+                ] }
+            }, false)
+            waitForPolish(popupLayout)
+            chat.acceptPage({
+                State: "ready", Model: "gemini", Used: 2, Next: "6:0", More: false,
+                Blocks: [
+                    { ID: 4, Conversation: 1, Role: "assistant", Kind: "heading", Text: "Tiêu đề", Message: 4 },
+                    { ID: 4, Conversation: 1, Role: "assistant", Kind: "list", Text: "<b>Phần đầu</b>", Message: 4, Ended: 1700000001000, Millis: 100, Status: "stopped" }
+                ]
+            }, false)
+            waitForPolish(popupLayout)
+            wait(40)
+            compare(panel.blockCount, 6)
+            const stoppedStatuses = findAll(list, n => n.objectName === "assistantStatus" && String(n.text) === "Đã dừng.", [], [], false)
+            compare(stoppedStatuses.length, 1, "stopped answer must keep formatted rows and show Đã dừng.")
+            verifyNoTimers()
+        }
+
+        function test_live_formatted_streaming_scrolled_up_stays_put_at_end() {
+            failOnWarning(/Binding loop|TypeError|ReferenceError|QQmlVMEMetaObject|Cannot read|Cannot assign/)
+            const v = openRows(textRows(1, 16))
+            // Start streaming formatted answer on row 17+.
+            chat.acceptPage({
+                State: "streaming", Model: "gemini", Used: 2, Next: "17:1", More: false,
+                Blocks: [{ ID: 17, Conversation: 1, Role: "user", Kind: "text", Text: "Câu hỏi dài" }],
+                Tail: { Keep: 0, Blocks: [
+                    { ID: 18, Conversation: 1, Role: "assistant", Kind: "heading", Text: "Phần mở đầu" },
+                    { ID: 18, Conversation: 1, Role: "assistant", Kind: "text", Text: "Đoạn một rất dài để cuộn xuống cuối danh sách." }
+                ] }
+            }, false)
+            waitForPolish(popupLayout)
+            wait(60)
+            compare(v.panel.blockCount, 19, "live formatted rows must be in blockModel before scrolling")
+            tryVerify(() => distanceToEnd(v) <= 0.5 && v.panel.followTail, 500)
+
+            // User scrolls up into older messages while streaming.
+            wheel(v.list, 480)
+            wheel(v.list, 480)
+            compare(v.panel.followTail, false)
+            const heldY = v.list.contentY
+            verify(distanceToEnd(v) > 80, "must be clearly scrolled up: dist=" + distanceToEnd(v))
+
+            // More formatted rows arrive while scrolled up.
+            chat.acceptPage({
+                State: "streaming", Model: "gemini", Used: 2, Next: "19:2", More: false,
+                Blocks: [
+                    { ID: 18, Conversation: 1, Role: "assistant", Kind: "heading", Text: "Phần mở đầu" },
+                    { ID: 18, Conversation: 1, Role: "assistant", Kind: "text", Text: "Đoạn một rất dài để cuộn xuống cuối danh sách." }
+                ],
+                Tail: { Keep: 0, Blocks: [
+                    { ID: 18, Conversation: 1, Role: "assistant", Kind: "list", Text: "<b>Mục một</b> trong câu trả lời" },
+                    { ID: 18, Conversation: 1, Role: "assistant", Kind: "list", Text: "<b>Mục hai</b> đang viết" }
+                ] }
+            }, false)
+            waitForPolish(popupLayout)
+            wait(60)
+            compare(v.panel.followTail, false)
+            fuzzyCompare(v.list.contentY, heldY, 1, "scrolling up must hold exact position during formatted streaming")
+            compare(tinMoi(), 1)
+
+            // Answer ends: view must NOT jump up or down!
+            chat.acceptPage({
+                State: "ready", Model: "gemini", Used: 2, Next: "21:0", More: false,
+                Blocks: [
+                    { ID: 18, Conversation: 1, Role: "assistant", Kind: "list", Text: "<b>Mục một</b> trong câu trả lời", Message: 18 },
+                    { ID: 18, Conversation: 1, Role: "assistant", Kind: "list", Text: "<b>Mục hai</b> đã hoàn tất", Message: 18, Ended: 1700000002000, Millis: 900, Status: "done" }
+                ]
+            }, false)
+            waitForPolish(popupLayout)
+            wait(80)
+            compare(v.panel.followTail, false, "ending a formatted answer must keep followTail=false when scrolled up")
+            fuzzyCompare(v.list.contentY, heldY, 1, "ending a formatted answer must NOT jump contentY when scrolled up")
+            compare(tinMoi(), 1, "Tin mới must remain visible after answer ends while scrolled up")
+            verifyNoTimers()
+        }
     }
 }

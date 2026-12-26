@@ -8,9 +8,10 @@ import (
 	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/worker"
 )
 
-func mdDrain(t *testing.T, dispatch func(string) string, cur string) (string, string, []testBlock) {
+func mdDrainTail(t *testing.T, dispatch func(string) string, cur string) (string, string, []testBlock, []trialBlock) {
 	t.Helper()
 	var all []testBlock
+	var tail []trialBlock
 	for i := 0; i < 1024; i++ {
 		raw := dispatch("poll:" + cur)
 		if len(raw) > 32<<10 {
@@ -20,9 +21,15 @@ func mdDrain(t *testing.T, dispatch func(string) string, cur string) (string, st
 		if err := json.Unmarshal([]byte(raw), &r); err != nil {
 			t.Fatalf("bad json: %v", err)
 		}
-		all = append(all, r.Blocks...)
+		if len(r.Blocks) > 0 {
+			all = append(all, r.Blocks...)
+			tail = nil
+		}
+		if r.Tail != nil {
+			tail = applyTail(tail, r.Tail)
+		}
 		if !r.More {
-			return r.Next, r.Delta, all
+			return r.Next, r.Delta, all, tail
 		}
 		if r.Next == cur {
 			t.Fatalf("cursor stalled at %q", cur)
@@ -30,7 +37,13 @@ func mdDrain(t *testing.T, dispatch func(string) string, cur string) (string, st
 		cur = r.Next
 	}
 	t.Fatalf("poll did not terminate from %q", cur)
-	return cur, "", all
+	return cur, "", all, tail
+}
+
+func mdDrain(t *testing.T, dispatch func(string) string, cur string) (string, string, []testBlock) {
+	t.Helper()
+	next, delta, all, _ := mdDrainTail(t, dispatch, cur)
+	return next, delta, all
 }
 
 func mdAsst(blks []testBlock) (string, int) {
@@ -57,12 +70,15 @@ func TestMarkdownChunkedAndSafety(t *testing.T) {
 	for _, c := range chunks[:2] {
 		w.event(trialEvent{Kind: "delta", Value: c})
 	}
-	streamCur, d, pre := mdDrain(t, dispatch, cur)
-	if !strings.Contains(d, "# Heading") {
-		t.Fatalf("bad preview delta: %q", d)
+	streamCur, d, pre, liveTail := mdDrainTail(t, dispatch, cur)
+	if d != "" {
+		t.Fatalf("unexpected raw preview delta: %q", d)
+	}
+	if len(liveTail) != 1 || liveTail[0].Kind != "heading" || liveTail[0].Text != "Heading <b>bo</b>" {
+		t.Fatalf("bad live formatted tail: %+v", liveTail)
 	}
 	if _, n := mdAsst(pre); n != 0 {
-		t.Fatalf("preview committed early: %+v", pre)
+		t.Fatalf("open heading committed early: %+v", pre)
 	}
 	for _, c := range chunks[2:] {
 		w.event(trialEvent{Kind: "delta", Value: c})
@@ -167,9 +183,9 @@ func TestPanelEmptyMarkupAfterPreview(t *testing.T) {
 	for _, raw := range []string{"  \n", "```go\n```", "#  "} {
 		dispatch("send:hello")
 		w.event(trialEvent{Kind: "delta", Value: raw})
-		cursor, delta, _ := mdDrain(t, dispatch, next)
-		if delta != raw {
-			t.Fatal("missing preview")
+		cursor, delta, _, liveTail := mdDrainTail(t, dispatch, next)
+		if delta != "" || len(liveTail) != 0 {
+			t.Fatalf("empty markup %q must not emit premature tail: delta=%q tail=%+v", raw, delta, liveTail)
 		}
 		w.event(trialEvent{Kind: "done", Value: ""})
 		var blocks []testBlock

@@ -19,25 +19,65 @@ const (
 // finishReply commits the buffered assistant preview as bounded markdown blocks.
 // Caller must hold t.mu.
 func (t *Broker) finishReply() {
-	text := t.panel.takePreview()
-	if text == "" {
-		return
+	text := t.panel.previewText()
+	if text != "" {
+		t.panel.appendAssistantMarkdown(text)
+		t.noteLocked(text)
 	}
-	t.panel.appendAssistantMarkdown(text)
-	t.noteLocked(text)
+	t.panel.takePreview()
 }
 
 func (p *trialPanel) appendAssistantMarkdown(text string) {
-	norm := strings.ReplaceAll(text, "\r\n", "\n")
-	norm = strings.ReplaceAll(norm, "\r", "\n")
 	p.nextID++
-	w := mdWriter{id: p.nextID, conv: p.conv + 1}
+	var rows []trialBlock
+	if s := p.stream; s != nil && s.id == p.nextID && s.conv == p.conv+1 && s.source.String() == text {
+		rows = s.Finish()
+	} else {
+		w := mdWriter{id: p.nextID, conv: p.conv + 1}
+		rows = w.finish(text, 0)
+	}
+	if rows[0].Role == "notice" {
+		p.nextID++
+	}
+	p.blocks = append(p.blocks, rows...)
+}
+
+func (w *mdWriter) finish(raw string, start int) []trialBlock {
+	w.parse(mdNormalize(raw[start:]), false)
+	if len(w.blocks) == 0 {
+		// Even empty markup must retire the preview cursor.
+		norm := mdNormalize(raw)
+		if strings.TrimSpace(norm) == "" {
+			return []trialBlock{{ID: w.id + 1, Conversation: w.conv, Role: "notice", Kind: "text", Text: "[Gemini không trả về văn bản.]"}}
+		}
+		w.emitPlain("plain", norm, "")
+	}
+	return w.blocks
+}
+
+func mdNormalize(text string) string {
+	text = strings.ToValidUTF8(text, "�")
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	return strings.ReplaceAll(text, "\r", "\n")
+}
+
+// parse returns the first line and row that more input could change.
+func (w *mdWriter) parse(norm string, live bool) (openLine, openRow int) {
+	openRow = len(w.blocks)
 	lines := strings.Split(norm, "\n")
+	offset, previous := 0, 0
 	for i := 0; i < len(lines); {
+		for ; previous < i; previous++ {
+			offset += len(lines[previous]) + 1
+		}
+		// A table or diff can start on one line and be decided by the next.
+		if live && i+2 < len(lines) {
+			openLine, openRow = i, len(w.blocks)
+		}
 		line := lines[i]
 		if len(w.blocks) >= mdMaxRows {
 			// The rest is shown as it was written.
-			w.emitPlain("plain", strings.Join(lines[i:], "\n"), "")
+			w.emitPlain("plain", norm[offset:], "")
 			break
 		}
 		if strings.TrimSpace(line) == "" {
@@ -45,27 +85,27 @@ func (p *trialPanel) appendAssistantMarkdown(text string) {
 			continue
 		}
 		if ticks, lang, ok := mdParseFence(line); ok {
-			end := -1
+			end := len(lines)
 			for j := i + 1; j < len(lines); j++ {
 				if mdCloseFence(lines[j], ticks) {
 					end = j
 					break
 				}
 			}
-			if end < 0 {
-				w.kind = "text"
-				for j := i; j < len(lines); j++ {
-					w.newline()
-					w.writeRaw(lines[j])
-				}
-				w.flush()
-				break
+			closed := end < len(lines)
+			if !closed && end > i+1 && mdPartialFence(lines[end-1]) {
+				end--
 			}
 			kind := "code"
 			if lang == "diff" {
 				kind = "diff"
 			}
-			w.emitPlain(kind, strings.Join(lines[i+1:end], "\n"), lang)
+			if end > i+1 {
+				w.emitPlain(kind, mdLines(norm[offset+len(line)+1:], lines[i+1:end]), lang)
+			}
+			if !closed {
+				break
+			}
 			i = end + 1
 			continue
 		}
@@ -74,7 +114,11 @@ func (p *trialPanel) appendAssistantMarkdown(text string) {
 			for end < len(lines) && mdTableRow(lines[end]) {
 				end++
 			}
-			w.emitPlain("table", strings.Join(lines[i:end], "\n"), "")
+			complete := end
+			if live && end == len(lines) && end > i+2 {
+				complete--
+			}
+			w.emitPlain("table", mdLines(norm[offset:], lines[i:complete]), "")
 			i = end
 			continue
 		}
@@ -83,26 +127,26 @@ func (p *trialPanel) appendAssistantMarkdown(text string) {
 			for end < len(lines) && mdIsDiffLine(lines[end]) {
 				end++
 			}
-			w.emitPlain("diff", strings.Join(lines[i:end], "\n"), "")
+			w.emitPlain("diff", mdLines(norm[offset:], lines[i:end]), "")
 			i = end
 			continue
 		}
 		if head, ok := mdParseHeading(line); ok {
 			w.kind = "heading"
-			renderInline(&w, head, true, true, true)
+			w.inline(head, live && i == len(lines)-1)
 			w.flush()
 			i++
 			continue
 		}
 		if item, ok := mdParseList(line); ok {
 			w.kind = "list"
-			renderInline(&w, item, true, true, true)
+			w.inline(item, live && i == len(lines)-1)
 			w.flush()
 			i++
 			continue
 		}
 		w.kind = "text"
-		renderInline(&w, line, true, true, true)
+		w.inline(line, live && i == len(lines)-1)
 		i++
 		for i < len(lines) && strings.TrimSpace(lines[i]) != "" {
 			if _, _, ok := mdParseFence(lines[i]); ok || mdIsDiffStart(lines, i) {
@@ -117,21 +161,32 @@ func (p *trialPanel) appendAssistantMarkdown(text string) {
 			if i+1 < len(lines) && mdTableRow(lines[i]) && mdTableSep(lines[i+1]) {
 				break
 			}
+			if live && i == len(lines)-1 && mdHeldStart(lines[i]) {
+				break
+			}
 			w.newline()
-			renderInline(&w, lines[i], true, true, true)
+			w.inline(lines[i], live && i == len(lines)-1)
 			i++
 		}
 		w.flush()
 	}
-	// Retire the preview cursor even for empty markup.
-	if len(w.blocks) == 0 && strings.TrimSpace(norm) == "" {
-		p.appendMessage("notice", "text", "[Gemini không trả về văn bản.]", "")
+	return openLine, openRow
+}
+
+// Borrow whole lines from the source, including their inner newlines.
+func mdLines(text string, lines []string) string {
+	n := len(lines) - 1
+	for _, line := range lines {
+		n += len(line)
+	}
+	return text[:n]
+}
+
+func (w *mdWriter) inline(text string, live bool) {
+	if live && mdHeldStart(text) {
 		return
 	}
-	if len(w.blocks) == 0 {
-		w.emitPlain("plain", norm, "")
-	}
-	p.blocks = append(p.blocks, w.blocks...)
+	renderInline(w, text, true, true, true, live)
 }
 
 type mdWriter struct {
@@ -244,7 +299,7 @@ func cutEmphasis(s, marker string) (string, string, bool) {
 	return "", "", false
 }
 
-func renderInline(w *mdWriter, s string, allowTick, allowBold, allowItalic bool) {
+func renderInline(w *mdWriter, s string, allowTick, allowBold, allowItalic, live bool) {
 	for s != "" {
 		if !allowTick && !allowBold && !allowItalic {
 			w.writeRaw(s)
@@ -273,6 +328,14 @@ func renderInline(w *mdWriter, s string, allowTick, allowBold, allowItalic bool)
 					s = rest
 					continue
 				}
+				if live {
+					if len(s) > 1 {
+						w.push(mdFontOpen)
+						w.writeRaw(s[1:])
+						w.pop()
+					}
+					return
+				}
 				allowTick = false
 			}
 			w.writeRaw("`")
@@ -288,10 +351,18 @@ func renderInline(w *mdWriter, s string, allowTick, allowBold, allowItalic bool)
 						continue
 					}
 					w.push("<b>")
-					renderInline(w, inner, allowTick, false, allowItalic)
+					renderInline(w, inner, allowTick, false, allowItalic, false)
 					w.pop()
 					s = rest
 					continue
+				}
+				if live {
+					if len(s) > 2 {
+						w.push("<b>")
+						renderInline(w, s[2:], allowTick, false, allowItalic, true)
+						w.pop()
+					}
+					return
 				}
 				allowBold = false
 			}
@@ -307,10 +378,18 @@ func renderInline(w *mdWriter, s string, allowTick, allowBold, allowItalic bool)
 					continue
 				}
 				w.push("<i>")
-				renderInline(w, inner, allowTick, allowBold, false)
+				renderInline(w, inner, allowTick, allowBold, false, false)
 				w.pop()
 				s = rest
 				continue
+			}
+			if live {
+				if len(s) > 1 {
+					w.push("<i>")
+					renderInline(w, s[1:], allowTick, allowBold, false, true)
+					w.pop()
+				}
+				return
 			}
 			allowItalic = false
 		}

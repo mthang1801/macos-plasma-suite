@@ -18,9 +18,10 @@ const (
 )
 
 type trialBlock struct {
-	ID, Conversation           int
-	Role, Kind, Text, Language string
-	Message                    int `json:",omitempty"` // as stored, for rating
+	ID, Conversation int
+	Role, Kind, Text string
+	Language         string `json:",omitempty"`
+	Message          int    `json:",omitempty"` // as stored, for rating
 	// The last block of a finished answer.
 	Ended  int64  `json:",omitempty"` // Unix ms
 	Millis int64  `json:",omitempty"`
@@ -44,13 +45,27 @@ type trialViewWire struct {
 	*ChatView
 }
 
+type tailPatch struct {
+	Keep   int          `json:"Keep,omitempty"`
+	Append string       `json:"Append,omitempty"`
+	Blocks []trialBlock `json:"Blocks,omitempty"`
+}
+
 type trialPage struct {
 	trialViewWire
+	Reset  bool `json:",omitempty"`
 	Next   string
 	More   bool
-	Blocks []trialBlock
-	Delta  string
-	Export *exportView `json:",omitempty"`
+	Blocks []trialBlock `json:",omitempty"`
+	Delta  string       `json:",omitempty"`
+	Tail   *tailPatch   `json:",omitempty"`
+	Export *exportView  `json:",omitempty"`
+}
+
+type tailSync struct {
+	k    int
+	n    int
+	snap []trialBlock
 }
 
 type trialPanel struct {
@@ -58,10 +73,28 @@ type trialPanel struct {
 	// The answer as it comes. For a turn that is recorded it is the turn's own
 	// builder, so that a long answer is held once.
 	preview      *strings.Builder
+	stream       *mdStream
+	tail         tailSync
+	tailSeq      int
 	nextID, conv int
 }
 
 func (p *trialPanel) clear() { *p = trialPanel{} }
+
+func (p *trialPanel) syncStream() {
+	if p.preview == nil || p.preview.Len() == 0 {
+		p.stream = nil
+		p.tail = tailSync{}
+		p.tailSeq = 0
+		return
+	}
+	if p.stream == nil {
+		p.stream = &mdStream{id: p.nextID + 1, conv: p.conv + 1, source: p.preview}
+		p.tail = tailSync{}
+		p.tailSeq = 0
+	}
+	p.stream.refresh()
+}
 
 func (p *trialPanel) newConversation() {
 	p.conv++
@@ -89,6 +122,9 @@ func (p *trialPanel) previewText() string {
 func (p *trialPanel) takePreview() string {
 	s := p.previewText()
 	p.preview = nil
+	p.stream = nil
+	p.tail = tailSync{}
+	p.tailSeq = 0
 	return s
 }
 
@@ -154,69 +190,167 @@ func marshalPage(res trialPage) ([]byte, error) {
 	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
 }
 
+func sameBlockMeta(a, b trialBlock) bool {
+	return a.ID == b.ID && a.Conversation == b.Conversation && a.Role == b.Role &&
+		a.Kind == b.Kind && a.Language == b.Language && a.Message == b.Message &&
+		a.Ended == b.Ended && a.Millis == b.Millis && a.Status == b.Status && a.Rating == b.Rating
+}
+
+func diffTail(prev, cur []trialBlock) *tailPatch {
+	common := 0
+	for common < len(prev) && common < len(cur) && prev[common] == cur[common] {
+		common++
+	}
+	if common == len(prev) && common == len(cur) {
+		return nil
+	}
+	if common == len(prev)-1 && len(prev) > 0 && len(cur) >= len(prev) {
+		a, b := prev[common], cur[common]
+		if sameBlockMeta(a, b) && strings.HasPrefix(b.Text, a.Text) {
+			extra := b.Text[len(a.Text):]
+			var add []trialBlock
+			if len(cur) > len(prev) {
+				add = append([]trialBlock(nil), cur[len(prev):]...)
+			}
+			return &tailPatch{Keep: len(prev), Append: extra, Blocks: add}
+		}
+	}
+	var add []trialBlock
+	if common < len(cur) {
+		add = append([]trialBlock(nil), cur[common:]...)
+	}
+	return &tailPatch{Keep: common, Blocks: add}
+}
+
+// Borrow the current bytes even for unchanged rows. Old strings can pin
+// entire previous allocations of the answer builder.
+func tailSnapshot(prev, cur []trialBlock, patch *tailPatch) []trialBlock {
+	out := append([]trialBlock(nil), cur[:patch.Keep+len(patch.Blocks)]...)
+	if patch.Append != "" {
+		i := patch.Keep - 1
+		out[i].Text = out[i].Text[:len(prev[i].Text)+len(patch.Append)]
+	}
+	return out
+}
+
 func (t *Broker) page(n, k int) ([]byte, bool) {
 	p := &t.panel
-	total, preview := len(p.blocks), p.previewText()
-	if n < 0 || k < 0 || n > total ||
-		(n == total && (k > len(preview) || (k > 0 && k < len(preview) && !utf8.RuneStart(preview[k])))) {
+	p.syncStream()
+	base := len(p.blocks)
+	var pub, curTail []trialBlock
+	if p.stream != nil {
+		pub = p.stream.Published()
+		curTail = p.stream.Tail()
+	}
+	total := base + len(pub)
+	if n < 0 || k < 0 {
 		return nil, false
+	}
+	reset := n > total || n == total && k > 0 && (p.stream == nil || k > p.tailSeq)
+	if reset {
+		n, k = 0, 0
 	}
 	if n < total {
 		k = 0
 	}
+	blockAt := func(i int) trialBlock {
+		if i < base {
+			return p.blocks[i]
+		}
+		return pub[i-base]
+	}
+	sliceBlocks := func(from, to int) []trialBlock {
+		if to <= base {
+			return p.blocks[from:to]
+		}
+		if from >= base {
+			return pub[from-base : to-base]
+		}
+		out := make([]trialBlock, 0, to-from)
+		out = append(out, p.blocks[from:base]...)
+		out = append(out, pub[:to-base]...)
+		return out
+	}
 	nextN := n
 	for limit, textBytes := min(total, n+trialPageRows), 0; nextN < limit; nextN++ {
-		if nextN > n && textBytes+len(p.blocks[nextN].Text) > trialPageBytes {
+		if nextN > n && textBytes+len(blockAt(nextN).Text) > trialPageBytes {
 			break
 		}
-		textBytes += len(p.blocks[nextN].Text)
+		textBytes += len(blockAt(nextN).Text)
 	}
 	includeCatalog := t.hasCatalog && ((n == 0 && k == 0) || t.catalogDirty)
-	res := trialPage{trialViewWire: t.copyViewWireLocked(includeCatalog), Export: t.exportViewLocked()}
+	res := trialPage{Reset: reset, trialViewWire: t.copyViewWireLocked(includeCatalog), Export: t.exportViewLocked()}
 	if nextN > n {
-		res.Blocks = p.blocks[n:nextN]
+		res.Blocks = sliceBlocks(n, nextN)
 	}
 	nextK := 0
-	if nextN == total {
-		res.Delta = preview[k : k+cutUTF8(preview[k:], worker.InputLimit)]
-		nextK = k + len(res.Delta)
+	moreTail := false
+	var prevTail []trialBlock
+	if nextN == total && p.stream != nil {
+		if k > 0 && k == p.tail.k && p.tail.n == nextN {
+			prevTail = p.tail.snap
+		}
+		if patch := diffTail(prevTail, curTail); patch != nil {
+			res.Tail = patch
+			nextK = p.tailSeq + 1
+		} else {
+			nextK = k
+		}
 	}
-	res.Next, res.More = formatCursor(nextN, nextK), nextN < total || nextK < len(preview)
+	res.Next, res.More = formatCursor(nextN, nextK), nextN < total || moreTail
 	data, err := marshalPage(res)
-	if err == nil && len(data) > replyLimit && len(res.Blocks) > 0 && res.Delta != "" {
-		res.Delta, res.Next, res.More = "", formatCursor(nextN, 0), true
+	if err == nil && len(data) > replyLimit && len(res.Blocks) > 0 && res.Tail != nil {
+		res.Tail, nextK, moreTail = nil, 0, true
+		res.Next, res.More = formatCursor(nextN, 0), true
 		data, err = marshalPage(res)
 	}
 	for err == nil && len(data) > replyLimit && len(res.Blocks) > 1 {
 		keep := len(res.Blocks) / 2
-		res.Blocks, res.Next, res.More = res.Blocks[:keep], formatCursor(n+keep, 0), true
+		res.Blocks, nextN, nextK, res.Tail = res.Blocks[:keep], n+keep, 0, nil
+		res.Next, res.More = formatCursor(nextN, 0), true
 		data, err = marshalPage(res)
 	}
-	if err == nil && len(data) > replyLimit && includeCatalog && (len(res.Blocks) == 1 || (len(res.Blocks) == 0 && len(res.Delta) > 0)) {
+	if err == nil && len(data) > replyLimit && includeCatalog && (len(res.Blocks) == 1 || (len(res.Blocks) == 0 && res.Tail != nil)) {
 		res.Models, res.Efforts = nil, nil
 		includeCatalog = false
 		// A new tab has no other way to get the list.
 		t.catalogDirty, res.More = true, true
 		data, err = marshalPage(res)
 	}
-	for err == nil && len(data) > replyLimit && len(res.Blocks) == 0 && len(res.Delta) > 0 {
-		keep := cutUTF8(res.Delta, len(res.Delta)/2)
-		if keep <= 0 {
-			break
+	for err == nil && len(data) > replyLimit && len(res.Blocks) == 0 && res.Tail != nil {
+		switch {
+		case len(res.Tail.Blocks) > 1:
+			res.Tail.Blocks = res.Tail.Blocks[:len(res.Tail.Blocks)/2]
+		case len(res.Tail.Blocks) == 1 && res.Tail.Append != "":
+			res.Tail.Blocks = nil
+		case len(res.Tail.Blocks) == 0 && len(res.Tail.Append) > 1:
+			keep := cutUTF8(res.Tail.Append, len(res.Tail.Append)/2)
+			if keep <= 0 {
+				goto fitted
+			}
+			res.Tail.Append = res.Tail.Append[:keep]
+		default:
+			goto fitted
 		}
-		res.Delta = res.Delta[:keep]
-		nextK = k + len(res.Delta)
-		res.Next, res.More = formatCursor(nextN, nextK), true
+		moreTail = true
+		res.More = true
 		data, err = marshalPage(res)
 	}
+fitted:
 	// The longest folder may not fit beside text: a later page has it. A page
 	// without text moves no cursor, so it has to fit as it is.
-	if err == nil && len(data) > replyLimit && res.Export != nil && (len(res.Blocks) > 0 || len(res.Delta) > 0) {
+	if err == nil && len(data) > replyLimit && res.Export != nil && (len(res.Blocks) > 0 || res.Tail != nil) {
 		res.Export, res.More = nil, true
 		data, err = marshalPage(res)
 	}
-	if err == nil && len(data) <= replyLimit && includeCatalog {
-		t.catalogDirty = false
+	if err == nil && len(data) <= replyLimit {
+		if includeCatalog {
+			t.catalogDirty = false
+		}
+		if res.Tail != nil {
+			p.tailSeq = nextK
+			p.tail = tailSync{k: nextK, n: nextN, snap: tailSnapshot(prevTail, curTail, res.Tail)}
+		}
 	}
 	return data, err == nil && len(data) <= replyLimit
 }

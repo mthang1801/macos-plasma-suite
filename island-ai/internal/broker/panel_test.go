@@ -23,6 +23,7 @@ type testResp struct {
 	Used                      int
 	More                      bool
 	Blocks                    []testBlock
+	Tail                      *tailPatch
 }
 
 func openPanel(t *testing.T) (*trial, func(string) string) {
@@ -76,70 +77,96 @@ func TestTrialIncrementalPollContract(t *testing.T) {
 		check(m["History"] == nil && utf8.ValidString(resp.Delta), "%q: History leaked or invalid UTF-8 delta", req)
 		return resp
 	}
-	drain := func(cur string) (r testResp, blocks []testBlock, delta string, pages int) {
+	drain := func(cur string) (r testResp, blocks []testBlock, tail []trialBlock, delta string, pages int) {
 		for r.More = true; r.More; cur = r.Next {
 			r = call("poll:" + cur)
 			pages++
-			blocks, delta = append(blocks, r.Blocks...), delta+r.Delta
+			if len(r.Blocks) > 0 {
+				blocks = append(blocks, r.Blocks...)
+				tail = nil
+			}
+			if r.Tail != nil {
+				tail = applyTail(tail, r.Tail)
+			}
+			delta += r.Delta
 			check(strings.Count(r.Next, ":") == 1 && (!r.More || (r.Next != cur && pages <= 32)), "poll:%s bad %q", cur, r.Next)
 		}
 		return
 	}
 	status := func(req, state string, used int) {
 		s := call(req)
-		check(s.State == state && s.Used == used && len(s.Blocks) == 0 && s.Delta == "", "%s status: %+v", req, s)
+		check(s.State == state && s.Used == used && len(s.Blocks) == 0 && s.Delta == "" && s.Tail == nil, "%s status: %+v", req, s)
 	}
-	r, bs, d, _ := drain("0:0")
-	check(r.State == "ready" && r.Model == "fixture" && r.Used == 0 && len(bs) == 0 && d == "" && r.Next == "0:0", "init: %+v", r)
+	r, bs, tl, d, _ := drain("0:0")
+	check(r.State == "ready" && r.Model == "fixture" && r.Used == 0 && len(bs) == 0 && len(tl) == 0 && d == "" && r.Next == "0:0", "init: %+v", r)
 	status("send:Hỏi Tiếng Việt", "streaming", 1)
-	r, bs, d, _ = drain("0:0")
-	check(len(bs) == 1 && bs[0].Role == "user" && bs[0].Kind == "text" && strings.Contains(bs[0].Text, "Hỏi Tiếng Việt") && d == "", "u1: %+v %q", bs, d)
+	r, bs, tl, d, _ = drain("0:0")
+	check(len(bs) == 1 && bs[0].Role == "user" && bs[0].Kind == "text" && strings.Contains(bs[0].Text, "Hỏi Tiếng Việt") && len(tl) == 0 && d == "", "u1: %+v %q", bs, d)
 	u1 := bs[0]
+	var a1 []testBlock
+	var liveTail []trialBlock
+	pollStream := func(cur string) (r testResp, pages int) {
+		for r.More = true; r.More; cur = r.Next {
+			r = call("poll:" + cur)
+			pages++
+			check(r.Delta == "", "unexpected raw delta during formatted streaming: %q", r.Delta)
+			if len(r.Blocks) > 0 {
+				a1 = append(a1, r.Blocks...)
+				liveTail = nil
+			}
+			if r.Tail != nil {
+				liveTail = applyTail(liveTail, r.Tail)
+			}
+			check(strings.Count(r.Next, ":") == 1 && (!r.More || (r.Next != cur && pages <= 32)), "poll:%s bad %q", cur, r.Next)
+		}
+		return
+	}
 	for i, chunk := range []string{"# Tiêu đề\n\nTi", "ếng **Việt** <a href=\"x\">x</a>\n\n- mục một\n\n```go\nfmt.Println(\"ệ\")\n```"} {
 		tr.event(trialEvent{Kind: "delta", Value: chunk})
-		r, bs, d, _ = drain(r.Next)
-		check(len(bs) == 0 && d == chunk && strings.HasPrefix(r.Next, "1:") && r.Next != "1:0", "d%d: next=%q b=%d d=%q", i+1, r.Next, len(bs), d)
+		r, _ = pollStream(r.Next)
+		check(len(a1)+len(liveTail) >= 2 && r.Next != "1:0", "d%d: next=%q committed=%d tail=%d", i+1, r.Next, len(a1), len(liveTail))
 	}
 	big := strings.Repeat("\n\n"+strings.Repeat("a", 8000), 3) + "\n\n" + strings.Repeat("a", 4200) + strings.Repeat("ệ", 1000) + "\n\n" + strings.Repeat("a", 1000)
 	for _, ch := range big {
 		tr.event(trialEvent{Kind: "delta", Value: string(ch)})
 	}
-	r, bs, d, pages := drain(r.Next)
-	check(len(bs) == 0 && pages >= 2 && d == big, "stream page: b=%d pages=%d len=%d/%d", len(bs), pages, len(d), len(big))
+	r, pages := pollStream(r.Next)
+	check(pages >= 2 && len(a1) >= 4 && len(liveTail) >= 1, "stream page: pages=%d committed=%d tail=%d", pages, len(a1), len(liveTail))
 	tr.event(trialEvent{Kind: "done"})
-	r, bs, d, pages = drain(r.Next)
-	check(r.State == "ready" && d == "" && pages >= 2 && len(bs) >= 5, "done1: state=%q d=%q pages=%d b=%d", r.State, d, pages, len(bs))
+	r, _ = pollStream(r.Next)
+	check(r.State == "ready" && len(liveTail) == 0 && len(a1) >= 5, "done1: state=%q tail=%d b=%d", r.State, len(liveTail), len(a1))
+	bs = a1
 	a1ID, cur, t1Total := bs[0].ID, r.Next, 1+len(bs)
 	check(a1ID != u1.ID && bs[0].Kind == "heading" && bs[0].Text == "Tiêu đề" && bs[1].Kind == "text" && strings.Contains(bs[1].Text, "Tiếng <b>Việt</b>") && !strings.Contains(bs[1].Text, "<a") && strings.Contains(bs[1].Text, "&lt;a") &&
 		bs[2].Kind == "list" && strings.Contains(bs[2].Text, "mục một") && !strings.HasPrefix(bs[2].Text, "- ") && bs[3].Kind == "code" && bs[3].Language == "go" && strings.Contains(bs[3].Text, `fmt.Println("ệ")`) && !strings.Contains(bs[3].Text, "```"), "md: %+v", bs[:4])
 	for _, b := range bs {
 		check(b.ID == a1ID && b.Role == "assistant" && b.Conversation == u1.Conversation, "boundary: %+v", b)
 	}
-	r, bs, d, _ = drain(cur)
-	check(len(bs) == 0 && d == "" && r.Next == cur, "latest replay: b=%d d=%q", len(bs), d)
-	r, bs, d, pages = drain("0:0")
-	check(pages >= 2 && d == "" && r.Next == cur && len(bs) == t1Total && bs[0] == u1, "remount: pages=%d b=%d/%d", pages, len(bs), t1Total)
+	r, bs, tl, d, _ = drain(cur)
+	check(len(bs) == 0 && len(tl) == 0 && d == "" && r.Next == cur, "latest replay: b=%d d=%q", len(bs), d)
+	r, bs, tl, d, pages = drain("0:0")
+	check(pages >= 2 && len(tl) == 0 && d == "" && r.Next == cur && len(bs) == t1Total && bs[0] == u1, "remount: pages=%d b=%d/%d", pages, len(bs), t1Total)
 	status("send:ngắt", "streaming", 2)
 	tr.event(trialEvent{Kind: "delta", Value: "dở dang"})
-	r, bs, d, _ = drain(cur)
-	check(len(bs) == 1 && bs[0].Role == "user" && bs[0].ID != a1ID && bs[0].ID != u1.ID && bs[0].Conversation == u1.Conversation && d == "dở dang", "t2: %+v %q", bs, d)
+	r, bs, tl, d, _ = drain(cur)
+	check(len(bs) == 1 && bs[0].Role == "user" && bs[0].ID != a1ID && bs[0].ID != u1.ID && bs[0].Conversation == u1.Conversation && d == "" && len(tl) == 1 && tl[0].Text == "dở dang", "t2: %+v %+v %q", bs, tl, d)
 	u2ID := bs[0].ID
 	tr.event(trialEvent{Kind: "interrupted", Value: "timeout"})
-	r, bs, d, _ = drain(r.Next)
+	r, bs, tl, d, _ = drain(r.Next)
 	hasErr := false
 	for _, b := range bs {
 		hasErr = hasErr || (b.Kind == "error" && b.Text == textAnswerInterrupted && b.ID != u2ID)
 	}
-	check(r.State == "interrupted" && d == "" && hasErr, "interrupted: %q %q %+v", r.State, d, bs)
+	check(r.State == "interrupted" && d == "" && len(tl) == 0 && hasErr, "interrupted: %q %q %+v", r.State, d, bs)
 	status("reset", "connecting", 2)
 	tr.event(trialEvent{Kind: "ready", Value: "fixture"})
-	r, bs, d, _ = drain(r.Next)
+	r, bs, _, d, _ = drain(r.Next)
 	check(r.State == "ready" && d == "" && (len(bs) == 0 || (bs[0].Role == "notice" && bs[0].Conversation > u1.Conversation)), "reset: %q %+v", r.State, bs)
 	status("send:trống", "streaming", 3)
 	tr.event(trialEvent{Kind: "empty"})
-	r, bs, d, _ = drain(r.Next)
+	r, bs, _, d, _ = drain(r.Next)
 	check((r.State == "ready" || (r.Used >= trialLimit && r.State == "limit")) && d == "" && len(bs) >= 2 && bs[0].Role == "user" && bs[0].Conversation > u1.Conversation && bs[len(bs)-1].Role != "user" && bs[len(bs)-1].ID != bs[0].ID && bs[len(bs)-1].Conversation == bs[0].Conversation && bs[len(bs)-1].Text != "", "empty: %q %+v", r.State, bs)
-	_, bs, d, _ = drain(r.Next)
+	_, bs, _, d, _ = drain(r.Next)
 	check(len(bs) == 0 && d == "", "final replay: b=%d d=%q", len(bs), d)
 }
 

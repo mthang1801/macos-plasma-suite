@@ -59,6 +59,19 @@ type chatReply struct {
 	Next, Delta               string
 	More                      bool
 	Blocks                    []chatBlock
+	Tail                      *tailPatch
+}
+
+func (c chatReply) tailText() string {
+	if c.Tail == nil {
+		return ""
+	}
+	var b strings.Builder
+	for _, blk := range c.Tail.Blocks {
+		b.WriteString(blk.Text)
+	}
+	b.WriteString(c.Tail.Append)
+	return b.String()
 }
 
 // narrowPipe makes the pipe to the worker hold one page and returns a text that
@@ -157,10 +170,25 @@ func (u *chatUI) state() chatReply {
 // read returns every page of the viewed conversation.
 func (u *chatUI) read() (last chatReply, blocks []chatBlock, delta string) {
 	u.t.Helper()
+	var tail []trialBlock
 	for cursor := "0:0"; ; cursor = last.Next {
 		last = u.must("poll:" + cursor)
-		blocks, delta = append(blocks, last.Blocks...), delta+last.Delta
+		if len(last.Blocks) > 0 {
+			blocks = append(blocks, last.Blocks...)
+			tail = nil
+		}
+		if last.Tail != nil {
+			tail = applyTail(tail, last.Tail)
+		}
+		delta += last.Delta
 		if !last.More {
+			if delta == "" && len(tail) > 0 {
+				var b strings.Builder
+				for _, blk := range tail {
+					b.WriteString(blk.Text)
+				}
+				delta = b.String()
+			}
 			return last, blocks, delta
 		}
 	}
@@ -653,7 +681,7 @@ func TestReturnToLiveChatShowsWholeAnswer(t *testing.T) {
 		t.Fatalf("live view: %+v", live)
 	}
 	chunks <- "Một, "
-	r.until("first part", func(c chatReply) bool { return c.Delta == "Một, " })
+	r.until("first part", func(c chatReply) bool { return c.tailText() == "Một, " })
 
 	away := r.must("chat-open:" + other)
 	if away.View == live.View || away.Chat != other || away.Live != live.Chat || away.State != "streaming" {
@@ -667,7 +695,7 @@ func TestReturnToLiveChatShowsWholeAnswer(t *testing.T) {
 	if back.View == away.View || back.Chat != live.Chat {
 		t.Fatalf("back: %+v", back)
 	}
-	r.until("caught up", func(c chatReply) bool { return c.Delta == "Một, hai, ba, bốn, " })
+	r.until("caught up", func(c chatReply) bool { return c.tailText() == "Một, hai, ba, bốn, " })
 	_, blocks, delta := r.read()
 	if delta != "Một, hai, ba, bốn, " || len(blocks) != 1 || blocks[0].Role != "user" || blocks[0].Message == 0 {
 		t.Fatalf("live answer: %q\n%s", delta, blockText(blocks))
@@ -1318,7 +1346,7 @@ func TestNextTurnWaitsForTheStoredAnswer(t *testing.T) {
 		t.Fatal("the answer is not stored when it ends")
 	}
 	// The disk is not finished, so nothing may start.
-	if now := x.state(); now.State != "streaming" || now.Live != chat || now.Delta != "đáp" {
+	if now := x.state(); now.State != "streaming" || now.Live != chat || now.tailText() != "đáp" {
 		t.Fatalf("before the answer is stored: %+v", now)
 	}
 	req, _ := x.turnRequest("hai", chat, nil)
@@ -1514,7 +1542,7 @@ func TestWorkerEndSavesTheLiveAnswer(t *testing.T) {
 	r.turn("hỏi")
 	chat := r.until("streaming", func(c chatReply) bool { return c.State == "streaming" }).Chat
 	chunks <- "một phần"
-	r.until("first part", func(c chatReply) bool { return c.Delta == "một phần" })
+	r.until("first part", func(c chatReply) bool { return c.tailText() == "một phần" })
 	r.must("chat-new")
 	r.kill()
 	r.ended()

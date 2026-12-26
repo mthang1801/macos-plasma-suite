@@ -1190,9 +1190,9 @@ func (t *Broker) showAnswerLocked(lt *liveTurn, a storedAnswer, notice, kind str
 		t.noteLocked(a.message.Text)
 		return
 	}
-	t.panel.takePreview()
 	t.noteLocked(a.message.Text)
 	t.panel.appendAnswer(a.message, notice, kind, a.unsaved)
+	t.panel.takePreview()
 }
 
 // dropKeptLocked forgets the oldest answer kept in memory if there are too many.

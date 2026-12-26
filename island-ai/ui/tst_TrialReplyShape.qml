@@ -170,7 +170,12 @@ Item {
                 { tag: "bad_blocks_type", raw: '{"State":"ready","Model":"fixture","Used":1,"Next":"1:0","More":false,"Blocks":"RAW_SECRET_BLK","Delta":""}' },
                 { tag: "null_block_element", raw: '{"State":"ready","Model":"fixture","Used":1,"Next":"2:0","More":false,"Blocks":[null],"Delta":""}' },
                 { tag: "primitive_block_element", raw: '{"State":"ready","Model":"fixture","Used":1,"Next":"2:0","More":false,"Blocks":["RAW_SECRET_ELEM"],"Delta":""}' },
-                { tag: "bad_delta_type", raw: '{"State":"ready","Model":"fixture","Used":1,"Next":"1:0","More":false,"Blocks":[],"Delta":123}' }
+                { tag: "bad_delta_type", raw: '{"State":"ready","Model":"fixture","Used":1,"Next":"1:0","More":false,"Blocks":[],"Delta":123}' },
+                { tag: "bad_tail_type", raw: '{"State":"streaming","Model":"fixture","Used":1,"Next":"1:1","More":false,"Tail":"RAW_SECRET_TAIL"}' },
+                { tag: "bad_tail_keep", raw: '{"State":"streaming","Model":"fixture","Used":1,"Next":"1:1","More":false,"Tail":{"Keep":-1}}' },
+                { tag: "bad_tail_append", raw: '{"State":"streaming","Model":"fixture","Used":1,"Next":"1:1","More":false,"Tail":{"Keep":0,"Append":123}}' },
+                { tag: "bad_tail_blocks_type", raw: '{"State":"streaming","Model":"fixture","Used":1,"Next":"1:1","More":false,"Tail":{"Keep":0,"Blocks":"RAW_SECRET_TB"}}' },
+                { tag: "bad_tail_block_elem", raw: '{"State":"streaming","Model":"fixture","Used":1,"Next":"1:1","More":false,"Tail":{"Keep":0,"Blocks":[null]}}' }
             ]
         }
 

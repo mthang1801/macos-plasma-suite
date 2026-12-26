@@ -519,30 +519,151 @@ Item {
             compare(composer.cursorPosition, 2)
         }
 
-        function test_enter_during_ime_does_not_send_data() {
+        function test_enter_during_ime_commits_and_sends_once_data() {
             return [
-                { tag: "return", key: Qt.Key_Return },
-                { tag: "enter", key: Qt.Key_Enter }
+                { tag: "return-preedit-first", key: Qt.Key_Return, order: "preedit-first" },
+                { tag: "enter-preedit-first", key: Qt.Key_Enter, order: "preedit-first" },
+                { tag: "return-composing-first", key: Qt.Key_Return, order: "composing-first" },
+                { tag: "return-already-emptied", key: Qt.Key_Return, order: "already-emptied" }
             ]
         }
 
-        function test_enter_during_ime_does_not_send(data) {
+        function test_enter_during_ime_commits_and_sends_once(data) {
             const chat = loadChat(false)
             const composer = findComposer(chat, [])
             verify(composer !== null)
             chat.phase = "ready"
             chat.transportEnabled = true
-            composer.text = "Đang gõ"
-            composer.cursorPosition = composer.text.length
             composer.forceActiveFocus()
-            // Qt TestCase cannot synthesize QInputMethodEvent to set inputMethodComposing=true.
-            compare(composer.inputMethodComposing, false)
             verify(typeof composer.handleEnter === "function", "composer must expose shared handleEnter(event, composing)")
-            const ev = { key: data.key, modifiers: 0, accepted: true }
+
+            const want = "Bây giờ là mấy giờ, ở đâu"
+            if (data.order === "already-emptied") {
+                composer.text = want
+                composer.cursorPosition = want.length
+                chat.preedit = ""
+            } else {
+                composer.text = "Bây giờ là mấy giờ, ở "
+                composer.cursorPosition = composer.text.length
+                chat.preedit = "đâu"
+            }
+            chat.composing = true
+            scene.queuedReplies = [{ fn: function(req) {
+                const tok = JSON.parse(req.slice(5)).Token
+                return { isError: false, value: JSON.stringify({ State: "streaming", Model: "fixture", Used: 1, Turn: { Token: tok, State: "sent" } }) }
+            } }]
+
+            const ev = { key: data.key, modifiers: 0, accepted: false, isAutoRepeat: false }
             composer.handleEnter(ev, true)
-            compare(ev.accepted, false, "IME composition must leave " + data.tag + " unaccepted")
-            compare(scene.sentRequests.length, 0, "IME composition must not send on " + data.tag)
-            compare(composer.text, "Đang gõ")
+            compare(ev.accepted, true, "Enter during IME must accept " + data.tag + " so no newline is inserted")
+            verify(chat.sendWanted.length > 0, "Enter during IME must arm sendWanted like pressSend")
+            compare(scene.sentRequests.length, 0, "must wait until composition ends before sending")
+
+            if (data.order === "preedit-first") {
+                composer.text = want
+                composer.cursorPosition = want.length
+                chat.preedit = ""
+                compare(scene.sentRequests.length, 0, "must still wait while composing is true")
+                chat.composing = false
+            } else if (data.order === "composing-first") {
+                composer.text = want
+                composer.cursorPosition = want.length
+                chat.composing = false
+                chat.preedit = ""
+            } else {
+                chat.composing = false
+            }
+
+            tryCompare(chat, "pending", false, 2000)
+            compare(scene.sentRequests.length, 1, "one Enter during IME must send exactly once")
+            const sentPayload = JSON.parse(scene.sentRequests[0].slice(5))
+            compare(sentPayload.Text, want)
+            compare(composer.text, "", "composer must be empty after the send")
+            compare(AiDraft.get("new").text, "", "draft must be empty after the send")
+        }
+
+        function test_enter_during_ime_guards() {
+            const chat = loadChat(false)
+            const composer = findComposer(chat, [])
+            verify(composer !== null)
+            chat.phase = "ready"
+            chat.transportEnabled = true
+            composer.text = "Đang "
+            composer.cursorPosition = composer.text.length
+            chat.preedit = "gõ"
+            chat.composing = true
+
+            // Shift+Enter inserts a line break and does not arm send.
+            let ev = { key: Qt.Key_Return, modifiers: Qt.ShiftModifier, accepted: true, isAutoRepeat: false }
+            composer.handleEnter(ev, true)
+            compare(ev.accepted, false, "Shift+Enter while composing must stay unaccepted")
+            compare(chat.sendWanted, "")
+
+            // Auto-repeat is swallowed and does not send.
+            ev = { key: Qt.Key_Return, modifiers: 0, accepted: false, isAutoRepeat: true }
+            composer.handleEnter(ev, true)
+            compare(ev.accepted, true, "auto-repeat Enter while composing must be accepted")
+            compare(chat.sendWanted, "")
+
+            // Open @ mention popup leaves Enter unaccepted and does not send.
+            chat.mentionOpen = true
+            ev = { key: Qt.Key_Return, modifiers: 0, accepted: true, isAutoRepeat: false }
+            composer.handleEnter(ev, true)
+            compare(ev.accepted, false, "Enter while composing with open @ list must stay unaccepted")
+            compare(chat.sendWanted, "")
+            chat.mentionOpen = false
+
+            // Inactive tab swallows Enter and does not send.
+            chat.visible = false
+            ev = { key: Qt.Key_Return, modifiers: 0, accepted: false, isAutoRepeat: false }
+            composer.handleEnter(ev, true)
+            compare(ev.accepted, true, "Enter on inactive tab must be accepted")
+            compare(chat.sendWanted, "")
+            chat.visible = true
+
+            composer.text = "Đang gõ"
+            chat.preedit = ""
+            chat.composing = false
+            wait(20)
+            compare(scene.sentRequests.filter(r => r.indexOf("turn:") === 0).length, 0)
+        }
+
+        function test_long_blank_margins() {
+            const chat = loadChat(false)
+            compare(chat.trimBlankLines("\u00a0\n chữ \n\u00a0"), " chữ ")
+            const margin = "\n\r".repeat(32000)
+            compare(chat.trimBlankLines(margin + "\n a\r\nb" + margin), " a\r\nb")
+        }
+
+        function test_blank_lines_trimmed_on_send_data() {
+            return [
+                { tag: "trailing-blank-line", input: "Bây giờ là mấy giờ, ở đâu\n", want: "Bây giờ là mấy giờ, ở đâu" },
+                { tag: "leading-and-trailing-blank-lines", input: "\n  \n\t\nXin chào\n  \n\n", want: "Xin chào" },
+                { tag: "inner-breaks-kept", input: "\nDòng 1\n\nDòng 2\r\n  \r\n", want: "Dòng 1\n\nDòng 2" },
+                { tag: "indentation-kept", input: "\n  a\n  b\n", want: "  a\n  b" }
+            ]
+        }
+
+        function test_blank_lines_trimmed_on_send(data) {
+            const chat = loadChat(false)
+            const composer = findComposer(chat, [])
+            verify(composer !== null)
+            chat.phase = "ready"
+            chat.transportEnabled = true
+            composer.text = data.input
+            composer.cursorPosition = data.input.length
+            composer.forceActiveFocus()
+            scene.queuedReplies = [{ fn: function(req) {
+                const tok = JSON.parse(req.slice(5)).Token
+                return { isError: false, value: JSON.stringify({ State: "streaming", Model: "fixture", Used: 1, Turn: { Token: tok, State: "sent" } }) }
+            } }]
+            keyClick(Qt.Key_Return)
+            tryCompare(chat, "pending", false, 2000)
+            compare(scene.sentRequests.length, 1)
+            const sentPayload = JSON.parse(scene.sentRequests[0].slice(5))
+            compare(sentPayload.Text, data.want)
+            compare(composer.text, "", "composer must be empty after trimmed send")
+            compare(AiDraft.get("new").text, "", "draft must be cleared after trimmed send")
         }
 
         function test_stop_cancels_answer() {

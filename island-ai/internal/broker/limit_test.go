@@ -155,6 +155,13 @@ func TestExportSaysWhatWasLeftOut(t *testing.T) {
 // An answer that the tab is watching is one run of bytes, not one for the store
 // and one for the page. That holds too after leaving and coming back.
 func TestLiveAnswerIsHeldOnce(t *testing.T) {
+	for _, prefix := range []string{"", "```go\n"} {
+		checkLiveAnswer(t, prefix)
+	}
+}
+
+func checkLiveAnswer(t *testing.T, prefix string) {
+	t.Helper()
 	x := newHistHarness(t, 0, nil)
 	x.must("send:hỏi")
 	x.expect("send", "")
@@ -162,11 +169,32 @@ func TestLiveAnswerIsHeldOnce(t *testing.T) {
 		t.Helper()
 		x.tr.mu.Lock()
 		defer x.tr.mu.Unlock()
+		if _, ok := x.tr.page(0, 0); !ok {
+			t.Fatal("poll refused")
+		}
 		whole, page := x.tr.live.text.String(), x.tr.panel.preview.String()
 		if page != whole || unsafe.StringData(page) != unsafe.StringData(whole) {
 			t.Fatalf("%d bytes live, %d on the page, in two places", len(whole), len(page))
 		}
+		if x.tr.panel.stream.source != &x.tr.live.text {
+			t.Fatal("parser has a separate answer buffer")
+		}
+		if prefix == "" {
+			return
+		}
+		// An open code fence needs no escaping. Its rows can borrow the live bytes.
+		offset := len(prefix)
+		for _, block := range x.tr.panel.stream.Tail() {
+			if block.Kind != "code" || unsafe.StringData(block.Text) != unsafe.StringData(whole[offset:]) {
+				t.Fatalf("copied code at byte %d of %d", offset, len(whole))
+			}
+			offset += len(block.Text)
+		}
+		if offset < len(whole)-1 {
+			t.Fatalf("only %d of %d bytes shown", offset, len(whole))
+		}
 	}
+	feed(t, x.tr, prefix)
 	feed(t, x.tr, strings.Repeat("một dòng\n", 1000))
 	held()
 	feed(t, x.tr, strings.Repeat("dòng nữa\n", 9000)) // past a growth of the buffer
@@ -178,6 +206,35 @@ func TestLiveAnswerIsHeldOnce(t *testing.T) {
 	held()
 	feed(t, x.tr, strings.Repeat("về rồi\n", 9000))
 	held()
+}
+
+func TestLiveCodePagesBorrowCurrentAnswer(t *testing.T) {
+	var b Broker
+	b.panel.appendPreview("```go\n")
+	n, k := 0, 0
+	for _, size := range []int{3400, 5400, 500 << 10} {
+		b.panel.appendPreview(strings.Repeat("x", size-b.panel.preview.Len()))
+		for more := true; more; {
+			raw, ok := b.page(n, k)
+			var p trialPage
+			if !ok || json.Unmarshal(raw, &p) != nil || p.Reset || p.More && p.Next == formatCursor(n, k) {
+				t.Fatal("stalled code page")
+			}
+			n, k, _ = parseCursor(p.Next)
+			more = p.More
+		}
+		text := b.panel.previewText()
+		offset := len("```go\n")
+		for _, row := range b.panel.tail.snap {
+			if unsafe.StringData(text[offset:]) != unsafe.StringData(row.Text) {
+				t.Fatalf("%d bytes: snapshot copied or pinned old data at %d", size, offset)
+			}
+			offset += len(row.Text)
+		}
+		if offset != size {
+			t.Fatalf("got %d, want %d", offset, size)
+		}
+	}
 }
 
 // readCounter counts the reads of whole conversations.

@@ -741,7 +741,7 @@ Item {
                 }
             }
 
-            // Send with turn:, Token and Chat. While opening, draft stays and list does not jump.
+            // Send with turn:, Token and Chat.
             composer.text = "Câu hỏi A"
             composer.cursorPosition = 9
             scene.sentRequests = []
@@ -760,8 +760,11 @@ Item {
             const payload = lastTurnPayload()
             compare(payload.Chat, "chat-a")
             compare(payload.Text, "Câu hỏi A")
-            compare(composer.text, "Câu hỏi A", "opening reply must keep draft")
-            compare(panel.atTail, false, "opening reply must not scroll to latest")
+            compare(composer.text, "", "opening turn clears composer within a frame")
+            compare(AiDraft.sent.text, "Câu hỏi A")
+            compare(AiDraft.get("chat-a").text, "")
+            verify(findByName(panel, "pendingUserBubble", [], false) !== null, "opening turn stands in conversation")
+            compare(panel.atTail, true, "Send scrolls immediately")
 
             // Switch to chat-b before Turn.State "sent" arrives, and type a draft in B.
             pollFallback = () => turnReply("opening", { poll: true, view: 2, chat: "chat-b", live: "chat-a", token: tok, next: "24:0", blocks: longBlocks("B", 24) })
@@ -825,7 +828,7 @@ Item {
             ]
             chat.submit()
             tryVerify(() => !chat.pending && tok2.length > 0, 2000)
-            compare(panel.atTail, false, "opening reply must not scroll")
+            compare(panel.atTail, true, "Send shows the pending bubble")
             pollFallback = () => turnReply("streaming", { poll: true, view: 3, chat: "chat-a", live: "chat-a", token: tok2, used: 2, next: "24:0", blocks: longBlocks("A", 24) })
             scene.queuedReplies = [
                 { isError: false, value: turnReply("streaming", { poll: true, view: 3, chat: "chat-a", live: "chat-a", token: tok2, used: 2, next: "24:0", blocks: longBlocks("A", 24) }) }
@@ -1577,7 +1580,11 @@ Item {
             } }]
             chat.submit()
             tryVerify(() => !chat.pending && tok.length > 0, 2000)
-            compare(composer.text, "Bản nháp giữ nguyên")
+            compare(composer.text, "")
+            compare(AiDraft.get("chat-a").text, "")
+            compare(AiDraft.sent.text, "Bản nháp giữ nguyên")
+            compare(AiDraft.sent.cursor, 4)
+            verify(findByName(chat, "pendingUserBubble", [], false) !== null)
 
             scene.queuedReplies = [{
                 isError: false,
@@ -3084,10 +3091,12 @@ Item {
             stIme = AiDraft.beginTurn(stIme, "tok-ime", "Đang soạn", "chat-a").state
             const rHold = AiDraft.resolveDraftReply(stIme, { View: 1, Chat: "chat-a", Live: "chat-a", Turn: { Token: "tok-ime", State: "sent" } }, "poll:1:0:0", false, true)
             compare(rHold.loadComposer, false, "must not clear active chat while IME composing")
-            compare(rHold.state.drafts["chat-a"].text, "Đang soạn")
-            compare(rHold.state.sent.deferredClear, true)
+            compare(rHold.state.sent.text, "Đang soạn")
+            compare(rHold.state.drafts["chat-a"], undefined)
+            compare(rHold.state.sent.state, "sent")
             const rClear = AiDraft.finishComposing(rHold.state)
-            compare(rClear.loadComposer, true)
+            compare(rClear.loadComposer, false)
+            compare(rClear.state.sent, null)
             compare(rClear.state.drafts["chat-a"], undefined)
             const rOther = AiDraft.resolveDraftReply(Object.assign({}, stIme, { shownKey: "chat-b", composerKey: "chat-b" }),
                 { View: 1, Chat: "chat-b", Live: "chat-a", Turn: { Token: "tok-ime", State: "sent" } }, "poll:1:0:0", false, true)
@@ -4060,9 +4069,11 @@ Item {
             chat.syncDraftState()
             compare(rIme1.shouldScroll, true)
             compare(rIme1.loadComposer, false)
-            compare(composer.text, "Gửi IME", "composing draft must not be cleared mid-composition")
+            compare(composer.text, "")
+            compare(AiDraft.get("chat-a").text, "")
+            compare(AiDraft.sent.text, "Gửi IME")
             verify(AiDraft.sent !== null, "AiDraft.sent must stay alive while clear is deferred for IME")
-            compare(AiDraft.sent.deferredClear, true)
+            compare(AiDraft.sent.state, "sent")
             const rIme1Repeat = AiDraft.applyReply({ View: 1, Chat: "chat-a", Live: "chat-a", Turn: { Token: tokIme, State: "sent" } }, "poll:1:0:0", false, true)
             compare(rIme1Repeat.shouldScroll, false, "repeated sent reply must not scroll twice")
             // Cancelled composition: text unchanged -> clears when composition ends.
@@ -4280,9 +4291,9 @@ Item {
                     steps: [
                         setText("T1", 2),
                         send("k1", "T1", ""),
-                        check({ shownKey: "turn:k1", newText: "", draftAt: { "turn:k1": "T1" }, sent: true }),
+                        check({ shownKey: "turn:k1", newText: "", draftAt: { "turn:k1": "" }, sent: true }),
                         reply({ View: 1, Chat: "", Turn: { Token: "k1", State: "opening" } }, "turn:k1", false),
-                        check({ shownKey: "turn:k1", newText: "", draftAt: { "turn:k1": "T1" }, shouldScroll: false }),
+                        check({ shownKey: "turn:k1", newText: "", draftAt: { "turn:k1": "" }, shouldScroll: false }),
                         reply({ View: 1, Chat: "c1", Live: "c1", Turn: { Token: "k1", State: "sent" } }, "poll:1:0:0", false, false, "T1"),
                         check({ shownKey: "c1", loadComposer: true, shouldScroll: true, draftAt: { c1: "", "turn:k1": "" }, sent: false }),
                         // Repeated sent reply must not scroll again or clear newly typed text.
@@ -4302,7 +4313,7 @@ Item {
                         reply({ View: 5, Chat: "", Turn: { Token: "k1", State: "opening" } }, "poll:5:0:0", true),
                         check({ shownKey: "turn:k1", newText: "", draftAt: { "turn:k1": "E1" } }),
                         // Tab reload after ID assigned on same View 5 (Finding 1).
-                        reply({ View: 5, Chat: "c5", Live: "c5", Turn: { Token: "k1", State: "sent" } }, "poll:5:0:0", true),
+                        reply({ View: 5, Chat: "c5", Live: "c5", Turn: { Token: "k1", State: "sent" } }, "poll:5:0:0", true, false, "T1"),
                         check({ shownKey: "c5", newText: "", draftAt: { c5: "E1", "turn:k1": "" }, shouldScroll: true, sent: false })
                     ]
                 },
@@ -4355,7 +4366,7 @@ Item {
                         reply({ View: 2, Chat: "cB", Turn: { Token: "k1", State: "opening" } }, "chat-open:cB", false),
                         setText("B1", 2),
                         // Deferred 3: sent arrives while viewing cB; edited draft moves to s.Live (cLive).
-                        reply({ View: 2, Chat: "cB", Live: "cLive", Turn: { Token: "k1", State: "sent" } }, "poll:2:0:0", false),
+                        reply({ View: 2, Chat: "cB", Live: "cLive", Turn: { Token: "k1", State: "sent" } }, "poll:2:0:0", false, false, "T1"),
                         check({ shownKey: "cB", newText: "", draftAt: { cLive: "E1", cB: "B1", "turn:k1": "" }, shouldScroll: false, sent: false }),
                         reply({ View: 3, Chat: "cLive" }, "chat-open:cLive", false),
                         check({ shownKey: "cLive", draftAt: { cLive: "E1" }, loadComposer: true })
@@ -4368,7 +4379,7 @@ Item {
                         setText("Q7", 2),
                         send("k7", "Q7", ""),
                         reply({ View: 8, Chat: "", Turn: { Token: "k7", State: "opening" } }, "chat-new", false),
-                        check({ shownKey: "new", newText: "", draftAt: { "turn:k7": "Q7" }, loadComposer: true }),
+                        check({ shownKey: "new", newText: "", draftAt: { "turn:k7": "" }, loadComposer: true }),
                         setText("N8", 2),
                         reply({ View: 8, Chat: "", Live: "c7", Turn: { Token: "k7", State: "sent" } }, "poll:8:0:0", false, false, "Q7"),
                         check({ shownKey: "new", newText: "N8", draftAt: { c7: "", "turn:k7": "" }, loadComposer: false, sent: false }),
@@ -4429,7 +4440,7 @@ Item {
                         reply({ View: 2, Chat: "cA", Access: "ended", Turn: { Token: "k1", State: "opening" } }, "chat-open:cA", false),
                         setText("CA", 2),
                         reply({ View: 3, Chat: "", Carried: true, Turn: { Token: "k1", State: "opening" } }, "chat-carry", false),
-                        check({ shownKey: "new", newText: "CA", draftAt: { cA: "", "turn:k1": "Q1" }, loadComposer: true }),
+                        check({ shownKey: "new", newText: "CA", draftAt: { cA: "", "turn:k1": "" }, loadComposer: true }),
                         // k1 refused merges older Q1 before newer CA.
                         reply({ View: 3, Chat: "", Turn: { Token: "k1", State: "refused", Reason: "worker" } }, "poll:3:0:0", false),
                         check({ shownKey: "new", newText: "Q1\n\nCA", draftAt: { "turn:k1": "" }, loadComposer: true, sent: false }),
@@ -4445,7 +4456,7 @@ Item {
                         setText("A1", 2),
                         send("kA", "A1", "cA"),
                         reply({ View: 2, Chat: "", Carried: true, Turn: { Token: "kA", State: "opening" } }, "chat-carry", false),
-                        check({ shownKey: "new", newText: "A1", draftAt: { cA: "" }, sent: true }),
+                        check({ shownKey: "new", newText: "", draftAt: { cA: "" }, sent: true }),
                         reply({ View: 2, Chat: "", Turn: { Token: "kA", State: "sent" } }, "poll:2:0:0", false, false, "A1"),
                         check({ shownKey: "new", newText: "", sent: false }),
                         // Carried: false keeps both drafts.
@@ -4464,7 +4475,7 @@ Item {
                         setText("I1", 2),
                         send("kI1", "I1", ""),
                         reply({ View: 1, Chat: "c1", Live: "c1", Turn: { Token: "kI1", State: "sent" } }, "poll:1:0:0", false, true),
-                        check({ loadComposer: false, shouldScroll: true, draftAt: { "turn:kI1": "I1" }, sent: true }),
+                        check({ loadComposer: false, shouldScroll: true, draftAt: { "turn:kI1": "" }, sent: true }),
                         // Repeated sent while composing must not scroll twice.
                         reply({ View: 1, Chat: "c1", Live: "c1", Turn: { Token: "kI1", State: "sent" } }, "poll:1:0:0", false, true),
                         check({ loadComposer: false, shouldScroll: false, sent: true }),
@@ -4477,7 +4488,7 @@ Item {
                         reply({ View: 2, Chat: "c2", Live: "c2", Turn: { Token: "kI2", State: "sent" } }, "poll:2:0:0", false, true),
                         check({ loadComposer: false, sent: true }),
                         setText("I2x", 3),
-                        finishIme(),
+                        finishIme("I2"),
                         check({ shownKey: "c2", draftAt: { c2: "I2x", "turn:kI2": "" }, sent: false }),
                         // 3. Restart merge while composing on "new" does not clobber older text.
                         reply({ View: 3, Chat: "" }, "chat-new", false),
@@ -4486,7 +4497,7 @@ Item {
                         reply({ View: 4, Chat: "", Turn: { Token: "kI3", State: "opening" } }, "chat-new", false),
                         setText("C4", 2),
                         reply({ View: 1, Chat: "" }, "poll:0:0", true, true),
-                        check({ loadComposer: false, composerKey: "new", draftAt: { "turn:kI3": "I3", "new": "C4" } }),
+                        check({ loadComposer: false, composerKey: "new", draftAt: { "turn:kI3": "", "new": "C4" } }),
                         setText("C4x", 3),
                         finishIme(),
                         check({ shownKey: "new", newText: "I3\n\nC4x", draftAt: { "turn:kI3": "" }, loadComposer: true, sent: false })
@@ -4501,7 +4512,7 @@ Item {
                         setText("A1", 2),
                         send("kA", "A1", "cA"),
                         reply({ View: 3, Chat: "", Carried: true, Turn: { Token: "kA", State: "opening" } }, "chat-carry", false),
-                        check({ shownKey: "new", newText: "N1", draftAt: { cA: "A1" }, sent: true }),
+                        check({ shownKey: "new", newText: "N1", draftAt: { cA: "" }, sent: true }),
                         reply({ View: 3, Chat: "", Turn: { Token: "kA", State: "sent" } }, "poll:3:0:0", false, false, "A1"),
                         check({ shownKey: "new", newText: "N1", draftAt: { cA: "" }, sent: false })
                     ]
@@ -4514,7 +4525,7 @@ Item {
                         send("kA", "A1", "cA"),
                         reply({ View: 1, Chat: "cA", Live: "cA", Turn: { Token: "kA", State: "sent" } }, "poll:1:0:0", false, true),
                         send("kB", "A1", "cA"),
-                        check({ draftAt: { cA: "A1" }, sent: true }),
+                        check({ draftAt: { cA: "" }, sent: true }),
                         finishIme("A1"),
                         check({ shownKey: "cA", draftAt: { cA: "" }, sent: false })
                     ]
@@ -4584,7 +4595,8 @@ Item {
                 for (let i = 0; i < atoms.length; ++i) {
                     const atom = atoms[i]
                     const want = tracked[atom] === "sent" ? 0 : 1
-                    compare(countOccurrences(st.drafts, atom), want,
+                    const held = st.sent ? st.sent.text.split("\n\n").filter(x => x === atom).length : 0
+                    compare(countOccurrences(st.drafts, atom) + held, want,
                             label + " invariant for " + atom + " (state=" + tracked[atom] + ")")
                 }
             }
@@ -4610,6 +4622,7 @@ Item {
                     }
                 } else if (step.op === "send") {
                     const res = AiDraft.beginTurn(st, step.tok, step.text, step.chat)
+                    compare(res.state.sent.text, st.sent ? st.sent.text : step.text)
                     st = res.state
                     lastRes = res
                 } else if (step.op === "abort") {
@@ -4887,6 +4900,170 @@ Item {
             compare(composer.text, "Nháp không tới")
         }
 
+        function test_lostTurnSurvivesAnotherSend_data() {
+            return [{ tag: "stored", stored: true }, { tag: "absent", stored: false }]
+        }
+
+        function test_lostTurnSurvivesAnotherSend(d) {
+            let st = AiDraft.emptyState()
+            const page = (view, chat, turn) => {
+                st = AiDraft.resolveDraftReply(st, { View: view, Chat: chat, Turn: turn }, "poll", false, false).state
+            }
+            page(1, "a")
+            st = AiDraft.beginTurn(st, "one", "trước", "a").state
+            st.drafts.a = { text: "sau", cursor: 3 }
+            st = AiDraft.loseTurn(st, false).state
+            page(2, "b")
+            st.drafts.b = { text: "khác", cursor: 4 }
+            st = AiDraft.beginTurn(st, "two", "khác", "b").state
+            page(2, "b", { Token: "two", State: "sent" })
+            page(3, "a")
+            verify(st.sent && st.sent.state === "lost" && st.sent.token === "one")
+            st = AiDraft.settleLost(st, d.stored, false).state
+            compare(st.drafts.a.text, d.stored ? "sau" : "trước\n\nsau")
+            compare(Object.keys(st.drafts), ["a"])
+        }
+
+        function test_consentResendsOnlyOriginal() {
+            let st = AiDraft.beginTurn(AiDraft.emptyState(), "k", "câu", "").state
+            st.drafts[st.composerKey] = { text: "sau", cursor: 3 }
+            const question = AiDraft.abortTurn(st, false, true).state
+            compare(AiDraft.abortTurn(question, false).state.drafts.new.text, "câu\n\nsau")
+            st = AiDraft.beginTurn(question, "k", "câu", "").state
+            const sent = AiDraft.resolveDraftReply(st, { State: "streaming" }, "turn:k", false, false)
+            compare(sent.state.drafts.new.text, "sau")
+            compare(AiDraft.abortTurn(st, false).state.drafts.new.text, "câu\n\nsau")
+        }
+
+        // Each numbered word must end up in exactly one place in its conversation.
+        function test_message_conservation_data() {
+            return ["question", "edited", "equal", "mixed"].map(tag => ({ tag: tag }))
+        }
+
+        function test_message_conservation(d) {
+            let seed = 91
+            const random = n => (seed = seed * 48271 % 2147483647) % n
+            for (let run = 0; run < (d.tag === "mixed" ? 300 : 1); ++run) {
+                let st = AiDraft.emptyState()
+                let view = 1, chat = "", composing = false, lost = false
+                let pending = null, returned = false, edited = false
+                const expected = [], actual = []
+                const record = (key, text) => {
+                    for (const word of text.split("\n\n"))
+                        actual.push(key + "/" + word)
+                }
+                const page = (state, req = "poll") => {
+                    const turn = pending && !lost ? { Token: pending.token, State: state || "opening" } : null
+                    st = AiDraft.resolveDraftReply(st, { View: view, Chat: chat, State: req === "logout"
+                        ? "disconnected" : "idle", Turn: turn }, req, false, composing).state
+                }
+                const type = (word, before = AiDraft.textAt(st, st.composerKey)) => {
+                    const key = st.composerKey
+                    if (returned && pending && key === pending.key)
+                        edited = true
+                    const text = before ? before + "\n\n" + word : word
+                    for (const part of word.split("\n\n"))
+                        expected.push((key.startsWith("turn:") ? "new" : key) + "/" + part)
+                    st.drafts[key] = { text: text, cursor: text.length }
+                }
+                const end = () => {
+                    composing = false
+                    st = AiDraft.finishComposing(st).state
+                }
+                const outcome = stored => {
+                    if (!pending)
+                        return
+                    if (stored) {
+                        record(pending.chat || "new", pending.text)
+                        // Editing a returned message creates an independent draft.
+                        if (edited) {
+                            for (const part of pending.text.split("\n\n"))
+                                expected.push((pending.chat || "new") + "/" + part)
+                        }
+                    }
+                    if (lost) {
+                        chat = pending.chat
+                        ++view
+                        page()
+                        st = AiDraft.settleLost(st, stored, composing).state
+                    } else {
+                        page(stored ? "sent" : "refused")
+                    }
+                    pending = null
+                    lost = returned = edited = false
+                }
+                const send = tok => {
+                    st = AiDraft.beginTurn(st, tok, AiDraft.textAt(st, st.composerKey), chat).state
+                    pending = st.sent
+                }
+                const accept = () => {
+                    st = AiDraft.abortTurn(st, false, true).state
+                    st = AiDraft.beginTurn(st, pending.token, pending.text, pending.chat).state
+                }
+                const lose = () => {
+                    if (pending && !composing && pending.key === st.composerKey && !AiDraft.textAt(st, pending.key))
+                        returned = true
+                    st = AiDraft.loseTurn(st, composing).state
+                    lost = Boolean(pending)
+                }
+                page()
+                if (d.tag !== "mixed") {
+                    type("one")
+                    send("first")
+                    if (d.tag === "question") {
+                        type("two", "")
+                        accept()
+                        compare(AiDraft.textAt(st, st.composerKey), "two")
+                        type("three")
+                        outcome(true)
+                    } else if (d.tag === "edited") {
+                        lose()
+                        type("edit")
+                        outcome(false)
+                    } else {
+                        type(pending.text, "")
+                        outcome(true)
+                    }
+                }
+                for (let step = 1; d.tag === "mixed" && step <= 60; ++step) {
+                    const op = random(16)
+                    if (op < 3 && !composing) {
+                        type("w" + step)
+                    } else if (op === 3) {
+                        composing = true
+                    } else if (op === 4 && composing) {
+                        type("ime" + step)
+                        end()
+                    } else if (op === 5 && !composing && !st.sent && AiDraft.textAt(st, st.composerKey)) {
+                        send("t" + step)
+                    } else if (op === 6 || op === 7) {
+                        outcome(op === 6)
+                    } else if (op === 8 || op === 9) {
+                        if (op === 9)
+                            end()
+                        lose()
+                    } else if (op === 13 && pending && !lost && !composing && st.composerKey === pending.key) {
+                        accept()
+                    } else if (op === 14 && pending && !composing && st.composerKey === pending.key) {
+                        type(pending.text)
+                    } else if (op === 15 && returned && !composing && st.composerKey === pending.key) {
+                        type("edit" + step)
+                    } else if (op >= 10 && op <= 12) {
+                        chat = op === 10 ? (chat === "a" ? "b" : "a") : ""
+                        ++view
+                        page(op === 12 ? "refused" : "", op === 12 ? "logout" : "chat-open")
+                        if (op === 12 && !lost)
+                            pending = null
+                    }
+                }
+                outcome(false)
+                end()
+                for (const key in st.drafts)
+                    record(key, st.drafts[key].text)
+                compare(actual.sort(), expected.sort(), "run " + run)
+            }
+        }
+
         // Random orders of events against a small model of what the user typed and
         // what a reply has proven sent. The broker side follows history.go.
         function test_random_draft_events_data() {
@@ -4927,6 +5104,13 @@ Item {
             const panel = { view: 0, chat: "", first: true }
             const atoms = {} // name -> { state: "live" | "sent" | "gone", homes: [] }
             const moved = {} // turn key -> where its text went
+            let restoring = []
+            const restore = names => {
+                for (const name of names) {
+                    atoms[name].state = "live"
+                    ++atoms[name].copies
+                }
+            }
             let waiting = "" // a turn key whose text moves when the composition ends
             let carriedFrom = "" // carried while composing: its text moves when that ends
             let turn = null // { token, chat, view, key, atoms, text }
@@ -4938,6 +5122,10 @@ Item {
                 || (turn && turn.chat === "" && turn.view === panel.view ? turn.key : "new")
             const load = (res) => {
                 st = res.state
+                if (!st.sent) {
+                    restore(restoring)
+                    restoring = []
+                }
                 if (res.loadComposer)
                     shown = textAt(st.composerKey)
             }
@@ -4975,12 +5163,12 @@ Item {
                             atoms[name].homes = [dest]
                     }
                 }
-                // An edited draft is a new text and stays.
-                if (kind === "sent" && turn.draft === turn.text) {
-                    for (let i = 0; i < turn.atoms.length; ++i) {
-                        if (atoms[turn.atoms[i]].state === "live")
-                            atoms[turn.atoms[i]].state = "sent"
-                    }
+                // A refusal restores the original even after a second draft was typed.
+                if (kind !== "sent") {
+                    if (st.sent && st.sent.state === "refused")
+                        restoring = turn.atoms
+                    else
+                        restore(turn.atoms)
                 }
                 turn = null
             }
@@ -5030,15 +5218,16 @@ Item {
                 return home === carriedFrom ? [home, "new"] : [home]
             }
             const write = (text, key) => {
-                if (turn && st.sent && key === st.sent.key)
-                    turn.draft = text
                 const old = atomsIn(shown)
                 for (let i = 0; i < old.length; ++i)
-                    atoms[old[i]].state = "gone"
+                    if (--atoms[old[i]].copies === 0)
+                        atoms[old[i]].state = "gone"
                 shown = text
                 const parts = atomsIn(text)
-                for (let i = 0; i < parts.length; ++i)
-                    atoms[parts[i]] = { state: "live", homes: homesOf(key) }
+                for (const part of parts)
+                    atoms[part] = { state: "live", homes: homesOf(key), copies: 0 }
+                for (const part of parts)
+                    ++atoms[part].copies
                 if (text.length)
                     st.drafts[st.composerKey] = { text: text, cursor: text.length }
                 else
@@ -5077,7 +5266,7 @@ Item {
                     const a = atoms[name]
                     const c = count[name] || 0
                     if (a.state === "live") {
-                        if (c !== 1)
+                        if (c !== a.copies)
                             return "unsent " + name + " is in " + c + " drafts"
                         if (!composing) {
                             if (a.homes.indexOf(where[name]) === -1)
@@ -5088,6 +5277,8 @@ Item {
                         return (a.state === "sent" ? "proven sent " : "removed ") + name + " is still in " + where[name]
                     }
                 }
+                if (turn && (!st.sent || st.sent.text !== turn.text || st.sent.token !== turn.token))
+                    return "missing turn backup"
                 if (shown !== textAt(st.composerKey))
                     return "composer shows " + JSON.stringify(shown) + " but " + st.composerKey + " holds " + JSON.stringify(textAt(st.composerKey))
                 if (composing) {
@@ -5110,7 +5301,7 @@ Item {
                 const before = JSON.stringify([st.drafts, st.sent])
                 log.push("send " + tok + " chat=" + chat + " text=" + JSON.stringify(text))
                 load(AiDraft.beginTurn(st, tok, text, chat))
-                if (turn) {
+                if (turn && !again) {
                     if (JSON.stringify([st.drafts, st.sent]) !== before)
                         return "Send did something while a turn is unsettled"
                     return ""
@@ -5118,13 +5309,17 @@ Item {
                 if (!st.sent || st.sent.token !== tok)
                     return "the turn was not recorded"
                 turn = { token: tok, chat: chat, view: panel.view, key: chat || "turn:" + tok,
-                         atoms: atomsIn(text), text: text, draft: text }
+                         atoms: atomsIn(text), text: text }
+                for (const name of turn.atoms) {
+                    atoms[name].state = "sent"
+                    atoms[name].copies = 0
+                }
                 delete moved[turn.key]
                 if (waiting === turn.key)
                     waiting = ""
                 if (!chat) {
                     for (const name in atoms) {
-                        if (atoms[name].state === "live" && atoms[name].homes.indexOf("new") !== -1)
+                        if ((atoms[name].state === "live" || turn.atoms.includes(name)) && atoms[name].homes.indexOf("new") !== -1)
                             atoms[name].homes = [turn.key]
                     }
                     if (composeKey === "new")
@@ -5146,11 +5341,11 @@ Item {
                     panel.first = true
                 } else if (!accept || how === 1) {
                     log.push("  D-Bus com.macosglass.IslandAI1 error")
-                    load(AiDraft.abortTurn(st, composing))
-                    settle("unknown", {})
-                    // The share notice sends the same turn again after the consent.
-                    if (!again && accept && rnd(2) === 0)
+                    const retry = !again && accept && rnd(2) === 0
+                    load(AiDraft.abortTurn(st, composing, retry))
+                    if (retry)
                         return check() || send(chat, text, tok)
+                    settle("unknown", {})
                 } else if (how === 2) {
                     broker.turn = { Token: tok, State: "refused", Reason: "history" }
                     return deliver(reply(), "turn:" + tok)
@@ -5336,7 +5531,7 @@ Item {
                     wish = null
                     composing = false
                     const res = AiDraft.finishComposing(st)
-                    st = res.state
+                    load(res)
                     shown = textAt(st.composerKey)
                     panel.first = true
                 } else if (what === 18) {
@@ -5503,7 +5698,7 @@ Item {
                 { tag: "access" },
                 { tag: "view" },
                 { tag: "another-chat" },
-                { tag: "enter-only" },
+                { tag: "shift-enter" },
                 { tag: "sign-out-asked-and-cancelled" },
                 { tag: "sign-out-asked-word-ends-under-it" }
             ]
@@ -5512,8 +5707,8 @@ Item {
         function test_send_while_composing_is_forgotten(d) {
             const chat = composingChat("", "chào")
             const composer = findComposer(chat, [])
-            if (d.tag === "enter-only") {
-                composer.handleEnter({ modifiers: 0, accepted: true, isAutoRepeat: false }, true)
+            if (d.tag === "shift-enter") {
+                composer.handleEnter({ modifiers: Qt.ShiftModifier, accepted: true, isAutoRepeat: false }, true)
                 commit(chat, "chào")
             } else if (d.tag.indexOf("sign-out-") === 0) {
                 mouseClick(findByName(chat, "aiSend", [], false))
@@ -5852,7 +6047,10 @@ Item {
             chat.submit()
             chat.enqueue("turn:" + JSON.stringify({ Text: "Câu một", Items: [], Confirm: false, Token: "other", Chat: "chat-a" }))
             compare(scene.sentRequests.filter(r => r.indexOf("turn:") === 0), [])
-            compare(composer.text, "Câu một")
+            compare(composer.text, "")
+            compare(AiDraft.sent.text, "Câu một")
+            compare(AiDraft.get("chat-a").text, "")
+            verify(findByName(chat, "pendingUserBubble", [], false) !== null)
             scene.queuedReplies = [{ isError: false, value: turnReply("refused-history", { poll: true, view: 1, chat: "chat-a", token: tok }) }]
             chat.pollNow()
             tryCompare(chat, "pending", false, 2000)
@@ -5919,11 +6117,12 @@ Item {
             scene.queuedReplies = [{ isError: false, value: pollViewReply("ready", 1, "", "0:0", null) }]
             chat.reconnect()
             tryVerify(() => !chat.pending && chat.viewNo === 1, 2000)
-            compare(composer.text, "Câu", "a reply must not rewrite a composing composer")
-            composer.text = "Câu thêm"
+            compare(composer.text, "", "a reply must not rewrite a composing composer")
+            compare(findByName(chat, "pendingUserBubble", [], false), null)
+            composer.text = "thêm"
             chat.composing = false
-            compare(composer.text, "Câu thêm", "the committed word must stay")
-            compare(AiDraft.get("new").text, "Câu thêm")
+            compare(composer.text, "Câu\n\nthêm", "the committed word must stay")
+            compare(AiDraft.get("new").text, "Câu\n\nthêm")
             compare(AiDraft.sent, null)
 
             // "sent" arrives and the user switches away before the composition ends.
@@ -7058,8 +7257,6 @@ Item {
             composer.text = "Tin nhắn khi history treo"
             scene.sentRequests = []
             scene.queuedReplies = [{ isError: false, value: pollViewReply("ready", 1, idA, "0:0", null, { Rev: 1 }) }]
-            // Close history briefly just so submit() is allowed by dockActive, keeping history call unanswered?
-            // No: test direct enqueue/send path while history: stays unanswered on the wire via openChat first, then close and send turn.
             tryVerify(() => scene.queuedReplies.length === 0 && !chat.pending, 2000)
             verify(chat.historyOpen, "History must still be open while history: is unanswered")
             scene.queuedReplies = [{ isError: false, value: viewReply("ready", 2, idB, { Rev: 1 }) }]
@@ -7067,6 +7264,10 @@ Item {
             verify(scene.sentRequests.indexOf("chat-open:" + idB) !== -1, "chat-open: must go out while history: is unanswered")
             tryVerify(() => !chat.pending && !collectHistoryLoader(chat).active, 2000)
 
+            // The new page supplies the starting message number independently of history.
+            scene.queuedReplies = [{ value: pollViewReply("ready", 2, idB, "0:0", null, { Rev: 1 }) }]
+            chat.pollNow()
+            tryVerify(() => chat.hasHydrated && !chat.pending, 2000)
             // Reopen with a new unanswered history: call, close page, then send turn via submit().
             heldHistoryDeliver = null
             scene.sentRequests = []
@@ -10492,6 +10693,22 @@ Item {
             repage(t)
             compare(cutNotes(t.chat).length, 1)
             compare(continueButtons(t.chat).length, 0)
+        }
+
+        function test_continue_refused_offers_button_again() {
+            const t = cutChat()
+            const reply = t.broker.override
+            t.broker.override = req => {
+                if (!req.startsWith("turn:"))
+                    return reply(req)
+                const tok = JSON.parse(req.slice(5)).Token
+                return { value: viewReply("idle", t.broker.view, t.broker.chat,
+                    { Turn: { Token: tok, State: "refused", Reason: "start" } }) }
+            }
+            mouseClick(continueButtons(t.chat)[0])
+            tryVerify(() => t.broker.of("turn:").length === 1 && !t.chat.pending)
+            compare(findComposer(t.chat, []).text, "")
+            tryVerify(() => continueButtons(t.chat).length === 1 && continueButtons(t.chat)[0].enabled)
         }
 
         function test_continue_sends_the_words_once() {

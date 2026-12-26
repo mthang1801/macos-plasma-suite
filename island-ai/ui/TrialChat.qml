@@ -85,6 +85,13 @@ Item {
     property bool lostHere: false
     // The number of the last message in the page when Send was pressed.
     property real askedBefore: 0
+    property bool shareAccepted: false
+    // Optimistic state of a submitted message before the broker's user block replaces it.
+    property var sendingTurn: null
+    readonly property bool showingSendingTurn: sendingTurn !== null
+        && (sendingTurn.chat.length > 0
+            ? sendingTurn.chat === viewedChat
+            : viewedChat.length === 0 && (sendingTurn.view === 0 || viewNo === 0 || sendingTurn.view === viewNo))
     property bool switchQueued: false
     property string chatTitle: ""
     property string liveChat: ""
@@ -325,7 +332,12 @@ Item {
     onComposingChanged: {
         if (!draftReady || disposed || composing)
             return
-        chat.showDraft(AiDraft.applyFinishComposing())
+        const res = AiDraft.applyFinishComposing()
+        chat.syncDraftState()
+        if (res.loadComposer)
+            chat.loadDraft(res.composerKey)
+        if (!helperGone && brokerConnected && hasHydrated && !morePending && turnLost && lostHere)
+            settleLostTurn()
         const wanted = sendWanted
         sendWanted = ""
         if (wanted && dockActive && wanted === screenPicture())
@@ -572,6 +584,8 @@ Item {
         if (p.Efforts !== undefined)
             chat.effortList = cloneChoices(p.Efforts)
         chat.modelNotice = p.ModelNotice !== undefined ? String(p.ModelNotice) : ""
+        if (p.ShareAccepted !== undefined)
+            chat.shareAccepted = p.ShareAccepted === true
         if (p.Items !== undefined && p.Items !== null)
             chat.syncItems(p.Items)
         chat.applyVoice(p)
@@ -595,7 +609,7 @@ Item {
         if (p.Next === undefined)
             return
         chat.morePending = Boolean(p.More)
-        panel.acceptPage(p, Boolean(isReplay))
+        panel.acceptPage(p, Boolean(isReplay) || p.Reset === true)
         chat.cursor = panel.committedCount + ":" + panel.previewOffset
     }
 
@@ -1039,13 +1053,17 @@ Item {
         }
     }
 
-    // "" for anything but a readable "turn:" request.
-    function turnToken(req) {
+    function readTurn(req) {
         try {
-            return req.indexOf("turn:") === 0 ? String(JSON.parse(req.slice(5)).Token || "") : ""
+            return req.startsWith("turn:") ? JSON.parse(req.slice(5)) : null
         } catch (e) {
-            return ""
+            return null
         }
+    }
+
+    function turnToken(req) {
+        const turn = readTurn(req)
+        return turn ? String(turn.Token || "") : ""
     }
 
     function isTurnRequest(req) {
@@ -1138,6 +1156,50 @@ Item {
         for (let i = 0; i < itemsModel.count; ++i)
             ids.push(itemsModel.get(i).itemId)
         return ids
+    }
+
+    function stagedNames() {
+        const names = []
+        for (let i = 0; i < itemsModel.count; ++i)
+            names.push(itemsModel.get(i).name)
+        return names
+    }
+
+    function hasSecretItem() {
+        for (let i = 0; i < itemsModel.count; ++i) {
+            if (itemsModel.get(i).warn === "secret")
+                return true
+        }
+        return false
+    }
+
+    function formatQuestion(text, names) {
+        let out = String(text || "")
+        for (let i = 0; i < names.length; ++i) {
+            if (out.length > 0)
+                out += "\n"
+            out += "📎 " + names[i]
+        }
+        return out
+    }
+
+    function beginOptimisticSend(token, body) {
+        if (!body)
+            return
+        sendingTurn = {
+            token: String(token || ""),
+            chat: chat.viewedChat,
+            view: chat.viewNo,
+            body: body,
+            readingPlace: panel.atTail ? null : panel.readingY(),
+            taken: false
+        }
+        panel.showSending()
+    }
+
+    function clearSendingTurn() {
+        if (sendingTurn !== null)
+            sendingTurn = null
     }
 
     // A file name can have 255 bytes. The cards elide it; sentences need this.
@@ -1240,6 +1302,8 @@ Item {
             headerRow.settingsMenu.close()
         clearDockNotice()
         // The question takes the recorder's place; the clip is kept, as on leaving the tab.
+        if (pendingShareTurn)
+            closeShareNotice(false)
         if (mode === "signout") {
             if (shareNoticeMode !== "signout")
                 signOutOffersDelete = historyAllowed
@@ -1303,6 +1367,8 @@ Item {
     // button under the notice asked.
     function closeShareNotice(restoreFocus, byKey) {
         const mode = shareNoticeMode
+        if (pendingShareTurn && AiDraft.mayResend(pendingShareTurn.Token))
+            showDraft(AiDraft.applyAbortTurn(composing))
         shareNoticeMode = ""
         pendingShareTurn = null
         if (mode.length === 0 || !restoreFocus || disposed || !dockActive)
@@ -1324,6 +1390,7 @@ Item {
         const turn = pendingShareTurn
         // The notice goes with the sign-out, and its button with it.
         signOutFromNotice = signOutFromTrouble = false
+        pendingShareTurn = null
         closeShareNotice(mode === "signout", byKey)
         if (mode === "signout") {
             if (transportActive && phase !== "closed")
@@ -1341,11 +1408,14 @@ Item {
             out.Token = turn.Token
             out.Chat = turn.Chat
         }
-        if (mode === "consent") {
+        if (mode === "consent")
             enqueue("share-accept")
-            enqueue("turn:" + JSON.stringify(out))
-        } else if (mode === "secret") {
-            enqueue("turn:" + JSON.stringify(out))
+        const show = mode === "consent" && hasSecretItem()
+        if (enqueue("turn:" + JSON.stringify(out), { show: show })) {
+            if (!show)
+                beginOptimisticSend(out.Token, formatQuestion(out.Text, stagedNames()))
+        } else if (AiDraft.mayResend(out.Token)) {
+            showDraft(AiDraft.applyAbortTurn(composing))
         }
     }
 
@@ -1668,8 +1738,8 @@ Item {
         chat.turnUnsettled = turn !== null
         const lost = AiDraft.lostTurn()
         chat.turnLost = lost !== null
-        chat.lostHere = lost !== null && lost.lostChat === AiDraft.viewedChat
-        chat.pendingNewTurnKey = (turn && turn.chat === "" && !turn.deferredClear && !turn.deferredRelease)
+        chat.lostHere = lost !== null && lost.chat === AiDraft.viewedChat
+        chat.pendingNewTurnKey = (turn && turn.chat === "" && turn.state !== "sent" && turn.state !== "refused")
             ? turn.key : ""
     }
 
@@ -1734,6 +1804,7 @@ Item {
     }
 
     function clearAllDrafts() {
+        clearSendingTurn()
         AiDraft.clearAll()
         syncDraftState()
         chat.chatTitle = ""
@@ -1896,7 +1967,16 @@ Item {
     }
 
     // The only way the queue changes, so nothing read from it can fall behind.
-    function setQueue(list) {
+    function setQueue(list, dispatching = "") {
+        // A dropped turn never reached dispatch, so no reply will release it.
+        if (turnQueued) {
+            const queued = requestQueue.find(isTurnRequest)
+            if (queued && queued !== dispatching && !list.includes(queued)) {
+                if (AiDraft.sent && AiDraft.sent.token === turnToken(queued))
+                    showDraft(AiDraft.applyAbortTurn(composing))
+                clearSendingTurn()
+            }
+        }
         requestQueue = list
         turnQueued = list.some(isTurnRequest)
         switchQueued = list.some(isHistoryNav)
@@ -1940,7 +2020,12 @@ Item {
             keepWithoutWorker()
         }
         const next = requestQueue[0]
-        setQueue(requestQueue.slice(1))
+        // Count only messages newer than the complete page at dispatch.
+        if (isTurnRequest(next) && viewedChat && (!hasHydrated || morePending)) {
+            dispatch(pollRequest(), !hasHydrated)
+            return true
+        }
+        setQueue(requestQueue.slice(1), next)
         dispatch(next)
         return true
     }
@@ -1956,7 +2041,7 @@ Item {
         return pending && requestQueue.length === 0 && inFlightRequest.indexOf("poll:") === 0
     }
 
-    function enqueue(request) {
+    function enqueue(request, options = {}) {
         if (disposed || !transportActive)
             return false
         const req = request === null || request === undefined ? "" : String(request)
@@ -2007,7 +2092,16 @@ Item {
             dispatch(req)
             return true
         }
-        if (!pending && requestQueue.length === 0) {
+        const turn = readTurn(req)
+        if (turn && turn.Token) {
+            if (requestQueue.length >= maxQueueSize)
+                return false
+            // Reserve the text before the queue can be interrupted by a disconnect.
+            showDraft(AiDraft.applyBeginTurn(turn.Token, turn.Text, turn.Chat, 0,
+                { queued: true, show: options.show, synthetic: options.synthetic, composing: composing }))
+        }
+        const waitPage = Boolean(turn && turn.Token && viewedChat && (!hasHydrated || morePending))
+        if (!pending && requestQueue.length === 0 && !waitPage) {
             if (req === stopCommand)
                 stopQueued = true
             dispatch(req)
@@ -2030,6 +2124,8 @@ Item {
         setQueue(requestQueue.concat([req]))
         if (req === stopCommand)
             stopQueued = true
+        if (waitPage && !pending)
+            drainQueue()
         return true
     }
 
@@ -2047,6 +2143,8 @@ Item {
             pollTimer.interval = 40
         else if (exporter.running)
             pollTimer.interval = 250
+        else if (openingTurn)
+            pollTimer.interval = 150
         else if (phase === "login" || phase === "connecting" || starting || trouble === "signing-in" || cleaning)
             pollTimer.interval = 900
         else if (unclean)
@@ -2077,9 +2175,11 @@ Item {
 
     function disconnected() {
         pollTimer.stop()
+        shareAccepted = false
         // A helper with the conversations on disk may have stored the message.
-        if (lazy && turnUnsettled)
-            showDraft(AiDraft.applyLoseTurn(composing))
+        if (turnUnsettled)
+            showDraft(AiDraft.applyLoseTurn(composing, lazy))
+        clearSendingTurn()
         panel.clearAll()
         panel.awaitedNotice = ""
         AiDraft.unsaidView = 0
@@ -2143,7 +2243,8 @@ Item {
         // No reply is coming for a message that was on its way, and the helper
         // may have stored it: the page of the next one tells.
         if (turnUnsettled)
-            showDraft(AiDraft.applyLoseTurn(composing))
+            showDraft(AiDraft.applyLoseTurn(composing, lazy))
+        clearSendingTurn()
         phase = "ready"
         starting = false
         unclean = false // "Đóng" would start the helper for nothing
@@ -2172,7 +2273,7 @@ Item {
 
     function settleLostTurn() {
         const turn = AiDraft.lostTurn()
-        if (turn && turn.lostChat === viewedChat)
+        if (turn && turn.chat === viewedChat)
             showDraft(AiDraft.applySettleLost(panel.holdsAsked(turn.after, turn.text), composing))
     }
 
@@ -2236,6 +2337,9 @@ Item {
 
     function protocolError() {
         pollTimer.stop()
+        if (turnUnsettled)
+            showDraft(AiDraft.applyLoseTurn(composing, lazy))
+        clearSendingTurn()
         morePending = false
         dragActive = false
         dropFileQuestion()
@@ -2339,6 +2443,25 @@ Item {
             }
             if (s.Delta !== undefined && typeof s.Delta !== "string")
                 return null
+            if (s.Tail !== undefined && s.Tail !== null) {
+                const tl = s.Tail
+                if (typeof tl !== "object" || Array.isArray(tl))
+                    return null
+                if (tl.Keep !== undefined && (typeof tl.Keep !== "number" || !isFinite(tl.Keep)
+                        || Math.floor(tl.Keep) !== tl.Keep || tl.Keep < 0))
+                    return null
+                if (tl.Append !== undefined && typeof tl.Append !== "string")
+                    return null
+                if (tl.Blocks !== undefined && tl.Blocks !== null) {
+                    if (!Array.isArray(tl.Blocks))
+                        return null
+                    for (let i = 0; i < tl.Blocks.length; ++i) {
+                        const tb = tl.Blocks[i]
+                        if (!tb || typeof tb !== "object" || Array.isArray(tb))
+                            return null
+                    }
+                }
+            }
         }
         if (s.ShareAccepted !== undefined && typeof s.ShareAccepted !== "boolean")
             return null
@@ -2543,20 +2666,14 @@ Item {
         }
         if (isPoll)
             pollOwed = false
-        if (req.indexOf("turn:") === 0) {
-            try {
-                inFlightTurn = JSON.parse(req.slice(5))
-            } catch (e) {
-                inFlightTurn = null
-            }
-        } else {
-            inFlightTurn = null
-        }
+        inFlightTurn = readTurn(req)
         if (inFlightTurn && inFlightTurn.Token) {
-            const targetChat = inFlightTurn.Chat !== undefined ? String(inFlightTurn.Chat) : chat.viewedChat
-            AiDraft.applyBeginTurn(String(inFlightTurn.Token), String(inFlightTurn.Text || ""), targetChat,
-                                   chat.askedBefore)
-            chat.syncDraftState()
+            if (chat.sendingTurn && chat.sendingTurn.token === String(inFlightTurn.Token)
+                    && chat.sendingTurn.view === 0 && chat.viewNo > 0) {
+                chat.sendingTurn = Object.assign({}, chat.sendingTurn, { view: chat.viewNo })
+            }
+            askedBefore = panel.lastAsked()
+            AiDraft.dispatched(askedBefore)
         }
         // Named first: a nameless pending call would switch Send off and drop a press on it.
         inFlightRequest = req
@@ -2592,14 +2709,19 @@ Item {
                 }
                 if (call.isError) {
                     const errName = call.error && call.error.name !== undefined ? String(call.error.name) : ""
-                    // The broker refused the turn, so its text was not sent.
+                    const beforeSend = chat.showingSendingTurn && panel.followTail ? chat.sendingTurn.readingPlace : null
+                    const question = errName === Bus.errorPrefix + "ConsentRequired" || errName === Bus.errorPrefix + "SecretWarning"
                     if (chat.isTurnRequest(req) && errName.indexOf(Bus.errorPrefix) === 0) {
-                        chat.showDraft(AiDraft.applyAbortTurn(chat.composing))
+                        chat.showDraft(AiDraft.applyAbortTurn(chat.composing, question))
+                        chat.clearSendingTurn()
                     }
                     if (chat.smoke)
                         console.warn("TRIAL_ERROR", errName)
-                    if (errName === Bus.errorPrefix + "ConsentRequired" || errName === Bus.errorPrefix + "SecretWarning") {
+                    if (question) {
+                        panel.cancelSending(beforeSend)
                         chat.openShareNotice(errName === Bus.errorPrefix + "ConsentRequired" ? "consent" : "secret", sentTurn)
+                        if (!chat.pendingShareTurn && sentTurn && AiDraft.mayResend(sentTurn.Token))
+                            chat.showDraft(AiDraft.applyAbortTurn(chat.composing))
                         if (chat.drainQueue())
                             return
                         chat.schedulePoll()
@@ -2673,9 +2795,10 @@ Item {
                         chat.schedulePoll(true)
                         return
                     }
-                    // While an export runs a refused poll would be sent for ever: it
-                    // starts over from the beginning, once.
-                    if (errName === Bus.errorPrefix + "InvalidAction" && isPoll && exporter.running) {
+                    // Older helpers can reject a stale cursor. Retry once from zero.
+                    if (errName === Bus.errorPrefix + "InvalidAction" && isPoll
+                            && (exporter.running || chat.phase === "streaming"
+                                || (chat.morePending && (chat.requestQueue.length === 0 || chat.isTurnRequest(chat.requestQueue[0]))))) {
                         if (!chat.hasHydrated) {
                             chat.protocolError()
                             return
@@ -2692,6 +2815,9 @@ Item {
                         if (req === "share-accept" && chat.requestQueue.length > 0 && chat.requestQueue[0].indexOf("turn:") === 0) {
                             chat.setQueue(chat.requestQueue.slice(1))
                         }
+                        // Stop waiting for a page that the broker refused to serve.
+                        if (isPoll && chat.turnQueued && chat.viewedChat && (!chat.hasHydrated || chat.morePending))
+                            chat.setQueue(chat.requestQueue.filter(r => !chat.isTurnRequest(r)))
                         if (req.indexOf("model:") === 0 || req.indexOf("effort:") === 0)
                             chat.requestedModelName = ""
                         if (req.indexOf("chat-open:") === 0 && chat.historyOpen && historyLoader.item) {
@@ -2719,7 +2845,9 @@ Item {
                     }
                     // A broker that starts the CLI on need keeps the conversations.
                     // With an owner on the bus it is slow or broken, not switched off.
-                    if (chat.lazy && !chat.serviceOwned && errName.indexOf("org.freedesktop.") === 0)
+                    // NoReply can follow a successful write just before the helper died.
+                    if (chat.lazy && !chat.serviceOwned && errName.startsWith("org.freedesktop.")
+                            && errName !== "org.freedesktop.DBus.Error.NoReply")
                         chat.serviceOff()
                     else
                         chat.disconnected()
@@ -2741,6 +2869,8 @@ Item {
                 }
                 const hasView = s.View !== undefined
                 const isFirstReply = !chat.brokerConnected || chat.anew
+                const hadBubble = chat.showingSendingTurn
+                const hadSent = AiDraft.sent !== null
                 const draftRes = AiDraft.applyReply(s, req, isFirstReply, chat.composing)
                 if (draftRes.ignored) {
                     chat.finishRate(req, false)
@@ -2762,6 +2892,7 @@ Item {
                 let closedHistory = false
                 const isLogoutOrClosed = req === "logout" || s.State === "closed"
                 if (isLogoutOrClosed) {
+                    chat.clearSendingTurn()
                     AiDraft.voiceNotice = ""
                     chat.syncDraftState()
                     if (draftRes.loadComposer)
@@ -2791,10 +2922,46 @@ Item {
                         chat.setChatAccess(s.Access !== undefined ? String(s.Access) : "")
                     if (draftRes.refusal !== null)
                         chat.refusedReason = draftRes.refusal
+                    const st = chat.sendingTurn
+                    if (st && !chat.requestQueue.some(r => chat.isTurnRequest(r) && chat.turnToken(r) === st.token)) {
+                        const mine = Boolean(s.Turn) && String(s.Turn.Token) === st.token
+                        const nonHistTaken = !hasView && req.indexOf("turn:") === 0 && s.State === "streaming"
+                        const tState = mine ? String(s.Turn.State) : (nonHistTaken ? "sent" : "")
+                        const abandoned = !st.taken && hadSent && tState !== "sent"
+                            && (AiDraft.sent === null || AiDraft.sent.state === "refused")
+                        if (tState === "refused" || abandoned) {
+                            chat.clearSendingTurn()
+                        } else if (tState === "opening") {
+                            if (st.chat === "" && st.view === 0 && hasView)
+                                chat.sendingTurn = Object.assign({}, st, { view: s.View })
+                        } else if (tState === "sent" || st.taken) {
+                            const nextChat = st.chat
+                                || (hasView && (st.view === 0 || s.View === st.view) && s.Chat ? String(s.Chat)
+                                    : (s.Live ? String(s.Live) : ""))
+                            const hasPage = typeof s.Next === "string" && /^\d+:\d+$/.test(s.Next)
+                            let hasNewUser = false
+                            if (hasPage && Array.isArray(s.Blocks)) {
+                                for (let i = 0; i < s.Blocks.length; ++i) {
+                                    const b = s.Blocks[i]
+                                    if (b && b.Role === "user" && Number(b.ID) > chat.askedBefore) {
+                                        hasNewUser = true
+                                        break
+                                    }
+                                }
+                            }
+                            const leftChat = st.taken && hasView && nextChat.length > 0 && chat.viewedChat !== nextChat
+                            const delivered = leftChat || (hasPage
+                                && (hasNewUser || (!s.More && (nextChat.length === 0 || chat.viewedChat === nextChat || !hasView))))
+                            if (delivered)
+                                chat.clearSendingTurn()
+                            else
+                                chat.sendingTurn = Object.assign({}, st, { taken: true, chat: nextChat })
+                        }
+                    }
                     if (draftRes.loadComposer)
                         chat.loadDraft(draftRes.composerKey)
                 }
-                const shouldScroll = draftRes.shouldScroll
+                const shouldScroll = draftRes.shouldScroll && !hadBubble
                 if (s.Rejected !== undefined && s.Rejected !== null) {
                     // The notice is measured beside the cards of this same reply.
                     if (s.Items !== undefined && s.Items !== null)
@@ -2804,6 +2971,8 @@ Item {
                     else if (req.indexOf("attach:") === 0 || req.indexOf("mention:") === 0 || req === "paste")
                         chat.clearDockNotice()
                 }
+                const wasHydrated = chat.hasHydrated
+                const prevCursor = chat.cursor
                 if (isPoll) {
                     chat.hasHydrated = true
                     chat.pageOwed = Boolean(s.More)
@@ -2821,6 +2990,11 @@ Item {
                     }
                 }
                 chat.acceptPage(s, pageReplay)
+                if (isPoll && chat.morePending && wasHydrated && !draftRes.viewChanged
+                        && chat.cursor === prevCursor && chat.turnQueued) {
+                    chat.protocolError()
+                    return
+                }
                 if (isPoll && chat.hasHydrated && !chat.morePending)
                     chat.settleLostTurn()
                 if (isPoll && chat.keptPlace && chat.hasHydrated && !chat.morePending) {
@@ -3046,19 +3220,46 @@ Item {
     function continueAnswer() {
         if (!offersContinue || !maySend() || requestQueue.length >= maxQueueSize)
             return
-        sendTurn("Tiếp tục", [])
+        sendTurn("Tiếp tục", [], true)
         focusComposer()
     }
 
-    function sendTurn(text, items) {
+    function trimBlankLines(text) {
+        const lines = String(text || "").split("\n")
+        let first = 0, end = lines.length
+        while (first < end && !lines[first].trim())
+            ++first
+        while (end > first && !lines[end - 1].trim())
+            --end
+        if (end > first && end < lines.length && lines[end - 1].endsWith("\r"))
+            lines[end - 1] = lines[end - 1].slice(0, -1)
+        return lines.slice(first, end).join("\n")
+    }
+
+    function sendTurn(text, items, synthetic = false) {
         // The page read decides whether the lost message was stored, so that it
         // does not go twice.
         if (helperGone && turnLost && lostHere) {
             revive()
             return
         }
+        const rawCursor = composer.cursorPosition
+        const clean = trimBlankLines(text)
+        if (clean !== text && composer.text === text) {
+            const pos = Math.min(rawCursor, clean.length)
+            const wasReady = draftReady
+            draftReady = false
+            composer.text = clean
+            composer.cursorPosition = pos
+            lastDraftText = clean
+            draftReady = wasReady
+            AiDraft.set(currentDraftKey(), clean, pos)
+        }
+        const names = stagedNames()
+        // Files that still need a share or secret confirmation stay in the composer until confirmed.
+        const needsConfirm = items.length > 0 && (!shareAccepted || hasSecretItem())
         const payload = {
-            Text: text,
+            Text: clean,
             Items: items,
             Confirm: false,
             Token: AiDraft.nextToken(),
@@ -3066,11 +3267,9 @@ Item {
         }
         chat.refusedReason = ""
         clearDockNotice()
-        // Read now: a press that revives the helper clears the page before the
-        // turn goes. A conversation whose page is not there yet has no known
-        // place, and no message of it then counts as this one.
-        askedBefore = panel.lastAsked() || (viewedChat.length > 0 ? Number.MAX_SAFE_INTEGER : 0)
-        enqueue("turn:" + JSON.stringify(payload))
+        const ok = enqueue("turn:" + JSON.stringify(payload), { show: needsConfirm, synthetic: synthetic })
+        if (ok && !needsConfirm)
+            beginOptimisticSend(payload.Token, formatQuestion(clean, names))
     }
 
     Component.onCompleted: {
@@ -3178,6 +3377,11 @@ Item {
             pollTimer.stop()
             sendOwed()
             clearQueue()
+            if (!disposed) {
+                if (turnUnsettled)
+                    showDraft(AiDraft.applyLoseTurn(composing, lazy))
+                clearSendingTurn()
+            }
         }
     }
 
@@ -3645,6 +3849,8 @@ Item {
             Layout.minimumHeight: 0
             Layout.preferredHeight: 0
             theme: aiTheme
+            pendingBody: chat.showingSendingTurn ? chat.sendingTurn.body : ""
+            pendingTaken: chat.showingSendingTurn && chat.sendingTurn.taken === true
             notice: chat.autoDemo ? "Auto chỉ minh họa · Công cụ bị khóa" : "Chạy trong môi trường cách ly, không dùng công cụ."
             errorNotice: chat.note
             noticeActions: chat.noticeActions
@@ -4076,11 +4282,12 @@ Item {
                                     event.accepted = true
                                     return
                                 }
-                                if (composing) {
-                                    event.accepted = false
-                                    return
-                                }
+                                const ime = Boolean(composing) || chat.composing
                                 if (chat.mentionOpen) {
+                                    if (ime) {
+                                        event.accepted = false
+                                        return
+                                    }
                                     chat.acceptMentionSelection()
                                     event.accepted = true
                                     return
@@ -4092,6 +4299,12 @@ Item {
                                 // A key held since "Xong" must not send the new clip.
                                 if (event.isAutoRepeat) {
                                     event.accepted = true
+                                    return
+                                }
+                                event.accepted = true
+                                // An IME that uses Enter itself consumes the key before it reaches here.
+                                if (ime) {
+                                    chat.pressSend(chat.screenPicture())
                                     return
                                 }
                                 chat.submit()
@@ -4123,7 +4336,7 @@ Item {
                             onCursorPositionChanged: {
                                 if (!chat.draftReady || chat.disposed || chat.updatingAccess)
                                     return
-                                AiDraft.set(chat.currentDraftKey(), composer.text, cursorPosition)
+                                AiDraft.set(chat.currentDraftKey(), composer.text, cursorPosition, true)
                                 chat.updateMention(inputMethodComposing)
                             }
                             onInputMethodComposingChanged: {
@@ -4174,8 +4387,8 @@ Item {
                                     event.accepted = true
                                 }
                             }
-                            Keys.onReturnPressed: event => handleEnter(event, inputMethodComposing)
-                            Keys.onEnterPressed: event => handleEnter(event, inputMethodComposing)
+                            Keys.onReturnPressed: event => handleEnter(event, chat.composing)
+                            Keys.onEnterPressed: event => handleEnter(event, chat.composing)
                         }
                     }
 
@@ -4199,7 +4412,10 @@ Item {
                             property bool filled: false
                             property bool round: false
                             radius: round ? height / 2 : aiTheme.button
-                            color: filled ? aiTheme.accent
+                            color: filled
+                                ? (button.down ? Qt.darker(aiTheme.accent, aiTheme.dark ? 1.2 : 1.24)
+                                    : button.hovered ? (aiTheme.dark ? Qt.lighter(aiTheme.accent, 1.1) : Qt.darker(aiTheme.accent, 1.12))
+                                    : aiTheme.accent)
                                 // Only the round button is filled when it cannot be used.
                                 : !button.enabled ? (round ? aiTheme.panel : "transparent")
                                 : active ? aiTheme.bubble
@@ -4627,6 +4843,7 @@ Item {
                             objectName: "aiSend"
                             // A click must not take the focus: that would end a composition.
                             focusPolicy: Qt.TabFocus
+                            hoverEnabled: true
                             readonly property bool showStopButton: chat.phase === "streaming" && !chat.waitingElsewhere
                             x: toolsRow.width - width
                             width: aiTheme.control
