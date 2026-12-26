@@ -101,6 +101,13 @@ Item {
     property bool legacyPoll: false
     property bool hydratedByLegacy: false
     property bool serverCanEdit: false
+    property bool serverCanQueue: false
+    property string turnTokenId: ""
+    property bool queueHeld: false
+    property var queuedView: []
+    property var inFlightQueue: null
+    property bool queueSendPending: false
+    property var queueDroppingTokens: []
     property int editingMessage: 0
     property bool editingFiles: false
     // Message and chat whose edit text is currently loaded into this tab's composer.
@@ -403,8 +410,11 @@ Item {
         chat.syncDraftState()
         if (res.loadComposer)
             chat.loadDraft(res.composerKey)
-        if (!helperGone && brokerConnected && hasHydrated && !morePending && turnLost && lostHere)
-            settleLostTurn()
+        if (!helperGone && brokerConnected && hasHydrated && !morePending) {
+            if (turnLost && lostHere)
+                settleLostTurn()
+            settleOrphanQueued()
+        }
         if (!helperGone && brokerConnected && viewedChat.length > 0) {
             if (editingMessage > 0 && !editSynced) {
                 const saved = AiDraft.aside[viewedChat]
@@ -547,6 +557,77 @@ Item {
     property string pendingFolderFocus: ""
     property int pendingFolderRemoveIndex: -1
     readonly property int stagedCount: itemsModel.count
+    readonly property var claimedItemIds: {
+        const ids = []
+        const seen = ({})
+        const add = list => {
+            if (!Array.isArray(list))
+                return
+            for (let i = 0; i < list.length; ++i) {
+                const id = String(list[i])
+                if (id && !seen[id]) {
+                    seen[id] = true
+                    ids.push(id)
+                }
+            }
+        }
+        if (sendingTurn && !sendingTurn.taken)
+            add(sendingTurn.itemIds)
+        else if (turnUnsettled && AiDraft.sent && AiDraft.sent.state === "opening")
+            add(AiDraft.sent.itemIds)
+        if (inFlightQueue)
+            add(inFlightQueue.Items)
+        for (let i = 0; i < requestQueue.length; ++i) {
+            const r = requestQueue[i]
+            if (isQueueRequest(r)) {
+                const q = readQueueReq(r)
+                if (q)
+                    add(q.Items)
+            } else if (isTurnRequest(r)) {
+                const t = readTurn(r)
+                if (t)
+                    add(t.Items)
+            }
+        }
+        return ids
+    }
+    readonly property int queueableStagedCount: {
+        if (stagedCount === 0)
+            return 0
+        if (claimedItemIds.length === 0)
+            return stagedCount
+        let n = 0
+        for (let i = 0; i < itemsModel.count; ++i) {
+            if (claimedItemIds.indexOf(itemsModel.get(i).itemId) === -1)
+                ++n
+        }
+        return n
+    }
+    readonly property bool liveHereForQueue: !waitingElsewhere && (
+        phase === "streaming"
+        || openingTurn
+        || (turnInFlight && sendingTurn !== null && !editingActive)
+    )
+    readonly property string queueAfterToken: {
+        if (!liveHereForQueue)
+            return ""
+        if (turnTokenId.length > 0 && (phase === "streaming" || openingTurn))
+            return turnTokenId
+        if (sendingTurn && sendingTurn.token)
+            return String(sendingTurn.token)
+        if (inFlightTurn && inFlightTurn.Token)
+            return String(inFlightTurn.Token)
+        return turnTokenId
+    }
+    readonly property bool canQueueMode: serverCanQueue && dockActive && !troubleLocks && !chatReadOnly
+        && !waitingElsewhere && (chatAccess === "" || chatAccess === "open") && !recordingActive
+        && !editingActive && !editQueued && !editUnsynced && !switchQueued
+        && liveHereForQueue && queueAfterToken.length > 0
+    readonly property bool queueBlockedByPending: pending && inFlightRequest.indexOf("poll:") !== 0
+        && inFlightRequest !== "rec-check" && !isTurnRequest(inFlightRequest) && !isQueueRequest(inFlightRequest)
+    readonly property bool hasComposerContent: composer.text.trim().length > 0
+        || preedit.trim().length > 0
+        || (liveHereForQueue ? queueableStagedCount > 0 : stagedCount > 0)
     readonly property bool canAttach: dockActive && !chatReadOnly && !recordingActive && (phase === "ready" || phase === "streaming")
     readonly property bool folderDialogOpen: folderDialogLoader.item !== null && folderDialogLoader.item.visible === true
     readonly property bool fileDialogOpen: (fileDialogLoader.item !== null && fileDialogLoader.item.visible === true)
@@ -575,6 +656,10 @@ Item {
     }
     function maySend() {
         return transportActive && conversationTakes() && !morePending && !sendLocked && !composing
+    }
+    function mayQueue() {
+        return transportActive && canQueueMode && !morePending && !shareNoticeOpen
+            && !queueBlockedByPending && !composing && requestQueue.length < maxQueueSize
     }
 
     signal foldersRequested()
@@ -1155,6 +1240,35 @@ Item {
         return typeof req === "string" && (req.indexOf("send:") === 0 || req.indexOf("turn:") === 0)
     }
 
+    function isQueueRequest(req) {
+        return typeof req === "string" && req.indexOf("queue:") === 0
+    }
+
+    function isQueueDrop(req) {
+        return typeof req === "string" && req.indexOf("queue-drop:") === 0
+    }
+
+    function readQueueReq(req) {
+        try {
+            return isQueueRequest(req) ? JSON.parse(req.slice(6)) : null
+        } catch (e) {
+            return null
+        }
+    }
+
+    function refreshQueueBusy() {
+        const drops = []
+        const scan = req => {
+            if (isQueueDrop(req))
+                drops.push(req.slice(11))
+        }
+        scan(inFlightRequest)
+        for (let i = 0; i < requestQueue.length; ++i)
+            scan(requestQueue[i])
+        queueDroppingTokens = drops
+        queueSendPending = inFlightRequest === "queue-send" || requestQueue.indexOf("queue-send") !== -1
+    }
+
     function syncItems(newItems) {
         if (!Array.isArray(newItems))
             return
@@ -1250,9 +1364,52 @@ Item {
         return names
     }
 
-    function hasSecretItem() {
+    function queueableIds() {
+        const ids = []
         for (let i = 0; i < itemsModel.count; ++i) {
-            if (itemsModel.get(i).warn === "secret")
+            const id = itemsModel.get(i).itemId
+            if (claimedItemIds.indexOf(id) === -1)
+                ids.push(id)
+        }
+        return ids
+    }
+
+    function queueableNames() {
+        const names = []
+        for (let i = 0; i < itemsModel.count; ++i) {
+            const it = itemsModel.get(i)
+            if (claimedItemIds.indexOf(it.itemId) === -1)
+                names.push(it.name)
+        }
+        return names
+    }
+
+    function namesForIds(ids) {
+        if (!Array.isArray(ids) || ids.length === 0)
+            return []
+        const byId = {}
+        for (let i = 0; i < itemsModel.count; ++i) {
+            const it = itemsModel.get(i)
+            byId[it.itemId] = it.name
+        }
+        const out = []
+        for (let i = 0; i < ids.length; ++i) {
+            const name = byId[String(ids[i])]
+            if (name)
+                out.push(name)
+        }
+        return out
+    }
+
+    function hasSecretItem() {
+        return hasSecretInIds(null)
+    }
+
+    function hasSecretInIds(ids) {
+        const set = Array.isArray(ids) ? ids : null
+        for (let i = 0; i < itemsModel.count; ++i) {
+            const it = itemsModel.get(i)
+            if (it.warn === "secret" && (!set || set.indexOf(it.itemId) !== -1))
                 return true
         }
         return false
@@ -1268,7 +1425,20 @@ Item {
         return out
     }
 
-    function beginOptimisticSend(token, body) {
+    function formatQueuedBody(q) {
+        const text = q && q.text ? String(q.text) : ""
+        const names = q && Array.isArray(q.names) ? q.names : []
+        if (names.length > 0)
+            return formatQuestion(text, names)
+        const files = q ? (Number(q.files) || 0) : 0
+        if (files > 0) {
+            const label = files === 1 ? "1 tệp đính kèm" : (files + " tệp đính kèm")
+            return text.length > 0 ? (text + "\n📎 " + label) : ("📎 " + label)
+        }
+        return text || "…"
+    }
+
+    function beginOptimisticSend(token, body, itemIds = []) {
         if (!body)
             return
         sendingTurn = {
@@ -1277,7 +1447,8 @@ Item {
             view: chat.viewNo,
             body: body,
             readingPlace: panel.atTail ? null : panel.readingY(),
-            taken: false
+            taken: false,
+            itemIds: Array.isArray(itemIds) ? itemIds.slice() : []
         }
         panel.showSending()
     }
@@ -1294,10 +1465,11 @@ Item {
     }
 
     function secretItemNames() {
+        const only = pendingShareTurn && Array.isArray(pendingShareTurn.Items) ? pendingShareTurn.Items : null
         const names = []
         for (let i = 0; i < itemsModel.count; ++i) {
             const it = itemsModel.get(i)
-            if (it.warn === "secret")
+            if (it.warn === "secret" && (!only || only.indexOf(it.itemId) !== -1))
                 names.push(shortName(it.name))
         }
         if (names.length > 2)
@@ -1395,9 +1567,11 @@ Item {
             signOutFromNotice = fromNotice === true
             signOutFromTrouble = false
             filesElsewhere = AiDraft.hasFilesElsewhere(viewedChat)
-            const queued = requestQueue.find(isTurnRequest)
-            if (inFlightTurn || queued)
-                revokedToken = inFlightTurn ? String(inFlightTurn.Token || "") : turnToken(queued)
+            const queued = requestQueue.find(r => isTurnRequest(r) || isQueueRequest(r))
+            if (inFlightTurn || inFlightQueue || queued)
+                revokedToken = inFlightTurn ? String(inFlightTurn.Token || "")
+                    : inFlightQueue ? String(inFlightQueue.Token || "")
+                    : (isQueueRequest(queued) ? String((readQueueReq(queued) || {}).Token || "") : turnToken(queued))
             // Nor does a Send that still waits for the input method.
             sendWanted = ""
             endRecording("rec-stop")
@@ -1408,7 +1582,10 @@ Item {
             Confirm: false,
             Token: turnObj.Token !== undefined ? String(turnObj.Token) : "",
             Chat: turnObj.Chat !== undefined ? String(turnObj.Chat) : chat.viewedChat,
-            Edits: turnObj.Edits > 0 ? Number(turnObj.Edits) : 0
+            Edits: turnObj.Edits > 0 ? Number(turnObj.Edits) : 0,
+            Queue: Boolean(turnObj.Queue),
+            After: turnObj.After !== undefined ? String(turnObj.After) : "",
+            Names: Array.isArray(turnObj.Names) ? turnObj.Names.slice() : []
         } : null
         shareNoticeMode = mode
     }
@@ -1485,6 +1662,28 @@ Item {
         }
         if (!turn || !transportActive)
             return
+        if (turn.Queue) {
+            const out = {
+                Text: turn.Text,
+                Items: turn.Items,
+                Confirm: mode === "secret",
+                Token: turn.Token,
+                Chat: turn.Chat,
+                After: turn.After
+            }
+            if (mode === "consent")
+                enqueue("share-accept")
+            const show = mode === "consent" && hasSecretInIds(turn.Items)
+            if (!show) {
+                const names = turn.Names && turn.Names.length > 0 ? turn.Names : namesForIds(turn.Items)
+                showDraft(AiDraft.applyBeginQueue(out.Token, out.Text, out.Chat, chat.chatRun, names,
+                    { view: chat.viewNo, after: out.After, afterMsg: panel.lastAsked(), composing: composing }))
+                panel.showQueued()
+            }
+            if (!enqueue("queue:" + JSON.stringify(out)) && !show)
+                showDraft(AiDraft.applyAbortQueue(out.Token, composing, true))
+            return
+        }
         const out = {
             Text: turn.Text,
             Items: turn.Items,
@@ -1501,7 +1700,7 @@ Item {
         const show = mode === "consent" && hasSecretItem()
         if (enqueue("turn:" + JSON.stringify(out), { show: show })) {
             if (!show)
-                beginOptimisticSend(out.Token, formatQuestion(out.Text, stagedNames()))
+                beginOptimisticSend(out.Token, formatQuestion(out.Text, stagedNames()), out.Items)
         } else if (AiDraft.mayResend(out.Token)) {
             showDraft(AiDraft.applyAbortTurn(composing))
         }
@@ -1816,6 +2015,16 @@ Item {
         return chat.composerDraftKey
     }
 
+    function sameQueuedView(a, b) {
+        if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length)
+            return false
+        for (let i = 0; i < a.length; ++i) {
+            if (a[i].token !== b[i].token || a[i].body !== b[i].body || a[i].files !== b[i].files)
+                return false
+        }
+        return true
+    }
+
     function syncDraftState() {
         chat.viewNo = AiDraft.viewNo
         chat.viewedChat = AiDraft.viewedChat
@@ -1835,6 +2044,26 @@ Item {
                 : AiDraft.viewedChat.length === 0
                     && (turn.view === 0 || AiDraft.viewNo === 0 || turn.view === AiDraft.viewNo || turn.state === "lost"))
         chat.heldTurnBody = held ? turn.text : ""
+        const visibleQueued = []
+        const curChat = AiDraft.viewedChat
+        const curView = AiDraft.viewNo
+        for (let i = 0; i < AiDraft.queued.length; ++i) {
+            const q = AiDraft.queued[i]
+            if (q.orphaned)
+                continue
+            const sameChat = curChat.length > 0
+                ? q.chat === curChat
+                : (q.chat === "" && (!q.view || !curView || q.view === curView))
+            if (!sameChat)
+                continue
+            visibleQueued.push({
+                token: q.token,
+                body: formatQueuedBody(q),
+                files: q.files || 0
+            })
+        }
+        if (!sameQueuedView(chat.queuedView, visibleQueued))
+            chat.queuedView = visibleQueued
     }
 
     // Drop the shared "Gemini" prefix (with optional version) before eliding the end.
@@ -1992,8 +2221,13 @@ Item {
         clearEditView()
         staleEditPending = false
         serverCanEdit = false
+        serverCanQueue = false
+        turnTokenId = ""
+        queueHeld = false
+        inFlightQueue = null
         AiDraft.clearAll()
         syncDraftState()
+        refreshQueueBusy()
         chat.chatTitle = ""
         chat.liveChat = ""
         chat.chatAccess = ""
@@ -2230,6 +2464,7 @@ Item {
             itemsModel.clear()
         clearEditView()
         serverCanEdit = false
+        queueHeld = false
         hydratedByLegacy = false
         cursor = "0:0"
         hasHydrated = false
@@ -2259,9 +2494,30 @@ Item {
         if (turnQueued) {
             const queued = requestQueue.find(isTurnRequest)
             if (queued && queued !== dispatching && !list.includes(queued)) {
-                if (AiDraft.sent && AiDraft.sent.token === turnToken(queued))
-                    showDraft(AiDraft.applyAbortTurn(composing))
+                if (AiDraft.sent && AiDraft.sent.token === turnToken(queued)) {
+                    const res = AiDraft.applyAbortTurn(disposed ? false : composing)
+                    if (!disposed)
+                        showDraft(res)
+                }
                 clearSendingTurn()
+            }
+        }
+        // Also run during destruction: requests dropped from requestQueue were never dispatched.
+        if (phase !== "closed" && list.indexOf("logout") === -1 && inFlightRequest !== "logout") {
+            const droppedTokens = []
+            for (let i = 0; i < requestQueue.length; ++i) {
+                const r = requestQueue[i]
+                if (isQueueRequest(r) && r !== dispatching && list.indexOf(r) === -1) {
+                    const q = readQueueReq(r)
+                    if (q && q.Token)
+                        droppedTokens.push(String(q.Token))
+                }
+            }
+            // Restore in reverse so prepended texts keep their original send order.
+            for (let i = droppedTokens.length - 1; i >= 0; --i) {
+                const res = AiDraft.applyAbortQueue(droppedTokens[i], disposed ? false : composing, true)
+                if (!disposed)
+                    showDraft(res)
             }
         }
         const nextEditQueued = list.some(isEditRequest)
@@ -2275,6 +2531,7 @@ Item {
         turnQueued = list.some(isTurnRequest)
         switchQueued = list.some(isHistoryNav)
         editQueued = nextEditQueued
+        refreshQueueBusy()
     }
 
     // Leaving the tab drops what is queued, but not a sign-out or the stop of an export.
@@ -2358,9 +2615,11 @@ Item {
                 return false
             catalogSerial = callSerial
             closeHistory(false)
-            // A disconnect is the same owner's: what they typed stays.
+            // A disconnect is the same owner's: what they typed stays, queued messages drop.
             if (!desktop)
                 clearAllDrafts()
+            else
+                showDraft(AiDraft.applyClearQueued(composing))
             exporter.forget()
             if (!pending || isSlow(inFlightRequest) || onlyPollOut()) {
                 pending = false
@@ -2400,7 +2659,7 @@ Item {
             // Reserve the text before the queue can be interrupted by a disconnect.
             showDraft(AiDraft.applyBeginTurn(turn.Token, turn.Text, turn.Chat, 0,
                 { queued: true, show: options.show, synthetic: options.synthetic, composing: composing,
-                  edits: turn.Edits || 0 }))
+                  edits: turn.Edits || 0, itemIds: turn.Items || [] }))
         }
         const waitPage = Boolean(turn && turn.Token && viewedChat && (!hasHydrated || morePending))
         if (!pending && requestQueue.length === 0 && !waitPage) {
@@ -2473,17 +2732,24 @@ Item {
         pending = false
         inFlightRequest = ""
         inFlightTurn = null
+        inFlightQueue = null
+        refreshQueueBusy()
     }
 
     function disconnected() {
         pollTimer.stop()
         shareAccepted = false
+        // Recover queued messages before losing any opening turn so their texts never collide.
+        showDraft(AiDraft.applyRecoverQueued(composing))
         // A helper with the conversations on disk may have stored the message.
         if (turnUnsettled)
             showDraft(AiDraft.applyLoseTurn(composing, lazy))
         clearSendingTurn()
         clearEditView()
         serverCanEdit = false
+        serverCanQueue = false
+        turnTokenId = ""
+        queueHeld = false
         editPollOk = false
         legacyPoll = false
         hydratedByLegacy = false
@@ -2546,8 +2812,11 @@ Item {
     function helperLost() {
         pollTimer.stop()
         helperGone = true
+        const hadQueuedFiles = AiDraft.queued.some(q => q.files > 0 && (q.chat === viewedChat || (!q.chat && !viewedChat)))
         abandonCall()
         clearQueue()
+        // Recover queued messages before losing any opening turn so their texts never collide.
+        showDraft(AiDraft.applyRecoverQueued(composing))
         // No reply is coming for a message that was on its way, and the helper
         // may have stored it: the page of the next one tells.
         if (turnUnsettled)
@@ -2555,6 +2824,9 @@ Item {
         clearSendingTurn()
         clearEditView()
         panel.endEditHold(false)
+        serverCanQueue = false
+        turnTokenId = ""
+        queueHeld = false
         editPollOk = false
         legacyPoll = false
         hydratedByLegacy = false
@@ -2579,7 +2851,7 @@ Item {
         folderDialogLoader.active = false
         mentionAwaitsFolder = false
         AiDraft.forgetFiles()
-        if (itemsModel.count > 0) {
+        if (itemsModel.count > 0 || hadQueuedFiles) {
             itemsModel.clear()
             showDockNotice(["Dịch vụ đã tắt nên tệp đính kèm đã mất. Hãy đính kèm lại."], false, "warn")
         }
@@ -2591,6 +2863,29 @@ Item {
             showDraft(AiDraft.applySettleLost(panel.holdsAsked(turn.after, turn.text), composing))
             if (!AiDraft.sent && editingMessage === 0 && viewedChat && AiDraft.aside[viewedChat])
                 showDraft(AiDraft.applyEndEdit(viewedChat, true, composing))
+        }
+    }
+
+    // Settles queue: calls whose tab closed before the broker answered: if the message
+    // was stored on the broker, drop it without duplicating; otherwise restore its text.
+    function settleOrphanQueued() {
+        const curChat = viewedChat
+        const curView = viewNo
+        const orphaned = []
+        for (let i = 0; i < AiDraft.queued.length; ++i) {
+            const q = AiDraft.queued[i]
+            if (!q.orphaned)
+                continue
+            const sameChat = curChat.length > 0
+                ? q.chat === curChat
+                : (q.chat === "" && (!q.view || !curView || q.view === curView))
+            if (sameChat)
+                orphaned.push(q)
+        }
+        for (let i = orphaned.length - 1; i >= 0; --i) {
+            const q = orphaned[i]
+            const stored = panel.holdsAsked(q.afterMsg || 0, q.text)
+            showDraft(AiDraft.applyAbortQueue(q.token, composing, !stored))
         }
     }
 
@@ -2784,8 +3079,44 @@ Item {
             return null
         if (s.CanEdit !== undefined && typeof s.CanEdit !== "boolean")
             return null
+        if (s.CanQueue !== undefined && typeof s.CanQueue !== "boolean")
+            return null
+        if (s.QueueHeld !== undefined && typeof s.QueueHeld !== "boolean")
+            return null
         const amount = v => typeof v === "number" && isFinite(v)
         const nonNegInt = v => amount(v) && Math.floor(v) === v && v >= 0
+        if (s.Queue !== undefined && s.Queue !== null) {
+            if (!Array.isArray(s.Queue))
+                return null
+            for (let i = 0; i < s.Queue.length; ++i) {
+                const qr = s.Queue[i]
+                if (!qr || typeof qr !== "object" || Array.isArray(qr))
+                    return null
+                if (typeof qr.Token !== "string" || qr.Token.length === 0)
+                    return null
+                if (qr.Text !== undefined && typeof qr.Text !== "string")
+                    return null
+                if (qr.Files !== undefined && !nonNegInt(qr.Files))
+                    return null
+                if (qr.Names !== undefined && qr.Names !== null) {
+                    if (!Array.isArray(qr.Names))
+                        return null
+                    for (let j = 0; j < qr.Names.length; ++j) {
+                        if (typeof qr.Names[j] !== "string")
+                            return null
+                    }
+                }
+            }
+        }
+        if (s.Dropped !== undefined && s.Dropped !== null) {
+            const dr = s.Dropped
+            if (typeof dr !== "object" || Array.isArray(dr))
+                return null
+            if (typeof dr.Token !== "string" || dr.Token.length === 0)
+                return null
+            if (dr.Text !== undefined && typeof dr.Text !== "string")
+                return null
+        }
         if (s.Editing !== undefined && s.Editing !== null) {
             const ed = s.Editing
             if (typeof ed !== "object" || Array.isArray(ed))
@@ -2946,6 +3277,9 @@ Item {
         legacyPoll = false
         hydratedByLegacy = false
         serverCanEdit = false
+        serverCanQueue = false
+        turnTokenId = ""
+        queueHeld = false
         abandonCall()
         clearQueue()
         cursor = "0:0"
@@ -3001,6 +3335,7 @@ Item {
         if (isPoll)
             pollOwed = false
         inFlightTurn = readTurn(req)
+        inFlightQueue = readQueueReq(req)
         if (inFlightTurn && inFlightTurn.Token) {
             if (chat.sendingTurn && chat.sendingTurn.token === String(inFlightTurn.Token)
                     && chat.sendingTurn.view === 0 && chat.viewNo > 0) {
@@ -3011,6 +3346,7 @@ Item {
         }
         // Named first: a nameless pending call would switch Send off and drop a press on it.
         inFlightRequest = req
+        refreshQueueBusy()
         pending = true
         const serial = ++callSerial
         function received(call) {
@@ -3026,9 +3362,12 @@ Item {
                     return
                 }
                 const sentTurn = chat.inFlightTurn
+                const sentQueue = chat.inFlightQueue
                 chat.inFlightTurn = null
+                chat.inFlightQueue = null
                 chat.pending = false
                 chat.inFlightRequest = ""
+                chat.refreshQueueBusy()
                 const endedByUser = req === "rec-stop" || req === "rec-cancel"
                 if (endedByUser)
                     chat.recEndRequested = false
@@ -3050,6 +3389,60 @@ Item {
                     if (chat.isTurnRequest(req) && errName.indexOf(Bus.errorPrefix) === 0) {
                         chat.showDraft(AiDraft.applyAbortTurn(chat.composing, question))
                         chat.clearSendingTurn()
+                    }
+                    if (chat.isQueueRequest(req) && errName.indexOf(Bus.errorPrefix) === 0) {
+                        if (sentQueue && sentQueue.Token)
+                            chat.showDraft(AiDraft.applyAbortQueue(sentQueue.Token, chat.composing, true))
+                        if (question) {
+                            chat.openShareNotice(errName === Bus.errorPrefix + "ConsentRequired" ? "consent" : "secret",
+                                Object.assign({ Queue: true, Names: chat.namesForIds(sentQueue ? sentQueue.Items : []) }, sentQueue))
+                            if (chat.drainQueue())
+                                return
+                            chat.schedulePoll()
+                            return
+                        }
+                        if (errName === Bus.errorPrefix + "QueueFull") {
+                            chat.showDockNotice(["Hàng đợi đã đủ 5 tin."], false)
+                            if (chat.drainQueue())
+                                return
+                            chat.schedulePoll(true)
+                            return
+                        }
+                        if (errName === Bus.errorPrefix + "ItemsChanged") {
+                            chat.showDockNotice(["Danh sách tệp vừa thay đổi. Kiểm tra lại rồi gửi."], true)
+                            if (chat.drainQueue())
+                                return
+                            chat.schedulePoll(true)
+                            return
+                        }
+                        if (errName === Bus.errorPrefix + "InvalidTurn") {
+                            chat.clearDockNotice()
+                            chat.note = chat.turnOutOfBounds(sentQueue)
+                                ? "Chưa gửi được. Tin nhắn trống hoặc quá dài, hãy sửa rồi gửi lại."
+                                : "Chưa thực hiện được. Hãy thử lại."
+                            if (chat.drainQueue())
+                                return
+                            chat.schedulePoll(true)
+                            return
+                        }
+                    }
+                    if (chat.isQueueDrop(req) && errName.indexOf(Bus.errorPrefix) === 0) {
+                        if (errName === Bus.errorPrefix + "QueueNoRoom") {
+                            chat.showDockNotice(["Không đủ chỗ cho tệp của tin chờ gửi. Hãy gỡ bớt tệp đang đính kèm rồi thử lại."], false)
+                        } else if (errName !== Bus.errorPrefix + "QueueGone") {
+                            chat.showDockNotice([chat.actionRefusedText], false)
+                        }
+                        if (chat.drainQueue())
+                            return
+                        chat.schedulePoll(true)
+                        return
+                    }
+                    if (req === "queue-send" && errName === Bus.errorPrefix + "InvalidTurn") {
+                        chat.showDockNotice([chat.actionRefusedText], false)
+                        if (chat.drainQueue())
+                            return
+                        chat.schedulePoll(true)
+                        return
                     }
                     if (chat.smoke)
                         console.warn("TRIAL_ERROR", errName)
@@ -3187,7 +3580,8 @@ Item {
                     if (errName === Bus.errorPrefix + "InvalidAction") {
                         if (req === chat.stopCommand)
                             chat.stopQueued = false
-                        if (req === "share-accept" && chat.requestQueue.length > 0 && chat.requestQueue[0].indexOf("turn:") === 0) {
+                        if (req === "share-accept" && chat.requestQueue.length > 0
+                                && (chat.requestQueue[0].indexOf("turn:") === 0 || chat.isQueueRequest(chat.requestQueue[0]))) {
                             chat.setQueue(chat.requestQueue.slice(1))
                         }
                         // Stop waiting for a page that the broker refused to serve.
@@ -3237,6 +3631,7 @@ Item {
                 if (s.Run !== undefined && s.Run !== "" && chat.chatRun !== "" && s.Run !== chat.chatRun) {
                     chat.editPollOk = false
                     chat.legacyPoll = false
+                    chat.serverCanQueue = false
                 }
                 const hadLegacyPage = req.indexOf("poll:edit:") === 0 && !chat.editPollOk && chat.hydratedByLegacy
                 if (req.indexOf("poll:edit:") === 0) {
@@ -3280,6 +3675,9 @@ Item {
                     chat.clearSendingTurn()
                     chat.clearEditView()
                     chat.serverCanEdit = false
+                    chat.serverCanQueue = false
+                    chat.turnTokenId = ""
+                    chat.queueHeld = false
                     AiDraft.voiceNotice = ""
                     chat.syncDraftState()
                     if (draftRes.loadComposer)
@@ -3301,12 +3699,21 @@ Item {
                         chat.legacyPoll = false
                     }
                     const nextTurnState = hasView && s.Turn && s.Turn.State ? String(s.Turn.State) : ""
+                    const nextTurnTokenId = hasView && s.Turn && s.Turn.Token ? String(s.Turn.Token) : ""
+                    const nextQueueHeld = hasView && s.QueueHeld === true
+                    if (s.CanQueue === true)
+                        chat.serverCanQueue = true
+                    else if (isPoll)
+                        chat.serverCanQueue = false
                     if (hasView) {
                         chat.anew = false
                         chat.brokerConnected = true
                         chat.chatTitle = s.Title !== undefined ? String(s.Title) : ""
                         chat.liveChat = s.Live !== undefined ? String(s.Live) : ""
                         chat.chatRun = s.Run !== undefined ? s.Run : ""
+                        // Clear held before syncDraftState so removing the head cannot flash Gửi on the next row.
+                        if (!nextQueueHeld)
+                            chat.queueHeld = false
                     }
                     chat.syncDraftState()
                     if (hasView)
@@ -3349,8 +3756,31 @@ Item {
                                 chat.sendingTurn = Object.assign({}, st, { taken: true, chat: nextChat })
                         }
                     }
+                    if (draftRes.startedQueued) {
+                        const q = draftRes.startedQueued
+                        const hasPage = typeof s.Next === "string" && /^\d+:\d+$/.test(s.Next)
+                        const liveTurn = s.State === "streaming" || s.State === "connecting"
+                        if ((!hasPage || s.More === true) && liveTurn) {
+                            chat.askedBefore = panel.lastAsked()
+                            chat.sendingTurn = {
+                                token: q.token,
+                                chat: q.chat || chat.viewedChat,
+                                view: chat.viewNo,
+                                body: chat.formatQueuedBody(q),
+                                readingPlace: null,
+                                taken: true,
+                                itemIds: []
+                            }
+                        } else if (chat.sendingTurn && chat.sendingTurn.token === q.token) {
+                            chat.clearSendingTurn()
+                        }
+                    }
                     if (draftRes.loadComposer)
                         chat.loadDraft(draftRes.composerKey)
+                    if (chat.isQueueDrop(req) && s.Dropped)
+                        chat.focusComposer()
+                    if (req === "queue-send")
+                        Qt.callLater(chat.restoreFocusFromStrip)
                     if (isPoll) {
                         const nextCanEdit = req.indexOf("poll:edit:") === 0 && s.CanEdit === true
                         if (nextCanEdit && !chat.serverCanEdit)
@@ -3455,8 +3885,18 @@ Item {
                                 panel.endEditHold(!endedBySend)
                         }
                     }
-                    if (hasView)
-                        chat.turnState = nextTurnState
+                    if (hasView) {
+                        // Keep turnState after edit sync so editSyncPending arms before openingTurn ends;
+                        // order with turnTokenId so openingQueueToken never briefly matches the wrong row.
+                        if (nextTurnState === "opening") {
+                            chat.turnTokenId = nextTurnTokenId
+                            chat.turnState = nextTurnState
+                        } else {
+                            chat.turnState = nextTurnState
+                            chat.turnTokenId = nextTurnTokenId
+                        }
+                        chat.queueHeld = nextQueueHeld
+                    }
                 }
                 const shouldScroll = draftRes.shouldScroll && !hadBubble
                 if (s.Rejected !== undefined && s.Rejected !== null) {
@@ -3501,8 +3941,10 @@ Item {
                     chat.protocolError()
                     return
                 }
-                if (isPoll && chat.hasHydrated && !chat.morePending)
+                if (isPoll && chat.hasHydrated && !chat.morePending) {
                     chat.settleLostTurn()
+                    chat.settleOrphanQueued()
+                }
                 if (isPoll && chat.keptPlace && chat.hasHydrated && !chat.morePending) {
                     const place = chat.keptPlace
                     chat.keptPlace = null
@@ -3594,6 +4036,8 @@ Item {
                     chat.setChatAccess("")
                     chat.chatRev = 0
                     chat.turnState = ""
+                    chat.turnTokenId = ""
+                    chat.queueHeld = false
                     chat.refusedReason = ""
                     chat.clearDockNotice()
                     chat.closeShareNotice(false)
@@ -3682,7 +4126,9 @@ Item {
                     call.destroy()
             }
         }
-        const done = req === "logout" ? AiDraft.signOutSent(received) : received
+        const done = req === "logout" ? AiDraft.signOutSent(received)
+            : isQueueRequest(req) ? AiDraft.queueSent(chat, req, Bus.errorPrefix, received)
+            : received
         sessionBus.asyncCall(serviceCall(req), done, done)
     }
 
@@ -3702,7 +4148,8 @@ Item {
     // the text with the composed word in its place.
     function screenPicture() {
         const at = composer.cursorPosition
-        return JSON.stringify([viewNo, composerDraftKey, editingMessage, stagedIds(),
+        const ids = liveHereForQueue ? queueableIds() : stagedIds()
+        return JSON.stringify([viewNo, composerDraftKey, editingMessage, ids,
                                composer.text.slice(0, at) + preedit + composer.text.slice(at)])
     }
 
@@ -3712,11 +4159,84 @@ Item {
     }
 
     function submit() {
+        if (editingActive && (phase === "streaming" || openingTurn) && !waitingElsewhere) {
+            showDockNotice(["Chờ Gemini trả lời xong để gửi bản sửa."], false)
+            return
+        }
+        if (mayQueue()) {
+            const items = queueableIds()
+            if (items.length === 0 && composer.text.trim().length === 0)
+                return
+            queueMessage(composer.text, items, queueableNames())
+            return
+        }
         if (!maySend() || requestQueue.length >= maxQueueSize)
             return
         if (itemsModel.count === 0 && composer.text.trim().length === 0)
             return
         sendTurn(composer.text, stagedIds())
+    }
+
+    function queueMessage(text, items, names) {
+        const rawCursor = composer.cursorPosition
+        const clean = trimBlankLines(text)
+        if (items.length === 0 && clean.trim().length === 0)
+            return
+        if (queuedView.length >= 5) {
+            showDockNotice(["Hàng đợi đã đủ 5 tin."], false)
+            return
+        }
+        if (clean !== text && composer.text === text) {
+            const pos = Math.min(rawCursor, clean.length)
+            const wasReady = draftReady
+            draftReady = false
+            composer.text = clean
+            composer.cursorPosition = pos
+            lastDraftText = clean
+            draftReady = wasReady
+            storeComposerDraft(clean, pos)
+        }
+        const needsConfirm = items.length > 0 && (!shareAccepted || hasSecretInIds(items))
+        const payload = {
+            Text: clean,
+            Items: items,
+            Confirm: false,
+            Token: AiDraft.nextToken(),
+            Chat: chat.viewedChat,
+            After: chat.queueAfterToken
+        }
+        chat.refusedReason = ""
+        clearDockNotice()
+        if (!needsConfirm) {
+            showDraft(AiDraft.applyBeginQueue(payload.Token, clean, chat.viewedChat, chat.chatRun, names,
+                { view: chat.viewNo, after: payload.After, afterMsg: panel.lastAsked(), composing: composing }))
+            panel.showQueued()
+        }
+        const ok = enqueue("queue:" + JSON.stringify(payload))
+        if (!ok && !needsConfirm)
+            showDraft(AiDraft.applyAbortQueue(payload.Token, composing, true))
+    }
+
+    function sendQueued() {
+        if (disposed || !transportActive || !queueHeld || queuedView.length === 0 || queueSendPending)
+            return
+        if (phase !== "ready" || troubleLocks || chatReadOnly || waitingElsewhere || recordingActive
+                || editingActive || morePending || sendLocked)
+            return
+        clearDockNotice()
+        refusedReason = ""
+        enqueue("queue-send")
+    }
+
+    function cancelQueued(token) {
+        const tok = String(token || "")
+        if (disposed || !transportActive || tok.length === 0)
+            return
+        const req = "queue-drop:" + tok
+        if (inFlightRequest === req || requestQueue.indexOf(req) !== -1)
+            return
+        clearDockNotice()
+        enqueue(req)
     }
 
     // Asks for the rest of an answer that was cut, as if those words were typed.
@@ -3775,7 +4295,7 @@ Item {
         clearDockNotice()
         const ok = enqueue("turn:" + JSON.stringify(payload), { show: needsConfirm, synthetic: synthetic })
         if (ok && !needsConfirm)
-            beginOptimisticSend(payload.Token, formatQuestion(clean, names))
+            beginOptimisticSend(payload.Token, formatQuestion(clean, names), items)
     }
 
     Component.onCompleted: {
@@ -3783,6 +4303,7 @@ Item {
         // No reply to a call of the tab before this one will come: unless one
         // names its turn, the page tells what became of it.
         AiDraft.applyLoseTurn(false)
+        AiDraft.applyOrphanQueued("")
         chat.syncDraftState()
         const initKey = chat.currentDraftKey()
         chat.loadDraft(initKey)
@@ -3807,10 +4328,13 @@ Item {
         const owed = transportActive ? owedRecordingEnd() : ""
         if (owed)
             sessionBus.asyncCall(serviceCall(owed), AiDraft.release, AiDraft.release)
+        if (inFlightQueue && inFlightQueue.Token)
+            AiDraft.applyOrphanQueued(String(inFlightQueue.Token))
         disposed = true
         readyFlag = false
         inFlightRequest = ""
         inFlightTurn = null
+        inFlightQueue = null
         dragActive = false
         clearQueue()
         clearDockNotice()
@@ -4403,6 +4927,17 @@ Item {
             stopping: chat.stopQueued || chat.phase !== "streaming"
             pendingTaken: chat.showingSendingTurn && chat.sendingTurn.taken === true
             pendingUnconfirmed: !chat.showingSendingTurn && chat.showingHeldTurn
+            queuedItems: chat.queuedView
+            queueHeld: chat.queueHeld
+            canSendQueue: chat.transportActive && chat.dockActive && chat.queueHeld && chat.queuedView.length > 0
+                && chat.phase === "ready" && !chat.troubleLocks && !chat.chatReadOnly && !chat.waitingElsewhere
+                && (chat.chatAccess === "" || chat.chatAccess === "open") && !chat.recordingActive
+                && !chat.editingActive && !chat.morePending && !chat.sendLocked && !chat.queueSendPending
+            queueSendPending: chat.queueSendPending
+            openingQueueToken: chat.openingTurn ? chat.turnTokenId : ""
+            queueBusyTokens: chat.queueDroppingTokens
+            onQueueCancelRequested: token => chat.cancelQueued(token)
+            onQueueSendRequested: chat.sendQueued()
             notice: chat.autoDemo ? "Auto chỉ minh họa · Công cụ bị khóa" : "Chạy trong môi trường cách ly, không dùng công cụ."
             errorNotice: chat.note
             noticeActions: chat.noticeActions
@@ -4417,8 +4952,8 @@ Item {
             canContinue: chat.offersContinue
             continueReady: chat.maySend()
             onContinueRequested: chat.continueAnswer()
-            // Staged files and the question before sending take the greeting's place.
-            readonly property bool greets: chat.stagedCount === 0 && !chat.shareNoticeOpen
+            // Staged files, queued messages, and the question before sending take the greeting's place.
+            readonly property bool greets: chat.stagedCount === 0 && !chat.shareNoticeOpen && chat.queuedView.length === 0
             placeholderTitle: chat.troubleSpec && greets ? chat.troubleSpec.title
                 : chat.phase === "ready" && greets ? "Bạn muốn hỏi gì?" : ""
             placeholderText: chat.troubleSpec && greets ? chat.troubleSpec.text
@@ -4991,9 +5526,19 @@ Item {
                         Layout.preferredHeight: implicitHeight
                         implicitHeight: aiTheme.control
                         readonly property real toolGap: aiTheme.step
-                        readonly property real micRoom: chat.canRecord ? aiTheme.control + toolGap : 0
+                        readonly property bool showStopBeside: chat.phase === "streaming" && !chat.waitingElsewhere
+                            && chat.canQueueMode && chat.hasComposerContent
+                        readonly property bool hasBesideBtn: chat.canRecord || showStopBeside
+                        readonly property real micRoom: hasBesideBtn ? aiTheme.control + toolGap : 0
                         readonly property real maxModelW: Math.max(0, width - attachBtn.width - reviewModeBox.width
                             - sendBtn.width - micRoom - 3 * toolGap)
+                        onShowStopBesideChanged: {
+                            if (!showStopBeside && chat.isShown
+                                    && (chat.phase !== "streaming" || stopBesideBtn.hovered || sendBtn.hovered))
+                                swapGuardTimer.restart()
+                            if (!showStopBeside && stopBesideBtn.activeFocus)
+                                chat.focusComposer()
+                        }
 
                         // A round or square button with one icon.
                         component ToolFace: Rectangle {
@@ -5140,8 +5685,8 @@ Item {
                             readonly property real shownEffortW: effortFits ? effortW : 0
                             readonly property real nameMaxW: Math.max(0, width - chrome - shownEffortW)
                             x: attachBtn.x + attachBtn.width + toolsRow.toolGap
-                            // Without the microphone its place goes to the name.
-                            width: Math.min(aiTheme.modelWidth + (chat.canRecord ? 0 : aiTheme.control + toolsRow.toolGap),
+                            // Without a button beside Send its place goes to the name.
+                            width: Math.min(aiTheme.modelWidth + (toolsRow.hasBesideBtn ? 0 : aiTheme.control + toolsRow.toolGap),
                                 toolsRow.maxModelW)
                             height: aiTheme.control
                             implicitWidth: width
@@ -5391,16 +5936,16 @@ Item {
                         T.Button {
                             id: micBtn
                             objectName: "aiMic"
-                            visible: chat.canRecord
+                            visible: chat.canRecord && !toolsRow.showStopBeside
                             x: sendBtn.x - toolsRow.toolGap - width
-                            width: chat.canRecord ? aiTheme.control : 0
+                            width: visible ? aiTheme.control : 0
                             height: aiTheme.control
                             padding: 0
                             topPadding: 0
                             bottomPadding: 0
                             leftPadding: 0
                             rightPadding: 0
-                            enabled: chat.micUsable
+                            enabled: chat.micUsable && visible
                             focusPolicy: Qt.StrongFocus
                             activeFocusOnTab: enabled && visible
                             Accessible.name: {
@@ -5422,12 +5967,68 @@ Item {
                                 }
                             }
                             property var pressKey: function (event) {
-                                if (!event.isAutoRepeat)
+                                if (!event.isAutoRepeat) {
+                                    chat.pressedOn = ""
                                     clicked()
+                                }
                             }
                             Keys.onReturnPressed: event => pressKey(event)
                             Keys.onEnterPressed: event => pressKey(event)
-                            onClicked: chat.startRecording()
+                            onPressed: chat.pressedOn = "mic"
+                            onCanceled: chat.pressedOn = ""
+                            onClicked: {
+                                const on = chat.pressedOn || (chat.micUsable ? "mic" : "")
+                                chat.pressedOn = ""
+                                if (on === "mic")
+                                    chat.startRecording()
+                            }
+                        }
+
+                        T.Button {
+                            id: stopBesideBtn
+                            objectName: "aiStopBeside"
+                            visible: toolsRow.showStopBeside
+                            x: sendBtn.x - toolsRow.toolGap - width
+                            width: visible ? aiTheme.control : 0
+                            height: aiTheme.control
+                            padding: 0
+                            topPadding: 0
+                            bottomPadding: 0
+                            leftPadding: 0
+                            rightPadding: 0
+                            enabled: visible && !chat.stopQueued
+                            hoverEnabled: true
+                            focusPolicy: Qt.StrongFocus
+                            activeFocusOnTab: enabled && visible
+                            Accessible.name: "Dừng trả lời"
+                            background: ToolFace {
+                                button: stopBesideBtn
+                                round: true
+                            }
+                            contentItem: Item {
+                                AiGlyph {
+                                    anchors.centerIn: parent
+                                    width: 20
+                                    name: "stop"
+                                    color: stopBesideBtn.enabled ? aiTheme.text : aiTheme.disabled
+                                }
+                            }
+                            property var pressKey: function (event) {
+                                if (!event.isAutoRepeat) {
+                                    chat.pressedOn = ""
+                                    clicked()
+                                }
+                            }
+                            Keys.onReturnPressed: event => pressKey(event)
+                            Keys.onEnterPressed: event => pressKey(event)
+                            onPressed: chat.pressedOn = "stop"
+                            onCanceled: chat.pressedOn = ""
+                            onClicked: {
+                                const on = chat.pressedOn || (toolsRow.showStopBeside ? "stop" : "")
+                                chat.pressedOn = ""
+                                if (on === "stop" && toolsRow.showStopBeside)
+                                    chat.requestStop()
+                            }
                         }
 
                         C.Button {
@@ -5437,6 +6038,8 @@ Item {
                             focusPolicy: Qt.TabFocus
                             hoverEnabled: true
                             readonly property bool showStopButton: chat.phase === "streaming" && !chat.waitingElsewhere
+                                && !(chat.canQueueMode && chat.hasComposerContent)
+                            onShowStopButtonChanged: if (!showStopButton && chat.isShown && hovered && chat.hasComposerContent) swapGuardTimer.restart()
                             x: toolsRow.width - width
                             width: aiTheme.control
                             height: aiTheme.control
@@ -5450,12 +6053,13 @@ Item {
                             opacity: 1
                             Accessible.name: showStopButton ? "Dừng trả lời" : enabled ? "Gửi" : "Chưa thể gửi"
                             enabled: (showStopButton && !chat.stopQueued)
+                                || (chat.canQueueMode && chat.hasComposerContent && !chat.morePending && !chat.shareNoticeOpen
+                                    && chat.requestQueue.length < chat.maxQueueSize && !chat.queueBlockedByPending)
                                 || (!chat.chatReadOnly && !chat.waitingElsewhere
                                     && (chat.chatAccess === "" || chat.chatAccess === "open")
                                     && !chat.sendLocked && !chat.morePending && !chat.recordingActive && chat.phase === "ready"
                                     && !chat.troubleLocks
-                                    && (composer.text.trim().length > 0 || chat.preedit.trim().length > 0
-                                        || chat.stagedCount > 0))
+                                    && chat.hasComposerContent)
                             background: ToolFace {
                                 button: sendBtn
                                 round: true
@@ -5490,11 +6094,17 @@ Item {
                             onClicked: {
                                 // A click with no press before it is taken as the screen is.
                                 const on = chat.pressedOn || (showStopButton ? "stop" : chat.screenPicture())
+                                const wasSend = !showStopButton
                                 chat.pressedOn = ""
-                                if (on !== "stop")
+                                if (on !== "stop") {
                                     chat.pressSend(on)
-                                else if (showStopButton)
+                                    // Queueing clears the composer and turns Send back into Stop:
+                                    // guard a second click even when the pointer did not hover first.
+                                    if (wasSend && showStopButton && chat.isShown)
+                                        swapGuardTimer.restart()
+                                } else if (showStopButton) {
                                     chat.requestStop()
+                                }
                             }
                         }
                     }

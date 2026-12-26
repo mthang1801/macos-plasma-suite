@@ -11,6 +11,8 @@ Item {
     property var sent: []
     property var turn: null
     property bool editing: false
+    property bool answering: false
+    property var queueRows: []
     readonly property string chatId: "a".repeat(32)
     readonly property string original: "Câu cũ đầu"
 
@@ -48,6 +50,17 @@ Item {
                 scene.editing = true
             } else if (req === "edit-end") {
                 scene.editing = false
+            } else if (req.startsWith("queue:")) {
+                const body = JSON.parse(req.slice(6))
+                scene.queueRows = scene.queueRows.concat([{ Token: body.Token, Text: body.Text, Files: (body.Items || []).length }])
+                v.Queue = scene.queueRows.slice()
+            } else if (req.startsWith("queue-drop:")) {
+                const tok = req.slice("queue-drop:".length)
+                const idx = scene.queueRows.findIndex(r => r.Token === tok)
+                const dropped = idx >= 0 ? scene.queueRows.splice(idx, 1)[0] : null
+                v.Queue = scene.queueRows.slice()
+                if (dropped)
+                    v.Dropped = { Token: dropped.Token, Text: dropped.Text }
             } else if (req.startsWith("turn:")) {
                 scene.turn = { Token: JSON.parse(req.slice(5)).Token, State: "sent" }
                 scene.editing = false
@@ -56,6 +69,11 @@ Item {
                 v.Editing = { Message: 2, Files: false }
                 if (req.startsWith("edit:"))
                     v.Editing.Text = scene.original
+            }
+            if (scene.answering) {
+                v.State = "streaming"
+                v.CanQueue = true
+                v.Live = scene.chatId
             }
             if (scene.turn)
                 v.Turn = scene.turn
@@ -85,7 +103,9 @@ Item {
             AiDraft.clear()
             scene.sent = []
             scene.turn = null
+            scene.answering = false
             scene.editing = false
+            scene.queueRows = []
             commits = 0
             tab.setSource("TrialChat.qml", { sessionBus: scene.fakeBus })
             chat = tab.item
@@ -307,6 +327,81 @@ Item {
                     compare(chat.historyOpen, false)
                 }
             }
+        }
+
+        function test_queue_data() {
+            return test_send_data().filter(d => !d.correction)
+        }
+
+        function test_queue(d) {
+            mode = d.method
+            scene.answering = true
+            scene.turn = { Token: "A", State: "sent" }
+            chat.pollNow()
+            tryCompare(chat, "phase", "streaming")
+            ime("Thời")
+            ime("", "Thời ")
+            if (d.end !== "committed")
+                ime("tiết")
+            if (d.end === "ime-commits-on-key")
+                ime("", "tiết")
+            if (d.how === "click")
+                mouseClick(find(chat, "aiSend"))
+            else
+                keyClick(d.how === "enter" ? Qt.Key_Return : Qt.Key_Enter)
+            compare(commits, d.end === "underlined" ? 1 : 0)
+            if (commits && mode !== "sync") {
+                compare(requests("queue:"), [])
+                compare(c.preeditText, "tiết")
+            } else {
+                compare(requests("queue:").length, 1)
+            }
+            settled()
+            compare(requests("queue:").length, 1)
+            const q = JSON.parse(requests("queue:")[0].slice(6))
+            compare(q.After, "A")
+            compare(q.Text, "Thời " + (d.end === "committed" ? "" : "tiết"))
+            compare(c.text + c.preeditText, "")
+            compare(requests("cancel").length, 0)
+            compare(turns(), [])
+            compare(findAll(chat, "queuedMessage", true).length, 1)
+            ime("mai")
+            compare(c.text + c.preeditText, "mai")
+        }
+
+        function test_queue_recover_preserves_preedit() {
+            mode = "never"
+            scene.answering = true
+            scene.turn = { Token: "A", State: "sent" }
+            chat.pollNow()
+            tryCompare(chat, "phase", "streaming")
+            ime("Tin")
+            ime("", "Tin ")
+            ime("một")
+            keyClick(Qt.Key_Return)
+            settled()
+            compare(findAll(chat, "queuedMessage", true).length, 1)
+
+            // Queue a second message, then lose helper while user has an underlined IME word.
+            ime("Tin")
+            ime("", "Tin ")
+            ime("hai")
+            keyClick(Qt.Key_Return)
+            settled()
+            compare(findAll(chat, "queuedMessage", true).length, 2)
+
+            ime("đang ")
+            ime("", "đang ")
+            ime("gõ")
+            compare(c.preeditText, "gõ")
+            chat.serviceChanged(false)
+            // Underlined word stays intact while composing; recovered texts prepend on commit.
+            compare(c.preeditText, "gõ")
+            compare(c.text, "đang ")
+            post("", "gõ")
+            tryCompare(c, "preeditText", "", 300)
+            tryCompare(c, "text", "Tin một\n\nTin hai\n\nđang gõ", 500)
+            compare(findAll(chat, "queuedMessage", true).length, 0)
         }
 
         function test_send_data() {

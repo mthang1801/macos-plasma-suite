@@ -14,6 +14,8 @@ Item {
     signal rateRequested(int message, string value)
     signal continueRequested()
     signal editRequested(int message)
+    signal queueCancelRequested(string token)
+    signal queueSendRequested()
     property bool canEdit: false
     property string placeholderTitle: ""
     property string placeholderText: ""
@@ -28,6 +30,18 @@ Item {
     property bool pendingTaken: false
     property bool pendingUnconfirmed: false
     readonly property bool hasPendingSend: pendingBody.length > 0
+    // Messages waiting in the broker queue for this conversation.
+    property var queuedItems: []
+    property bool queueHeld: false
+    property bool canSendQueue: false
+    property bool queueSendPending: false
+    property string openingQueueToken: ""
+    property var queueBusyTokens: []
+    readonly property bool hasQueued: Array.isArray(queuedItems) && queuedItems.length > 0
+    onQueuedItemsChanged: syncQueuedModel()
+    function isQueueBusy(token) {
+        return Array.isArray(queueBusyTokens) && queueBusyTokens.indexOf(String(token || "")) !== -1
+    }
     property bool awaitingWords: false
     property bool incompletePage: false
     property bool stopping: false
@@ -60,6 +74,21 @@ Item {
             scheduleTailLayout()
         }
         say("Đang gửi…", Accessible.Polite)
+    }
+
+    function showQueued() {
+        pendingEditRestore = null
+        if (blockModel.count === 0)
+            emptyFooterRetry = true
+        if (!followTail) {
+            if (transcript.footerItem)
+                transcript.footerItem.layoutQueued()
+            scrollToLatest()
+        } else {
+            needsLayoutPass = true
+            scheduleTailLayout()
+        }
+        say("Đang chờ gửi", Accessible.Polite)
     }
 
     // What lies under the panel and may be covered by a tip.
@@ -276,7 +305,7 @@ Item {
     property Item tipBtn: null
     property string tipText: ""
     property bool tipShown: false
-    readonly property bool isEmptyState: blockModel.count === 0 && !showPreviewHeader && !hasPendingSend && errorNotice.length === 0
+    readonly property bool isEmptyState: blockModel.count === 0 && !showPreviewHeader && !hasPendingSend && !hasQueued && errorNotice.length === 0
     // Measure at the available width, before the notice takes any height.
     readonly property real columnWidth: Math.max(0, width - theme.gutter)
     readonly property real emptyHeight: {
@@ -326,6 +355,46 @@ Item {
     property bool needsLayoutPass: false
 
     ListModel { id: blockModel }
+    // Persistent model keyed by token so polls never destroy active queue buttons.
+    ListModel { id: queuedModel }
+
+    function syncQueuedModel() {
+        const src = Array.isArray(queuedItems) ? queuedItems : []
+        const wanted = Object.create(null)
+        for (let i = 0; i < src.length; ++i) {
+            const tok = src[i] && src[i].token ? String(src[i].token) : ""
+            if (tok)
+                wanted[tok] = true
+        }
+        for (let i = queuedModel.count - 1; i >= 0; --i) {
+            if (!wanted[queuedModel.get(i).qToken])
+                queuedModel.remove(i)
+        }
+        for (let i = 0; i < src.length; ++i) {
+            const item = src[i] || {}
+            const tok = item.token ? String(item.token) : ""
+            const body = item.body ? String(item.body) : ""
+            const files = Number(item.files) || 0
+            let found = -1
+            for (let j = i; j < queuedModel.count; ++j) {
+                if (queuedModel.get(j).qToken === tok) {
+                    found = j
+                    break
+                }
+            }
+            if (found === -1) {
+                queuedModel.insert(i, { qToken: tok, qBody: body, qFiles: files })
+            } else {
+                if (found !== i)
+                    queuedModel.move(found, i, 1)
+                const cur = queuedModel.get(i)
+                if (cur.qBody !== body)
+                    queuedModel.setProperty(i, "qBody", body)
+                if (cur.qFiles !== files)
+                    queuedModel.setProperty(i, "qFiles", files)
+            }
+        }
+    }
 
     function parseNext(str) {
         if (typeof str !== "string" || str.length === 0)
@@ -783,7 +852,10 @@ Item {
             transcriptHost.forceActiveFocus(Qt.TabFocusReason)
     }
 
-    Component.onCompleted: refreshToday()
+    Component.onCompleted: {
+        refreshToday()
+        syncQueuedModel()
+    }
 
     onIsShownChanged: {
         if (isShown) {
@@ -1256,7 +1328,7 @@ Item {
     }
 
     function jumpToEnd() {
-        if (transcript.height <= 0 || (blockModel.count === 0 && !showPreviewHeader && !hasPendingSend && notice.length === 0 && errorNotice.length === 0))
+        if (transcript.height <= 0 || (blockModel.count === 0 && !showPreviewHeader && !hasPendingSend && !hasQueued && notice.length === 0 && errorNotice.length === 0))
             return
         autoScrolling = true
         if (needsLayoutPass) {
@@ -1312,6 +1384,12 @@ Item {
         pendingResetPlace = null
         resetEditedPending = false
         arrive()
+        if (transcript.footerItem) {
+            if (hasPendingSend)
+                transcript.footerItem.layoutPending()
+            if (hasQueued)
+                transcript.footerItem.layoutQueued()
+        }
         needsLayoutPass = true
         jumpToEnd()
         pruneCodeHolds()
@@ -2569,6 +2647,17 @@ Item {
             footer: Item {
                 id: transcriptFooter
                 function layoutPending() { pendingCol.forceLayout() }
+                function layoutQueued() {
+                    for (let i = 0; i < queuedRepeater.count; ++i) {
+                        const row = queuedRepeater.itemAt(i)
+                        if (row) {
+                            if (row.metaRow)
+                                row.metaRow.forceLayout()
+                            row.forceLayout()
+                        }
+                    }
+                    queuedCol.forceLayout()
+                }
                 width: transcript.width
                 readonly property real pendingTopGap: panel.hasPendingSend ? (panel.blockCount === 0 ? 0 : (panel.lastShowActions ? 24 : 12)) : 0
                 readonly property real pendingHeight: panel.hasPendingSend ? pendingCol.implicitHeight + pendingTopGap : 0
@@ -2576,12 +2665,14 @@ Item {
                 readonly property real bodyTop: previewCol.y + previewBody.y
                 readonly property real bodyHeight: panel.hasPreview ? previewBody.height : 0
                 readonly property real previewHeight: panel.showPreviewHeader ? previewCol.implicitHeight + previewTopGap : 0
-                readonly property real noticeTopGap: liveNoticeLoader.active && (panel.blockCount > 0 || panel.hasPendingSend || panel.showPreviewHeader) ? 12 : 0
+                readonly property real queuedTopGap: panel.hasQueued && (panel.blockCount > 0 || panel.hasPendingSend || panel.showPreviewHeader) ? 12 : 0
+                readonly property real queuedHeight: panel.hasQueued ? queuedCol.implicitHeight + queuedTopGap : 0
+                readonly property real noticeTopGap: liveNoticeLoader.active && (panel.blockCount > 0 || panel.hasPendingSend || panel.showPreviewHeader || panel.hasQueued) ? 12 : 0
                 readonly property real noticeHeight: liveNoticeLoader.active ? liveNoticeLoader.implicitHeight : 0
-                readonly property real tailPad: !liveNoticeLoader.active && (panel.blockCount > 0 || panel.hasPendingSend || panel.showPreviewHeader) ? panel.tailRoom : 0
-                height: pendingHeight + previewHeight + noticeTopGap + noticeHeight + tailPad
+                readonly property real tailPad: !liveNoticeLoader.active && (panel.blockCount > 0 || panel.hasPendingSend || panel.showPreviewHeader || panel.hasQueued) ? panel.tailRoom : 0
+                height: pendingHeight + previewHeight + queuedHeight + noticeTopGap + noticeHeight + tailPad
                 implicitHeight: height
-                visible: panel.hasPendingSend || panel.showPreviewHeader || liveNoticeLoader.active || tailPad > 0
+                visible: panel.hasPendingSend || panel.showPreviewHeader || panel.hasQueued || liveNoticeLoader.active || tailPad > 0
 
                 onHeightChanged: panel.scheduleTailLayout()
                 onYChanged: panel.scheduleTailLayout()
@@ -2709,11 +2800,136 @@ Item {
                     }
                 }
 
+                Column {
+                    id: queuedCol
+                    visible: panel.hasQueued
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.leftMargin: panel.theme.gap
+                    anchors.rightMargin: panel.theme.gutter
+                    y: transcriptFooter.pendingHeight + transcriptFooter.previewHeight + transcriptFooter.queuedTopGap
+                    spacing: panel.theme.gap
+                    readonly property real maxBubbleW: Math.floor(Math.max(0, width) * panel.theme.limit)
+
+                    Repeater {
+                        id: queuedRepeater
+                        model: queuedModel
+
+                        Column {
+                            id: qRow
+                            required property int index
+                            required property string qToken
+                            required property string qBody
+                            required property int qFiles
+                            readonly property alias metaRow: qMetaRow
+                            objectName: "queuedMessage"
+                            width: queuedCol.width
+                            spacing: 2
+                            readonly property string itemToken: qToken
+                            readonly property bool isOpening: panel.openingQueueToken.length > 0 && panel.openingQueueToken === itemToken
+                            readonly property bool isHeld: panel.queueHeld && !isOpening
+                            readonly property string statusText: isOpening ? "Đang gửi…" : (isHeld ? "Chưa gửi" : "Đang chờ gửi")
+                            readonly property string bodyText: qBody
+
+                            Rectangle {
+                                id: qBubble
+                                objectName: "queuedUserBubble"
+                                anchors.right: parent.right
+                                width: Math.min(queuedCol.maxBubbleW, Math.ceil(qBubbleText.implicitWidth) + 24)
+                                height: Math.ceil(qBubbleText.implicitHeight) + 16
+                                radius: panel.theme.round
+                                color: panel.theme.bubble
+                                border.width: 0
+
+                                Rectangle {
+                                    objectName: "userCornerPatch"
+                                    anchors.right: parent.right
+                                    anchors.bottom: parent.bottom
+                                    readonly property real effR: Math.min(parent.radius, parent.width / 2, parent.height / 2)
+                                    width: Math.min(effR + 4, Math.max(0, parent.width - effR))
+                                    height: Math.min(effR + 4, Math.max(0, parent.height - effR))
+                                    radius: panel.theme.corner
+                                    color: parent.color
+                                }
+
+                                Text {
+                                    id: qBubbleText
+                                    objectName: "queuedUserText"
+                                    x: 12
+                                    y: 8
+                                    width: Math.max(0, qBubble.width - 24)
+                                    text: qRow.bodyText
+                                    textFormat: Text.PlainText
+                                    wrapMode: Text.Wrap
+                                    font.family: panel.theme.sansFamily
+                                    font.pixelSize: panel.theme.bodySize
+                                    font.weight: Font.Normal
+                                    lineHeightMode: Text.FixedHeight
+                                    lineHeight: panel.theme.bodyLine
+                                    color: panel.theme.text
+                                }
+                            }
+
+                            Row {
+                                id: qMetaRow
+                                anchors.right: parent.right
+                                spacing: panel.theme.step
+
+                                Text {
+                                    id: qStatus
+                                    objectName: "queuedStatus"
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: qRow.statusText
+                                    textFormat: Text.PlainText
+                                    font.family: panel.theme.sansFamily
+                                    font.pixelSize: panel.theme.metaSize
+                                    font.weight: Font.Normal
+                                    lineHeightMode: Text.FixedHeight
+                                    lineHeight: panel.theme.metaLine
+                                    color: qRow.isHeld ? panel.theme.warning : panel.theme.secondary
+                                }
+
+                                AiAction {
+                                    id: qSendBtn
+                                    objectName: "queueSend"
+                                    visible: qRow.isHeld && qRow.index === 0
+                                    enabled: visible && panel.canSendQueue && !panel.queueSendPending
+                                    activeFocusOnTab: visible && enabled
+                                    theme: panel.theme
+                                    text: "Gửi"
+                                    sidePadding: 8
+                                    textSize: panel.theme.metaSize
+                                    textLine: panel.theme.metaLine
+                                    ink: enabled ? panel.theme.accent : panel.theme.disabled
+                                    onVisualFocusChanged: if (visualFocus) panel.ensureItemVisible(qRow)
+                                    onClicked: panel.queueSendRequested()
+                                }
+
+                                AiAction {
+                                    id: qCancelBtn
+                                    objectName: "queueCancel"
+                                    visible: !qRow.isOpening
+                                    enabled: visible && !panel.isQueueBusy(qRow.itemToken)
+                                    activeFocusOnTab: visible && enabled
+                                    theme: panel.theme
+                                    text: "Hủy"
+                                    sidePadding: 8
+                                    textSize: panel.theme.metaSize
+                                    textLine: panel.theme.metaLine
+                                    ink: enabled ? panel.theme.secondary : panel.theme.disabled
+                                    onVisualFocusChanged: if (visualFocus) panel.ensureItemVisible(qRow)
+                                    onClicked: if (qRow.itemToken.length > 0) panel.queueCancelRequested(qRow.itemToken)
+                                }
+                            }
+                        }
+                    }
+                }
+
                 Loader {
                     id: liveNoticeLoader
                     objectName: "liveNoticeLoader"
                     x: panel.theme.gap
-                    y: transcriptFooter.pendingHeight + transcriptFooter.previewHeight + transcriptFooter.noticeTopGap
+                    y: transcriptFooter.pendingHeight + transcriptFooter.previewHeight + transcriptFooter.queuedHeight + transcriptFooter.noticeTopGap
                     width: Math.max(0, transcriptFooter.width - panel.theme.gap - panel.theme.gutter)
                     active: panel.errorNotice.length > 0
                     sourceComponent: Component {

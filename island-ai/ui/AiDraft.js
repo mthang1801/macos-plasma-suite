@@ -4,6 +4,10 @@
 var drafts = Object.create(null)
 var aside = Object.create(null)
 var sent = null
+// Waiting messages queued behind a running answer. Never enter sent.
+var queued = []
+// Queued texts recovered while an input method is composing, applied on commit.
+var queueReturns = Object.create(null)
 // Lost turns waiting for their own page while another chat sends.
 var waiting = Object.create(null)
 // The draft of the conversation on screen, and the one the composer writes.
@@ -59,6 +63,8 @@ function emptyState() {
         drafts: Object.create(null),
         aside: Object.create(null),
         sent: null,
+        queued: [],
+        queueReturns: Object.create(null),
         waiting: Object.create(null),
         shownKey: "new",
         composerKey: "new",
@@ -75,6 +81,10 @@ function cloneState(st) {
         aside: Object.assign(Object.create(null), st.aside),
         waiting: Object.assign(Object.create(null), st.waiting),
         sent: st.sent ? Object.assign({}, st.sent) : null,
+        queued: (st.queued || []).map(q => Object.assign({}, q, {
+            names: Array.isArray(q.names) ? q.names.slice() : []
+        })),
+        queueReturns: Object.assign(Object.create(null), st.queueReturns),
         shownKey: st.shownKey,
         composerKey: st.composerKey,
         viewedChat: st.viewedChat,
@@ -118,10 +128,128 @@ function carry(st, from) {
     const pending = st.sent
     const onItsWay = pending && pending.key === from
     if (!(pending && pending.key === "new") && !(onItsWay && st.drafts["new"])) {
+        mergeKeyInto(st.queueReturns, from, "new")
         mergeKeyInto(st.drafts, from, "new")
         if (onItsWay)
             pending.key = "new"
     }
+}
+
+function queueDraftSlot(st, chat, view) {
+    if (chat)
+        return chat
+    const turn = st.sent
+    if (turn && turn.chat === "" && turn.state !== "sent" && turn.state !== "refused"
+            && (turn.view === view || !view || turn.state === "lost"))
+        return turn.key
+    return "new"
+}
+
+function sameQueueTarget(q, chat, view) {
+    return chat ? q.chat === chat : (q.chat === "" && (!q.view || !view || q.view === view))
+}
+
+function isPollZero(req) {
+    if (typeof req !== "string" || req.indexOf("poll:") !== 0)
+        return false
+    const raw = req.indexOf("poll:edit:") === 0 ? req.slice(10) : req.slice(5)
+    const parts = raw.split(":")
+    return parts.length >= 2 && parts[parts.length - 2] === "0" && parts[parts.length - 1] === "0"
+}
+
+function returnQueuedText(st, key, text, composing) {
+    if (!text)
+        return
+    const piece = { text: text, cursor: text.length }
+    if (composing && st.composerKey === key)
+        st.queueReturns[key] = mergeDrafts(st.queueReturns[key], piece)
+    else
+        st.drafts[key] = mergeDrafts(piece, st.drafts[key])
+}
+
+function recoverQueuedInto(st, predicate, composing) {
+    const kept = []
+    const groups = Object.create(null)
+    const order = []
+    for (let i = 0; i < st.queued.length; ++i) {
+        const q = st.queued[i]
+        if (!predicate(q)) {
+            kept.push(q)
+            continue
+        }
+        if (!q.text)
+            continue
+        const slot = queueDraftSlot(st, q.chat, q.view)
+        if (!groups[slot]) {
+            groups[slot] = { text: q.text, cursor: q.text.length }
+            order.push(slot)
+        } else {
+            groups[slot] = mergeDrafts(groups[slot], { text: q.text, cursor: q.text.length })
+        }
+    }
+    st.queued = kept
+    for (let i = 0; i < order.length; ++i)
+        returnQueuedText(st, order[i], groups[order[i]].text, composing)
+}
+
+function beginQueue(prev, token, text, chatId, run, names = [], options = {}) {
+    const next = cloneState(prev)
+    const chat = chatId || ""
+    const view = options.view !== undefined ? Number(options.view) : next.viewNo
+    const slot = queueDraftSlot(next, chat, view)
+    const draftEntry = next.drafts[slot]
+    if (!options.keepDraft && draftEntry && draftEntry.text === text)
+        delete next.drafts[slot]
+    const list = Array.isArray(names) ? names.slice() : []
+    next.queued.push({
+        token: String(token),
+        chat: chat,
+        view: view,
+        text: String(text || ""),
+        run: String(run || ""),
+        names: list,
+        files: options.files !== undefined ? Number(options.files) : list.length,
+        after: String(options.after || ""),
+        afterMsg: Number(options.afterMsg) || 0,
+        confirmed: Boolean(options.confirmed),
+        orphaned: false
+    })
+    return result(prev, next, Boolean(options.composing))
+}
+
+function abortQueue(prev, token, composing = false, restore = true) {
+    const next = cloneState(prev)
+    const tok = String(token || "")
+    if (restore)
+        recoverQueuedInto(next, q => q.token === tok, composing)
+    else
+        next.queued = next.queued.filter(q => q.token !== tok)
+    return result(prev, next, composing)
+}
+
+// Marks unconfirmed queue: calls whose tab closed so the next hydrated page can
+// settle them without duplicating a message the broker already sent.
+function orphanQueued(prev, token = "") {
+    const next = cloneState(prev)
+    const tok = String(token || "")
+    for (let i = 0; i < next.queued.length; ++i) {
+        const q = next.queued[i]
+        if (!q.confirmed && (!tok || q.token === tok))
+            q.orphaned = true
+    }
+    return result(prev, next, false)
+}
+
+function recoverQueued(prev, composing = false, keepRun = "") {
+    const next = cloneState(prev)
+    recoverQueuedInto(next, q => !keepRun || (q.run && q.run !== keepRun), composing)
+    return result(prev, next, composing)
+}
+
+function clearQueued(prev, composing = false) {
+    const next = cloneState(prev)
+    next.queued = []
+    return result(prev, next, composing)
 }
 
 function beginEdit(prev, chat, message, text) {
@@ -207,6 +335,7 @@ function settle(st, composing, targetChat = st.viewedChat) {
         restoreAside(st, turn.chat, false, true)
     else if (turn.edits && turn.state === "refused" && turn.chat && targetChat !== turn.chat)
         restoreAside(st, turn.chat, true, false)
+    mergeKeyInto(st.queueReturns, turn.key, to)
     mergeKeyInto(st.drafts, turn.key, to)
     st.sent = null
 }
@@ -281,7 +410,8 @@ function beginTurn(prev, token, text, chatId, after, options = {}) {
         const rawCursor = draft ? draft.cursor : text.length
         next.sent = { token: token, chat: chat, key: key, view: next.viewNo, text: text,
                       cursor: Math.min(rawCursor, text.length), after: after || 0,
-                      edits: edits, fromAside: fromAside, given: false, synthetic: !!options.synthetic }
+                      edits: edits, fromAside: fromAside, given: false, synthetic: !!options.synthetic,
+                      itemIds: Array.isArray(options.itemIds) ? options.itemIds.slice() : [] }
         // The turn owns this text until settlement. The earlier draft stays aside.
         if (!options.synthetic) {
             if (fromAside) {
@@ -356,7 +486,7 @@ function resolveDraftReply(prev, reply, req, firstReply, composing) {
     const hasView = s.View !== undefined && s.View !== null
     const view = hasView ? Number(s.View) : prev.viewNo
     const chat = s.Chat ? String(s.Chat) : (hasView ? "" : prev.viewedChat)
-    const extra = { shouldScroll: false, refusal: null, viewChanged: false, ignored: false }
+    const extra = { shouldScroll: false, refusal: null, viewChanged: false, ignored: false, startedQueued: null }
 
     if (!firstReply && hasView && prev.viewNo > 0 && view < prev.viewNo) {
         extra.ignored = true
@@ -376,6 +506,7 @@ function resolveDraftReply(prev, reply, req, firstReply, composing) {
         return Object.assign(result(prev, cleared, false), extra)
     }
 
+    const turnBefore = next.sent
     const turn = next.sent
     if (turn && (turn.state === "opening" || turn.state === "lost")) {
         const mine = Boolean(s.Turn) && String(s.Turn.Token) === turn.token
@@ -409,7 +540,146 @@ function resolveDraftReply(prev, reply, req, firstReply, composing) {
             turn.state = "refused"
         }
     }
+    const assignedChat = turnBefore && turnBefore.chat === "" && turnBefore.to ? turnBefore.to : ""
+    const assignedView = turnBefore ? turnBefore.view : 0
     settle(next, composing, hasView ? chat : next.viewedChat)
+
+    if (req === "logout" || s.State === "disconnected") {
+        next.queued = []
+    } else {
+        if (typeof s.Run === "string" && s.Run.length > 0)
+            recoverQueuedInto(next, q => q.run && q.run !== s.Run, composing)
+        if (hasView && prev.viewedChat === "" && chat !== "") {
+            for (let i = 0; i < next.queued.length; ++i) {
+                if (next.queued[i].chat === "" && (!next.queued[i].view || next.queued[i].view === view))
+                    next.queued[i].chat = chat
+            }
+        } else if (assignedChat) {
+            for (let i = 0; i < next.queued.length; ++i) {
+                if (next.queued[i].chat === "" && (!next.queued[i].view || !assignedView || next.queued[i].view === assignedView))
+                    next.queued[i].chat = assignedChat
+            }
+        } else if (s.Turn && s.Turn.State === "sent" && s.Live) {
+            const turnTok = String(s.Turn.Token || "")
+            for (let i = 0; i < next.queued.length; ++i) {
+                if (next.queued[i].chat === "" && turnTok && next.queued[i].after === turnTok)
+                    next.queued[i].chat = String(s.Live)
+            }
+        }
+        if (hasView && chat !== "" && Array.isArray(s.Queue)) {
+            const inQueue = Object.create(null)
+            for (let i = 0; i < s.Queue.length; ++i)
+                inQueue[String(s.Queue[i].Token)] = true
+            for (let i = 0; i < next.queued.length; ++i) {
+                if (next.queued[i].chat === "" && inQueue[next.queued[i].token])
+                    next.queued[i].chat = chat
+            }
+        }
+        if (s.Turn && s.Turn.Token) {
+            const tok = String(s.Turn.Token)
+            const tState = String(s.Turn.State || "")
+            const idx = next.queued.findIndex(q => q.token === tok)
+            if (idx >= 0) {
+                const q = next.queued[idx]
+                if (tState === "sent") {
+                    extra.startedQueued = q
+                    next.queued = next.queued.filter((entry, i) =>
+                        i !== idx && !(i < idx && sameQueueTarget(entry, q.chat, q.view)))
+                } else if (tState === "opening") {
+                    q.confirmed = true
+                    q.orphaned = false
+                    if (s.Run && !q.run)
+                        q.run = String(s.Run)
+                    next.queued = next.queued.filter((entry, i) =>
+                        !(i < idx && entry.confirmed && sameQueueTarget(entry, q.chat, q.view)))
+                } else if (tState === "refused" && s.QueueHeld === true) {
+                    q.confirmed = true
+                    q.orphaned = false
+                }
+            }
+        }
+        if (s.Dropped && typeof s.Dropped.Token === "string" && s.Dropped.Token.length > 0) {
+            const dTok = String(s.Dropped.Token)
+            const idx = next.queued.findIndex(q => q.token === dTok)
+            const entry = idx >= 0 ? next.queued[idx] : null
+            if (idx >= 0)
+                next.queued.splice(idx, 1)
+            const dropChat = entry ? entry.chat : (hasView ? chat : next.viewedChat)
+            const dropView = entry ? entry.view : (hasView ? view : next.viewNo)
+            const dropText = s.Dropped.Text !== undefined ? String(s.Dropped.Text) : (entry ? entry.text : "")
+            returnQueuedText(next, queueDraftSlot(next, dropChat, dropView), dropText, composing)
+        }
+        const targetChat = hasView ? chat : next.viewedChat
+        const targetView = hasView ? view : next.viewNo
+        let reqQueueToken = ""
+        if (String(req).indexOf("queue:") === 0) {
+            const raw = String(req).slice(6)
+            try {
+                const parsed = JSON.parse(raw)
+                reqQueueToken = parsed && parsed.Token ? String(parsed.Token) : ""
+            } catch (e) {
+                reqQueueToken = raw
+            }
+        }
+        const isPollReq = String(req).indexOf("poll:") === 0
+        const hasPage = typeof s.Next === "string" && /^\d+:\d+$/.test(s.Next)
+        if (Array.isArray(s.Queue)) {
+            const byToken = Object.create(null)
+            const others = []
+            for (let i = 0; i < next.queued.length; ++i) {
+                const q = next.queued[i]
+                byToken[q.token] = q
+                if (!sameQueueTarget(q, targetChat, targetView))
+                    others.push(q)
+            }
+            const seen = Object.create(null)
+            const synced = []
+            for (let i = 0; i < s.Queue.length; ++i) {
+                const row = s.Queue[i]
+                const tok = String(row.Token)
+                seen[tok] = true
+                const prevEntry = byToken[tok]
+                const text = (row.Text !== undefined && row.Text !== "") ? String(row.Text)
+                    : (prevEntry ? prevEntry.text : (row.Text !== undefined ? String(row.Text) : ""))
+                const files = row.Files !== undefined ? Number(row.Files)
+                    : (Array.isArray(row.Names) ? row.Names.length : (prevEntry ? prevEntry.files : 0))
+                const names = Array.isArray(row.Names) && row.Names.length > 0 ? row.Names.slice()
+                    : (files === 0 ? [] : (prevEntry ? prevEntry.names.slice() : []))
+                synced.push({
+                    token: tok,
+                    chat: targetChat,
+                    view: targetView,
+                    text: text,
+                    run: s.Run ? String(s.Run) : (prevEntry ? prevEntry.run : ""),
+                    names: names,
+                    files: files,
+                    after: prevEntry ? prevEntry.after : "",
+                    afterMsg: prevEntry ? (prevEntry.afterMsg || 0) : 0,
+                    confirmed: true,
+                    orphaned: false
+                })
+            }
+            // Keep optimistic entries awaiting their queue: reply and orphaned entries
+            // awaiting hydrated-page settlement.
+            for (let i = 0; i < next.queued.length; ++i) {
+                const q = next.queued[i]
+                if (sameQueueTarget(q, targetChat, targetView) && !q.confirmed && !seen[q.token]
+                        && (q.orphaned || q.token !== reqQueueToken))
+                    synced.push(q)
+            }
+            next.queued = others.concat(synced)
+        } else if (hasView && isPollReq && hasPage && s.CanQueue === true
+                && s.QueueHeld !== true && s.Dropped === undefined) {
+            // Broker panel.go always sends Queue on a non-empty 0:0/Reset poll when
+            // messages remain here, and never leaves unheld queued items with a finished
+            // non-live page containing new blocks. Never clear on unrelated status replies.
+            const fullPage = (isPollZero(req) && s.Next !== "0:0") || s.Reset === true
+            const quietProgress = s.State !== undefined && s.State !== "streaming" && s.State !== "connecting"
+                && Array.isArray(s.Blocks) && s.Blocks.length > 0
+            if (fullPage || quietProgress)
+                next.queued = next.queued.filter(q => !(q.confirmed && sameQueueTarget(q, targetChat, targetView)))
+        }
+    }
 
     const from = prev.viewedChat
     if (hasView && from && from !== chat && next.aside[from] && !next.waiting[from] && !(next.sent && next.sent.chat === from)) {
@@ -455,12 +725,19 @@ function finishComposing(prev) {
     if (next.carryFrom && next.viewedChat === "")
         carry(next, next.carryFrom)
     next.carryFrom = ""
+    for (const key of Object.keys(next.queueReturns)) {
+        const ret = next.queueReturns[key]
+        if (ret && ret.text)
+            next.drafts[key] = mergeDrafts(ret, next.drafts[key])
+    }
+    next.queueReturns = Object.create(null)
     return result(prev, next, false)
 }
 
 function exportState() {
-    return { drafts: drafts, aside: aside, sent: sent, waiting: waiting, shownKey: shownKey, composerKey: composerKey,
-             viewedChat: viewedChat, viewNo: viewNo, carryFrom: carryFrom, endAside: endAside }
+    return { drafts: drafts, aside: aside, sent: sent, queued: queued, queueReturns: queueReturns, waiting: waiting,
+             shownKey: shownKey, composerKey: composerKey, viewedChat: viewedChat, viewNo: viewNo,
+             carryFrom: carryFrom, endAside: endAside }
 }
 
 // Every transition works on a copy, so its result can be kept as it is.
@@ -469,6 +746,8 @@ function apply(res) {
     drafts = st.drafts
     aside = st.aside
     sent = st.sent
+    queued = st.queued || []
+    queueReturns = st.queueReturns || Object.create(null)
     waiting = st.waiting
     shownKey = st.shownKey
     composerKey = st.composerKey
@@ -477,6 +756,26 @@ function apply(res) {
     carryFrom = st.carryFrom
     endAside = st.endAside || null
     return res
+}
+
+function applyBeginQueue(token, text, chatId, run, names, options) {
+    return apply(beginQueue(exportState(), token, text, chatId, run, names, options))
+}
+
+function applyAbortQueue(token, composing = false, restore = true) {
+    return apply(abortQueue(exportState(), token, composing, restore))
+}
+
+function applyOrphanQueued(token = "") {
+    return apply(orphanQueued(exportState(), token))
+}
+
+function applyRecoverQueued(composing = false, keepRun = "") {
+    return apply(recoverQueued(exportState(), composing, keepRun))
+}
+
+function applyClearQueued(composing = false) {
+    return apply(clearQueued(exportState(), composing))
 }
 
 function applyBeginEdit(chat, message, text) {
@@ -584,6 +883,8 @@ function clearAll() {
     drafts = Object.create(null)
     aside = Object.create(null)
     sent = null
+    queued = []
+    queueReturns = Object.create(null)
     waiting = Object.create(null)
     shownKey = "new"
     composerKey = "new"
@@ -636,11 +937,16 @@ function dropDeleted(req) {
     if (req.indexOf("chat-delete-all") === 0) {
         if (sent && sent.chat)
             sent = null
+        queued = queued.filter(q => !q.chat)
         aside = Object.create(null)
         endAside = null
         for (const key of Object.keys(waiting)) {
             if (key)
                 delete waiting[key]
+        }
+        for (const key of Object.keys(queueReturns)) {
+            if (/^[0-9a-f]{32}$/.test(key))
+                delete queueReturns[key]
         }
         for (const key of Object.keys(drafts)) {
             if (/^[0-9a-f]{32}$/.test(key))
@@ -652,10 +958,12 @@ function dropDeleted(req) {
         for (const id of JSON.parse(req.slice("chat-delete:".length)).IDs) {
             if (sent && sent.chat === id)
                 sent = null
+            queued = queued.filter(q => q.chat !== id)
             if (endAside && endAside.chat === id)
                 endAside = null
             delete aside[id]
             delete waiting[id]
+            delete queueReturns[id]
             drop(String(id))
         }
     } catch (e) {
@@ -671,6 +979,53 @@ function deletionSent(chat, req) {
         else if (chat && chat.disposed === false)
             chat.tellRefusedDeletion()
         call.destroy()
+    }
+}
+
+// For a queue: call that may outlive its panel: reconcile acceptance, immediate start,
+// or broker refusal without duplicating an already-sent message.
+function queueSent(chat, req, errorPrefix, received) {
+    return function(call) {
+        if (chat && chat.disposed === false) {
+            received(call)
+            return
+        }
+        let tok = ""
+        try {
+            const parsed = JSON.parse(String(req).slice(6))
+            tok = parsed && parsed.Token ? String(parsed.Token) : ""
+        } catch (e) {
+        }
+        if (tok) {
+            const idx = queued.findIndex(q => q.token === tok)
+            if (idx >= 0) {
+                if (call && call.isError) {
+                    const errName = call.error && call.error.name !== undefined ? String(call.error.name) : ""
+                    // Defer to an already-mounted tab's hydrated settlement so its composer reloads cleanly.
+                    if (errorPrefix && errName.indexOf(errorPrefix) === 0 && onScreen.length === 0)
+                        applyAbortQueue(tok, false, true)
+                } else if (call) {
+                    try {
+                        const s = JSON.parse(String(call.value))
+                        if (s && s.Turn && String(s.Turn.Token) === tok && s.Turn.State === "sent") {
+                            applyAbortQueue(tok, false, false)
+                        } else if (s && ((Array.isArray(s.Queue) && s.Queue.some(r => r && String(r.Token) === tok))
+                                || (s.Turn && String(s.Turn.Token) === tok && s.Turn.State === "opening"))) {
+                            const q = queued[idx]
+                            queued[idx] = Object.assign({}, q, {
+                                confirmed: true,
+                                orphaned: false,
+                                run: s.Run ? String(s.Run) : q.run,
+                                chat: (s.Chat && !q.chat) ? String(s.Chat) : q.chat
+                            })
+                        }
+                    } catch (e) {
+                    }
+                }
+            }
+        }
+        if (call)
+            call.destroy()
     }
 }
 

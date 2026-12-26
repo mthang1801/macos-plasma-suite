@@ -4937,13 +4937,13 @@ Item {
 
         // Each numbered word must end up in exactly one place in its conversation.
         function test_message_conservation_data() {
-            return ["question", "edited", "equal", "mixed", "edit", "cancel edit"].map(tag => ({ tag: tag }))
+            return ["question", "edited", "equal", "mixed", "edit", "cancel edit", "queue", "queue mixed"].map(tag => ({ tag: tag }))
         }
 
         function test_message_conservation(d) {
             let seed = 91
             const random = n => (seed = seed * 48271 % 2147483647) % n
-            for (let run = 0; run < (d.tag === "mixed" ? 300 : 1); ++run) {
+            for (let run = 0; run < (d.tag === "mixed" ? 300 : (d.tag === "queue mixed" ? 120 : 1)); ++run) {
                 let st = AiDraft.emptyState()
                 let view = 1, chat = "", composing = false, lost = false
                 let pending = null, returned = false, edited = false
@@ -5007,7 +5007,194 @@ Item {
                     lost = Boolean(pending)
                 }
                 page()
-                if (d.tag === "edit" || d.tag === "cancel edit") {
+                if (d.tag === "queue") {
+                    chat = "a"
+                    page()
+                    const receive = (fields, req = "poll:0:0") => {
+                        st = AiDraft.resolveDraftReply(st, Object.assign({ View: view, Chat: chat,
+                            CanQueue: true, Run: "one" }, fields), req, false, composing).state
+                    }
+                    for (let word of ["B", "C", "D"]) {
+                        type(word)
+                        st = AiDraft.beginQueue(st, word, word, chat, "one", []).state
+                        compare(st.sent, null)
+                        compare(AiDraft.textAt(st, chat), "")
+                    }
+                    type("draft")
+                    receive({ QueueHeld: true, Queue: [{ Token: "B" }, { Token: "C" }, { Token: "D" }] })
+                    compare(st.queued.length, 3)
+                    // Unrelated ready statuses omitting Queue must never wipe confirmed queued messages.
+                    receive({ State: "ready" }, "chat-open:" + chat)
+                    compare(st.queued.length, 3)
+                    receive({ State: "ready" }, "poll:0:0")
+                    compare(st.queued.length, 3)
+                    receive({ State: "ready", Next: "2:0", Blocks: [] }, "poll:edit:" + view + ":2:0")
+                    compare(st.queued.length, 3)
+                    receive({ Turn: { Token: "B", State: "sent" } })
+                    record(chat, "B")
+                    composing = true
+                    receive({ Dropped: { Token: "C", Text: "C" } })
+                    compare(AiDraft.textAt(st, chat), "draft")
+                    type("word")
+                    end()
+                    compare(AiDraft.textAt(st, chat), "C\n\ndraft\n\nword")
+                    receive({ Run: "two" })
+                    compare(st.queued.length, 0)
+                    // Switch to a clean chat so E..J start with an empty composer draft.
+                    chat = "b"
+                    ++view
+                    page()
+                    // Multiple completed messages cleared by Turn naming the later one.
+                    for (let word of ["E", "F"]) {
+                        type(word)
+                        st = AiDraft.beginQueue(st, word, word, chat, "two", []).state
+                    }
+                    receive({ Run: "two", State: "streaming", Queue: [{ Token: "E" }, { Token: "F" }] })
+                    compare(st.queued.length, 2)
+                    receive({ Run: "two", State: "ready", Turn: { Token: "F", State: "sent" } })
+                    compare(st.queued.length, 0)
+                    record(chat, "E")
+                    record(chat, "F")
+                    // Explicit Queue:[] clears confirmed entries.
+                    type("G")
+                    st = AiDraft.beginQueue(st, "G", "G", chat, "two", []).state
+                    receive({ Run: "two", State: "streaming", Queue: [{ Token: "G" }] })
+                    receive({ Run: "two", State: "ready", Queue: [] })
+                    compare(st.queued.length, 0)
+                    record(chat, "G")
+                    // Reopened tab 0:0 page omitting Queue clears confirmed entries (panel.go sends Queue if non-empty).
+                    type("H")
+                    st = AiDraft.beginQueue(st, "H", "H", chat, "two", []).state
+                    receive({ Run: "two", State: "streaming", Queue: [{ Token: "H" }] })
+                    receive({ Run: "two", State: "ready", Next: "4:0", Blocks: [] }, "poll:edit:0:0")
+                    compare(st.queued.length, 0)
+                    record(chat, "H")
+                    // Hidden tab catching up after multiple completed messages plus another turn (Queue omitted).
+                    for (let word of ["I", "J"]) {
+                        type(word)
+                        st = AiDraft.beginQueue(st, word, word, chat, "two", []).state
+                    }
+                    receive({ Run: "two", State: "streaming", Queue: [{ Token: "I" }, { Token: "J" }] })
+                    receive({ Run: "two", State: "ready", Next: "8:0",
+                        Blocks: [{ ID: 5, Role: "user", Text: "I" }, { ID: 6, Role: "user", Text: "J" }] },
+                        "poll:edit:" + view + ":4:0")
+                    compare(st.queued.length, 0)
+                    record(chat, "I")
+                    record(chat, "J")
+                } else if (d.tag === "queue mixed") {
+                    let runTag = "run1"
+                    let brokerQueue = []
+                    let queueChat = ""
+                    let queueView = 0
+                    let held = false
+                    let openingHead = ""
+                    chat = "a"
+                    page()
+                    const receive = (fields, req = "poll:0:0") => {
+                        const msg = Object.assign({ View: view, Chat: chat, CanQueue: true, Run: runTag }, fields)
+                        if (held && brokerQueue.length > 0 && queueChat === chat && (queueChat !== "" || queueView === view))
+                            msg.QueueHeld = true
+                        st = AiDraft.resolveDraftReply(st, msg, req, false, composing).state
+                    }
+                    for (let step = 1; step <= 40; ++step) {
+                        const op = random(11)
+                        if (op < 2 && !composing) {
+                            type("w" + step)
+                        } else if (op === 2 && !composing) {
+                            composing = true
+                        } else if (op === 3 && composing) {
+                            type("ime" + step)
+                            end()
+                        } else if (op === 4 && !composing && brokerQueue.length < 5 && (brokerQueue.length === 0 || (queueChat === chat && (queueChat !== "" || queueView === view)))) {
+                            type("q" + step)
+                            const body = AiDraft.textAt(st, st.composerKey)
+                            const tok = "qt" + run + "-" + step
+                            st = AiDraft.beginQueue(st, tok, body, chat, runTag, [], { view: view }).state
+                            compare(st.sent, null)
+                            compare(AiDraft.textAt(st, st.composerKey), "")
+                            if (random(4) === 0) {
+                                // Simulated refusal restores text.
+                                st = AiDraft.abortQueue(st, tok, composing, true).state
+                            } else {
+                                if (brokerQueue.length === 0) {
+                                    queueChat = chat
+                                    queueView = view
+                                }
+                                brokerQueue.push({ token: tok, text: body, chat: chat, view: view })
+                                receive({ State: held ? "ready" : "streaming", Queue: brokerQueue.map(m => ({ Token: m.token })) }, "queue:" + tok)
+                            }
+                        } else if (op === 5 && brokerQueue.length > 0 && queueChat === chat && (queueChat !== "" || queueView === view)) {
+                            // Start head (either opening->sent or opening->refused->held).
+                            const head = brokerQueue[0]
+                            if (random(3) === 0) {
+                                openingHead = head.token
+                                receive({ State: "connecting", Turn: { Token: head.token, State: "opening" } })
+                                held = true
+                                openingHead = ""
+                                receive({ State: "ready", QueueHeld: true, Turn: { Token: head.token, State: "refused", Reason: "cancelled" } })
+                            } else {
+                                brokerQueue.shift()
+                                if (brokerQueue.length === 0)
+                                    held = false
+                                openingHead = ""
+                                receive({ State: "streaming", Turn: { Token: head.token, State: "sent" }, Queue: brokerQueue.map(m => ({ Token: m.token })) })
+                                record(head.chat || "new", head.text)
+                            }
+                        } else if (op === 6 && brokerQueue.length > 0 && queueChat === chat && (queueChat !== "" || queueView === view)) {
+                            // Drop a waiting entry.
+                            const idx = random(brokerQueue.length)
+                            const victim = brokerQueue.splice(idx, 1)[0]
+                            if (brokerQueue.length === 0)
+                                held = false
+                            receive({ State: held ? "ready" : "streaming", Dropped: { Token: victim.token, Text: victim.text }, Queue: brokerQueue.map(m => ({ Token: m.token })) }, "queue-drop:" + victim.token)
+                        } else if (op === 7 && brokerQueue.length > 0) {
+                            // Hold queue.
+                            held = true
+                            receive({ State: "ready" })
+                        } else if (op === 8) {
+                            // Helper gone (new Run): recovers every queued entry to its own chat.
+                            runTag = "run" + (step + 1)
+                            brokerQueue = []
+                            held = false
+                            openingHead = ""
+                            receive({ State: "ready" })
+                            compare(st.queued.length, 0)
+                        } else if (op === 9) {
+                            // Switch conversation without losing queued messages.
+                            chat = chat === "a" ? "b" : "a"
+                            ++view
+                            receive({ State: (brokerQueue.length > 0 && !held) ? "streaming" : "ready" }, "chat-open:" + chat)
+                        } else if (op === 10 && brokerQueue.length === 0 && !composing && !AiDraft.textAt(st, "new")) {
+                            // Brand-new chat gets its ID after a message is queued on it.
+                            chat = ""
+                            ++view
+                            receive({ State: "ready" }, "chat-new")
+                            const w = "newq" + step
+                            type(w)
+                            const tok = "nt" + run + "-" + step
+                            st = AiDraft.beginQueue(st, tok, w, "", runTag, [], { view: view }).state
+                            brokerQueue.push({ token: tok, text: w, chat: "", view: view })
+                            queueChat = ""
+                            queueView = view
+                            receive({ State: "connecting", Queue: [{ Token: tok }] }, "queue:" + tok)
+                            // Helper assigns ID "c" on same view.
+                            const assigned = "c"
+                            for (let i = 0; i < expected.length; ++i) {
+                                if (expected[i] === "new/" + w)
+                                    expected[i] = assigned + "/" + w
+                            }
+                            chat = assigned
+                            queueChat = assigned
+                            brokerQueue[0].chat = assigned
+                            receive({ State: "streaming" })
+                            compare(st.queued[0].chat, assigned)
+                        }
+                    }
+                    // Helper gone at the end recovers all remaining queued messages to their chats.
+                    end()
+                    st = AiDraft.recoverQueued(st, false).state
+                    compare(st.queued.length, 0)
+                } else if (d.tag === "edit" || d.tag === "cancel edit") {
                     chat = "a"
                     page()
                     type("draft")
