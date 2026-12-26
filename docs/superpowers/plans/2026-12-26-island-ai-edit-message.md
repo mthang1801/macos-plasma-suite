@@ -18,7 +18,7 @@
 - Starts after the round "Enter, delay, running Markdown" is reviewed and merged into the branch: same files.
 
 ## Review focus
-- Edit a message, then the CLI refuses or dies before taking it: text in the composer, edit still on, no mark, files put aside not lost.
+- Edit a message, then the CLI refuses it or it cannot be written to the CLI: text in the composer, edit still on, no mark, files put aside not lost.
 - Press the pencil of another message while editing one: the first draft put aside is kept, not the half-edited text.
 - Leave the conversation, start a new one, delete it, or sign out while editing: no text of one conversation lands in another.
 - The helper ends while editing: the text in the composer stays as a draft; the text put aside comes back under it, not lost.
@@ -33,7 +33,7 @@
 ### Task 2: helper
 **Files:** `internal/broker/history.go`, `compose.go`, `panel.go`, dispatch, their tests.
 **Consumes:** `BeginEdit`, `Message.Edited`.
-**Produces:** requests `edit:{"Chat":string,"Message":int}` and `edit-end`; view field `Editing *struct{ Message int; Text string; Files bool }` (`omitempty`; `Text` only in the reply to `edit:`); `trialBlock.Edited bool` (`omitempty`) and `trialBlock.Editable bool` (`omitempty`, on the last block of a sent message with text, of a conversation that takes messages).
+**Produces:** requests `edit:{"Chat":string,"Message":int}` and `edit-end`; view field `Editing *struct{ Message int; Text string; Files bool }` (`omitempty`; `Text` only in the reply to `edit:`); `trialBlock.Edited bool` (`omitempty`) and `trialBlock.Editable bool` (`omitempty`, on the last block of a sent message with text: it never changes); view field `CanEdit bool` (`omitempty`, only in answers to `poll:edit:`): the conversation takes edits now. The pencil shows where both are true. `turn:` carries `Edits int`; if it is not the message being edited (0 when none), the turn is refused and the edit stays.
 Rules: `edit:` refuses (`InvalidEdit`) another conversation than the shown one, an unknown message, one without text, a locked or archived conversation. It moves the staged files aside; a second `edit:` changes the message and keeps what is aside. `edit-end`, and every change of the conversation, puts them back. A turn taken while editing calls `BeginEdit`, marks the old block, ends the edit and puts the files back once the new message has gone out; a refused turn leaves the edit as it was. A message that moves to a new run of the CLI keeps its `edits`. `BeginEdit` answers `ErrInvalid` also where the conversation is gone or was changed from outside, which `mayHaveChanged` takes for "nothing changed": the list is refreshed after any refused edit.
 - [ ] Tests: `TestEditTakesTheTextAsTyped`, `TestEditPutsFilesAside`, `TestSecondEditKeepsWhatIsAside`, `TestRefusedEditLeavesNoMark`, `TestEditIsOneTurn`, `TestLeavingEndsTheEdit` (open another, new, carry, delete, sign out), `TestEditRefusals`, `TestMarkReachesAPageAlreadyShown` (cursor of a page read before the edit).
 - [ ] RED, then code, then green with `-race`.
