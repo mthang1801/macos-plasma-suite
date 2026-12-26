@@ -1996,3 +1996,34 @@ func TestExportUnsentEdit(t *testing.T) {
 		}
 	}
 }
+
+func TestExportEditInterruptedByLaterQuestion(t *testing.T) {
+	dir, c := t.TempDir(), newClock()
+	s := open(t, dir, c)
+	chat, q := ask(t, s, "", "first")
+	reply(t, s, chat, "ok")
+	if _, _, err := s.BeginEdit(chat, "m", "", "replacement", nil, q); err != nil {
+		t.Fatal(err)
+	}
+	closeStore(t, s)
+	s = open(t, dir, c)
+	ask(t, s, chat, "later")
+	check := func(format, body string) {
+		t.Helper()
+		if !strings.Contains(body, "\nfirst\n\n*Đã sửa.*\n") || strings.Count(body, "*Đã sửa.*") != 1 {
+			t.Fatalf("%s lost edit: %q", format, body)
+		}
+	}
+	check("md", exportedMarkdown(t, s, chat))
+	path := filepath.Join(t.TempDir(), "out.zip")
+	if r, err := s.ExportZip(t.Context(), nil, path, nil); err != nil || r.Damaged != 0 {
+		t.Fatal(r, err)
+	}
+	entries := readZip(t, path)
+	if len(entries) != 1 {
+		t.Fatal(len(entries))
+	}
+	for _, e := range entries {
+		check("zip", e.body)
+	}
+}

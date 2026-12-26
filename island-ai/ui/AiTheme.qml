@@ -96,6 +96,7 @@ QtObject {
     readonly property int labelLine: 20
     readonly property int metaSize: 12
     readonly property int metaLine: 18
+    readonly property int editedLine: 16
     readonly property int monoSize: 13
     readonly property int monoLine: 20
 }

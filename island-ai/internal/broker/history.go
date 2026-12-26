@@ -439,6 +439,9 @@ func (t *Broker) beginEdit(raw string) (string, *dbus.Error) {
 	if t.editing == nil {
 		t.aside, t.staged = t.staged, nil
 		t.asideThrough = t.readSeq
+		if t.view.VoiceNotice == "audio" && t.view.Recording == nil && slices.ContainsFunc(t.aside, isClip) {
+			t.view.VoiceNotice = ""
+		}
 		t.rebuildItemsLocked()
 	}
 	t.editing = &editView{Message: m.ID, Files: len(m.Items) > 0, wasEdited: m.Edited}

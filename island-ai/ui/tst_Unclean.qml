@@ -37,7 +37,7 @@ Item {
         const blocks = state.Blocks || []
         delete state.Blocks
         if (verb === "poll") {
-            const parts = req.slice(5).split(":")
+            const parts = req.replace(/^poll:(?:edit:)?/, "").split(":")
             const from = parts.length === 3 && Number(parts[0]) !== state.View ? 0 : Number(parts[parts.length - 2])
             state.Next = blocks.length + ":0"
             state.More = false

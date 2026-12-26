@@ -220,6 +220,273 @@ Item {
             })
         }
 
+        function editingState() {
+            const st = AiDraft.resolveDraftReply(AiDraft.emptyState(), { View: 1, Chat: "a" }, "poll", true, false).state
+            st.drafts.a = { text: "draft", cursor: 2 }
+            return AiDraft.beginEdit(st, "a", 2, "old").state
+        }
+
+        function test_edit_switch_and_cancel() {
+            const first = editingState()
+            first.drafts.a.text = "half"
+            const st = AiDraft.beginEdit(first, "a", 7, "next").state
+            compare(first.aside.a.message, 2)
+            compare(st.aside.a, { message: 7, text: "draft", cursor: 2 })
+            compare(st.drafts.a, { text: "next", cursor: 4 })
+            compare(AiDraft.endEdit(st, "a", false).state.drafts.a, { text: "draft", cursor: 2 })
+            compare(AiDraft.endEdit(st, "a", true).state.drafts.a.text, "next\n\ndraft")
+        }
+
+        function test_edit_turn_data() {
+            return ["question", "refused", "lost", "waiting", "sent"].map(tag => ({tag: tag}))
+        }
+
+        function test_edit_turn(d) {
+            let st = AiDraft.beginTurn(editingState(), "t", "old", "a").state
+            verify(!st.drafts.a)
+            compare(st.aside.a.text, "draft")
+            compare(st.sent.edits, 2)
+            if (d.tag === "question") {
+                st = AiDraft.abortTurn(st, false, true).state
+                compare(st.sent.edits, 2)
+                st = AiDraft.abortTurn(st, false).state
+            } else if (d.tag === "lost" || d.tag === "waiting") {
+                st = AiDraft.loseTurn(st, false).state
+                if (d.tag === "waiting") {
+                    st = AiDraft.resolveDraftReply(st, { View: 2, Chat: "b" }, "poll", false, false).state
+                    st = AiDraft.beginTurn(st, "b", "other", "b").state
+                    compare(st.waiting.a.edits, 2)
+                    st = AiDraft.abortTurn(st, false).state
+                    st = AiDraft.resolveDraftReply(st, { View: 3, Chat: "a" }, "poll", false, false).state
+                }
+                st = AiDraft.settleLost(st, false, false).state
+            } else {
+                st = AiDraft.resolveDraftReply(st, { View: 1, Chat: "a", Turn: { Token: "t", State: d.tag } }, "turn:", false, false).state
+            }
+            compare(st.sent, null)
+            if (d.tag === "sent") {
+                verify(!st.aside.a)
+                compare(st.drafts.a, { text: "draft", cursor: 2 })
+            } else {
+                compare(st.aside.a.message, 2)
+                compare(st.drafts.a.text, "old")
+            }
+        }
+
+        function test_delete_open_turn_data() {
+            return ["chat-delete:", "chat-delete-all"].map(tag => ({tag: tag}))
+        }
+
+        function test_delete_open_turn(d) {
+            const id = "a".repeat(32)
+            AiDraft.applyBeginTurn("t", "gone", id)
+            AiDraft.dropDeleted(d.tag + JSON.stringify({IDs: [id]}))
+            compare(AiDraft.sent, null)
+            AiDraft.apply(AiDraft.beginEdit(AiDraft.exportState(), id, 2, "gone"))
+            AiDraft.dropDeleted(d.tag + JSON.stringify({IDs: [id]}))
+            verify(!AiDraft.aside[id])
+            verify(!AiDraft.get(id).text)
+        }
+
+        function test_edit_leaving() {
+            const st = editingState()
+            for (const verb of ["chat-open:b", "chat-new", "chat-carry"]) {
+                const left = AiDraft.resolveDraftReply(st, {View: 2, Chat: verb === "chat-open:b" ? "b" : ""}, verb, false, false).state
+                compare(Object.keys(left.aside), [])
+                compare(left.drafts.a.text, "draft")
+                compare(AiDraft.textAt(left, left.composerKey), "")
+            }
+            const closed = AiDraft.resolveDraftReply(st, {State: "closed"}, "logout", false, false).state
+            compare(Object.keys(closed.aside), [])
+            compare(Object.keys(closed.drafts), [])
+        }
+
+        function test_edit_composing_preserves_aside() {
+            // Leaving a conversation while an IME composes must not clobber the aside draft.
+            let res = AiDraft.resolveDraftReply(editingState(), { View: 2, Chat: "b" }, "chat-open:b", false, true)
+            compare(res.composerKey, "a")
+            compare(res.loadComposer, false)
+            // IME finishes typing in the old composer before switching.
+            res.state.drafts.a = { text: "old ime", cursor: 7 }
+            const done = AiDraft.finishComposing(res.state)
+            compare(done.composerKey, "b")
+            compare(done.state.drafts.a, { text: "draft", cursor: 2 })
+            compare(Object.keys(done.state.aside), [])
+
+            // Ending an edit on helper loss while composing keeps the committed word above the aside draft.
+            let lost = AiDraft.endEdit(editingState(), "a", true, true)
+            compare(lost.loadComposer, false)
+            lost.state.drafts.a = { text: "old ime", cursor: 7 }
+            const merged = AiDraft.finishComposing(lost.state)
+            compare(merged.loadComposer, true)
+            compare(merged.state.drafts.a.text, "old ime\n\ndraft")
+            compare(Object.keys(merged.state.aside), [])
+        }
+
+        function test_edit_refused_after_leaving_restores_aside() {
+            let st = AiDraft.beginTurn(editingState(), "t", "old", "a").state
+            st = AiDraft.resolveDraftReply(st, { View: 2, Chat: "b", Turn: { Token: "t", State: "opening" } }, "chat-open:b", false, false).state
+            compare(st.aside.a.text, "draft")
+            st = AiDraft.resolveDraftReply(st, { View: 2, Chat: "b", Turn: { Token: "t", State: "refused", Reason: "start" } }, "poll", false, false).state
+            compare(st.sent, null)
+            compare(Object.keys(st.aside), [])
+            compare(st.drafts.a.text, "old\n\ndraft")
+        }
+
+        function test_edit_sent_lost_reply_returns_draft_once() {
+            for (const typed of [false, true]) {
+                let st = AiDraft.beginTurn(editingState(), "t", "old", "a").state
+                if (typed)
+                    st.drafts.a = { text: "after", cursor: 5 }
+                st = AiDraft.loseTurn(st, false).state
+                compare(st.sent.state, "lost")
+                compare(st.aside.a.text, "draft")
+                // Settling while composing waits; finishing restores aside exactly once.
+                st = AiDraft.settleLost(st, true, true).state
+                compare(st.aside.a.text, "draft")
+                const done = AiDraft.finishComposing(st)
+                compare(done.state.sent, null)
+                compare(Object.keys(done.state.aside), [])
+                compare(done.state.drafts.a.text, typed ? "draft\n\nafter" : "draft")
+            }
+        }
+
+        function test_edit_synthetic_and_note_files() {
+            const st = AiDraft.beginTurn(editingState(), "t", "Tiếp tục", "a", 0, { synthetic: true }).state
+            compare(st.sent.edits, 0)
+            AiDraft.clear()
+            AiDraft.noteFiles({ View: 1, Chat: "a", Items: [{ ID: "1" }] })
+            verify(AiDraft.hasFilesElsewhere("b"))
+            // Files put aside by the broker during editing still belong to chat "a".
+            AiDraft.noteFiles({ View: 1, Chat: "a", Items: [], Editing: { Message: 2, Files: false } })
+            verify(AiDraft.hasFilesElsewhere("b"))
+            AiDraft.noteFiles({ View: 1, Chat: "a", Items: [] })
+            verify(!AiDraft.hasFilesElsewhere("b"))
+        }
+
+        function test_refused_non_edit_turn_returns_to_aside() {
+            // A second copy that does not know of the edit yet sends its draft without Edits:
+            // the correction stays in drafts, and refusal puts the non-edit text back in aside.
+            let st = editingState()
+            st.drafts.a = { text: "câu sửa", cursor: 7 }
+            let res = AiDraft.beginTurn(st, "t-b", "draft", "a", 0, { edits: 0 })
+            st = res.state
+            compare(st.sent.edits, 0)
+            compare(st.sent.text, "draft")
+            compare(st.drafts.a, { text: "câu sửa", cursor: 7 })
+            compare(st.aside.a, { message: 2, text: "", cursor: 0 })
+            compare(res.loadComposer, false)
+
+            res = AiDraft.abortTurn(st, false)
+            st = res.state
+            compare(st.sent, null)
+            compare(st.drafts.a, { text: "câu sửa", cursor: 7 })
+            compare(st.aside.a, { message: 2, text: "draft", cursor: 2 })
+
+            // If aside already held different text, refusal merges instead of dropping either.
+            let st2 = editingState()
+            st2.drafts.a = { text: "câu sửa", cursor: 7 }
+            st2 = AiDraft.beginTurn(st2, "t-b2", "khác", "a", 0, { edits: 0 }).state
+            compare(st2.aside.a.text, "draft")
+            st2 = AiDraft.abortTurn(st2, false).state
+            compare(st2.drafts.a, { text: "câu sửa", cursor: 7 })
+            compare(st2.aside.a.text, "khác\n\ndraft")
+
+            // Even with an empty correction and a lost turn, giveBack must not write non-edit text into drafts.
+            let st3 = editingState()
+            delete st3.drafts.a
+            st3 = AiDraft.beginTurn(st3, "t-b3", "draft", "a", 0, { edits: 0 }).state
+            st3 = AiDraft.loseTurn(st3, false).state
+            verify(!st3.drafts.a)
+            st3 = AiDraft.settleLost(st3, false, false).state
+            verify(!st3.drafts.a)
+            compare(st3.aside.a, { message: 2, text: "draft", cursor: 2 })
+        }
+
+        function test_begin_turn_from_aside_flag() {
+            // C-1a: edits === 0 with aside present, but sent text came from drafts[chat] (not aside):
+            // fromAside must be false so drafts[chat] clears and typing during the turn stays in drafts[chat].
+            let st = editingState()
+            st.drafts.a = { text: "sửa", cursor: 3 }
+            let res = AiDraft.beginTurn(st, "t-draft", "sửa", "a", 0, { edits: 0 })
+            st = res.state
+            compare(st.sent.fromAside, false, "text matching drafts[chat] (not aside) must not set fromAside")
+            compare(res.loadComposer, true)
+            verify(!st.drafts.a, "drafts[chat] must clear when sent text came from drafts[chat]")
+            compare(st.aside.a, { message: 2, text: "draft", cursor: 2 })
+
+            // Typing while open goes to drafts[chat]; after sent + endEdit -> typed text then aside draft.
+            st.drafts.a = { text: " VIET THEM", cursor: 10 }
+            st = AiDraft.resolveDraftReply(st, { View: 1, Chat: "a", Turn: { Token: "t-draft", State: "sent" } }, "turn:", false, false).state
+            compare(st.sent, null)
+            compare(st.drafts.a.text, " VIET THEM")
+            st = AiDraft.endEdit(st, "a", true, false).state
+            compare(st.drafts.a.text, " VIET THEM\n\ndraft")
+
+            // On lost turn with empty drafts[chat], giveBack returns "sửa" because fromAside is false.
+            let lostSt = editingState()
+            lostSt.drafts.a = { text: "sửa", cursor: 3 }
+            lostSt = AiDraft.beginTurn(lostSt, "t-lost", "sửa", "a", 0, { edits: 0 }).state
+            compare(lostSt.sent.fromAside, false)
+            lostSt = AiDraft.loseTurn(lostSt, false).state
+            compare(lostSt.drafts.a.text, "sửa")
+            compare(lostSt.sent.given, true)
+
+            // On refusal with typed text, settle merges into drafts[chat] (not aside).
+            let refSt = editingState()
+            refSt.drafts.a = { text: "sửa", cursor: 3 }
+            refSt = AiDraft.beginTurn(refSt, "t-ref", "sửa", "a", 0, { edits: 0 }).state
+            refSt.drafts.a = { text: " thêm", cursor: 5 }
+            refSt = AiDraft.abortTurn(refSt, false).state
+            compare(refSt.drafts.a.text, "sửa\n\n thêm")
+            compare(refSt.aside.a.text, "draft")
+
+            // When text really came from aside (aside.text === text OR drafts[chat].text !== text):
+            // fromAside is true across refused, question, sent, lost0, lost1 (tst_ZSix test_e_pure).
+            const checkAsideCase = (own, sentText, end) => {
+                let s = AiDraft.resolveDraftReply(AiDraft.emptyState(), { View: 1, Chat: "x" }, "poll", true, false).state
+                if (own)
+                    s.drafts.x = { text: own, cursor: 1 }
+                s = AiDraft.beginEdit(s, "x", 2, "sửa").state
+                s = AiDraft.beginTurn(s, "t1", sentText, "x", 0, { edits: 0 }).state
+                compare(s.sent.fromAside, true, JSON.stringify([own, sentText, end]))
+                compare(s.drafts.x.text, "sửa")
+                if (end === "refused") {
+                    s = AiDraft.abortTurn(s, false, false).state
+                } else if (end === "question") {
+                    s = AiDraft.abortTurn(s, false, true).state
+                    s = AiDraft.abortTurn(s, false, false).state
+                } else if (end === "sent" || end === "rrefused") {
+                    s = AiDraft.resolveDraftReply(s, { View: 1, Chat: "x", Turn: { Token: "t1", State: end === "sent" ? "sent" : "refused" } }, "poll:", false, false).state
+                } else {
+                    s = AiDraft.loseTurn(s, false, true).state
+                    s = AiDraft.settleLost(s, end === "lost1", false).state
+                }
+                compare(s.sent, null)
+                compare(s.drafts.x.text, "sửa")
+                const restored = AiDraft.endEdit(s, "x", true, false).state
+                verify(restored.drafts.x.text.indexOf("sửa") !== -1)
+                if (end !== "sent" && end !== "lost1")
+                    verify(restored.drafts.x.text.indexOf(sentText) !== -1, JSON.stringify([own, sentText, end, restored.drafts.x]))
+                if (own && own !== sentText)
+                    verify(restored.drafts.x.text.indexOf(own) !== -1, JSON.stringify([own, sentText, end, restored.drafts.x]))
+            }
+            for (const e of ["refused", "question", "sent", "rrefused", "lost0", "lost1"]) {
+                checkAsideCase("own", "own", e)
+                checkAsideCase("own two", "own", e)
+                checkAsideCase("", "own", e)
+                checkAsideCase("sửa", "sửa", e)
+            }
+
+            // Stale send whose text does not match drafts[chat] must not wipe drafts[chat].
+            let stale = AiDraft.resolveDraftReply(AiDraft.emptyState(), { View: 1, Chat: "a" }, "poll", true, false).state
+            stale.drafts.a = { text: "nháp", cursor: 4 }
+            stale = AiDraft.beginTurn(stale, "t-stale", "câu sửa", "a", 0, { edits: 2 }).state
+            compare(stale.drafts.a.text, "nháp")
+            stale = AiDraft.abortTurn(stale, false).state
+            compare(stale.drafts.a.text, "câu sửa\n\nnháp")
+        }
+
         function test_draft_survives_reload() {
             let chat = loadChat(false)
             let composer = findComposer(chat, [])
@@ -729,7 +996,7 @@ Item {
             compare(scene.sentRequests.length, 1, "only the poll should be sent so far")
             scene.flushHeldReplies()
             compare(scene.sentRequests.length, 2, "cancel must be sent immediately after the pending poll")
-            compare(scene.sentRequests[0], "poll:0:0")
+            compare(scene.sentRequests[0], "poll:edit:0:0")
             compare(scene.sentRequests[1], "cancel")
             scene.flushHeldReplies()
             compare(chat.pending, false)
@@ -752,7 +1019,7 @@ Item {
             compare(chat.enqueue("poll:0:0"), false, "polls must never enter the queue")
             compare(chat.enqueue("detach:a"), true, "user action during pending poll must be queued")
             compare(scene.sentRequests.length, 1)
-            compare(scene.sentRequests[0], "poll:0:0")
+            compare(scene.sentRequests[0], "poll:edit:0:0")
 
             scene.flushHeldReplies()
             compare(scene.sentRequests.length, 2, "queued action must be sent right after the poll reply")
@@ -790,7 +1057,7 @@ Item {
 
             compare(chat.pending, false)
             compare(scene.sentRequests, [
-                "poll:0:0",
+                "poll:edit:0:0",
                 "detach:1",
                 "find:abc",
                 "detach:2",
@@ -831,7 +1098,7 @@ Item {
             compare(chat.enqueue("logout"), true)
             compare(chat.enqueue("detach:after-logout"), true)
             scene.flushHeldReplies()
-            compare(scene.sentRequests, ["poll:0:0", "logout"])
+            compare(scene.sentRequests, ["poll:edit:0:0", "logout"])
             scene.flushHeldReplies()
             compare(chat.phase, "closed")
             compare(chat.pending, false)
@@ -846,7 +1113,7 @@ Item {
             scene.flushHeldReplies()
             compare(chat.phase, "closed")
             compare(chat.pending, false)
-            compare(scene.sentRequests, ["poll:0:0"], "queue must be emptied on closed")
+            compare(scene.sentRequests, ["poll:edit:0:0"], "queue must be emptied on closed")
 
             // (d) Malformed reply (failure) clears queued actions.
             scene.sentRequests = []
@@ -857,7 +1124,7 @@ Item {
             scene.flushHeldReplies()
             compare(chat.phase, "failed")
             compare(chat.pending, false)
-            compare(scene.sentRequests, ["poll:0:0"], "queue must be emptied on failure")
+            compare(scene.sentRequests, ["poll:edit:0:0"], "queue must be emptied on failure")
 
             // (e) Transport error (ServiceUnknown) clears queued actions.
             scene.sentRequests = []
@@ -868,7 +1135,7 @@ Item {
             scene.flushHeldReplies()
             compare(chat.phase, "offline")
             compare(chat.pending, false)
-            compare(scene.sentRequests, ["poll:0:0"], "queue must be emptied on disconnect")
+            compare(scene.sentRequests, ["poll:edit:0:0"], "queue must be emptied on disconnect")
 
             // (f) Transport becoming inactive clears queued actions.
             scene.sentRequests = []
@@ -880,7 +1147,7 @@ Item {
             scene.flushHeldReplies()
             chat.transportEnabled = true
             compare(chat.pending, false)
-            compare(scene.sentRequests, ["poll:0:0"], "queue must be emptied when transport becomes inactive")
+            compare(scene.sentRequests, ["poll:edit:0:0"], "queue must be emptied when transport becomes inactive")
 
             // (g) Destruction while reply and queued action are pending: callback touches nothing.
             failOnWarning(/TypeError|ReferenceError|QQmlVMEMetaObject/)
@@ -903,7 +1170,7 @@ Item {
             wait(20)
             scene.unloaded = false
             compare(scene.postDestroySignals, 0, "no callback may touch destroyed TrialChat")
-            compare(scene.sentRequests, ["poll:0:0"])
+            compare(scene.sentRequests, ["poll:edit:0:0"])
         }
 
         // Qt TestCase cannot hold an input method mid-word, so the transitions are driven here.

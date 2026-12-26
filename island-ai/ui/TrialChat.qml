@@ -92,6 +92,54 @@ Item {
         && (sendingTurn.chat.length > 0
             ? sendingTurn.chat === viewedChat
             : viewedChat.length === 0 && (sendingTurn.view === 0 || viewNo === 0 || sendingTurn.view === viewNo))
+    // Text held by an unsettled lost or question turn when not back in the composer.
+    property string heldTurnBody: ""
+    readonly property bool showingHeldTurn: heldTurnBody.length > 0
+        && phase !== "offline" && phase !== "disconnected" && phase !== "closed" && phase !== "login"
+    // Editing a sent message: helper owns CanEdit/Editing/aside files; AiDraft owns aside text.
+    property bool editPollOk: false
+    property bool legacyPoll: false
+    property bool hydratedByLegacy: false
+    property bool serverCanEdit: false
+    property int editingMessage: 0
+    property bool editingFiles: false
+    // Message and chat whose edit text is currently loaded into this tab's composer.
+    property int editLoadedMessage: 0
+    property string editLoadedChat: ""
+    // Refused auto-sync { view, chat, message }: do not repeat until CanEdit turns true again.
+    property var editSyncFailed: null
+    // Another copy ended the edit while this tab was composing: reload draft once IME ends.
+    property bool editEndReloadPending: false
+    // Typed into a stale edit while an IME was composing: join once composing ends.
+    property bool staleEditPending: false
+    property bool editQueued: false
+    property bool editFocusPending: false
+    property bool editCancelFocus: false
+    property bool editSyncPending: false
+    readonly property bool editingActive: editingMessage > 0
+    readonly property bool editSynced: editingMessage > 0 && editLoadedMessage === editingMessage && editLoadedChat === viewedChat
+    readonly property bool editUnsynced: editingMessage > 0 && !editSynced
+    readonly property bool editingStripVisible: editingActive && phase !== "offline"
+        && !editQueued && !isEditRequest(inFlightRequest) && !editSyncPending
+        && !shareNoticeOpen && !showingSendingTurn && !turnInFlight && !openingTurn
+    property bool editStripHadFocus: false
+    // Escape held down to cancel an edit must not let key repeats close the Island.
+    property bool editEscapeHeld: false
+    property var handleEscapeKey: function (event) {
+        if (chat.editEscapeHeld && event.isAutoRepeat) {
+            event.accepted = true
+            return
+        }
+        chat.editEscapeHeld = false
+        event.accepted = false
+    }
+    property var handleEscapeRelease: function (event) {
+        if (event.key === Qt.Key_Escape && !event.isAutoRepeat)
+            chat.editEscapeHeld = false
+        event.accepted = false
+    }
+    Keys.onEscapePressed: event => chat.handleEscapeKey(event)
+    Keys.onReleased: event => chat.handleEscapeRelease(event)
     property bool switchQueued: false
     property string chatTitle: ""
     property string liveChat: ""
@@ -134,16 +182,19 @@ Item {
     // "failed" after an unreadable reply is the page's own: the next good one undoes it.
     property bool invalidReply: false
     readonly property bool sessionFailed: phase === "failed" && !invalidReply
+    readonly property bool editEnding: inFlightRequest === "edit-end" || requestQueue.indexOf("edit-end") !== -1
     readonly property bool composerLocked: chatReadOnly || phase === "limit" || phase === "interrupted" || sessionFailed
         || phase === "disconnected"
+    // Block typing into an edit that is being discarded without showing "Chỉ đọc".
+    readonly property bool composerReadOnly: composerLocked || editEnding
     // Nothing can change the model or the review mode here.
     readonly property bool sessionStopped: phase === "limit" || phase === "failed" || phase === "interrupted"
         || phase === "disconnected"
-    onComposerLockedChanged: {
+    onComposerReadOnlyChanged: {
         const keepCursor = composer.cursorPosition
         const prevUpdating = updatingAccess
         updatingAccess = true
-        composer.readOnly = composerLocked
+        composer.readOnly = composerReadOnly
         // Qt's TextEdit moves the cursor to the end when readOnly toggles.
         composer.cursorPosition = Math.min(keepCursor, composer.text.length)
         updatingAccess = prevUpdating
@@ -332,12 +383,32 @@ Item {
     onComposingChanged: {
         if (!draftReady || disposed || composing)
             return
+        const wasSent = AiDraft.sent !== null
+        if (staleEditPending)
+            storeStaleEdit(currentDraftKey(), composer.text, composer.cursorPosition, currentDraftKey() === shownDraftKey)
         const res = AiDraft.applyFinishComposing()
         chat.syncDraftState()
         if (res.loadComposer)
             chat.loadDraft(res.composerKey)
         if (!helperGone && brokerConnected && hasHydrated && !morePending && turnLost && lostHere)
             settleLostTurn()
+        if (!helperGone && brokerConnected && viewedChat.length > 0) {
+            if (editingMessage > 0 && !editSynced) {
+                const saved = AiDraft.aside[viewedChat]
+                if (saved && saved.message === editingMessage)
+                    adoptSyncedEdit(editingMessage)
+                else if (canTryEditSync(editingMessage))
+                    syncEditAfterReload(editingMessage)
+            } else if (wasSent && editingMessage === 0 && !AiDraft.sent && !AiDraft.waiting[viewedChat] && AiDraft.aside[viewedChat]) {
+                showDraft(AiDraft.applyEndEdit(viewedChat, true, false))
+                editLoadedMessage = 0
+                editLoadedChat = ""
+                editEndReloadPending = false
+            } else if (editingMessage === 0 && editEndReloadPending) {
+                editEndReloadPending = false
+                loadDraft(currentDraftKey())
+            }
+        }
         const wanted = sendWanted
         sendWanted = ""
         if (wanted && dockActive && wanted === screenPicture())
@@ -471,15 +542,20 @@ Item {
     readonly property bool folderDialogOpen: folderDialogLoader.item !== null && folderDialogLoader.item.visible === true
     readonly property bool fileDialogOpen: (fileDialogLoader.item !== null && fileDialogLoader.item.visible === true)
         || folderDialogOpen || exporter.dialogOpen
+    readonly property bool anyPopupOpen: mentionOpen || folderPopup.opened || modelMenu.opened
+        || attachMenu.opened || attachMenu.visible
+        || reviewModeBox.popup.opened || reviewModeBox.popup.visible
+        || headerRow.settingsMenu.opened || headerRow.settingsMenu.visible
+        || fileDialogOpen
     readonly property bool turnInFlight: isTurnRequest(inFlightRequest) || turnQueued
     readonly property bool sendBlockedByPending: (pending && inFlightRequest.indexOf("poll:") !== 0 && inFlightRequest !== "rec-check") || turnInFlight
     // One unsettled turn at a time, and none while the conversation is about to change.
     // A lost turn holds Send only while its page is being read.
     readonly property bool turnHolds: turnUnsettled && !(turnLost && (helperGone || !lostHere))
-    readonly property bool sendLocked: sendBlockedByPending || turnHolds || switchQueued
+    readonly property bool sendLocked: sendBlockedByPending || turnHolds || switchQueued || editQueued || editUnsynced
     // "Tiếp tục" goes like a typed message. It is not offered beside a draft or
     // files that wait to be sent.
-    readonly property bool offersContinue: conversationTakes() && stagedCount === 0
+    readonly property bool offersContinue: !editingActive && conversationTakes() && stagedCount === 0
         && composer.text.trim().length === 0 && preedit.trim().length === 0
 
     // Whether this conversation takes a message at all, and whether it takes it
@@ -1322,7 +1398,8 @@ Item {
             Items: Array.isArray(turnObj.Items) ? turnObj.Items.slice() : [],
             Confirm: false,
             Token: turnObj.Token !== undefined ? String(turnObj.Token) : "",
-            Chat: turnObj.Chat !== undefined ? String(turnObj.Chat) : chat.viewedChat
+            Chat: turnObj.Chat !== undefined ? String(turnObj.Chat) : chat.viewedChat,
+            Edits: turnObj.Edits > 0 ? Number(turnObj.Edits) : 0
         } : null
         shareNoticeMode = mode
     }
@@ -1408,6 +1485,8 @@ Item {
             out.Token = turn.Token
             out.Chat = turn.Chat
         }
+        if (turn.Edits > 0)
+            out.Edits = turn.Edits
         if (mode === "consent")
             enqueue("share-accept")
         const show = mode === "consent" && hasSecretItem()
@@ -1684,7 +1763,7 @@ Item {
         if (start >= 0 && end >= start && end <= composer.text.length && composer.text.charAt(start) === "@") {
             composer.remove(start, end)
             composer.cursorPosition = start
-            AiDraft.set(chat.currentDraftKey(), composer.text, composer.cursorPosition)
+            chat.storeComposerDraft(composer.text, composer.cursorPosition)
             lastDraftText = composer.text
         }
         pickingMention = false
@@ -1741,6 +1820,13 @@ Item {
         chat.lostHere = lost !== null && lost.chat === AiDraft.viewedChat
         chat.pendingNewTurnKey = (turn && turn.chat === "" && turn.state !== "sent" && turn.state !== "refused")
             ? turn.key : ""
+        const held = turn && !turn.given && !turn.synthetic && Boolean(turn.text)
+            && (turn.state === "lost" || turn.state === "question")
+            && (turn.chat.length > 0
+                ? turn.chat === AiDraft.viewedChat
+                : AiDraft.viewedChat.length === 0
+                    && (turn.view === 0 || AiDraft.viewNo === 0 || turn.view === AiDraft.viewNo || turn.state === "lost"))
+        chat.heldTurnBody = held ? turn.text : ""
     }
 
     // Drop the shared "Gemini" prefix (with optional version) before eliding the end.
@@ -1773,20 +1859,95 @@ Item {
         chat.chatAccess = String(next || "")
     }
 
-    function loadDraft(key) {
-        const d = AiDraft.get(key)
-        const targetCursor = Math.min(d.cursor, d.text.length)
+    function setComposerText(text, cursor) {
+        const targetCursor = Math.min(cursor, text.length)
         // Setting the same again would drop the selection and the scroll position.
-        if (composer.text === d.text && composer.cursorPosition === targetCursor)
+        if (composer.text === text && composer.cursorPosition === targetCursor)
             return
         const wasReady = draftReady
         draftReady = false
         suppressedMentionPos = -1
         closeMention(false)
-        composer.text = d.text
+        composer.text = text
         composer.cursorPosition = targetCursor
         lastDraftText = composer.text
         draftReady = wasReady
+    }
+
+    function loadDraft(key) {
+        const d = AiDraft.get(key)
+        setComposerText(d.text, d.cursor)
+    }
+
+    // Reconciles typed text when another copy ended or replaced this tab's loaded edit.
+    function storeStaleEdit(key, text, cursor, reloadComposer) {
+        const cPos = Math.max(0, Math.min(Math.floor(Number(cursor) || 0), text.length))
+        const typed = text.length > 0 ? { text: text, cursor: cPos } : null
+        const otherAside = AiDraft.aside[key]
+        editEndReloadPending = false
+        staleEditPending = false
+        editLoadedMessage = 0
+        editLoadedChat = ""
+        if (otherAside) {
+            const saved = otherAside.text ? { text: otherAside.text, cursor: otherAside.cursor } : null
+            const merged = AiDraft.mergeDrafts(saved, typed)
+            const nextText = merged ? merged.text : ""
+            const nextCursor = merged ? merged.cursor : 0
+            AiDraft.aside[key] = { message: otherAside.message, text: nextText, cursor: nextCursor }
+            if (editingMessage !== otherAside.message) {
+                editingMessage = 0
+                editingFiles = false
+                editSyncFailed = null
+                if (panel.holdingEdit)
+                    panel.endEditHold(true)
+            }
+            if (reloadComposer && editingMessage !== otherAside.message)
+                setComposerText(nextText, nextCursor)
+            return
+        }
+        const merged = AiDraft.mergeDrafts(AiDraft.drafts[key], typed)
+        if (merged)
+            AiDraft.set(key, merged.text, merged.cursor)
+        else
+            AiDraft.drop(key)
+        editingMessage = 0
+        editingFiles = false
+        editSyncFailed = null
+        if (panel.holdingEdit)
+            panel.endEditHold(true)
+        if (reloadComposer)
+            loadDraft(key)
+    }
+
+    function storeComposerDraft(text, cursor, cursorOnly = false) {
+        const key = currentDraftKey()
+        const otherAside = AiDraft.aside[key]
+        const loadedHere = editLoadedMessage > 0 && editLoadedChat === key
+        const staleEdit = (loadedHere && (!otherAside || otherAside.message !== editLoadedMessage))
+            || (editEndReloadPending && key === viewedChat)
+            || staleEditPending
+        if (staleEdit) {
+            if (cursorOnly)
+                return
+            if (composing) {
+                staleEditPending = true
+                return
+            }
+            storeStaleEdit(key, text, cursor, true)
+            return
+        }
+        if (otherAside && !(loadedHere && editLoadedMessage === otherAside.message)
+                && !(AiDraft.endAside && AiDraft.endAside.chat === key)) {
+            const keyTurn = (AiDraft.sent && AiDraft.sent.chat === key) ? AiDraft.sent : (AiDraft.waiting[key] || null)
+            if (!keyTurn || keyTurn.fromAside) {
+                if (cursorOnly && otherAside.text !== text)
+                    return
+                const cPos = Math.max(0, Math.min(Math.floor(Number(cursor) || 0), text.length))
+                AiDraft.aside[key] = { message: otherAside.message, text: text, cursor: cPos }
+                return
+            }
+        }
+        AiDraft.set(key, text, cursor, cursorOnly)
     }
 
     function clearDraft(key) {
@@ -1803,8 +1964,23 @@ Item {
         }
     }
 
+    function clearEditView() {
+        editingMessage = 0
+        editingFiles = false
+        editLoadedMessage = 0
+        editLoadedChat = ""
+        editSyncFailed = null
+        editEndReloadPending = false
+        editFocusPending = false
+        editCancelFocus = false
+        editSyncPending = false
+    }
+
     function clearAllDrafts() {
         clearSendingTurn()
+        clearEditView()
+        staleEditPending = false
+        serverCanEdit = false
         AiDraft.clearAll()
         syncDraftState()
         chat.chatTitle = ""
@@ -1829,6 +2005,101 @@ Item {
 
     function isHistoryNav(req) {
         return typeof req === "string" && (req.indexOf("chat-open:") === 0 || req === "chat-new" || req === "chat-carry")
+    }
+
+    function isEditRequest(req) {
+        return typeof req === "string" && (req.indexOf("edit:") === 0 || req === "edit-end")
+    }
+
+    function finishSkippedEdit(req) {
+        if (req.indexOf("edit:") === 0) {
+            if (!editSyncPending)
+                panel.cancelPendingEditHold()
+            editFocusPending = false
+            editSyncPending = false
+        } else if (req === "edit-end") {
+            editCancelFocus = false
+        }
+    }
+
+    function requestEdit(message) {
+        const msg = Number(message) || 0
+        if (disposed || !transportActive || !dockActive || !panel.canEdit
+                || viewedChat.length === 0 || msg <= 0)
+            return
+        if (isEditRequest(inFlightRequest) || editQueued)
+            return
+        if (composing)
+            Qt.inputMethod.commit()
+        if (staleEditPending)
+            storeStaleEdit(currentDraftKey(), composer.text, composer.cursorPosition, false)
+        closeMenus(null)
+        panel.prepareEditHold()
+        clearDockNotice()
+        refusedReason = ""
+        editFocusPending = true
+        editSyncPending = false
+        if (!enqueue("edit:" + JSON.stringify({ Chat: viewedChat, Message: msg }))) {
+            editFocusPending = false
+            panel.cancelPendingEditHold()
+        }
+    }
+
+    function editSyncRefusedFor(message) {
+        return editSyncFailed !== null
+            && editSyncFailed.view === viewNo
+            && editSyncFailed.chat === viewedChat
+            && editSyncFailed.message === message
+    }
+
+    function canTryEditSync(message, opening = openingTurn) {
+        return !disposed && transportActive && serverCanEdit && viewedChat.length > 0 && message > 0
+            && !editSyncRefusedFor(message)
+            && !isEditRequest(inFlightRequest) && !editQueued
+            && !turnUnsettled && !turnInFlight && !opening
+            && !(composing && composerDraftKey === viewedChat)
+    }
+
+    function adoptSyncedEdit(message) {
+        if (disposed || composing || viewedChat.length === 0 || message <= 0)
+            return
+        panel.beginEditHold(message)
+        loadDraft(currentDraftKey())
+        editLoadedMessage = message
+        editLoadedChat = viewedChat
+        editEndReloadPending = false
+        staleEditPending = false
+        editSyncFailed = null
+    }
+
+    function syncEditAfterReload(message) {
+        if (!canTryEditSync(message)) {
+            editSyncPending = false
+            return
+        }
+        editFocusPending = false
+        editSyncPending = true
+        if (!enqueue("edit:" + JSON.stringify({ Chat: viewedChat, Message: message })))
+            editSyncPending = false
+    }
+
+    function cancelEdit(restoreFocus = false) {
+        if (disposed || !transportActive || !editingActive)
+            return
+        if (inFlightRequest === "edit-end" || requestQueue.indexOf("edit-end") !== -1)
+            return
+        if (turnInFlight || turnHolds || openingTurn)
+            return
+        if (composing)
+            Qt.inputMethod.commit()
+        if (staleEditPending)
+            storeStaleEdit(currentDraftKey(), composer.text, composer.cursorPosition, false)
+        closeMenus(null)
+        clearDockNotice()
+        refusedReason = ""
+        editCancelFocus = Boolean(restoreFocus)
+        if (!enqueue("edit-end"))
+            editCancelFocus = false
     }
 
     function isHistoryList(req) {
@@ -1946,6 +2217,9 @@ Item {
         pendingFocusIndex = -1
         if (s.Items === undefined || s.Items === null)
             itemsModel.clear()
+        clearEditView()
+        serverCanEdit = false
+        hydratedByLegacy = false
         cursor = "0:0"
         hasHydrated = false
         pageOwed = true
@@ -1956,13 +2230,15 @@ Item {
 
     function pollRequest() {
         const c = hasHydrated ? cursor : "0:0"
-        return chat.viewNo > 0 ? ("poll:" + chat.viewNo + ":" + c) : ("poll:" + c)
+        const prefix = legacyPoll ? "poll:" : "poll:edit:"
+        return chat.viewNo > 0 ? (prefix + chat.viewNo + ":" + c) : (prefix + c)
     }
 
     function parsePollView(req) {
         if (req.indexOf("poll:") !== 0)
             return -1
-        const parts = req.slice(5).split(":")
+        const raw = req.indexOf("poll:edit:") === 0 ? req.slice(10) : req.slice(5)
+        const parts = raw.split(":")
         return parts.length === 3 ? Number(parts[0]) : -1
     }
 
@@ -1977,9 +2253,17 @@ Item {
                 clearSendingTurn()
             }
         }
+        const nextEditQueued = list.some(isEditRequest)
+        if (editQueued && !nextEditQueued && !isEditRequest(dispatching) && !isEditRequest(inFlightRequest)) {
+            editFocusPending = false
+            editCancelFocus = false
+            editSyncPending = false
+            panel.cancelPendingEditHold()
+        }
         requestQueue = list
         turnQueued = list.some(isTurnRequest)
         switchQueued = list.some(isHistoryNav)
+        editQueued = nextEditQueued
     }
 
     // Leaving the tab drops what is queued, but not a sign-out or the stop of an export.
@@ -2003,6 +2287,12 @@ Item {
             recStartPending = false
         if (inFlightRequest !== "rec-stop" && inFlightRequest !== "rec-cancel")
             recEndRequested = false
+        if (!isEditRequest(inFlightRequest)) {
+            editFocusPending = false
+            editCancelFocus = false
+            editSyncPending = false
+            panel.cancelPendingEditHold()
+        }
     }
 
     function drainQueue() {
@@ -2098,7 +2388,8 @@ Item {
                 return false
             // Reserve the text before the queue can be interrupted by a disconnect.
             showDraft(AiDraft.applyBeginTurn(turn.Token, turn.Text, turn.Chat, 0,
-                { queued: true, show: options.show, synthetic: options.synthetic, composing: composing }))
+                { queued: true, show: options.show, synthetic: options.synthetic, composing: composing,
+                  edits: turn.Edits || 0 }))
         }
         const waitPage = Boolean(turn && turn.Token && viewedChat && (!hasHydrated || morePending))
         if (!pending && requestQueue.length === 0 && !waitPage) {
@@ -2180,6 +2471,12 @@ Item {
         if (turnUnsettled)
             showDraft(AiDraft.applyLoseTurn(composing, lazy))
         clearSendingTurn()
+        clearEditView()
+        serverCanEdit = false
+        editPollOk = false
+        legacyPoll = false
+        hydratedByLegacy = false
+        showDraft(AiDraft.applyEndOrphanEdits(true, composing))
         panel.clearAll()
         panel.awaitedNotice = ""
         AiDraft.unsaidView = 0
@@ -2245,6 +2542,12 @@ Item {
         if (turnUnsettled)
             showDraft(AiDraft.applyLoseTurn(composing, lazy))
         clearSendingTurn()
+        clearEditView()
+        panel.endEditHold(false)
+        editPollOk = false
+        legacyPoll = false
+        hydratedByLegacy = false
+        showDraft(AiDraft.applyEndOrphanEdits(true, composing))
         phase = "ready"
         starting = false
         unclean = false // "Đóng" would start the helper for nothing
@@ -2273,8 +2576,11 @@ Item {
 
     function settleLostTurn() {
         const turn = AiDraft.lostTurn()
-        if (turn && turn.chat === viewedChat)
+        if (turn && turn.chat === viewedChat) {
             showDraft(AiDraft.applySettleLost(panel.holdsAsked(turn.after, turn.text), composing))
+            if (!AiDraft.sent && editingMessage === 0 && viewedChat && AiDraft.aside[viewedChat])
+                showDraft(AiDraft.applyEndEdit(viewedChat, true, composing))
+        }
     }
 
     // Asked for, the service could not be started.
@@ -2465,8 +2771,21 @@ Item {
         }
         if (s.ShareAccepted !== undefined && typeof s.ShareAccepted !== "boolean")
             return null
+        if (s.CanEdit !== undefined && typeof s.CanEdit !== "boolean")
+            return null
         const amount = v => typeof v === "number" && isFinite(v)
         const nonNegInt = v => amount(v) && Math.floor(v) === v && v >= 0
+        if (s.Editing !== undefined && s.Editing !== null) {
+            const ed = s.Editing
+            if (typeof ed !== "object" || Array.isArray(ed))
+                return null
+            if (!nonNegInt(ed.Message) || ed.Message <= 0)
+                return null
+            if (ed.Text !== undefined && typeof ed.Text !== "string")
+                return null
+            if (ed.Files !== undefined && typeof ed.Files !== "boolean")
+                return null
+        }
         if (s.View !== undefined && !nonNegInt(s.View))
             return null
         if (s.Chat !== undefined && typeof s.Chat !== "string")
@@ -2612,6 +2931,10 @@ Item {
         brokerConnected = false
         hasHydrated = false
         morePending = false
+        editPollOk = false
+        legacyPoll = false
+        hydratedByLegacy = false
+        serverCanEdit = false
         abandonCall()
         clearQueue()
         cursor = "0:0"
@@ -2680,6 +3003,7 @@ Item {
         pending = true
         const serial = ++callSerial
         function received(call) {
+            let needEditSync = 0
             try {
                 // What was overtaken means nothing any more, but for the model list.
                 if (!chat || chat.disposed || serial !== chat.callSerial) {
@@ -2704,6 +3028,7 @@ Item {
                 }
                 // Once sign-out is queued, older replies must not repopulate the cleared view.
                 if (req !== "logout" && chat.requestQueue.indexOf("logout") !== -1) {
+                    chat.finishSkippedEdit(req)
                     chat.drainQueue()
                     return
                 }
@@ -2795,6 +3120,45 @@ Item {
                         chat.schedulePoll(true)
                         return
                     }
+                    if (errName === Bus.errorPrefix + "InvalidEdit") {
+                        const autoSync = chat.editSyncPending
+                        chat.editFocusPending = false
+                        chat.editSyncPending = false
+                        if (autoSync) {
+                            let msg = chat.editingMessage
+                            try {
+                                const parsed = JSON.parse(req.slice(5))
+                                if (parsed && parsed.Message > 0)
+                                    msg = Number(parsed.Message)
+                            } catch (e) {}
+                            if (msg > 0)
+                                chat.editSyncFailed = { view: chat.viewNo, chat: chat.viewedChat, message: msg }
+                        } else {
+                            panel.cancelPendingEditHold()
+                            chat.showDockNotice([chat.actionRefusedText], false)
+                        }
+                        if (chat.drainQueue())
+                            return
+                        chat.schedulePoll(true)
+                        return
+                    }
+                    // Older helper without poll:edit: rejects it with InvalidAction on the first poll.
+                    if (errName === Bus.errorPrefix + "InvalidAction" && req.indexOf("poll:edit:") === 0 && !chat.editPollOk) {
+                        chat.legacyPoll = true
+                        chat.dispatch(chat.pollRequest(), replay)
+                        return
+                    }
+                    if (req === "edit-end")
+                        chat.editCancelFocus = false
+                    else if (req.indexOf("edit:") === 0) {
+                        const autoSync = chat.editSyncPending
+                        chat.editFocusPending = false
+                        chat.editSyncPending = false
+                        if (autoSync && chat.editingMessage > 0)
+                            chat.editSyncFailed = { view: chat.viewNo, chat: chat.viewedChat, message: chat.editingMessage }
+                        else
+                            panel.cancelPendingEditHold()
+                    }
                     // Older helpers can reject a stale cursor. Retry once from zero.
                     if (errName === Bus.errorPrefix + "InvalidAction" && isPoll
                             && (exporter.running || chat.phase === "streaming"
@@ -2859,6 +3223,15 @@ Item {
                     chat.protocolError()
                     return
                 }
+                if (s.Run !== undefined && s.Run !== "" && chat.chatRun !== "" && s.Run !== chat.chatRun) {
+                    chat.editPollOk = false
+                    chat.legacyPoll = false
+                }
+                const hadLegacyPage = req.indexOf("poll:edit:") === 0 && !chat.editPollOk && chat.hydratedByLegacy
+                if (req.indexOf("poll:edit:") === 0) {
+                    chat.editPollOk = true
+                    chat.hydratedByLegacy = false
+                }
                 // The export is not of one view, so a reply for an older one counts too. A page
                 // that is cut may leave it out; every other reply that can have it is whole.
                 if (req !== "logout" && s.State !== "closed") {
@@ -2873,6 +3246,7 @@ Item {
                 const hadSent = AiDraft.sent !== null
                 const draftRes = AiDraft.applyReply(s, req, isFirstReply, chat.composing)
                 if (draftRes.ignored) {
+                    chat.finishSkippedEdit(req)
                     chat.finishRate(req, false)
                     if (chat.drainQueue())
                         return
@@ -2893,6 +3267,8 @@ Item {
                 const isLogoutOrClosed = req === "logout" || s.State === "closed"
                 if (isLogoutOrClosed) {
                     chat.clearSendingTurn()
+                    chat.clearEditView()
+                    chat.serverCanEdit = false
                     AiDraft.voiceNotice = ""
                     chat.syncDraftState()
                     if (draftRes.loadComposer)
@@ -2909,13 +3285,17 @@ Item {
                         if (isPoll && reqView >= 0 && reqView !== s.View)
                             pageReplay = true
                     }
+                    if (!chat.editPollOk && chat.legacyPoll
+                            && (req.indexOf("chat-open:") === 0 || (draftRes.viewChanged && !isFirstReply && s.Chat))) {
+                        chat.legacyPoll = false
+                    }
+                    const nextTurnState = hasView && s.Turn && s.Turn.State ? String(s.Turn.State) : ""
                     if (hasView) {
                         chat.anew = false
                         chat.brokerConnected = true
                         chat.chatTitle = s.Title !== undefined ? String(s.Title) : ""
                         chat.liveChat = s.Live !== undefined ? String(s.Live) : ""
                         chat.chatRun = s.Run !== undefined ? s.Run : ""
-                        chat.turnState = s.Turn && s.Turn.State ? String(s.Turn.State) : ""
                     }
                     chat.syncDraftState()
                     if (hasView)
@@ -2960,6 +3340,108 @@ Item {
                     }
                     if (draftRes.loadComposer)
                         chat.loadDraft(draftRes.composerKey)
+                    if (isPoll) {
+                        const nextCanEdit = req.indexOf("poll:edit:") === 0 && s.CanEdit === true
+                        if (nextCanEdit && !chat.serverCanEdit)
+                            chat.editSyncFailed = null
+                        chat.serverCanEdit = nextCanEdit
+                    }
+                    if (req === "edit-end") {
+                        const focusAfter = chat.editCancelFocus
+                        chat.editCancelFocus = false
+                        chat.editingMessage = 0
+                        chat.editingFiles = false
+                        chat.editLoadedMessage = 0
+                        chat.editLoadedChat = ""
+                        chat.editSyncFailed = null
+                        chat.editEndReloadPending = false
+                        chat.staleEditPending = false
+                        chat.showDraft(AiDraft.applyEndEdit(chat.viewedChat, false, chat.composing))
+                        panel.endEditHold(true)
+                        if (focusAfter)
+                            chat.focusComposer()
+                    } else if (req.indexOf("edit:") === 0) {
+                        const focusAfter = chat.editFocusPending
+                        const autoSync = chat.editSyncPending
+                        chat.editFocusPending = false
+                        if (s.Editing && typeof s.Editing.Text === "string") {
+                            const nextMsg = Number(s.Editing.Message)
+                            panel.beginEditHold(nextMsg)
+                            chat.editingMessage = nextMsg
+                            chat.editingFiles = s.Editing.Files === true
+                            chat.editSyncFailed = null
+                            chat.editEndReloadPending = false
+                            chat.staleEditPending = false
+                            chat.showDraft(AiDraft.applyBeginEdit(chat.viewedChat, chat.editingMessage, s.Editing.Text))
+                            chat.editLoadedMessage = chat.editingMessage
+                            chat.editLoadedChat = chat.viewedChat
+                            chat.editSyncPending = false
+                            if (!chat.composing) {
+                                composer.deselect()
+                                composer.cursorPosition = composer.text.length
+                            }
+                            if (focusAfter)
+                                chat.focusComposer()
+                        } else {
+                            chat.editSyncPending = false
+                            if (autoSync && chat.editingMessage > 0)
+                                chat.editSyncFailed = { view: chat.viewNo, chat: chat.viewedChat, message: chat.editingMessage }
+                            else
+                                panel.cancelPendingEditHold()
+                        }
+                    } else if (hasView) {
+                        if (s.Editing) {
+                            const nextMsg = Number(s.Editing.Message)
+                            if (chat.editSyncFailed && (chat.editSyncFailed.view !== chat.viewNo
+                                    || chat.editSyncFailed.chat !== chat.viewedChat
+                                    || chat.editSyncFailed.message !== nextMsg))
+                                chat.editSyncFailed = null
+                            const nextPhase = s.State !== undefined ? (s.State === "idle" ? "ready" : String(s.State)) : chat.phase
+                            const nextOpening = nextPhase === "connecting" && nextTurnState === "opening"
+                            const saved = AiDraft.aside[chat.viewedChat]
+                            const willSync = !(saved && saved.message === nextMsg)
+                                && chat.canTryEditSync(nextMsg, nextOpening)
+                            if (willSync) {
+                                // Hold strip hidden until sync edit: is dispatched so succeeding syncs never flash.
+                                chat.editSyncPending = true
+                                needEditSync = nextMsg
+                            }
+                            chat.editingMessage = nextMsg
+                            chat.editingFiles = s.Editing.Files === true
+                            chat.editEndReloadPending = false
+                            if (saved && saved.message === nextMsg) {
+                                if (!chat.editSynced && !chat.composing)
+                                    chat.adoptSyncedEdit(nextMsg)
+                            } else if (chat.editLoadedMessage > 0 && chat.editLoadedChat === chat.viewedChat) {
+                                chat.editLoadedMessage = 0
+                                chat.editLoadedChat = ""
+                            }
+                        } else {
+                            const endedBySend = chat.isTurnRequest(req) || hadBubble || draftRes.shouldScroll
+                                || (st !== null && st.taken)
+                            const wasLoaded = chat.editLoadedMessage > 0 && chat.editLoadedChat === chat.viewedChat
+                            chat.editingMessage = 0
+                            chat.editingFiles = false
+                            chat.editLoadedMessage = 0
+                            chat.editLoadedChat = ""
+                            chat.editSyncFailed = null
+                            if (chat.viewedChat && AiDraft.aside[chat.viewedChat]
+                                    && !(AiDraft.sent && AiDraft.sent.chat === chat.viewedChat)
+                                    && !AiDraft.waiting[chat.viewedChat]
+                                    && !chat.editQueued) {
+                                chat.showDraft(AiDraft.applyEndEdit(chat.viewedChat, true, chat.composing))
+                            } else if (wasLoaded && !endedBySend) {
+                                if (chat.composing)
+                                    chat.editEndReloadPending = true
+                                else
+                                    chat.loadDraft(chat.currentDraftKey())
+                            }
+                            if (panel.holdingEdit)
+                                panel.endEditHold(!endedBySend)
+                        }
+                    }
+                    if (hasView)
+                        chat.turnState = nextTurnState
                 }
                 const shouldScroll = draftRes.shouldScroll && !hadBubble
                 if (s.Rejected !== undefined && s.Rejected !== null) {
@@ -2976,6 +3458,8 @@ Item {
                 if (isPoll) {
                     chat.hasHydrated = true
                     chat.pageOwed = Boolean(s.More)
+                    if (req.indexOf("poll:edit:") !== 0)
+                        chat.hydratedByLegacy = true
                 }
                 // A status without rows may end the session: its notice is on the page.
                 if (s.Next === undefined && s.State === "interrupted" && chat.phase !== "interrupted")
@@ -2990,6 +3474,13 @@ Item {
                     }
                 }
                 chat.acceptPage(s, pageReplay)
+                if (isPoll && hadLegacyPage && !draftRes.viewChanged && s.Reset !== true && !chat.morePending && panel.blockCount > 0) {
+                    // Blocks fetched via legacy poll: lack Editable; reload once now that poll:edit: works.
+                    chat.keptPlace = panel.readingAt()
+                    chat.hasHydrated = false
+                    chat.cursor = "0:0"
+                    chat.pollOwed = true
+                }
                 if (isPoll && chat.morePending && wasHydrated && !draftRes.viewChanged
                         && chat.cursor === prevCursor && chat.turnQueued) {
                     chat.protocolError()
@@ -3131,6 +3622,10 @@ Item {
                 }
                 if (isPoll && chat.recCheckOwed)
                     chat.checkMicrophone(s)
+                if (needEditSync > 0) {
+                    chat.syncEditAfterReload(needEditSync)
+                    needEditSync = 0
+                }
                 if (chat.drainQueue())
                     return
 
@@ -3155,8 +3650,10 @@ Item {
                         return
                     }
                 }
-                chat.schedulePoll()
+                chat.schedulePoll(chat.pollOwed)
             } finally {
+                if (needEditSync > 0 && chat && !chat.disposed && !chat.editQueued && !chat.isEditRequest(chat.inFlightRequest))
+                    chat.editSyncPending = false
                 // An owed page is read however this request ends. Not after a poll, which would
                 // repeat itself, nor after a call that another has overtaken.
                 if (!isPoll && chat && !chat.disposed && serial === chat.callSerial && (chat.pageOwed || chat.pollOwed))
@@ -3191,7 +3688,7 @@ Item {
     function screenPicture() {
         const at = composer.cursorPosition
         const word = composing ? preedit : ""
-        return JSON.stringify([viewNo, composerDraftKey, stagedIds(),
+        return JSON.stringify([viewNo, composerDraftKey, editingMessage, stagedIds(),
                                composer.text.slice(0, at) + word + composer.text.slice(at)])
     }
 
@@ -3253,11 +3750,12 @@ Item {
             composer.cursorPosition = pos
             lastDraftText = clean
             draftReady = wasReady
-            AiDraft.set(currentDraftKey(), clean, pos)
+            storeComposerDraft(clean, pos)
         }
         const names = stagedNames()
         // Files that still need a share or secret confirmation stay in the composer until confirmed.
         const needsConfirm = items.length > 0 && (!shareAccepted || hasSecretItem())
+        const edits = !synthetic && chat.editSynced ? chat.editingMessage : 0
         const payload = {
             Text: clean,
             Items: items,
@@ -3265,6 +3763,8 @@ Item {
             Token: AiDraft.nextToken(),
             Chat: chat.viewedChat
         }
+        if (edits > 0)
+            payload.Edits = edits
         chat.refusedReason = ""
         clearDockNotice()
         const ok = enqueue("turn:" + JSON.stringify(payload), { show: needsConfirm, synthetic: synthetic })
@@ -3278,7 +3778,12 @@ Item {
         // names its turn, the page tells what became of it.
         AiDraft.applyLoseTurn(false)
         chat.syncDraftState()
-        chat.loadDraft(chat.currentDraftKey())
+        const initKey = chat.currentDraftKey()
+        chat.loadDraft(initKey)
+        if (chat.viewedChat.length > 0 && AiDraft.aside[chat.viewedChat] && initKey === chat.viewedChat) {
+            chat.editLoadedMessage = AiDraft.aside[chat.viewedChat].message
+            chat.editLoadedChat = chat.viewedChat
+        }
         draftReady = true
         readyFlag = true
         wasShown = isShown
@@ -3288,6 +3793,8 @@ Item {
     }
 
     Component.onDestruction: {
+        if (staleEditPending)
+            storeStaleEdit(currentDraftKey(), composer.text, composer.cursorPosition, false)
         tellSeen(false)
         const owed = transportActive ? owedRecordingEnd() : ""
         if (owed)
@@ -3426,6 +3933,9 @@ Item {
         if (!isShown && (reviewModeBox.popup.visible || reviewModeBox.popup.opened))
             reviewModeBox.popup.close()
         if (!isShown) {
+            if (staleEditPending)
+                storeStaleEdit(currentDraftKey(), composer.text, composer.cursorPosition, false)
+            editEscapeHeld = false
             dropCopy()
             historyCallToken += 1
             if (historyLoader.item)
@@ -3453,7 +3963,17 @@ Item {
             const drawn = viewNo
             syncDraftState()
             viewNo = drawn
-            loadDraft(currentDraftKey())
+            const shownDraft = currentDraftKey()
+            loadDraft(shownDraft)
+            if (viewedChat.length > 0 && AiDraft.aside[viewedChat] && shownDraft === viewedChat) {
+                editLoadedMessage = AiDraft.aside[viewedChat].message
+                editLoadedChat = viewedChat
+            } else {
+                editLoadedMessage = 0
+                editLoadedChat = ""
+            }
+            if (legacyPoll && !editPollOk)
+                legacyPoll = false
             if (helperGone)
                 revive()
             else
@@ -3487,6 +4007,21 @@ Item {
         // It keeps the clip, like "Xong". A microphone that is not open yet has none: the
         // start is dropped.
         onActivated: chat.endRecording(chat.recording ? "rec-stop" : "rec-cancel")
+    }
+
+    // Escape cancels editing after open menus, @ list and IME composition.
+    Shortcut {
+        sequence: "Escape"
+        context: Qt.WindowShortcut
+        autoRepeat: false
+        enabled: chat.editingStripVisible && chat.dockActive
+            && !chat.recordingActive && !chat.recEndRequested
+            && !chat.composing && !composer.inputMethodComposing
+            && !chat.dragActive && !chat.anyPopupOpen
+        onActivated: {
+            chat.editEscapeHeld = true
+            chat.cancelEdit(true)
+        }
     }
 
     FontMetrics {
@@ -3849,8 +4384,13 @@ Item {
             Layout.minimumHeight: 0
             Layout.preferredHeight: 0
             theme: aiTheme
-            pendingBody: chat.showingSendingTurn ? chat.sendingTurn.body : ""
+            canEdit: chat.serverCanEdit && chat.dockActive && !chat.chatReadOnly
+                && !chat.recordingActive && !chat.turnInFlight && !chat.turnUnsettled
+                && !chat.openingTurn && !chat.switchQueued
+            onEditRequested: message => chat.requestEdit(message)
+            pendingBody: chat.showingSendingTurn ? chat.sendingTurn.body : (chat.showingHeldTurn ? chat.heldTurnBody : "")
             pendingTaken: chat.showingSendingTurn && chat.sendingTurn.taken === true
+            pendingUnconfirmed: !chat.showingSendingTurn && chat.showingHeldTurn
             notice: chat.autoDemo ? "Auto chỉ minh họa · Công cụ bị khóa" : "Chạy trong môi trường cách ly, không dùng công cụ."
             errorNotice: chat.note
             noticeActions: chat.noticeActions
@@ -3899,7 +4439,9 @@ Item {
                 ? mainLayout.height - aiTheme.header - 2 * mainLayout.spacing : Infinity
             // The composer with one line of text.
             readonly property real composerMin: composerScroll.composerChromeHeight + composerScroll.minLineHeight
-            readonly property real statusStripTaken: statusStrip.visible ? statusStrip.implicitHeight + dockLayout.spacing : 0
+            readonly property real editStripTaken: editStrip.visible ? editStrip.implicitHeight + dockLayout.spacing : 0
+            readonly property real statusStripTaken: (statusStrip.visible ? statusStrip.implicitHeight + dockLayout.spacing : 0)
+                + editStripTaken
 
             AiAttachmentStrip {
                 id: attachStrip
@@ -4084,6 +4626,27 @@ Item {
                 }
             }
 
+            AiStrip {
+                id: editStrip
+                objectName: "aiEditStrip"
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                Layout.preferredHeight: implicitHeight
+                theme: aiTheme
+                visible: chat.editingStripVisible
+                kind: "info"
+                text: chat.editingFiles
+                    ? "Đang sửa tin đã gửi · tệp cũ không gửi kèm"
+                    : "Đang sửa tin đã gửi"
+                actions: [{ text: "Hủy", run: () => chat.cancelEdit(true) }]
+                onVisibleChanged: {
+                    if (!visible && chat.editStripHadFocus) {
+                        chat.editStripHadFocus = false
+                        Qt.callLater(chat.restoreFocusFromStrip)
+                    }
+                }
+            }
+
             Connections {
                 target: chat.Window.window
                 function onActiveFocusItemChanged() {
@@ -4093,6 +4656,10 @@ Item {
                         chat.stripHadFocus = true
                     else if (!chat.isAncestorOrSelf(cur))
                         chat.stripHadFocus = false
+                    if (cur && editStrip.containsItem(cur))
+                        chat.editStripHadFocus = true
+                    else if (!chat.isAncestorOrSelf(cur))
+                        chat.editStripHadFocus = false
                 }
             }
 
@@ -4310,6 +4877,10 @@ Item {
                                 chat.submit()
                             }
                             function handlePasteKey(event, canPasteText) {
+                                if (chat.editEnding) {
+                                    event.accepted = true
+                                    return
+                                }
                                 if (canPasteText) {
                                     event.accepted = false
                                     return
@@ -4327,7 +4898,7 @@ Item {
                                 chat.clearDockNotice()
                                 const prev = chat.lastDraftText
                                 chat.lastDraftText = text
-                                AiDraft.set(chat.currentDraftKey(), text, cursorPosition)
+                                chat.storeComposerDraft(text, cursorPosition)
                                 if (chat.lazy && text.trim().length > 0)
                                     chat.warm()
                                 chat.trackSuppressedMention(prev, text)
@@ -4336,7 +4907,7 @@ Item {
                             onCursorPositionChanged: {
                                 if (!chat.draftReady || chat.disposed || chat.updatingAccess)
                                     return
-                                AiDraft.set(chat.currentDraftKey(), composer.text, cursorPosition, true)
+                                chat.storeComposerDraft(composer.text, cursorPosition, true)
                                 chat.updateMention(inputMethodComposing)
                             }
                             onInputMethodComposingChanged: {
@@ -4995,6 +5566,10 @@ Item {
                     if (id.length > 0 && id === chat.viewedChat) {
                         chat.closeHistory(false)
                         chat.focusAfterHistoryClose()
+                        if (chat.legacyPoll && !chat.editPollOk) {
+                            chat.legacyPoll = false
+                            chat.pollNow()
+                        }
                         return
                     }
                     chat.openChat(id)

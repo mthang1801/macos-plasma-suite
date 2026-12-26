@@ -207,7 +207,7 @@ Item {
             compare(panel.blockCount, 1, "transcript must be kept on protocol error")
             compare(panel.countText("Giữ lại câu hỏi"), 1)
             compare(scene.sentRequests.length, 1, "must not auto-resend or dispatch queued stop")
-            compare(scene.sentRequests[0], "poll:1:0")
+            compare(scene.sentRequests[0], "poll:edit:1:0")
 
             wait(100)
             compare(scene.sentRequests.length, 1, "polling must stay stopped after protocol error")
@@ -240,7 +240,7 @@ Item {
             compare(panel.countText("Phục hồi tốt"), 1)
             compare(pollTimer.running, false)
             compare(scene.sentRequests.length, 2)
-            compare(scene.sentRequests[1], "poll:1:0")
+            compare(scene.sentRequests[1], "poll:edit:1:0")
         }
 
         function test_malformed_send_reply_keeps_composer_and_no_resend() {

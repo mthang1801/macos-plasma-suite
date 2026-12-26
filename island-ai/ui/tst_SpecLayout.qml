@@ -1649,7 +1649,7 @@ Item {
             tryCompare(chat, "pending", false, 2000)
             tryCompare(menu, "visible", false, 1000)
             compare(scene.sentRequests.length, 1)
-            compare(scene.sentRequests[0], "poll:0:0", "Thử lại must call reconnect()")
+            compare(scene.sentRequests[0], "poll:edit:0:0", "Thử lại must call reconnect()")
             compare(chat.phase, "interrupted")
 
             // Interrupted state: ＋ Cuộc mới enabled and dispatches reset.
@@ -2948,13 +2948,13 @@ Item {
                 }
             }
             press()
-            compare(scene.sentRequests, ["poll:0:0"])
+            compare(scene.sentRequests, ["poll:edit:0:0"])
             compare(chat.pending, true)
             compare(button.enabled, false, "off while a try is running")
             verify(Qt.colorEqual(button.contentItem.color, chat.theme.disabled))
             mouseClick(button)
             keyClick(Qt.Key_Return)
-            compare(scene.sentRequests, ["poll:0:0"])
+            compare(scene.sentRequests, ["poll:edit:0:0"])
             scene.holdReplies = false
             scene.flushHeldReplies()
             tryCompare(chat, "pending", false, 2000)

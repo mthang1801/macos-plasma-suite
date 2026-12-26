@@ -958,3 +958,52 @@ func TestEditRejectsDamagedOrBlank(t *testing.T) {
 		})
 	}
 }
+
+func TestEditAudioNotice(t *testing.T) {
+	for _, action := range []string{"aside", "logout"} {
+		t.Run(action, func(t *testing.T) {
+			x, chat, q := editChat(t)
+			x.enableRecording()
+			voiceStart(t, x.h, .5)
+			x.must("rec-stop")
+			x.tr.mu.Lock()
+			x.tr.sup = newSupervisor(ReleaseAfter)
+			x.tr.sup.state, x.tr.sup.run, x.tr.pipeRun = runOn, 1, 1
+			x.tr.hearsLocked()
+			x.tr.mu.Unlock()
+			if v := x.state(); v.VoiceNotice != "audio" || len(v.Items) != 1 {
+				t.Fatalf("missing initial warning: %+v", v)
+			}
+			v := x.must(editRequest(chat, q))
+			if action == "logout" {
+				v = x.must("logout")
+			}
+			if v.VoiceNotice != "" || len(v.Items) != 0 {
+				t.Fatalf("warning without clip: %q", v.VoiceNotice)
+			}
+		})
+	}
+}
+
+func TestEditRefusedDuringWrite(t *testing.T) {
+	x, chat, q := editChat(t)
+	x.clog()
+	_, token := x.turn("next")
+	x.writing()
+	_, name := x.call(editRequest(chat, q))
+	x.drain()
+	x.until("sent", func(v chatReply) bool { return v.Turn.Token == token && v.Turn.State == turnSent })
+	x.event("done", "")
+	if name != "InvalidEdit" || x.editView("poll:0:0").Editing != nil {
+		t.Fatalf("edit while writing: %q", name)
+	}
+}
+
+func TestEditsWithoutEdit(t *testing.T) {
+	x, chat, q := editChat(t)
+	req, _ := x.turnRequest("stale", chat, nil)
+	req = strings.TrimSuffix(req, "}") + fmt.Sprintf(`,"Edits":%d}`, q)
+	if _, name := x.call(req); name != "InvalidTurn" {
+		t.Fatalf("turn without an edit: %q", name)
+	}
+}

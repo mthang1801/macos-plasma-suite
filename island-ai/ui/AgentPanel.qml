@@ -1,6 +1,7 @@
 import QtQuick
 import QtQml.Models
 import QtQuick.Controls as C
+import QtQuick.Templates as T
 import QtQuick.Layouts
 import QtQuick.Window
 
@@ -12,6 +13,8 @@ Item {
     signal copyRequested(int message)
     signal rateRequested(int message, string value)
     signal continueRequested()
+    signal editRequested(int message)
+    property bool canEdit: false
     property string placeholderTitle: ""
     property string placeholderText: ""
     // null, or { text, enabled, run(button), other }: the button under the text of the
@@ -23,6 +26,7 @@ Item {
     // Optimistic bubble for a turn waiting to be taken or hydrated from the broker.
     property string pendingBody: ""
     property bool pendingTaken: false
+    property bool pendingUnconfirmed: false
     readonly property bool hasPendingSend: pendingBody.length > 0
     function readingY() { return transcript.contentY }
 
@@ -35,6 +39,7 @@ Item {
 
     // Only a press jumps and speaks. Reopening the page does neither.
     function showSending() {
+        pendingEditRestore = null
         if (blockModel.count === 0)
             emptyFooterRetry = true
         if (!followTail) {
@@ -286,7 +291,16 @@ Item {
     property bool hasPreview: false
     // The user is at the end. Only the user moving up, or a long hold, takes them off it.
     property bool atTail: true
+    // Keep the message being edited in place while the strip and composer resize the page.
+    property int editedMessage: 0
+    property bool holdingEdit: false
+    property bool editUserScrolled: false
+    property var editSaved: null
+    property var pendingEditRestore: null
+    property var pendingResetPlace: null
+    property bool resetEditedPending: false
     readonly property bool followTail: atTail && !holdingCode && !scrollDrag.pressed
+        && !(holdingEdit && !hasPendingSend)
     property bool hasNewMessages: false
     readonly property bool newBelow: hasNewMessages && endGap() > 0.5
     property bool autoScrolling: false
@@ -566,7 +580,8 @@ Item {
         const belowY = r.y + r.height + theme.unit
         const aboveY = r.y - theme.unit - tipH
         tipRect.width = tipW
-        tipRect.x = Math.max(0, Math.min(r.x, Math.max(0, panel.width - tipW)))
+        const left = tipRect.forEdit ? r.x + r.width - tipW : r.x
+        tipRect.x = Math.max(0, Math.min(left, Math.max(0, panel.width - tipW)))
         tipRect.y = belowY + tipH <= panel.height + tipOverhang ? belowY : Math.max(0, aboveY)
         tipShown = true
     }
@@ -603,8 +618,8 @@ Item {
         }
     }
 
-    function isButtonPartlyInView(btn) {
-        if (!btn || !btn.visible || !btn.enabled || btn.width <= 0 || btn.height <= 0 || transcript.height <= 0)
+    function isButtonPartlyInView(btn, reveal = false) {
+        if (!btn || (!btn.visible && !reveal) || !btn.enabled || btn.width <= 0 || btn.height <= 0 || transcript.height <= 0)
             return false
         const r = btn.mapToItem(transcript, 0, 0, btn.width, btn.height)
         return r.y + r.height > 0 && r.y < transcript.height
@@ -623,6 +638,8 @@ Item {
         const out = []
         for (let i = 0; i < rows.length; ++i) {
             const del = rows[i]
+            if (del.editButton && isButtonPartlyInView(del.editButton, true))
+                out.push(del.editButton)
             if (del.noticeStrip && isButtonPartlyInView(del.noticeStrip.actionAt(0)))
                 out.push(del.noticeStrip.actionAt(0))
             if (del.copyCodeBtn && isButtonPartlyInView(del.copyCodeBtn))
@@ -702,6 +719,11 @@ Item {
     }
 
     function scrollByKey(dy) {
+        if (holdingEdit && !hasPendingSend)
+            editUserScrolled = true
+        pendingEditRestore = null
+        pendingResetPlace = null
+        resetEditedPending = false
         autoScrolling = true
         transcript.contentY += dy
         // Where the list starts and ends is an estimate until the rows are there.
@@ -727,6 +749,11 @@ Item {
         // Read before the jump, which may destroy the row that has the keys.
         const held = Window.window ? Window.window.activeFocusItem : null
         if (event.key === Qt.Key_Home) {
+            if (holdingEdit && !hasPendingSend)
+                editUserScrolled = true
+            pendingEditRestore = null
+            pendingResetPlace = null
+            resetEditedPending = false
             transcript.positionViewAtBeginning()
             transcript.forceLayout()
             transcript.positionViewAtBeginning()
@@ -797,6 +824,13 @@ Item {
         lastKind = ""
         lastShowActions = false
         hasNewMessages = false
+        holdingEdit = false
+        editedMessage = 0
+        editUserScrolled = false
+        editSaved = null
+        pendingEditRestore = null
+        pendingResetPlace = null
+        resetEditedPending = false
         atTail = true
         lastContentY = transcript.contentY
         emptyFooterRetry = errorNotice.length > 0
@@ -928,13 +962,202 @@ Item {
     //   otherwise           the user, or the ListView keeping the rows where they are;
     //                       the latter does not leave the end further below (except in
     //                       an empty list, see emptyFooterRetry)
+    function captureViewportPlace() {
+        let row = transcript.indexAt(1, transcript.contentY + 1)
+        if (row < 0 && blockModel.count > 0)
+            row = 0
+        const item = row >= 0 ? transcript.itemAtIndex(row) : null
+        return {
+            row: item ? row : -1,
+            into: item ? transcript.contentY - item.y : 0,
+            contentY: transcript.contentY
+        }
+    }
+
+    function captureEditPlace() {
+        if (atTail)
+            return { atTail: true, row: -1, into: 0, contentY: transcript.contentY }
+        return Object.assign({ atTail: false }, captureViewportPlace())
+    }
+
+    function prepareEditHold() {
+        if (!holdingEdit && !editSaved)
+            editSaved = captureEditPlace()
+    }
+
+    function cancelPendingEditHold() {
+        if (!holdingEdit)
+            editSaved = null
+    }
+
+    function beginEditHold(message) {
+        const msg = Number(message) || 0
+        if (msg <= 0)
+            return
+        if (!holdingEdit && !editSaved)
+            editSaved = captureEditPlace()
+        pendingEditRestore = null
+        pendingResetPlace = null
+        resetEditedPending = false
+        editedMessage = msg
+        holdingEdit = true
+        editUserScrolled = false
+        scheduleTailLayout()
+    }
+
+    function endEditHold(restore) {
+        const saved = editSaved
+        holdingEdit = false
+        editedMessage = 0
+        editUserScrolled = false
+        editSaved = null
+        pendingResetPlace = null
+        resetEditedPending = false
+        if (!restore || !saved) {
+            pendingEditRestore = null
+            return
+        }
+        if (saved.atTail) {
+            pendingEditRestore = null
+            arrive()
+            needsLayoutPass = true
+            scheduleTailLayout()
+            return
+        }
+        pendingEditRestore = saved
+        applyEditRestore()
+        scheduleTailLayout()
+    }
+
+    function restoreViewportPlace(saved, clearAtTail) {
+        if (!saved || transcript.height <= 0)
+            return
+        autoScrolling = true
+        if (clearAtTail)
+            atTail = false
+        transcript.forceLayout()
+        let target = saved.contentY
+        if (saved.row >= 0 && saved.row < blockModel.count) {
+            let item = transcript.itemAtIndex(saved.row)
+            if (!item) {
+                transcript.positionViewAtIndex(saved.row, ListView.Beginning)
+                transcript.forceLayout()
+                item = transcript.itemAtIndex(saved.row)
+            }
+            if (item)
+                target = item.y + saved.into
+        }
+        const minY = transcript.originY - transcript.topMargin
+        const maxY = maxContentY()
+        transcript.contentY = Math.max(minY, Math.min(maxY, target))
+        lastContentY = transcript.contentY
+        autoScrolling = false
+        updateTipGeometry()
+    }
+
+    function applyEditRestore() {
+        restoreViewportPlace(pendingEditRestore, true)
+    }
+
+    function editedRange() {
+        if (editedMessage <= 0 || lastConv < 0)
+            return null
+        let first = -1
+        let last = -1
+        for (let i = blockModel.count - 1; i >= 0; --i) {
+            const row = blockModel.get(i)
+            if (row.conv !== lastConv) {
+                if (last >= 0)
+                    break
+                continue
+            }
+            if (row.role === "user" && row.answerMsg === editedMessage) {
+                if (last < 0)
+                    last = i
+                first = i
+            } else if (last >= 0) {
+                break
+            }
+        }
+        return first >= 0 ? { first: first, last: last } : null
+    }
+
+    function keepEditedVisible() {
+        if (!holdingEdit || editUserScrolled || hasPendingSend || transcript.height <= 0)
+            return
+        const range = editedRange()
+        if (!range)
+            return
+        autoScrolling = true
+        let moved = false
+        for (let pass = 0; pass < 3; ++pass) {
+            let firstRow = transcript.itemAtIndex(range.first)
+            let lastRow = transcript.itemAtIndex(range.last)
+            if (!firstRow && (lastRow || resetEditedPending)) {
+                // Bring an edited row outside cacheBuffer (multi-block or multi-page Reset) into view.
+                const cur = transcript.indexAt(1, transcript.contentY + 1)
+                if (!lastRow && cur >= 0 && range.first > cur) {
+                    transcript.positionViewAtIndex(range.last, ListView.End)
+                    transcript.forceLayout()
+                    firstRow = transcript.itemAtIndex(range.first)
+                }
+                if (!firstRow) {
+                    transcript.positionViewAtIndex(range.first, ListView.Beginning)
+                    transcript.forceLayout()
+                    firstRow = transcript.itemAtIndex(range.first)
+                }
+                lastRow = transcript.itemAtIndex(range.last)
+                moved = true
+            }
+            if (!firstRow)
+                break
+            resetEditedPending = false
+            const topItem = firstRow.bubbleItem || firstRow
+            const botItem = (lastRow && lastRow.bubbleItem) || lastRow || topItem
+            const top = topItem.mapToItem(transcript, 0, 0).y
+            const bot = lastRow ? botItem.mapToItem(transcript, 0, botItem.height).y : (top + transcript.height + 1)
+            const h = bot - top
+            let delta = 0
+            if (h > transcript.height || top < 0)
+                delta = top
+            else if (bot > transcript.height)
+                delta = bot - transcript.height
+            if (Math.abs(delta) <= 0.5)
+                break
+            const minY = transcript.originY - transcript.topMargin
+            const maxY = maxContentY()
+            const target = Math.max(minY, Math.min(maxY, transcript.contentY + delta))
+            if (Math.abs(target - transcript.contentY) <= 0.5)
+                break
+            transcript.contentY = target
+            transcript.forceLayout()
+            moved = true
+        }
+        lastContentY = transcript.contentY
+        autoScrolling = false
+        if (moved) {
+            pruneCodeHolds()
+            updateTipGeometry()
+        }
+    }
+
     function contentMoved() {
         const step = transcript.contentY - lastContentY
         lastContentY = transcript.contentY
         if (autoScrolling || transcript.height <= 0)
             return
         pruneCodeHolds()
+        if (holdingEdit && !hasPendingSend && (transcript.moving || scrollDrag.pressed))
+            editUserScrolled = true
+        if (pendingEditRestore && (transcript.moving || scrollDrag.pressed))
+            pendingEditRestore = null
+        if (pendingResetPlace && (transcript.moving || scrollDrag.pressed)) {
+            pendingResetPlace = null
+            resetEditedPending = false
+        }
         if (scrollDrag.pressed || step === 0)
+            return
+        if (holdingEdit && !hasPendingSend)
             return
         // Qt puts an empty ListView back at its start when it lays out a new footer.
         // The top notice coming back moves it too, with the end still shown: that keeps the retry.
@@ -979,10 +1202,24 @@ Item {
         if (disposed)
             return
         pruneCodeHolds()
+        if (holdingEdit && !hasPendingSend) {
+            if (pendingResetPlace && (caughtUp || pendingResetPlace.row < blockModel.count)) {
+                const place = pendingResetPlace
+                pendingResetPlace = null
+                restoreViewportPlace(place, false)
+            }
+            keepEditedVisible()
+            return
+        }
         trimTail()
         // A jump would cut a wheel step or a flick short; onMovementEnded comes back here.
         if (transcript.moving || scrollDrag.pressed)
             return
+        if (pendingEditRestore) {
+            applyEditRestore()
+            pendingEditRestore = null
+            return
+        }
         if (!holdingCode && endShown())
             arrive()
         if (followTail) {
@@ -1057,6 +1294,11 @@ Item {
     }
 
     function scrollToLatest() {
+        if (holdingEdit && !hasPendingSend)
+            editUserScrolled = true
+        pendingEditRestore = null
+        pendingResetPlace = null
+        resetEditedPending = false
         arrive()
         needsLayoutPass = true
         jumpToEnd()
@@ -1126,8 +1368,26 @@ Item {
         const next = parseNext(p.Next)
         if (!next.valid)
             return
+        const resetHold = isReplay && p.Reset === true && holdingEdit && editedMessage > 0
+            ? {
+                message: editedMessage,
+                saved: editSaved,
+                userScrolled: editUserScrolled,
+                atTail: atTail,
+                place: captureViewportPlace()
+            }
+            : null
         if (isReplay)
             clearAll()
+        if (resetHold) {
+            holdingEdit = true
+            editedMessage = resetHold.message
+            editSaved = resetHold.saved
+            editUserScrolled = resetHold.userScrolled
+            atTail = resetHold.atTail
+            pendingResetPlace = resetHold.place
+            resetEditedPending = true
+        }
         let blocks = p.Blocks || []
         let added = next.n - committedCount
         // "connecting" too: a short answer may be done before the next poll.
@@ -1137,6 +1397,11 @@ Item {
         if (added < 0 || added > blocks.length || (!added && next.k <= previewOffset && !waiting && !endLive)) {
             if (awaits)
                 awaitedAfter = lastUserId
+            if (resetHold && p.More !== true && !editedRange()) {
+                endEditHold(false)
+                atTail = true
+                scheduleTailLayout()
+            }
             return
         }
         blocks = blocks.slice(blocks.length - added)
@@ -1216,12 +1481,27 @@ Item {
                 afterUser: afterUser,
                 afterActions: afterActions,
                 viewType: viewType,
+                editable: b.Editable === true && answerMsg > 0,
+                edited: b.Edited === true,
                 answerMsg: answerMsg,
                 ended: ended,
                 millis: millis,
                 rating: rating,
                 showActions: showActions
             })
+            // Numbering starts over on reset. Only the final block carries the mark.
+            if (role === "user" && b.Edits > 0) {
+                for (let j = rowIndex - 1; j >= 0; --j) {
+                    const old = blockModel.get(j)
+                    if (old.conv !== conv)
+                        break
+                    if (old.role === "user" && old.answerMsg === b.Edits) {
+                        if (!old.edited)
+                            blockModel.setProperty(j, "edited", true)
+                        break
+                    }
+                }
+            }
             if (role === "user")
                 lastUserId = msgId
             // A refusal without words is a notice, not a row of the answer.
@@ -1332,6 +1612,8 @@ Item {
                     afterUser: afterUser,
                     afterActions: afterActions,
                     viewType: rowViewType(role, kind),
+                    editable: false,
+                    edited: false,
                     answerMsg: 0,
                     ended: 0,
                     millis: 0,
@@ -1385,6 +1667,12 @@ Item {
         if (answered && isShown)
             say(answeredWith === "limit" ? "Câu trả lời quá dài nên đã dừng."
                 : answeredWith === "refused" ? headerStatusText(answeredWith) : "Gemini đã trả lời xong", Accessible.Polite)
+        if (holdingEdit && p.More !== true && !editedRange()) {
+            // Reset dropped the edited message from the page: end the hold cleanly.
+            endEditHold(false)
+            atTail = true
+            needsLayoutPass = true
+        }
         hasNewMessages = !followTail
         scheduleTailLayout()
     }
@@ -1538,6 +1826,16 @@ Item {
                 panel.updateTipGeometry()
             }
             onHeightChanged: {
+                if (panel.holdingEdit && !panel.hasPendingSend && !panel.autoScrolling) {
+                    panel.keepEditedVisible()
+                    panel.updateTipGeometry()
+                    return
+                }
+                if (panel.pendingEditRestore && !panel.autoScrolling) {
+                    panel.applyEditRestore()
+                    panel.updateTipGeometry()
+                    return
+                }
                 if (panel.hasPendingSend && panel.followTail && !panel.autoScrolling)
                     panel.jumpToEnd()
                 panel.scheduleTailLayout()
@@ -1603,6 +1901,75 @@ Item {
                         readonly property real contentW: Math.max(0, width - panel.theme.gap - panel.theme.gutter)
                         readonly property real maxBubbleW: Math.floor(contentW * panel.theme.limit)
                         implicitHeight: uCol.implicitHeight + topGap
+                        readonly property int rowModelIndex: index
+                        readonly property Item editButton: pencil.item
+                        readonly property Item bubbleItem: userBubbleRect
+
+                        HoverHandler { id: overMessage }
+
+                        Loader {
+                            id: pencil
+                            active: panel.canEdit && model.editable && model.conv === panel.lastConv
+                            x: uCol.x + userBubbleRect.x - panel.theme.unit - width
+                            y: uCol.y + userBubbleRect.y + Math.round((userBubbleRect.height - height) / 2)
+                            width: panel.theme.target
+                            height: width
+                            sourceComponent: T.AbstractButton {
+                                id: edit
+                                objectName: "editMessage"
+                                visible: overMessage.hovered || activeFocus
+                                hoverEnabled: true
+                                focusPolicy: Qt.StrongFocus
+                                activeFocusOnTab: false
+                                Accessible.role: Accessible.Button
+                                Accessible.name: "Sửa tin"
+                                onClicked: {
+                                    panel.clearTip()
+                                    panel.editRequested(model.answerMsg)
+                                }
+                                Keys.onReturnPressed: event => {
+                                    if (!event.isAutoRepeat) {
+                                        event.accepted = true
+                                        clicked()
+                                    }
+                                }
+                                Keys.onEnterPressed: event => {
+                                    if (!event.isAutoRepeat) {
+                                        event.accepted = true
+                                        clicked()
+                                    }
+                                }
+                                Keys.onSpacePressed: event => {
+                                    event.accepted = event.isAutoRepeat
+                                }
+
+                                function syncTip() {
+                                    panel.handleTipChanged(uRow, edit, "Sửa tin", visible && (hovered || visualFocus), !visualFocus)
+                                }
+                                onHoveredChanged: syncTip()
+                                onVisibleChanged: syncTip()
+                                onVisualFocusChanged: {
+                                    if (visualFocus)
+                                        panel.ensureItemVisible(edit)
+                                    syncTip()
+                                }
+                                Component.onDestruction: if (panel.tipBtn === edit) panel.clearTip()
+                                background: Rectangle {
+                                    radius: panel.theme.button
+                                    color: edit.hovered || edit.visualFocus || edit.down ? panel.theme.hover : "transparent"
+                                    border.width: edit.visualFocus ? panel.theme.focus : 0
+                                    border.color: panel.theme.accent
+                                }
+                                contentItem: Item {
+                                    AiGlyph {
+                                        anchors.centerIn: parent
+                                        width: panel.theme.icon
+                                        name: "pencil"
+                                        color: panel.theme.secondary
+                                    }
+                                }
+                            }
+                        }
 
                         Column {
                             id: uCol
@@ -1658,6 +2025,19 @@ Item {
                                     lineHeight: panel.theme.bodyLine
                                     color: panel.theme.text
                                 }
+                            }
+
+                            Text {
+                                objectName: "editedMark"
+                                visible: model.edited
+                                anchors.right: parent.right
+                                text: "Đã sửa"
+                                textFormat: Text.PlainText
+                                font.family: panel.theme.sansFamily
+                                font.pixelSize: panel.theme.metaSize
+                                lineHeightMode: Text.FixedHeight
+                                lineHeight: panel.theme.editedLine
+                                color: panel.theme.secondary
                             }
                         }
                     }
@@ -2222,9 +2602,9 @@ Item {
 
                     Text {
                         objectName: "sendingStatus"
-                        visible: panel.hasPendingSend && !panel.pendingTaken
+                        visible: panel.hasPendingSend && (!panel.pendingTaken || panel.pendingUnconfirmed)
                         anchors.right: parent.right
-                        text: "Đang gửi…"
+                        text: panel.pendingUnconfirmed ? "Chưa xác nhận" : "Đang gửi…"
                         textFormat: Text.PlainText
                         font.family: panel.theme.sansFamily
                         font.pixelSize: panel.theme.metaSize
@@ -2336,6 +2716,11 @@ Item {
             function moveTo(mouseY) {
                 if (scrollFrame.height <= 1)
                     return
+                if (panel.holdingEdit && !panel.hasPendingSend)
+                    panel.editUserScrolled = true
+                panel.pendingEditRestore = null
+                panel.pendingResetPlace = null
+                panel.resetEditedPending = false
                 let bestCy = transcript.contentY
                 let bestScore = Infinity
                 for (let pass = 0; pass < 3; ++pass) {
@@ -2463,10 +2848,13 @@ Item {
         z: 20
         height: panel.theme.tip
         radius: panel.theme.button
-        color: panel.theme.text
+        readonly property bool forEdit: panel.tipBtn !== null && panel.tipBtn.objectName === "editMessage"
+        color: forEdit ? panel.theme.raised : panel.theme.text
+        border.width: forEdit ? panel.theme.line : 0
+        border.color: panel.theme.outline
 
         Repeater {
-            model: 3
+            model: tipRect.forEdit ? 0 : 3
             Rectangle {
                 z: -1
                 x: 0
@@ -2486,10 +2874,10 @@ Item {
             textFormat: Text.PlainText
             font.family: panel.theme.sansFamily
             font.pixelSize: panel.theme.metaSize
-            font.weight: Font.Normal
+            font.weight: tipRect.forEdit ? Font.Medium : Font.Normal
             lineHeightMode: Text.FixedHeight
             lineHeight: panel.theme.metaLine
-            color: panel.theme.panel
+            color: tipRect.forEdit ? panel.theme.text : panel.theme.panel
         }
     }
 }

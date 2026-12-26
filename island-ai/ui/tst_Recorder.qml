@@ -129,7 +129,7 @@ Item {
             const chat = loader.item
             chat.availableHeight = 350
             waitForPolish(popupLayout)
-            waitForRequest("poll:0:0")
+            waitForRequest("poll:edit:0:0")
             if (Window.window) {
                 Window.window.requestActivate()
                 tryVerify(() => Window.window.active, 500)
@@ -1665,16 +1665,16 @@ Item {
             answer(hydrated)
             waitForRequest("rec-check")
             answer(view({ Audio: true, CanRecord: true }))
-            waitForRequest("poll:1:0")
+            waitForRequest("poll:edit:1:0")
             answer(later)
             host.visible = false
             wait(20)
             host.visible = true
-            waitForRequest("poll:1:0")
+            waitForRequest("poll:edit:1:0")
             answer(later)
             waitForRequest("rec-check")
             answer(view({ Audio: true, CanRecord: true }))
-            waitForRequest("poll:1:0")
+            waitForRequest("poll:edit:1:0")
             answer(later)
             quietAfter(2)
             compare(verbs(), ["rec-check", "rec-check"])

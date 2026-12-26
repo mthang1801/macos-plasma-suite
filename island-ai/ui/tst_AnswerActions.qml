@@ -198,6 +198,118 @@ TestCase {
         mouseMove(drawnPanel, 0, 0)
     }
 
+    function question(id, conv, text, extra = {}) {
+        return Object.assign({ ID: id, Conversation: conv, Role: "user", Message: id,
+                               Kind: "text", Text: text, Editable: true }, extra)
+    }
+
+    function test_pencil_moves_nothing() {
+        setupPanel(366, 350, false)
+        hostPanel.canEdit = true
+        hostPanel.acceptPage({ Next: "2:0", Blocks: [question(2, 1, "Câu"),
+            { Role: "assistant", ID: 3, Conversation: 1, Kind: "text", Message: 3, Text: "A", Status: "done" }] }, true)
+        flush()
+        const bubble = findByName(hostPanel, "userBubble")
+        const bounds = () => bubble.mapToItem(hostPanel, 0, 0, bubble.width, bubble.height)
+        const before = bounds()
+        compare(findVisibleByName(hostPanel, "editMessage").length, 0)
+        mouseMove(bubble, 5, 5)
+        tryVerify(() => findVisibleByName(hostPanel, "editMessage").length === 1)
+        compare(bounds(), before)
+        mouseMove(drawnPanel, 0, 0)
+        hostPanel.focusTranscript()
+        keyClick(Qt.Key_Tab)
+        const btn = findByName(hostPanel, "editMessage")
+        verify(btn.activeFocus && btn.visible && btn.visualFocus)
+        compare(btn.Accessible.name, "Sửa tin")
+        compare(btn.Accessible.role, Accessible.Button)
+        compare(bounds(), before)
+        keyClick(Qt.Key_Tab)
+        verify(findByName(hostPanel, "answerCopy").activeFocus)
+        keyClick(Qt.Key_Backtab, Qt.ShiftModifier)
+        verify(btn.activeFocus && btn.visible)
+    }
+
+    function test_edit_last_block_after_reset() {
+        setupPanel(600, 472, true)
+        hostPanel.canEdit = true
+        const list = findByName(hostPanel, "transcript")
+        hostPanel.acceptPage({ Next: "3:0", Blocks: [question(2, 1, "old"),
+            question(2, 2, "first", { Editable: false }), question(2, 2, "last")] }, true)
+        flush()
+        compare(hostPanel.tabButtonsInView().length, 1)
+        compare(hostPanel.tabButtonsInView()[0], findByName(list.itemAtIndex(2), "editMessage"))
+        hostPanel.acceptPage({ Next: "4:0", Blocks: [question(4, 2, "new", { Edits: 2 })] }, false)
+        flush()
+        compare(findVisibleByName(hostPanel, "editedMark").length, 1)
+        compare(findVisibleByName(list.itemAtIndex(2), "editedMark").length, 1)
+        hostPanel.acceptPage({ Next: "5:0", Blocks: [question(6, 3, "later", { Edits: 4 })] }, false)
+        flush()
+        compare(findVisibleByName(list.itemAtIndex(3), "editedMark").length, 0)
+        compare(hostPanel.tabButtonsInView().length, 1)
+    }
+
+    function test_edit_first_of_two_messages_marks_only_first() {
+        setupPanel(600, 472, false)
+        hostPanel.canEdit = true
+        const list = findByName(hostPanel, "transcript")
+        hostPanel.acceptPage({ Next: "4:0", Blocks: [
+            question(2, 1, "Câu đầu"),
+            { Role: "assistant", ID: 3, Conversation: 1, Kind: "text", Message: 3, Text: "Đáp đầu", Status: "done" },
+            question(4, 1, "Câu hai"),
+            { Role: "assistant", ID: 5, Conversation: 1, Kind: "text", Message: 5, Text: "Đáp hai", Status: "done" }
+        ] }, true)
+        flush()
+        hostPanel.acceptPage({ Next: "5:0", Blocks: [question(6, 1, "Câu đầu đã sửa", { Edits: 2 })] }, false)
+        flush()
+        compare(findVisibleByName(hostPanel, "editedMark").length, 1)
+        compare(findVisibleByName(list.itemAtIndex(0), "editedMark").length, 1, "first message must carry editedMark")
+        compare(findVisibleByName(list.itemAtIndex(2), "editedMark").length, 0, "second message must not carry editedMark")
+        compare(findVisibleByName(list.itemAtIndex(4), "editedMark").length, 0, "replacement message must not carry editedMark")
+    }
+
+    function test_drawing_data() {
+        const rows = []
+        for (const w of [366, 600])
+            for (const dark of [false, true])
+                for (const words of [1, 14])
+                    rows.push({tag: [w, dark, words].join("-"), w, dark, words})
+        return rows
+    }
+
+    function test_drawing(d) {
+        setupPanel(d.w, d.w === 366 ? 350 : 472, d.dark)
+        hostPanel.canEdit = true
+        hostPanel.acceptPage({ Next: "1:0", Blocks: [question(2, 1, "Tokyo ".repeat(d.words), {Edited: true})] }, true)
+        flush()
+        const bubble = findByName(hostPanel, "userBubble")
+        const box = item => item.mapToItem(hostPanel, 0, 0, item.width, item.height)
+        mouseMove(bubble, 8, 8)
+        const btn = findByName(hostPanel, "editMessage")
+        verify(btn && btn.visible)
+        compare(btn.width, 28)
+        compare(btn.height, 28)
+        compare(glyphIn(btn).name, "pencil")
+        compare(box(btn).x + 32, box(bubble).x)
+        verify(Math.abs(box(btn).y + 14 - box(bubble).y - bubble.height / 2) <= 0.5)
+        const mark = findByName(hostPanel, "editedMark")
+        verify(mark && mark.visible)
+        compare(mark.text, "Đã sửa")
+        compare(mark.font.pixelSize, 12)
+        compare(mark.color, theme.secondary)
+        compare(box(mark).x + mark.width, box(bubble).x + bubble.width)
+        compare(box(mark).y, box(bubble).y + bubble.height + 4)
+        mouseMove(btn, 14, 14)
+        const tip = findByName(hostPanel, "answerTip")
+        tryCompare(tip, "visible", true)
+        compare(hostPanel.tipText, "Sửa tin")
+        compare(tip.x, Math.max(0, box(btn).x + btn.width - tip.width))
+        compare(tip.y, box(btn).y + btn.height + 4)
+        compare(tip.color, theme.raised)
+        compare(tip.border.color, theme.outline)
+        compare(findByName(tip, "answerTipText").color, theme.text)
+    }
+
     function test_answer_row_matches_drawing_data() {
         const rows = []
         for (const of of ["answer-copied", "answer-useful", "answer-not-useful", "stopped", "conversation"]) {

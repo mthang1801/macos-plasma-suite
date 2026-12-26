@@ -540,7 +540,7 @@ Item {
             verify(chat.openChat("chat-b"))
             tryVerify(() => !chat.pending && scene.sentRequests.length === 2, 2000)
             compare(scene.sentRequests[0], "chat-open:chat-b")
-            compare(scene.sentRequests[1], "poll:2:0:0")
+            compare(scene.sentRequests[1], "poll:edit:2:0:0")
             compare(chat.viewedChat, "chat-b")
             compare(panel.countText("A dòng số 1"), 0, "changing View must clear old rows")
             compare(panel.countText("B dòng số 1"), 1)
@@ -557,7 +557,7 @@ Item {
             ]
             verify(chat.openChat("chat-a"))
             tryVerify(() => !chat.pending && scene.sentRequests.length === 2, 2000)
-            compare(scene.sentRequests[1], "poll:3:0:0")
+            compare(scene.sentRequests[1], "poll:edit:3:0:0")
             compare(composer.text, "Bản nháp A")
             compare(composer.cursorPosition, 4)
             compare(AiDraft.get("chat-b").text, "Bản nháp B")
@@ -610,7 +610,7 @@ Item {
             compare(composer.cursorPosition, 6)
             compare(composer.activeFocus, false, "restoring draft must not steal focus")
             tryVerify(() => !chat.pending && scene.sentRequests.length >= 1, 2000)
-            compare(scene.sentRequests[0], "poll:2:0:0", "reloaded tab must poll with saved View")
+            compare(scene.sentRequests[0], "poll:edit:2:0:0", "reloaded tab must poll with saved View")
             compare(composer.text, "Giữ qua tải lại")
             compare(composer.cursorPosition, 6)
         }
@@ -1365,7 +1365,7 @@ Item {
             verify(chat.openChat("chat-r"), "re-opening a failed conversation must be allowed")
             tryVerify(() => !chat.pending && scene.sentRequests.length >= 2, 2000)
             compare(scene.sentRequests[0], "chat-open:chat-r")
-            compare(scene.sentRequests[1], "poll:6:0:0")
+            compare(scene.sentRequests[1], "poll:edit:6:0:0")
             compare(chat.chatAccess, "open")
             compare(findByName(chat, "aiStatusStrip", [], false), null, "retry open must clear resume-failed strip")
             compare(composer.text, "Giữ khi thử mở lại")
@@ -3393,7 +3393,7 @@ Item {
             chat = loadChat(true)
             composer = findComposer(chat, [])
             tryVerify(() => !chat.pending && scene.sentRequests.length >= 1, 2000)
-            compare(scene.sentRequests[0], "poll:5:0:0")
+            compare(scene.sentRequests[0], "poll:edit:5:0:0")
             compare(chat.phase, "login", "reloaded tab must accept lower View from restarted broker instead of staying offline")
             compare(chat.viewNo, 1)
             compare(chat.viewedChat, "")
@@ -3629,13 +3629,13 @@ Item {
             scene.queuedReplies = [
                 { isError: false, value: viewReply("failed", 2, "", { Used: 1 }) },
                 // The broker's new view has this one row: it refuses a cursor past it.
-                { fn: req => req !== "poll:2:0:0" ? { isError: true, error: { name: "com.macosglass.IslandAI1.Error.InvalidAction" } }
+                { fn: req => req !== "poll:edit:2:0:0" ? { isError: true, error: { name: "com.macosglass.IslandAI1.Error.InvalidAction" } }
                     : { isError: false, value: pollViewReply("failed", 2, "", "1:0", [errorRow(1, lockNotice)], { Used: 1 }) } }
             ]
             verify(chat.enqueue("logout"))
             tryVerify(() => !chat.pending && scene.sentRequests.length >= 2, 2000)
             compare(scene.sentRequests[0], "logout")
-            compare(scene.sentRequests[1], "poll:2:0:0", "failed logout must poll the bumped View to load retry notice")
+            compare(scene.sentRequests[1], "poll:edit:2:0:0", "failed logout must poll the bumped View to load retry notice")
             compare(chat.phase, "failed")
             compare(chat.viewNo, 2)
             compare(AiDraft.viewNo, 2)
@@ -4937,7 +4937,7 @@ Item {
 
         // Each numbered word must end up in exactly one place in its conversation.
         function test_message_conservation_data() {
-            return ["question", "edited", "equal", "mixed"].map(tag => ({ tag: tag }))
+            return ["question", "edited", "equal", "mixed", "edit", "cancel edit"].map(tag => ({ tag: tag }))
         }
 
         function test_message_conservation(d) {
@@ -5007,7 +5007,24 @@ Item {
                     lost = Boolean(pending)
                 }
                 page()
-                if (d.tag !== "mixed") {
+                if (d.tag === "edit" || d.tag === "cancel edit") {
+                    chat = "a"
+                    page()
+                    type("draft")
+                    st = AiDraft.beginEdit(st, chat, 2, "correction").state
+                    if (d.tag === "cancel edit") {
+                        st = AiDraft.endEdit(st, chat, false).state
+                    } else {
+                        expected.push("a/correction")
+                        send("edit")
+                        compare(pending.edits, 2)
+                        type("next")
+                        accept()
+                        lose()
+                        outcome(true)
+                    }
+                    compare(Object.keys(st.aside), [])
+                } else if (d.tag !== "mixed") {
                     type("one")
                     send("first")
                     if (d.tag === "question") {
@@ -6014,7 +6031,7 @@ Item {
             scene.queuedReplies = [{ isError: false, value: pollViewReply("ready", 1, "chat-a", "1:0", longBlocks("A", 1)) }]
             chat.pollNow()
             tryCompare(chat, "pending", false, 2000)
-            compare(scene.sentRequests[0], "poll:1:0:0", "the page is cleared, so it must be read from the start")
+            compare(scene.sentRequests[0], "poll:edit:1:0:0", "the page is cleared, so it must be read from the start")
         }
 
         function test_send_is_locked_while_a_turn_is_unsettled() {
@@ -9587,7 +9604,7 @@ Item {
             // A page that is up to date gets no rows again, and each chat has its own.
             const plain = b.override
             b.override = req => {
-                const at = /^poll:(\d+):(\d+):/.exec(req)
+                const at = /^poll:edit:(\d+):(\d+):/.exec(req)
                 if (at && Number(at[1]) === b.view && Number(at[2]) > 0)
                     return { value: pollViewReply(b.state, b.view, b.chat, at[2] + ":0") }
                 return plain(req)
@@ -11285,7 +11302,7 @@ Item {
                     return d.reply
                 if (!d.when || req.indexOf("poll:") !== 0)
                     return undefined
-                if (refusePage && req.endsWith(":2:0") && req.split(":").length === 4) {
+                if (refusePage && req.endsWith(":2:0") && req.split(":").length === 5) {
                     refusePage = false
                     return { error: "com.macosglass.IslandAI1.Error.InvalidAction" }
                 }

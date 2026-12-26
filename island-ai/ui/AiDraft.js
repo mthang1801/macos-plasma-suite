@@ -2,6 +2,7 @@
 
 // Drafts contain only composer text. A turn owns its backup until it gives it back.
 var drafts = Object.create(null)
+var aside = Object.create(null)
 var sent = null
 // Lost turns waiting for their own page while another chat sends.
 var waiting = Object.create(null)
@@ -13,6 +14,8 @@ var viewedChat = ""
 var viewNo = 0
 // The conversation whose draft goes to the new one once the composer lets go of it.
 var carryFrom = ""
+// An edit that ended while the composer was composing: restore once it finishes.
+var endAside = null
 var tokenSerial = 0
 // The last voice notice shown. The broker repeats it until the next verb.
 var voiceNotice = ""
@@ -54,26 +57,30 @@ function draftKey(chat) {
 function emptyState() {
     return {
         drafts: Object.create(null),
+        aside: Object.create(null),
         sent: null,
         waiting: Object.create(null),
         shownKey: "new",
         composerKey: "new",
         viewedChat: "",
         viewNo: 0,
-        carryFrom: ""
+        carryFrom: "",
+        endAside: null
     }
 }
 
 function cloneState(st) {
     return {
         drafts: Object.assign(Object.create(null), st.drafts),
+        aside: Object.assign(Object.create(null), st.aside),
         waiting: Object.assign(Object.create(null), st.waiting),
         sent: st.sent ? Object.assign({}, st.sent) : null,
         shownKey: st.shownKey,
         composerKey: st.composerKey,
         viewedChat: st.viewedChat,
         viewNo: st.viewNo,
-        carryFrom: st.carryFrom || ""
+        carryFrom: st.carryFrom || "",
+        endAside: st.endAside ? Object.assign({}, st.endAside) : null
     }
 }
 
@@ -117,9 +124,62 @@ function carry(st, from) {
     }
 }
 
+function beginEdit(prev, chat, message, text) {
+    const next = cloneState(prev)
+    if (next.endAside && next.endAside.chat === chat)
+        next.endAside = null
+    const saved = next.aside[chat] || next.drafts[chat] || { text: "", cursor: 0 }
+    next.aside[chat] = { message: message, text: saved.text, cursor: saved.cursor }
+    next.drafts[chat] = { text: text, cursor: text.length }
+    return result(prev, next, false)
+}
+
+function restoreAside(st, chat, keepText, sent) {
+    const saved = st.aside[chat]
+    if (!saved)
+        return
+    const draft = { text: saved.text, cursor: saved.cursor }
+    // After sending, typing belongs after the saved draft. On loss keep the correction first.
+    const restored = sent ? mergeDrafts(draft, st.drafts[chat])
+        : mergeDrafts(keepText ? st.drafts[chat] : null, draft)
+    if (restored)
+        st.drafts[chat] = restored
+    else
+        delete st.drafts[chat]
+    delete st.aside[chat]
+}
+
+function endEdit(prev, chat, keepText, composing = false) {
+    const next = cloneState(prev)
+    if (next.aside[chat]) {
+        if (composing && next.composerKey === chat) {
+            next.endAside = { chat: chat, keepText: Boolean(keepText) }
+        } else {
+            restoreAside(next, chat, keepText, false)
+            if (next.endAside && next.endAside.chat === chat)
+                next.endAside = null
+        }
+    }
+    return result(prev, next, composing)
+}
+
+// Restores aside drafts for edits with no unsettled turn (e.g. when the helper ends).
+function endOrphanEdits(prev, keepText, composing = false) {
+    const next = cloneState(prev)
+    for (const chat of Object.keys(next.aside)) {
+        if (next.waiting[chat] || (next.sent && next.sent.chat === chat))
+            continue
+        if (composing && next.composerKey === chat)
+            next.endAside = { chat: chat, keepText: Boolean(keepText) }
+        else
+            restoreAside(next, chat, keepText, false)
+    }
+    return result(prev, next, composing)
+}
+
 // Applies the outcome of the turn to the drafts. Not while the composer holds
 // one of them: it would write its old text back over the result.
-function settle(st, composing) {
+function settle(st, composing, targetChat = st.viewedChat) {
     const turn = st.sent
     if (!turn || (turn.state !== "sent" && turn.state !== "refused"))
         return
@@ -127,14 +187,26 @@ function settle(st, composing) {
     if (composing && (st.composerKey === turn.key || st.composerKey === to))
         return
     const draft = st.drafts[turn.key]
-    if (turn.state === "refused" && !turn.given && turn.text)
-        st.drafts[turn.key] = mergeDrafts({ text: turn.text, cursor: turn.cursor }, draft)
+    if (turn.state === "refused" && !turn.synthetic && !turn.given && turn.text) {
+        if (turn.fromAside && turn.chat && st.aside[turn.chat]) {
+            const saved = st.aside[turn.chat]
+            const merged = mergeDrafts({ text: turn.text, cursor: turn.cursor },
+                saved.text ? { text: saved.text, cursor: saved.cursor } : null)
+            st.aside[turn.chat] = { message: saved.message, text: merged.text, cursor: merged.cursor }
+        } else {
+            st.drafts[turn.key] = mergeDrafts({ text: turn.text, cursor: turn.cursor }, draft)
+        }
+    }
     if (draft && draft.returned === turn.token) {
         if (turn.state === "sent")
             delete st.drafts[turn.key]
         else
             st.drafts[turn.key] = { text: draft.text, cursor: draft.cursor }
     }
+    if (turn.edits && turn.state === "sent")
+        restoreAside(st, turn.chat, false, true)
+    else if (turn.edits && turn.state === "refused" && turn.chat && targetChat !== turn.chat)
+        restoreAside(st, turn.chat, true, false)
     mergeKeyInto(st.drafts, turn.key, to)
     st.sent = null
 }
@@ -173,7 +245,8 @@ function result(prev, next, composing) {
 // An edit replaces the record, so only an untouched return can be withdrawn.
 function giveBack(st) {
     const t = st.sent
-    if (t && !t.given && t.text && t.key === st.composerKey && !st.drafts[t.key]) {
+    if (t && !t.synthetic && !t.given && t.text && t.key === st.composerKey && !st.drafts[t.key]
+            && !(t.fromAside && t.chat && st.aside[t.chat])) {
         st.drafts[t.key] = { text: t.text, cursor: t.cursor, returned: t.token }
         t.given = true
     }
@@ -197,11 +270,27 @@ function beginTurn(prev, token, text, chatId, after, options = {}) {
     }
     if (!next.sent) {
         const key = chat || "turn:" + token
-        const draft = next.drafts[chat || "new"]
+        const edits = options.synthetic ? 0
+            : (options.edits !== undefined ? (Number(options.edits) || 0)
+                : (next.aside[chat] ? next.aside[chat].message : 0))
+        const asideEntry = chat ? next.aside[chat] : null
+        const draftEntry = next.drafts[chat || "new"]
+        const fromAside = !options.synthetic && !edits && Boolean(asideEntry)
+            && (asideEntry.text === text || !draftEntry || draftEntry.text !== text)
+        const draft = fromAside ? asideEntry : draftEntry
+        const rawCursor = draft ? draft.cursor : text.length
         next.sent = { token: token, chat: chat, key: key, view: next.viewNo, text: text,
-                      cursor: draft ? draft.cursor : text.length, after: after || 0, given: !!options.synthetic }
-        if (!options.synthetic)
-            delete next.drafts[chat || "new"]
+                      cursor: Math.min(rawCursor, text.length), after: after || 0,
+                      edits: edits, fromAside: fromAside, given: false, synthetic: !!options.synthetic }
+        // The turn owns this text until settlement. The earlier draft stays aside.
+        if (!options.synthetic) {
+            if (fromAside) {
+                if (asideEntry.text === text)
+                    next.aside[chat] = { message: asideEntry.message, text: "", cursor: 0 }
+            } else if (draftEntry && draftEntry.text === text) {
+                delete next.drafts[chat || "new"]
+            }
+        }
         if (!chat && next.composerKey === "new")
             next.composerKey = key
     } else if (next.sent.state !== "question" || next.sent.token !== token) {
@@ -215,6 +304,7 @@ function beginTurn(prev, token, text, chatId, after, options = {}) {
             giveBack(next)
     } else if (options.composing && t.key === next.composerKey) {
         const draft = next.drafts[t.key]
+        // Wait for the input method before withdrawing a confirmed return.
         if (draft && draft.returned === token)
             t.withdraw = true
     } else {
@@ -319,9 +409,15 @@ function resolveDraftReply(prev, reply, req, firstReply, composing) {
             turn.state = "refused"
         }
     }
-    settle(next, composing)
+    settle(next, composing, hasView ? chat : next.viewedChat)
 
     const from = prev.viewedChat
+    if (hasView && from && from !== chat && next.aside[from] && !next.waiting[from] && !(next.sent && next.sent.chat === from)) {
+        if (composing && next.composerKey === from)
+            next.endAside = { chat: from, keepText: Boolean(firstReply) }
+        else
+            restoreAside(next, from, firstReply, false)
+    }
     if (req === "chat-carry" && s.Carried === true && from && chat === "") {
         if (composing)
             next.carryFrom = from
@@ -352,6 +448,10 @@ function finishComposing(prev) {
             takeBack(next)
     }
     settle(next, false)
+    if (next.endAside) {
+        restoreAside(next, next.endAside.chat, next.endAside.keepText, false)
+        next.endAside = null
+    }
     if (next.carryFrom && next.viewedChat === "")
         carry(next, next.carryFrom)
     next.carryFrom = ""
@@ -359,14 +459,15 @@ function finishComposing(prev) {
 }
 
 function exportState() {
-    return { drafts: drafts, sent: sent, waiting: waiting, shownKey: shownKey, composerKey: composerKey,
-             viewedChat: viewedChat, viewNo: viewNo, carryFrom: carryFrom }
+    return { drafts: drafts, aside: aside, sent: sent, waiting: waiting, shownKey: shownKey, composerKey: composerKey,
+             viewedChat: viewedChat, viewNo: viewNo, carryFrom: carryFrom, endAside: endAside }
 }
 
 // Every transition works on a copy, so its result can be kept as it is.
 function apply(res) {
     const st = res.state
     drafts = st.drafts
+    aside = st.aside
     sent = st.sent
     waiting = st.waiting
     shownKey = st.shownKey
@@ -374,7 +475,20 @@ function apply(res) {
     viewedChat = st.viewedChat
     viewNo = st.viewNo
     carryFrom = st.carryFrom
+    endAside = st.endAside || null
     return res
+}
+
+function applyBeginEdit(chat, message, text) {
+    return apply(beginEdit(exportState(), chat, message, text))
+}
+
+function applyEndEdit(chat, keepText, composing = false) {
+    return apply(endEdit(exportState(), chat, keepText, composing))
+}
+
+function applyEndOrphanEdits(keepText, composing = false) {
+    return apply(endOrphanEdits(exportState(), keepText, composing))
 }
 
 function mayResend(token) {
@@ -442,7 +556,7 @@ function noteFiles(reply) {
         if (reply.Items.length > 0) {
             attached[key] = true
             delete removed[key]
-        } else {
+        } else if (!reply.Editing) {
             delete attached[key]
         }
     }
@@ -468,6 +582,7 @@ function takeRemovedFiles(chat) {
 
 function clearAll() {
     drafts = Object.create(null)
+    aside = Object.create(null)
     sent = null
     waiting = Object.create(null)
     shownKey = "new"
@@ -475,6 +590,7 @@ function clearAll() {
     viewedChat = ""
     viewNo = 0
     carryFrom = ""
+    endAside = null
     voiceNotice = ""
     unsaidView = 0
     forgetFiles()
@@ -518,6 +634,10 @@ function clock(seconds) {
 // The unsent texts of the conversations a deletion request has removed.
 function dropDeleted(req) {
     if (req.indexOf("chat-delete-all") === 0) {
+        if (sent && sent.chat)
+            sent = null
+        aside = Object.create(null)
+        endAside = null
         for (const key of Object.keys(waiting)) {
             if (key)
                 delete waiting[key]
@@ -530,6 +650,11 @@ function dropDeleted(req) {
     }
     try {
         for (const id of JSON.parse(req.slice("chat-delete:".length)).IDs) {
+            if (sent && sent.chat === id)
+                sent = null
+            if (endAside && endAside.chat === id)
+                endAside = null
+            delete aside[id]
             delete waiting[id]
             drop(String(id))
         }
