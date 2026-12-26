@@ -4,6 +4,7 @@ import QtQuick.Controls as C
 import QtQuick.Templates as T
 import QtQuick.Layouts
 import QtQuick.Window
+import "AiTable.js" as AiTable
 
 Item {
     id: panel
@@ -1437,9 +1438,93 @@ Item {
                 ? "notice"
                 : (kind === "error"
                     ? "error"
-                    : (role === "assistant" && (kind === "code" || kind === "diff" || kind === "table")
-                        ? "code"
-                        : "prose")))
+                    : (role === "assistant" && kind === "table"
+                        ? "table"
+                        : (role === "assistant" && (kind === "code" || kind === "diff")
+                            ? "code"
+                            : "prose"))))
+    }
+
+    // Stitch broker-split (>4096B) continuation chunks of one table for display while
+    // keeping blockModel 1-to-1 with broker rows and raw body text untouched.
+    function syncTableGroups(fromIdx) {
+        const count = blockModel.count
+        if (count === 0)
+            return
+        let start = Math.max(0, Math.min(fromIdx, count - 1))
+        while (start > 0) {
+            const prev = blockModel.get(start - 1)
+            if (prev.role !== "assistant" || prev.kind !== "table")
+                break
+            start--
+        }
+        let i = start
+        while (i < count) {
+            const first = blockModel.get(i)
+            if (first.role !== "assistant" || first.kind !== "table") {
+                i++
+                continue
+            }
+            let runEnd = i
+            while (runEnd + 1 < count) {
+                const nxt = blockModel.get(runEnd + 1)
+                if (nxt.role !== "assistant" || nxt.kind !== "table"
+                        || nxt.conv !== first.conv || nxt.msgId !== first.msgId)
+                    break
+                runEnd++
+            }
+            let g = i
+            while (g <= runEnd) {
+                let gEnd = g
+                const headBody = blockModel.get(g).body
+                const headStarts = AiTable.startsValidTable(headBody)
+                if (headStarts || (g < runEnd && headBody.indexOf("\n") === -1)) {
+                    let combined = headBody
+                    let totalLen = headBody.length
+                    while (gEnd < runEnd) {
+                        const nextBody = blockModel.get(gEnd + 1).body
+                        if (AiTable.startsValidTable(nextBody))
+                            break
+                        if (!headStarts && gEnd === g && !AiTable.startsValidTable(combined + nextBody))
+                            break
+                        totalLen += nextBody.length
+                        if (totalLen <= AiTable.MAX_TABLE_CHARS)
+                            combined += nextBody
+                        gEnd++
+                    }
+                    if (gEnd > g && totalLen <= AiTable.MAX_TABLE_CHARS) {
+                        if (blockModel.get(g).tableText !== combined)
+                            blockModel.setProperty(g, "tableText", combined)
+                        if (blockModel.get(g).tableMode !== 0)
+                            blockModel.setProperty(g, "tableMode", 0)
+                        for (let k = g + 1; k <= gEnd; ++k) {
+                            if (blockModel.get(k).tableText !== "")
+                                blockModel.setProperty(k, "tableText", "")
+                            if (blockModel.get(k).tableMode !== 1)
+                                blockModel.setProperty(k, "tableMode", 1)
+                        }
+                        g = gEnd + 1
+                        continue
+                    }
+                    if (gEnd > g) {
+                        for (let k = g; k <= gEnd; ++k) {
+                            if (blockModel.get(k).tableText !== "")
+                                blockModel.setProperty(k, "tableText", "")
+                            if (blockModel.get(k).tableMode !== 2)
+                                blockModel.setProperty(k, "tableMode", 2)
+                        }
+                        g = gEnd + 1
+                        continue
+                    }
+                }
+                if (blockModel.get(g).tableText !== "")
+                    blockModel.setProperty(g, "tableText", "")
+                if (blockModel.get(g).tableMode !== 0)
+                    blockModel.setProperty(g, "tableMode", 0)
+                g++
+            }
+            i = runEnd + 1
+        }
     }
 
     function putRow(idx, spec) {
@@ -1537,6 +1622,8 @@ Item {
         const read = added && hasPreview && !atTail ? previewRead() : -1
         let writeIdx = Math.max(0, blockModel.count - tailCount)
         const firstNew = writeIdx
+        let hasTableChange = false
+        let tableDirtyFrom = blockModel.count
         if (added) {
             clearPreview()
             previewOffset = 0
@@ -1566,6 +1653,11 @@ Item {
                 && (kind === "text" || kind === "heading" || kind === "list")
                 && isSafeStyledHtml(body)
             const rowIndex = writeIdx++
+            if (kind === "table" || (rowIndex < blockModel.count && blockModel.get(rowIndex).kind === "table")) {
+                hasTableChange = true
+                if (rowIndex < tableDirtyFrom)
+                    tableDirtyFrom = rowIndex
+            }
             const newConv = rowIndex > 0 && conv !== lastConv
             const afterUser = rowIndex > 0 && lastRole === "user"
             const afterActions = rowIndex > 0 && lastShowActions
@@ -1575,9 +1667,9 @@ Item {
                 lastMsgFirstIndex = rowIndex
                 lastMsgHasText = false
             }
-            if (role === "assistant" && (viewType === "prose" || viewType === "code") && body.length > 0)
+            if (role === "assistant" && (viewType === "prose" || viewType === "code" || viewType === "table") && body.length > 0)
                 lastMsgHasText = true
-            const showActions = role === "assistant" && (viewType === "prose" || viewType === "code")
+            const showActions = role === "assistant" && (viewType === "prose" || viewType === "code" || viewType === "table")
                 && answerMsg > 0 && isFinishedStatus(status) && lastMsgHasText
             putRow(rowIndex, {
                 msgId: msgId,
@@ -1600,7 +1692,9 @@ Item {
                 ended: ended,
                 millis: millis,
                 rating: rating,
-                showActions: showActions
+                showActions: showActions,
+                tableText: "",
+                tableMode: 0
             })
             // Numbering starts over on reset. Only the final block carries the mark.
             if (role === "user" && b.Edits > 0) {
@@ -1675,6 +1769,11 @@ Item {
                 const curRow = blockModel.get(target)
                 const nextBody = curRow.body + appendStr
                 blockModel.setProperty(target, "body", nextBody)
+                if (curRow.kind === "table") {
+                    hasTableChange = true
+                    if (target < tableDirtyFrom)
+                        tableDirtyFrom = target
+                }
                 const nextStyled = curRow.role === "assistant"
                     && (curRow.kind === "text" || curRow.kind === "heading" || curRow.kind === "list")
                     && isSafeStyledHtml(nextBody)
@@ -1706,6 +1805,11 @@ Item {
                     && (kind === "text" || kind === "heading" || kind === "list")
                     && isSafeStyledHtml(body)
                 const rowIndex = tIdx++
+                if (kind === "table" || (rowIndex < blockModel.count && blockModel.get(rowIndex).kind === "table")) {
+                    hasTableChange = true
+                    if (rowIndex < tableDirtyFrom)
+                        tableDirtyFrom = rowIndex
+                }
                 const newConv = rowIndex > 0 && conv !== pConv
                 const afterUser = rowIndex > 0 && pRole === "user"
                 const afterActions = rowIndex > 0 && pActions
@@ -1731,7 +1835,9 @@ Item {
                     ended: 0,
                     millis: 0,
                     rating: "",
-                    showActions: false
+                    showActions: false,
+                    tableText: "",
+                    tableMode: 0
                 })
                 pConv = conv
                 pRole = role
@@ -1739,17 +1845,34 @@ Item {
                 pMsgId = msgId
                 pActions = false
             }
-            while (blockModel.count > tIdx)
-                blockModel.remove(blockModel.count - 1)
+            while (blockModel.count > tIdx) {
+                const remIdx = blockModel.count - 1
+                if (blockModel.get(remIdx).kind === "table") {
+                    hasTableChange = true
+                    if (Math.max(0, tIdx - 1) < tableDirtyFrom)
+                        tableDirtyFrom = Math.max(0, tIdx - 1)
+                }
+                blockModel.remove(remIdx)
+            }
             tailCount = tIdx - committedEnd
             tailUpdated = true
         } else if (p.State !== "streaming" || (added > 0 && p.More !== true)) {
-            while (blockModel.count > committedEnd)
-                blockModel.remove(blockModel.count - 1)
+            while (blockModel.count > committedEnd) {
+                const remIdx = blockModel.count - 1
+                if (blockModel.get(remIdx).kind === "table") {
+                    hasTableChange = true
+                    if (Math.max(0, committedEnd - 1) < tableDirtyFrom)
+                        tableDirtyFrom = Math.max(0, committedEnd - 1)
+                }
+                blockModel.remove(remIdx)
+            }
             tailCount = 0
         } else {
             tailCount = Math.max(0, blockModel.count - committedEnd)
         }
+
+        if (hasTableChange)
+            syncTableGroups(tableDirtyFrom)
 
         if (p.State === "streaming" && !p.Tail && p.Delta && next.k > previewOffset)
             appendPreview(p.Delta)
@@ -2637,6 +2760,100 @@ Item {
                                 onCopyClicked: msg => panel.requestCopy(msg)
                                 onRateClicked: (msg, val) => panel.requestRate(msg, val)
                                 onTipChanged: (btn, text, shown, byPointer) => panel.handleTipChanged(cRow, btn, text, shown, byPointer)
+                                onFocusEntered: item => panel.ensureItemVisible(item)
+                            }
+                        }
+                    }
+                }
+
+                DelegateChoice {
+                    roleValue: "table"
+                    Item {
+                        id: tRow
+                        width: ListView.view ? ListView.view.width : 0
+                        readonly property bool merged: model.tableMode === 1
+                        readonly property bool isLiveHeader: !merged && Boolean(model && model.firstInMsg) && index === panel.liveHeaderRow
+                        readonly property string headerStatus: !merged && Boolean(model && model.firstInMsg)
+                            ? (isLiveHeader ? "Đang trả lời…" : panel.headerStatusText(model.status)) : ""
+                        readonly property int rowModelIndex: index
+                        readonly property Item copyCodeBtn: null
+                        readonly property Item answerActionsItem: tActionsLoader.item
+                        readonly property real topGap: merged ? 0 : (model.newConv ? 10 : (model.afterUser ? 12 : (index === 0 ? 0 : (model.firstInMsg ? 12 : 8))))
+                        readonly property real contentTop: tRow.topGap + (!merged && model.newConv ? panel.theme.line + 4 : 0)
+                        visible: !merged || tActionsLoader.active
+                        implicitHeight: merged
+                            ? (tActionsLoader.active ? panel.theme.unit + tActionsLoader.height : 0)
+                            : (tableView.y + tableView.height + (tActionsLoader.active ? panel.theme.unit + tActionsLoader.height : 0))
+
+                        Rectangle {
+                            visible: !tRow.merged && model.newConv
+                            anchors.left: parent.left
+                            anchors.leftMargin: panel.theme.gap
+                            anchors.right: parent.right
+                            anchors.rightMargin: panel.theme.gutter
+                            y: tRow.topGap
+                            height: panel.theme.line
+                            color: panel.theme.hairline
+                        }
+
+                        Loader {
+                            active: !tRow.merged && model.firstInMsg
+                            visible: active
+                            anchors.left: parent.left
+                            anchors.leftMargin: panel.theme.gap
+                            anchors.right: parent.right
+                            anchors.rightMargin: panel.theme.gutter
+                            y: tRow.contentTop
+                            sourceComponent: AssistantHeader {
+                                statusText: tRow.headerStatus
+                                live: tRow.isLiveHeader
+                            }
+                        }
+
+                        Loader {
+                            id: tableView
+                            active: !tRow.merged
+                            visible: active
+                            anchors.left: parent.left
+                            anchors.leftMargin: panel.theme.gap
+                            anchors.right: parent.right
+                            anchors.rightMargin: panel.theme.gutter
+                            y: tRow.contentTop + (!tRow.merged && model.firstInMsg ? 24 : 0)
+                            height: active && item ? item.implicitHeight : 0
+                            sourceComponent: AiTableBlock {
+                                theme: panel.theme
+                                hostPanel: panel
+                                rowItem: tRow
+                                rawText: model.tableText.length > 0 ? model.tableText : model.body
+                                forceRaw: model.tableMode === 2
+                            }
+                        }
+
+                        Loader {
+                            id: tActionsLoader
+                            objectName: "answerActionsLoader"
+                            active: Boolean(model && model.showActions)
+                            visible: active
+                            x: 0
+                            y: tRow.merged ? panel.theme.unit : (tableView.y + tableView.height + panel.theme.unit)
+                            width: active ? Math.max(0, tRow.width - panel.theme.gutter) : 0
+                            height: active && item ? item.implicitHeight : 0
+                            sourceComponent: AiAnswerActions {
+                                theme: panel.theme
+                                message: model.answerMsg
+                                ended: model.ended
+                                millis: model.millis
+                                rating: model.rating
+                                ratingPending: panel.isRatingPending(model.answerMsg)
+                                copied: panel.copiedMessage === model.answerMsg
+                                todayKey: panel.todayKey
+                                cut: model.status === "limit"
+                                continuable: panel.canContinue && panel.continueRow === tRow.rowModelIndex
+                                continueReady: panel.continueReady
+                                onContinueClicked: panel.continueRequested()
+                                onCopyClicked: msg => panel.requestCopy(msg)
+                                onRateClicked: (msg, val) => panel.requestRate(msg, val)
+                                onTipChanged: (btn, text, shown, byPointer) => panel.handleTipChanged(tRow, btn, text, shown, byPointer)
                                 onFocusEntered: item => panel.ensureItemVisible(item)
                             }
                         }

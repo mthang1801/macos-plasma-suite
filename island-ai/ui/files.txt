@@ -31,6 +31,8 @@ AiScrollThumb.qml
 AiShareNotice.qml
 AiStrip.qml
 AiTabPill.qml
+AiTable.js
+AiTableBlock.qml
 AiTheme.qml
 AiWordCommit.qml
 TrialChat.qml
