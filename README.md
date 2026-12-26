@@ -38,9 +38,9 @@ Supports seamless, **Dock-safe** live toggling between **Dark** and **Light** mo
 
 ![macOS Liquid Glass Plasma Suite Overview](docs/media/demo-overview.webp)
 
-### Island AI · Chat with Gemini in the Island (preview, VM only)
+### Island AI · Chat with Gemini in the Island (preview, optional)
 
-Island AI adds a sixth tab to Dynamic Island for chatting with Gemini through the Antigravity CLI. **It runs only in a disposable virtual machine for now.** The suite installer adds neither the tab nor an AI service, so your Dynamic Island keeps its five tabs. The interface text is Vietnamese.
+Island AI adds a sixth tab to Dynamic Island for chatting with Gemini through the Antigravity CLI. **It is optional:** the suite installer alone adds neither the tab nor an AI service, so your Dynamic Island keeps its five tabs. One command, `scripts/setup-island-ai.sh`, switches it on. **So far it is meant for one computer, the project owner's own,** and it is not supported elsewhere. The switched-on tab was tried in a virtual machine only, not yet with the real CLI on a real desktop. Read [the Island AI pages](docs/island-ai/README.md) first. The interface text is Vietnamese.
 
 ![A question, a streamed answer, an attached file, the model menu, the history list and going on with an earlier conversation](docs/media/demo-island-ai.webp)
 
@@ -55,7 +55,7 @@ The clip shows the real tab with a scripted stand-in for the service: invented c
 
 Tried with real accounts in the VM: text, a picture, a note, a PDF, two synthetic voice clips, a model change, stop and going back to an earlier conversation. A real microphone has not been tried.
 
-**Before a real chat:** Island asks the CLI to use no paid credits. It cannot check that your account follows this, so turn off paid credits in the account first.
+**Before a real chat:** Island asks the CLI to use no paid credits. It cannot check that this is followed, so turn AI credit overages off yourself first: in `agy`, `/config`, **Use AI Credits** off, and the same in the Antigravity app if you use it ([details](docs/island-ai/privacy.md#what-goes-to-google-and-when)).
 
 The look follows the [approved drawing](docs/specs/assets/2026-12-23-island-ai-v2.html). The work follows the [plan](docs/superpowers/plans/2026-12-23-island-ai-ui-v2-history.md).
 
@@ -164,7 +164,7 @@ Drag files from Dolphin onto the capsule. Remove one, click the file count to re
 
 #### Island AI tab (preview)
 
-A sixth tab for chatting with Gemini, in a disposable VM only. The installed Island has five tabs. See [Island AI](#island-ai--chat-with-gemini-in-the-island-preview-vm-only) above and [its pages](docs/island-ai/README.md).
+An optional sixth tab for chatting with Gemini, switched on by one command, on one computer so far. The suite installer alone gives five tabs. See [Island AI](#island-ai--chat-with-gemini-in-the-island-preview-optional) above and [its pages](docs/island-ai/README.md).
 
 ### 5. Notification & Widgets Center (`com.macosglass.notifications`)
 
@@ -627,7 +627,7 @@ macos-plasma-suite/
 ├── .github/                        # GitHub Issue Forms (YAML) & Pull Request template
 ├── shared/                         # Shared Design Tokens & Liquid Glass QML components
 ├── continuity/                     # User-space Phone Continuity daemon (iPhone BLE ANCS + Android KDE Connect + LAN /setup)
-├── island-ai/                      # Island AI preview (Go broker + QML tab), VM only, not installed by the suite
+├── island-ai/                      # Island AI preview (Go helper + QML tab), optional, set up by its own script
 ├── public/
 │   └── plasma6macos-plasma-theme.zip  # Bundled MacSequoia Color Schemes, Aurorae & Plasma styles
 ├── plasmoids/
@@ -659,7 +659,7 @@ macos-plasma-suite/
 │   └── qml/                        # QML unit tests
 └── docs/
     ├── media/                      # Light/Dark previews & Animated WebP feature demos
-    ├── island-ai/                  # Island AI pages (preview, VM only)
+    ├── island-ai/                  # Island AI pages (preview, optional)
     └── specs/                      # Design specifications
 ```
 

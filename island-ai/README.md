@@ -2,8 +2,124 @@
 
 Developer prototype for the [v2.1 plan](../docs/specs/2026-12-16-island-ai.html).
 Tests default to offline. The explicit [P0.5H](#p05h) TLS, interactive
-and [KDE Live](#p05h1) probes can reach Google. No desktop installation, autostart
-or release.
+and [KDE Live](#p05h1) probes can reach Google. There is no release and nothing
+starts at login. Only [the desktop helper](#the-desktop-helper) is installed on a
+desktop, by its own script. The sections from P0.0 on are mostly the dated record of
+the trials.
+
+## The desktop helper
+
+The tab can be switched on for one computer, the owner's own, with
+`scripts/setup-island-ai.sh`. After a login or a restart of Plasma, wait until
+the panel is complete before running it or `scripts/install.sh`: replacing the
+Island while Plasma loads it leaves it missing until Plasma restarts again (seen
+in the VM). The [user pages](../docs/island-ai/README.md) say
+how to use it, what it stores and what it sends. It was tried in a VM with a
+stand-in for `agy`, not yet with the real `agy` on a real desktop. Before the
+build, `agy` 1.6.4 did open a session through the sandbox and the door on the
+owner's desktop, with nothing installed and no message sent
+([design](../docs/superpowers/specs/2026-12-25-island-ai-real-desktop-design.md),
+part 2). Other computers are untested, and Google's terms apply to each user.
+
+### Program and parts
+
+`cmd/island-ai` is one program: `serve` (the service), `check` (checks the `agy`
+that setup named and prints `ok VERSION` or `failed WORD`), `version`, and
+`worker`, which is the same program inside the sandbox.
+
+```text
+tab (QML, in plasmashell)
+  | D-Bus com.macosglass.IslandAI1; only plasmashell may call
+broker (the helper)
+  | socket pair
+worker  ->  agy acp                  both in bubblewrap
+  |-- proxy socket   -> the helper   -> seven Google hosts, port 443
+  `-- bus socket     -> xdg-dbus-proxy -> org.freedesktop.secrets
+```
+
+| Part | What it holds |
+| --- | --- |
+| `internal/broker` | What the tab talks to: the view, history, attachments, voice, the runs of the CLI (`supervisor.go`, `cligone.go`), disconnect, notifications, removal of the CLI's copies |
+| `internal/worker` | What runs beside the CLI: turns, models, Island's CLI settings |
+| `internal/sandbox` | The `bubblewrap` command and its seccomp filter, the door, the checks of the home and of a new `agy`, `conversations clean` |
+| `internal/tunnel` | The way out |
+| `internal/{acp,attach,folders,history,pref,text,voice,mcp}` | The protocol and the parts above that need no desktop of their own |
+| `ui/` | The tab. `files.txt` lists its files, `copy.sh` copies them, `overlay-ui.sh` patches a copy of the Island: all patches or none |
+| `dist/` | The user unit and the D-Bus activation file |
+
+The unit has no `[Install]` section: D-Bus starts it, and it stays until logout.
+It limits the helper and the CLI together: `MemoryHigh=640M`, `MemoryMax=1G`,
+`TasksMax=256`, `CPUQuota=50%`. It sets `LimitCORE=0`, so that no core dump of
+the helper or the CLI is stored.
+
+A run of the CLI starts on the first need and is let go 30 minutes after the
+last use. A conversation belongs to the CLI's home, so a later run opens its
+session again; a conversation keeps its earlier session when saving a new one
+fails.
+
+The worker says at once when the CLI ends between turns. A message is written to
+a CLI once. It moves to another run only if the worker says `cli-gone`, which
+means that the CLI never got it, and it moves at most once. One that the CLI may
+have got is shown as interrupted and is never sent again by itself. Every time
+the CLI ends by itself counts, also in the middle of an answer, while a session
+opens or in the middle of a line; three within a minute stop further starts until
+the owner asks. A Stop that the CLI does not obey within 5 s, where the helper
+closes the pipes itself, does not count.
+
+A start needs 1.5 GiB of free memory. A question is at most 4 KiB, an answer
+512 KiB, and 3 minutes of silence end a turn.
+
+A changed `agy` is checked before it is used: in an empty home, with no way out,
+the door closed and no message. A check that fails locks sending; one that runs
+out of time locks only the third time in a row for the same file. The check
+cannot prove that the CLI obeys the ban on tools. Tool calls are counted
+(`turn tools=N kind=K asked=N` in the log) and permissions refused; no turn is
+ended for them yet.
+
+### Where files lie
+
+`DATA` is `$XDG_DATA_HOME` (`~/.local/share`), `STATE` is
+`$XDG_STATE_HOME/island-ai` (`~/.local/state/island-ai`).
+
+| Path | What |
+| --- | --- |
+| `DATA/macos-plasma-suite/bin/island-ai` | The program |
+| `DATA/systemd/user/macos-island-ai.service` | The unit. Not under `~/.config`, so that `systemctl --user mask --runtime` is stronger |
+| `DATA/dbus-1/services/com.macosglass.IslandAI1.service` | D-Bus activation |
+| `DATA/plasma/plasmoids/com.macosglass.island` | The Island with the tab |
+| `DATA/macos-plasma-suite/island-ai-kept/` | Files that were edited and that setup would have overwritten or removed |
+| `STATE/installed` | What setup put where, with SHA-256. `--remove` takes away only what is listed |
+| `STATE/plain/` | The unpatched files of the Island |
+| `STATE/agy.path`, `agy.check` | Where `agy` is and the result of its last check |
+| `STATE/cli/`, `cli.id` | The CLI's home and the ID that names it |
+| `STATE/history/`, `trial.json` | Conversations; model, consent, `@` folders |
+| `STATE/clean.json`, `disconnected` | Copies still to be removed; the mark of a disconnect |
+| `$XDG_RUNTIME_DIR/island-ai/` | Previews of attachments, and `egress/` with the two sockets |
+
+`journalctl --user -u macos-island-ai.service` shows the log: fixed words and
+numbers only.
+
+### Build and test
+
+Go 1.27 or later, with the modules downloaded once (`go mod download`).
+The setup script builds with no network and stamps a version made from the
+sources; the tab goes back in after `install.sh` only if the installed helper
+has that version. A build by hand, run from this directory:
+
+```sh
+GOWORK=off GOPROXY=off CGO_ENABLED=0 go build -trimpath -o /tmp/island-ai ./cmd/island-ai
+```
+
+| Tests | What they cover |
+| --- | --- |
+| `./test-offline.sh` | All Go packages, see [below](#reproduce-the-offline-checks) |
+| `tests/setup_test.sh` | Setup, update, faults half way, removal, the calls from the suite's scripts, with a home and stand-ins of their own. All of it takes more than 10 minutes |
+| `ui/files_test.sh` | `files.txt` and `copy.sh` agree |
+| `ui/tst_*.qml` | The tab, with `qmltestrunner` on a private session bus |
+
+The installed product is tried in a VM with a real Plasma and a stand-in `agy`:
+[how to run it](tests/agyvm/kde/installed/README.md). Its numbers are in the
+[user pages](../docs/island-ai/README.md#speed-and-memory-of-the-switched-on-tab).
 
 ## P0.0 · Integration record · 2026-12-17
 
@@ -1352,8 +1468,8 @@ allow wrapping the official runtime over ACP and restrict external use of
 credentials. Interactions may be stored and reviewed. The
 [official ACP login](https://antigravity.google/docs/ide/extensions/acp/)
 uses `agy acp --login` for a personal account. Managed accounts are outside
-this test. Check the actual account's [overage setting](https://antigravity.google/docs/plans/)
-before use. The guest sets `useG1Credits` to false. This local setting
+this test. Check that AI credit [overages](https://antigravity.google/docs/plans/) are off in the CLI
+and, if used, the desktop app before use. The guest sets `useG1Credits` to false. This local setting
 cannot attest the effective account policy or remaining quota.
 
 ### What runs where
@@ -1912,7 +2028,8 @@ public HTTPS access than the CLI. The original no-NIC probes stay separate.
   neither CLI nor proxy attached interrupts its first Vietnamese reply.
   QML must open a new session, receive two more replies and still display the partial first reply.
 * **Manual** requires a dedicated personal test account. Verify extra
-  credit use is disabled in the account before entering 1 in Konsole.
+  credit overages are off in the CLI and, if used, the desktop app before
+  entering 1 in Konsole.
   The private profile requests `useG1Credits=false`. This harness cannot
   independently verify account-level billing. Finish the official CLI
   flow inside the guest. Use Alt+Tab to return from Firefox to Konsole
@@ -1925,9 +2042,9 @@ public HTTPS access than the CLI. The original no-NIC probes stay separate.
   No MCP servers are registered, ACP permission requests are rejected
   and the existing CLI deny settings remain in effect.
 * The worker accepts at most five manual turns per run, one at a time,
-  up to 4 KiB UTF-8 each and 32 KiB of reply per turn. A send counts even
+  up to 4 KiB UTF-8 each and 512 KiB of reply per turn. A send counts even
   on failure. No input is automatically retried. For a broken ACP stream
-  use **Mở phiên mới** to start a fresh conversation in the same isolated
+  use **Cuộc mới** to start a fresh conversation in the same isolated
   CLI profile. The old text stays visible locally. The new conversation
   receives no previous messages. Authentication, access and quota failures
   stop the trial. Stop or Exit ends the local worker.
@@ -1939,8 +2056,8 @@ The manual trace contains fixed stages, approved CLI destination names
 and counters. No OAuth URL, terminal input, prompt or reply is exported
 by the broker. The headless check additionally collects guest QML
 diagnostics. The trial keeps bounded history in the guest broker and
-polls while visible. Production history, model switching, granular
-cancellation, MCP and Auto execution remain outside this experiment.
+polls while visible. The trial now has stored history, model choice and a
+stop button. MCP and Auto execution remain outside this experiment.
 
 **First manual failure.** Login and session selection succeeded. After
 one reservation the worker returned a generic protocol error and exited
@@ -1949,8 +2066,8 @@ An offline transcript reproduced that error with an array in an
 [ACP tool update](https://agentclientprotocol.com/protocol/v1/tool-calls).
 Only agent message chunks in the active session are shown as chat
 text. The interactive connection lifetime is bounded by the trial instead
-of a fixed 75-second tunnel age. Each prompt still times out after 65
-seconds. Fixed failure labels distinguish transport, RPC and decoding
+of a fixed 75-second tunnel age. Each prompt then timed out after 65
+seconds; today a turn ends after 3 minutes without any sign from the CLI. Fixed failure labels distinguish transport, RPC and decoding
 errors without recording prompts or raw responses.
 
 **Manual retest, 20 December 2026.** The replacement session inherited
@@ -2339,7 +2456,7 @@ takes images, text files, PDFs, files found with `@` and voice clips, and lets
 the user choose a Gemini model and its effort. It follows the
 [composer drawing](../docs/specs/assets/2026-12-22-composer-mockup.html) and the
 [decisions](../docs/specs/2026-12-16-island-ai.html#composer-context) of
-22 December. It exists only in the VM trial.
+22 December. At that date it existed only in the VM trial.
 
 **The five acceptance turns with a real account are done**, see
 [Real account](#p05n6-real). What was not tried is under [Limits](#p05n6-limits).
@@ -2473,7 +2590,7 @@ conversations are stored on disk, so they survive a restart of Plasma. The
 trial throws the VM's disk away at its end, and the conversations with it. The
 decisions are in the
 [design](../docs/superpowers/specs/2026-12-23-island-ai-ui-v2-history-design.md).
-It exists only in the VM trial.
+At that date it existed only in the VM trial.
 
 ### Checks
 

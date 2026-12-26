@@ -38,9 +38,9 @@ Hỗ trợ chuyển đổi trực tiếp giữa **Dark** và **Light** (`MacSequ
 
 ![Tổng quan macOS Liquid Glass Plasma Suite](docs/media/demo-overview.webp)
 
-### Island AI · Trò chuyện với Gemini ngay trên Island (bản xem trước, chỉ chạy trong máy ảo)
+### Island AI · Trò chuyện với Gemini ngay trên Island (bản xem trước, tùy chọn)
 
-Island AI thêm tab thứ sáu vào Dynamic Island để trò chuyện với Gemini qua Antigravity CLI. **Tính năng này hiện chỉ chạy trong máy ảo dùng một lần.** Bộ cài không thêm tab AI hay dịch vụ AI nào, nên Dynamic Island trên máy bạn vẫn có năm tab. Chữ trên giao diện là tiếng Việt.
+Island AI thêm tab thứ sáu vào Dynamic Island để trò chuyện với Gemini qua Antigravity CLI. **Đây là phần tùy chọn:** riêng bộ cài không thêm tab AI hay dịch vụ AI nào, nên Dynamic Island trên máy bạn vẫn có năm tab. Một lệnh, `scripts/setup-island-ai.sh`, bật nó lên. **Đến nay nó chỉ dành cho một máy, máy của chủ dự án,** và chưa được hỗ trợ ở nơi khác. Tab đã bật mới được thử trong máy ảo, chưa được thử với CLI thật trên máy thật. Hãy đọc [các trang về Island AI](docs/island-ai/README.md) trước. Chữ trên giao diện là tiếng Việt.
 
 ![Một câu hỏi, câu trả lời hiện dần, tệp đính kèm, menu mô hình, danh sách lịch sử và việc hỏi tiếp trong một cuộc cũ](docs/media/demo-island-ai.webp)
 
@@ -57,7 +57,7 @@ Các trang chi tiết bên dưới viết bằng tiếng Anh, có giữ nguyên 
 
 Đã thử bằng tài khoản thật trong máy ảo: chữ, ảnh, ghi chú, PDF, hai đoạn ghi âm giọng máy, đổi mô hình, dừng và quay lại một cuộc trò chuyện cũ. Micro thật chưa được thử.
 
-**Trước khi trò chuyện thật:** Island yêu cầu CLI không dùng tín dụng trả phí. Island không kiểm tra được tài khoản của bạn có làm theo hay không, nên hãy tắt tín dụng trả phí trong tài khoản trước.
+**Trước khi trò chuyện thật:** Island yêu cầu CLI không dùng tín dụng trả phí. Island không kiểm tra được yêu cầu đó có được làm theo hay không, nên hãy tự tắt việc dùng thêm tín dụng AI (overages) trước: trong `agy`, gõ `/config` rồi tắt **Use AI Credits**, và làm tương tự trong ứng dụng Antigravity nếu bạn dùng ([chi tiết](docs/island-ai/privacy.md#what-goes-to-google-and-when), tiếng Anh).
 
 Giao diện làm theo [bản vẽ đã duyệt](docs/specs/assets/2026-12-23-island-ai-v2.html). Công việc đi theo [kế hoạch](docs/superpowers/plans/2026-12-23-island-ai-ui-v2-history.md).
 
@@ -166,7 +166,7 @@ Kéo tệp từ Dolphin lên Island. Bỏ một tệp khỏi Shelf, bấm vào s
 
 #### Tab Island AI (bản xem trước)
 
-Tab thứ sáu để trò chuyện với Gemini, chỉ chạy trong máy ảo dùng một lần. Island được cài trên máy có năm tab. Xem [Island AI](#island-ai--trò-chuyện-với-gemini-ngay-trên-island-bản-xem-trước-chỉ-chạy-trong-máy-ảo) ở trên và [các trang chi tiết](docs/island-ai/README.md).
+Tab thứ sáu, tùy chọn, để trò chuyện với Gemini, bật bằng một lệnh, đến nay trên một máy. Riêng bộ cài cho Island năm tab. Xem [Island AI](#island-ai--trò-chuyện-với-gemini-ngay-trên-island-bản-xem-trước-tùy-chọn) ở trên và [các trang chi tiết](docs/island-ai/README.md).
 
 ### 5. Notification & Widgets Center (`com.macosglass.notifications`)
 
@@ -629,7 +629,7 @@ macos-plasma-suite/
 ├── .github/                        # GitHub Issue Forms (YAML) & Pull Request template
 ├── shared/                         # Design tokens & Liquid Glass QML components dùng chung
 ├── continuity/                     # Daemon user-space Phone Continuity (iPhone BLE ANCS + Android KDE Connect + trang /setup)
-├── island-ai/                      # Bản xem trước Island AI (Go + QML), chỉ chạy trong máy ảo, không nằm trong bộ cài
+├── island-ai/                      # Bản xem trước Island AI (Go + QML), tùy chọn, bật bằng script riêng
 ├── public/
 │   └── plasma6macos-plasma-theme.zip  # Bộ MacSequoia Color Schemes, Aurorae & Plasma styles đóng gói sẵn
 ├── plasmoids/
@@ -661,7 +661,7 @@ macos-plasma-suite/
 │   └── qml/                        # Unit test QML
 └── docs/
     ├── media/                      # Ảnh preview Dark/Light & Animated WebP minh hoạ tính năng
-    ├── island-ai/                  # Các trang về Island AI (bản xem trước, chỉ trong máy ảo)
+    ├── island-ai/                  # Các trang về Island AI (bản xem trước, tùy chọn)
     └── specs/                      # Tài liệu thiết kế
 ```
 

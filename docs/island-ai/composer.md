@@ -1,6 +1,6 @@
 # Composer
 
-[Island AI](README.md) · VM trial only.
+[Island AI](README.md).
 
 ![The + menu, attached files, the consent question, searching with @ and stopping an answer](../media/demo-island-ai-composer.webp)
 
@@ -11,11 +11,26 @@ The clip uses a scripted stand-in for the service. Files and answers are invente
 1. Type in the box **Nhập câu hỏi…** (type a question). In a conversation it reads **Nhập câu hỏi tiếp theo…** (next question).
 2. Press `Enter` or the send button (**Gửi**). `Shift+Enter` starts a new line. With a Vietnamese input method, the message is sent after the word is composed.
 
-A box that reads **Chỉ đọc** means you cannot write here now: the [conversation is read-only](history.md#go-on-with-a-conversation), the messages are used up, or the session was interrupted or has stopped.
+A box that reads **Chỉ đọc** means you cannot write here now: the [conversation is read-only](history.md#go-on-with-a-conversation), the session was interrupted or has stopped, or, in the [trial VM](README.md#limits-of-the-trial), the messages are used up.
 
-While an answer arrives, the send button stops it (**Dừng trả lời**). The text received so far stays, followed by **Đã dừng.** (stopped).
+While an answer arrives, the send button stops it (**Dừng trả lời**). The text received so far stays, followed by **Đã dừng.** (stopped). Closing the tab does not stop it: the answer [goes on](README.md#how-it-behaves).
 
 The text and files you have not sent stay with their conversation when you move to another one. They are not saved to disk.
+
+## Sent once
+
+A message is sent once. Island never sends it again by itself: not after a failure, not when the quota is used up, not after a restart. A message that could not be sent stays in the box, and you send it again yourself. If an answer is cut off, your message stays in the conversation and is not sent again.
+
+If `agy` ends between two answers, your next message starts it again. If `agy` ends before it has got your message, Island starts it again and hands the message over, at most once. If that does not work either, the tab says so, and the next try is yours.
+
+If `agy` may have got the message when it ended, Island does not hand it over again. The message stays in the conversation, and the answer is marked as cut off.
+
+## Limits of one message
+
+* A question is at most 4,096 bytes. Put longer text in a file and attach it.
+* An answer has no time limit while something arrives. After 3 minutes without any sign from `agy` it counts as cut off, and what came is kept. Time the computer sleeps does not count.
+* An answer is at most 512 KiB. Then it stops with **Câu trả lời quá dài nên đã dừng.** (too long), and **Tiếp tục** (continue) asks for the rest. It sends the word `Tiếp tục` as a message of yours. The button is not offered while text or files wait to be sent.
+* The switched-on tab does not count your messages. The [trial VM](README.md#limits-of-the-trial) allows five.
 
 ## Attach files
 
@@ -67,6 +82,8 @@ The check looks for private keys, some common key formats and lines such as `pas
 | Danh sách tệp vừa thay đổi. Kiểm tra lại rồi gửi. | The items changed. Check them and send again. |
 | Không thể thêm thư mục này. Hãy chọn một thư mục nhỏ hơn bên trong. | Choose a smaller folder inside. |
 | Chưa gửi được. Tin nhắn trống hoặc quá dài, hãy sửa rồi gửi lại. | The message is empty or too long. |
-| Câu trả lời bị ngắt. Lượt này vẫn được tính và không tự gửi lại. | The answer was interrupted. The message counts and is not sent again. |
+| Câu trả lời bị ngắt. Tin nhắn không tự gửi lại. | The answer was cut off. The message is not sent again. In the trial VM it reads **Câu trả lời bị ngắt. Lượt này vẫn được tính và không tự gửi lại.** (it also counts). |
+| Chưa mở được Gemini. Tin nhắn chưa được gửi và vẫn còn ở dưới. | `agy` could not be started. The message is still in the box. |
+| Phiên Gemini đã dừng. Gửi lại để tiếp tục. | `agy` stopped before it could take the message. Send it again. |
 
-After an interruption, **Cuộc mới** or **Bắt đầu cuộc mới** (start a new conversation) connects again. A file dialog does not lock the Island: the Island steps behind it until it has the keyboard again.
+When the session itself is interrupted, **Bắt đầu cuộc mới** (start a new conversation) goes on. A file dialog does not lock the Island: the Island steps behind it until it has the keyboard again.

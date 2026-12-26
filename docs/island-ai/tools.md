@@ -1,18 +1,21 @@
 # Tools
 
-[Island AI](README.md) · VM trial only.
+[Island AI](README.md). The same holds for the switched-on tab and the trial VM.
 
 ## Today
 
-**The agent has no tools.** You can chat and send the files you attach, and nothing else.
+**The agent has no tools. It is chat only.** You can chat and send the files you attach, and nothing else. The switched-on tab says **Chạy trong môi trường cách ly, không dùng công cụ.** (runs isolated, uses no tools).
 
 * Island connects no MCP server.
 * The CLI is set to deny reading and writing files, running commands and opening URLs.
 * The working folder of the CLI is empty.
 * Every permission request from the CLI is refused.
-* It cannot read system information, logs or any file you did not attach. It cannot open applications or change anything on the computer.
+* It gets no access to system information, logs or any file of yours that you did not attach. It cannot open applications or change your files.
+* How many tools an answer asked for is written to the helper's log, as a number. Nothing is stopped yet on that account.
 
 What the CLI may do on Google's side without asking for a permission has not been measured.
+
+One thing to know: `agy` itself can reach KWallet through its [sandbox](privacy.md#the-shared-sign-in). That is how it gets your sign-in. It is not a tool that Gemini is given, but it is the one place where the sandbox lets `agy` change something of yours.
 
 The composer has a box **Chế độ duyệt** (review mode) with **Ask Review** and **Auto**. **It changes nothing yet.** Choosing **Auto** only shows **Auto chỉ minh họa · Công cụ bị khóa** (Auto is for show, tools are locked).
 

@@ -1,6 +1,6 @@
 # Models and voice
 
-[Island AI](README.md) · VM trial only.
+[Island AI](README.md).
 
 ![The model and effort menu, then a voice clip being recorded, played and removed](../media/demo-island-ai-models-voice.webp)
 
@@ -8,7 +8,7 @@ The clip uses a scripted stand-in for the service and invented content.
 
 ## Choose a model
 
-1. Press the model name in the composer.
+1. Press the model name in the composer. If `agy` has not been asked yet, this loads it and fetches the list.
 2. Choose under **Mô hình** (model) and **Mức suy luận** (effort).
 3. The change applies from the next message. The conversation goes on.
 
@@ -20,7 +20,7 @@ With the keyboard, `Enter`, `Space` or `Alt+↓` opens the menu, the arrows move
 | --- | --- |
 | Chờ Gemini trả lời xong để đổi mô hình. | Wait for the answer to end. |
 | Đang kết nối, chờ xong để đổi mô hình. | Wait until connected. |
-| Đã đủ 5 lượt, không thể đổi mô hình. | No messages are left. |
+| Đã đủ 5 lượt, không thể đổi mô hình. | Trial VM only: no messages are left. |
 | Cần chọn lại mô hình. | Choose a model again, for example when the saved one is not offered. |
 | Không đổi được sang …. Hãy chọn lại mô hình. | The change failed. Choose again. |
 | Không đổi được mô hình. Bắt đầu cuộc mới để tiếp tục. | Start a new conversation. |
@@ -34,7 +34,7 @@ A clip is a file that goes with your message. It is not a live voice conversatio
 3. On the card, **Nghe lại** (listen) plays it, **Dừng nghe** stops playing, **Gỡ** removes it.
 4. Send it like any file. The first time, the tab asks for [consent](composer.md#the-first-files-consent).
 
-The microphone button appears only when the CLI accepts audio, the PipeWire tools exist and a microphone is found. The check does not open the microphone.
+The microphone button appears only when the PipeWire tools exist and a microphone is found. The check does not open the microphone. It goes away if `agy` turns out not to take audio; a clip then gets **Gemini này không nhận ghi âm.**
 
 ## Limits
 
