@@ -2,7 +2,7 @@
 
 # macOS Liquid Glass Plasma Suite
 
-**A macOS Sequoia / Tahoe / 27 Liquid Glass desktop suite for KDE Plasma 6 (Wayland)** — built in 100% user-space with pure QML/JS Plasmoids, adaptive KWin Blur glass, safe live Dark/Light switching, and zero OS system modifications.
+**A macOS-inspired desktop for KDE Plasma 6 on Wayland** with Liquid Glass widgets, KWin blur and live switching between dark and light themes.
 
 **English** · [Tiếng Việt](README.vi.md)
 
@@ -10,7 +10,7 @@
 [![KDE Plasma](<https://img.shields.io/badge/KDE%20Plasma-6%20(Wayland)-1d99f3?style=for-the-badge&logo=kde>)](https://kde.org/plasma-desktop/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-30D158?style=for-the-badge)](LICENSE)
 [![Widgets](https://img.shields.io/badge/widgets-6%20Plasmoids-BF5AF2?style=for-the-badge)](#monorepo-structure)
-[![User Space](https://img.shields.io/badge/install-100%25%20User--Space-FF9F0A?style=for-the-badge)](#quick-installation-1-command--recommended)
+[![Installation](https://img.shields.io/badge/install-Quick%20start-FF9F0A?style=for-the-badge)](#quick-installation)
 
 </div>
 
@@ -20,7 +20,7 @@
 
 **macOS Liquid Glass Plasma Suite** brings an integrated, cohesive Liquid Glass desktop experience to **KDE Plasma 6 Wayland**: Top Menu Bar with hybrid Global Menu, Tahoe Control Center with System Services & live Dark/Light switching, Floating Dock with parabolic zoom & `Meta` App Grid Launcher, macOS 27 Dynamic Island with Monolithic Morph & **Phone Continuity (iPhone BLE ANCS + Android KDE Connect)**, right-edge Notification & Widgets Center, and `Shift+Meta+Space` Visual Intelligence screen OCR & QR scanning.
 
-All widgets, helpers, and theme configurations run cleanly in **user-space** (`~/.local/share/`, `~/.config/`) with automatic timestamped backups and one-command rollback.
+Widgets and theme settings live in your user profile. The installer backs up the panel and theme configuration. The optional iPhone Bluetooth LE system service needs administrator access. See [Quick installation](#quick-installation) for the default features and the separate AI setup.
 
 ## Dark & Light Mode Previews
 
@@ -30,7 +30,7 @@ Supports seamless, **Dock-safe** live toggling between **Dark** and **Light** mo
 | ------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
 | ![macOS Liquid Glass Plasma Suite Dark Mode](docs/media/preview-dark.png) | ![macOS Liquid Glass Plasma Suite Light Mode](docs/media/preview-light.png) |
 
-![Live Dark and Light Theme Switch Demo](docs/media/demo-theme-switch.webp)
+![Switching from dark to light and back with Dolphin open and the Dock in place](docs/media/demo-theme-switch.webp)
 
 ## Feature Demos
 
@@ -40,13 +40,35 @@ Supports seamless, **Dock-safe** live toggling between **Dark** and **Light** mo
 
 ### Island AI · Chat with Gemini in the Island (preview, optional)
 
-Island AI adds a sixth tab to Dynamic Island for chatting with Gemini through the Antigravity CLI. **It is optional:** the suite installer alone adds neither the tab nor an AI service, so your Dynamic Island keeps its five tabs. One command, `scripts/setup-island-ai.sh`, switches it on. **So far it is meant for one computer, the project owner's own,** and it is not supported elsewhere. On that desktop, text chat with the real CLI and correcting a sent message have been tried since 26 December 2026. Files, voice and deleting a conversation have been tried in a virtual machine only. Read [the Island AI pages](docs/island-ai/README.md) first. The interface text is Vietnamese.
+Island AI adds a sixth tab for chatting with Gemini through the Antigravity CLI. Follow [both installation steps](#quick-installation) to enable it. This Vietnamese-language preview is supported only on the project owner's desktop. Text chat and editing have been tried there with the real CLI. Files, voice and conversation deletion have only been tried in a VM.
+
+**Ask a follow-up while Gemini is answering.** Once Gemini receives a prompt, **Đang suy luận…** appears until the first words arrive. Press Enter again to queue your next question. The input clears immediately. Choose **Hủy** to bring a queued message back to the input, or let it send automatically when the reply finishes.
+
+![Queueing a follow-up, cancelling it, then sending it again as a weather table and source links arrive](docs/media/demo-island-ai-queue.webp)
+
+The clips show the real interface running offline with scripted answers, sample sources and invented conversations. The weather and response times are illustrative.
+
+<details>
+<summary>Watch how to edit a sent prompt</summary>
+
+Hover over a message and click the pencil. Edit the text and press Enter to ask again.
+
+![Editing a packing question to specify a walking trip](docs/media/demo-island-ai-edit.webp)
+
+</details>
+
+<details>
+<summary>Watch how to attach a file with @, change models and resume a chat</summary>
 
 ![A question, a streamed answer, an attached file, the model menu, the history list and going on with an earlier conversation](docs/media/demo-island-ai.webp)
 
-The clip shows the real tab with a scripted stand-in for the service: invented conversations and answers, no account, no network.
+To share a picture alongside a file, paste it into the composer. Review the attachments before approving the first upload.
 
-* **[Chat](docs/island-ai/README.md).** Streamed answers with formatted text, code and diffs, copy and rating. The tab can be resized up to 600 × 800.
+![Choosing an @ folder, attaching a text file, pasting a picture, approving the upload and stopping the reply](docs/media/demo-island-ai-composer.webp)
+
+</details>
+
+* **[Chat](docs/island-ai/README.md).** Scroll wide tables horizontally, open links by source name, copy formatted answers and rate replies. [Resize the popup](#resize-the-island) from any tab.
 * **[Composer](docs/island-ai/composer.md).** Pictures, PDF and text files by button, drag or paste, files found with `@`, a consent question, stop. Correct a message you already sent.
 * **[History](docs/island-ai/history.md).** Saved conversations with search, rename, pin, archive, delete and download. Go on with an earlier one.
 * **[Models and voice](docs/island-ai/models-voice.md).** Choose the Gemini model and effort. Record a clip and send it.
@@ -104,13 +126,13 @@ A manual session allows five messages. Use synthetic text only. Read the [full i
 
 Combines the System Logo Menu, per-monitor active app indicator, and a unified Global Menu (`File / Edit / View / Window / Help`) supporting both native DBusMenu (`org.kde.kappmenuview` HTTP bridge with cascading submenus and Help search) and non-DBusMenu apps over a borderless KWin Blur glass surface.
 
-![Top Bar and Global Menu Demo](docs/media/demo-topbar.webp)
+![Opening the system menu, then moving across File, Go, Window and Help](docs/media/demo-topbar.webp)
 
 ### 2. Tahoe Control Center, System Services & Dark/Light Switch (`com.macosglass.controlcenter`)
 
 macOS 26 Tahoe floating-bubble Control Center featuring live **System Services** (camera / microphone / screen-capture process detection), multi-display Brightness & PipeWire Audio sliders, a **Suite-Wide Liquid Glass** intensity/tint slider, click-to-focus **Now Playing** card, Focus (DND), and a **Dark / Light** appearance toggle right beside Bluetooth.
 
-![Tahoe Control Center and System Services Demo](docs/media/demo-controlcenter.webp)
+![Dragging the Liquid Glass slider in Control Center and watching the tint change](docs/media/demo-controlcenter.webp)
 
 ### 3. Floating Dock, App Grid Launcher (`Meta`) & PipeWire Window Switcher (`com.macosglass.dock`)
 
@@ -124,11 +146,17 @@ The Dock also supports live PipeWire window previews, cycling between windows an
 
 Press `Meta` or click Launchpad to open the **App Grid**.
 
-![Liquid Glass App Grid Launcher Center Demo](docs/media/demo-appgrid.webp)
+![Opening App Grid from the Dock and browsing apps by category](docs/media/demo-appgrid.webp)
 
 ### 4. Dynamic Island & Phone Continuity (`com.macosglass.island` + `continuity/`)
 
-Click the capsule at the top of the screen to expand the **macOS 27 Dynamic Island** in place on Wayland (`LayerShell` Monolithic Morph). The five clips below were recorded in a Plasma sandbox with simulated media, phone, transfer, Bluetooth and privacy events.
+Click the capsule at the top of the screen to expand **Dynamic Island** in place on Wayland. These clips show the widgets running in an isolated Plasma session with sample files, silent tracks in VLC and simulated phone events.
+
+#### Resize the Island
+
+Drag a bottom corner to change both dimensions, or drag a side to change the width. The tabs share your preferred size and remember it after you close and reopen the Island. The popup fits the available screen space and each tab's minimum size, up to 600 × 800 in the default layout.
+
+![Expanding and shrinking AI, switching to Timer, closing the Island and reopening Play and AI at the saved size](docs/media/demo-island-resize.webp)
 
 #### Play · Now Playing
 
@@ -148,13 +176,13 @@ Click a Messenger banner to read the full message in **Live**. Collapse the card
 
 Reply to Telegram inline through **KDE Connect**. Pause and resume a transfer, then collapse the Island to follow its progress and see the headphones’ battery level. **Live Activities** also shows power and charging alerts.
 
-![Typing a Telegram reply, controlling a transfer and checking Bluetooth battery in the capsule](docs/media/demo-island-android.webp)
+![Opening a Telegram notification from a Pixel 9 and typing a reply inside Live](docs/media/demo-island-android.webp)
 
 #### Privacy and Timer
 
 Check which apps are using the camera and microphone, then start a Pomodoro. When both activities are running, click the small timer beside the privacy badge to pause, add a minute or resume.
 
-![Camera and microphone activity, a 25-minute Pomodoro and the two compact indicators](docs/media/demo-island-focus.webp)
+![Checking Privacy, starting a 25-minute timer, pausing, adding a minute and resuming](docs/media/demo-island-focus.webp)
 
 #### Shelf · Drag and drop
 
@@ -164,7 +192,7 @@ Drag files from Dolphin onto the capsule. Remove one, click the file count to re
 
 #### Island AI tab (preview)
 
-An optional sixth tab for chatting with Gemini, switched on by one command, on one computer so far. The suite installer alone gives five tabs. See [Island AI](#island-ai--chat-with-gemini-in-the-island-preview-optional) above and [its pages](docs/island-ai/README.md).
+See the [Island AI demos](#island-ai--chat-with-gemini-in-the-island-preview-optional) and follow [step 2 of the installation guide](#2-enable-or-update-island-ai-optional-preview) to add the sixth tab.
 
 ### 5. Notification & Widgets Center (`com.macosglass.notifications`)
 
@@ -174,21 +202,21 @@ A message with a web address gets a button that opens it. With the optional agen
 
 Click a group header to see more notifications. Click an individual notification to open the corresponding message, email, or item when the sender supports it. If no open action is available, the drawer can switch to a matching running window identified by KDE. Collapsed groups show the newest item. Click an iPhone card here or in **Dynamic Island → Live** to read the full synced text. Click again to collapse it. Clicking an iPhone notification banner on the Island opens that item in Live.
 
-![Notification and Widgets Center Drawer Demo](docs/media/demo-notifications.webp)
+![Opening the drawer, browsing the calendar and clearing a transfer notification](docs/media/demo-notifications.webp)
 
 ### 6. Visual Intelligence (`com.macosglass.visualintelligence` — `Shift+Meta+Space`)
 
 Freeze-frame Liquid Glass screen region overlay (`Shift+Meta+Space` or Top Bar lens icon) with **offline local OCR** (`libtesseract`), zero-dependency ISO **QR code scanner** (URL / Wi-Fi / Email / Phone / OTP), smart clickable **Email / Phone / Link / `#RRGGBB` Hex** entity extraction, and optional privacy-first **Ask AI**.
 
-![Visual Intelligence Screen OCR and QR Overlay Demo](docs/media/demo-visualintelligence.webp)
+![Selecting a meeting invitation on screen and reading the extracted text in the OCR panel](docs/media/demo-visualintelligence.webp)
 
 ---
 
 ## Phone Continuity (iOS & Android Sync)
 
-Seamlessly bridge your **iPhone** and **Android** devices directly into **KDE Plasma 6 Dynamic Island** — 100% local in user-space (`macos-continuity.service`) with **zero cloud relay** and **zero third-party iOS apps required**.
+Connect **iPhone** and **Android** to Dynamic Island through the local `macos-continuity.service`. The iPhone Bluetooth LE helper runs as a system service. No cloud relay or third-party iOS app is required.
 
-![Phone Continuity Live Sync Demo — Messages, Voice Call, FaceTime Video Call and 2-Way Clipboard](docs/media/demo-continuity.webp)
+![A simulated Pixel and iPhone share the Live tab with messages, a clipboard update and an incoming call](docs/media/demo-continuity.webp)
 
 <details>
 <summary>View High-Resolution Static Overview (iPhone 16 Pro BLE ANCS + Android Pixel 9 KDE Connect)</summary>
@@ -214,7 +242,7 @@ Seamlessly bridge your **iPhone** and **Android** devices directly into **KDE Pl
 
 #### Step 1 — Enable & Verify the Continuity Service on KDE Linux (1-Time Setup)
 
-If you installed the suite with `./scripts/install-suite.sh --restart`, `macos-continuity.service` is already enabled and starts automatically on login. To install, print the pairing QR, or inspect status standalone:
+The suite enables `macos-continuity.service` when its dependencies and the systemd user session are available. Check the status before pairing. If the installer skipped this step, install the missing dependencies and run the standalone setup.
 
 ```bash
 # Install & enable the user-space systemd daemon (prints pairing QR)
@@ -280,24 +308,47 @@ If you installed the suite with `./scripts/install-suite.sh --restart`, `macos-c
 
 ---
 
-## Quick Installation (1 Command — Recommended)
+## Quick installation
 
-[`scripts/install-suite.sh`](scripts/install-suite.sh) automatically creates a timestamped full backup, provisions the macOS **Theme & Style** in user-space via [`scripts/setup-macos-theme.sh`](scripts/setup-macos-theme.sh) (**Colors `MacSequoia`**, **Application Style `Darkly`/`Kvantum`**, **Plasma Style**, **Aurorae Window Decorations**, **Icons `MacTahoe`**, **Pointers**, **SF Pro Display Fonts**, and **Plasma-Tahoe Wallpaper**), installs all 6 Plasmoids + `dock-pin-bridge`, configures the 3-zone Top Panel + Floating Dock, synchronizes Liquid Glass settings, enables the **Phone Continuity** user service (`macos-continuity.service`), and binds default shortcuts:
+Run these commands from the project root in your Plasma 6 Wayland session as your normal user. Wait until the panels have loaded. For the features shown here, use a checkout containing [the resize and source link updates](https://github.com/mthang1801/macos-plasma-suite/commit/2793b0096a2f834d6f6ac1aa46265118adf5b9c1). For a fresh copy of the preview, [download the ZIP](https://github.com/mthang1801/macos-plasma-suite/archive/2793b0096a2f834d6f6ac1aa46265118adf5b9c1.zip), extract it and open a terminal in the extracted folder.
+
+### 1. Install the suite
+
+The default setup checks for `unzip`, `kwriteconfig6`, `kpackagetool6`, `jq`, `python3` and `qdbus` or `qdbus-qt6`. Read the dry run's warnings before installing. Missing optional dependencies can leave a feature unavailable even after setup completes.
 
 ```bash
-# 1. Preview all planned changes without modifying any files
 ./scripts/install-suite.sh --dry-run
-
-# 2. Install macOS Theme + full 6-widget Liquid Glass Suite + Phone Continuity and reload Plasma
-./scripts/install-suite.sh --restart
-
-# Optional: print iPhone QR / check Phone Continuity bridge status
-./scripts/setup-continuity.sh --qr
-./scripts/setup-continuity.sh --status
-
-# Optional: apply only the macOS Theme / Colors / Icons / Cursors standalone
-./scripts/setup-macos-theme.sh --mode dark --style auto
+./scripts/install-suite.sh --verbose --restart
 ```
+
+The [installer](scripts/install-suite.sh) backs up your panel and theme settings, installs the theme, six widgets and Dock pin bridge, sets up the panels, glass and shortcuts, then restarts Plasma. **Dynamic Island starts with five tabs.** All five support resizing and remember the size you choose.
+
+| Component | What to check |
+| --- | --- |
+| Visual Intelligence, clipboard and alerts | Check for Spectacle, Python Pillow, Tesseract with the OCR languages you use, `wl-copy` and `notify-send`. The suite only warns if these tools are missing. |
+| System Services and notification history | The installer tries to build the agent with Cargo. If that fails, the suite can still finish. Run `./scripts/setup-agent.sh --status`. |
+| Phone Continuity | Requires Python modules `dbus_next` and `aiohttp` and a systemd user session. The iPhone Bluetooth LE service requests `sudo`. Use `--skip-continuity` to skip the bridge. Check with `./scripts/setup-continuity.sh --status`. |
+| Island AI | Optional sixth tab with a separate helper. Follow step 2 for a new installation or an update. |
+
+### 2. Enable or update Island AI (optional preview)
+
+After a fresh install, wait for the panel to return and check the five tabs. Read the [requirements](docs/island-ai/README.md#what-you-need) first. You need Go 1.27+, the Antigravity CLI (`agy`) and its sign-in. Disable [paid credit overages](docs/island-ai/privacy.md#what-goes-to-google-and-when) before chatting. Finish any active reply and back up local Island edits. Setup replaces the whole widget and asks before restarting Plasma.
+
+```bash
+go -C island-ai mod download
+./scripts/setup-island-ai.sh
+./scripts/setup-island-ai.sh --status
+```
+
+Check that the installed version matches the checkout. Open **AI** to use message editing, the thinking indicator, queued prompts with **Hủy**, scrollable tables and clickable source names. The shared size also applies to AI.
+
+**Upgrading an existing installation?** The suite tries to restore an enabled AI tab if the installed helper version matches. If the versions differ, you may see only five tabs. Repeat step 2 after pulling AI changes to rebuild the helper. For an AI-only update, skip step 1.
+
+To remove just the AI tab and keep conversations, run `./scripts/setup-island-ai.sh --remove`. Uninstalling the entire suite also removes the AI helper and keeps your conversations.
+
+### Other installation options
+
+To install just the theme, run `./scripts/setup-macos-theme.sh --mode dark --style auto`.
 
 Live Dark ↔ Light theme switching from CLI (preserves Dock pins, panels and a wallpaper of your own):
 
@@ -639,7 +690,8 @@ macos-plasma-suite/
 │   ├── visualintelligence/         # [F] com.macosglass.visualintelligence (v1.2.0)
 │   └── dock-pin-bridge/            # Hidden Task Manager pin bridge for AppGrid/Kickoff (v1.2.0)
 ├── scripts/
-│   ├── install-suite.sh            # Unified installer: macOS Theme + 6 widgets + layouts + Glass + Phone Continuity + shortcuts
+│   ├── install-suite.sh            # Theme, six widgets, panels, shortcuts and optional services
+│   ├── setup-island-ai.sh          # Enable, update, check or remove the sixth Island tab
 │   ├── setup-iphone-le.sh          # System service (sudo) that keeps paired iPhones on Bluetooth LE for their notifications
 │   ├── setup-continuity.sh         # Install/manage macos-continuity.service (iPhone ANCS + Android KDE Connect) & print QR
 │   ├── setup-macos-theme.sh        # User-space macOS Colors, Style, Icons, Cursors, Fonts & Wallpaper
@@ -690,3 +742,12 @@ macos-plasma-suite/
 
 - Contributions are welcome — please check [CONTRIBUTING.md](CONTRIBUTING.md) and [CHANGELOG.md](CHANGELOG.md).
 - Released under the **MIT License** — see [LICENSE](LICENSE) for full details.
+
+## Star History
+
+<a href="https://www.star-history.com/#mthang1801/macos-plasma-suite&amp;Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=mthang1801/macos-plasma-suite&amp;type=Date&amp;theme=dark">
+    <img src="https://api.star-history.com/svg?repos=mthang1801/macos-plasma-suite&amp;type=Date" alt="GitHub stars over time for mthang1801/macos-plasma-suite">
+  </picture>
+</a>

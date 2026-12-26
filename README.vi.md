@@ -2,7 +2,7 @@
 
 # macOS Liquid Glass Plasma Suite
 
-**Bộ widget phong cách Liquid Glass macOS Sequoia / Tahoe / 27 cho KDE Plasma 6 (Wayland)** — chạy hoàn toàn ở **user-space** bằng thuần QML/JS, kính mờ KWin Blur thích ứng sáng/tối, chuyển Dark/Light trực tiếp an toàn cho Dock và không can thiệp file hệ điều hành.
+**Bộ giao diện lấy cảm hứng từ macOS cho KDE Plasma 6 trên Wayland** với các widget Liquid Glass, hiệu ứng mờ KWin và chuyển đổi trực tiếp giữa chế độ sáng và tối.
 
 [English](README.md) · **Tiếng Việt**
 
@@ -10,7 +10,7 @@
 [![KDE Plasma](https://img.shields.io/badge/KDE%20Plasma-6%20(Wayland)-1d99f3?style=for-the-badge&logo=kde)](https://kde.org/plasma-desktop/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-30D158?style=for-the-badge)](LICENSE)
 [![Widgets](https://img.shields.io/badge/widgets-6%20Plasmoids-BF5AF2?style=for-the-badge)](#cấu-trúc-monorepo)
-[![User Space](https://img.shields.io/badge/install-100%25%20User--Space-FF9F0A?style=for-the-badge)](#cài-đặt-nhanh-toàn-bộ-suite-1-lệnh--khuyến-nghị)
+[![Cài đặt](https://img.shields.io/badge/install-Quick%20start-FF9F0A?style=for-the-badge)](#cài-đặt-nhanh)
 
 </div>
 
@@ -20,7 +20,7 @@
 
 **macOS Liquid Glass Plasma Suite** mang trải nghiệm màn hình Liquid Glass đồng nhất lên **KDE Plasma 6 Wayland**: Top Menu Bar tích hợp Global Menu lai, Control Center kiểu Tahoe có System Services và nút chuyển Dark/Light trực tiếp, Floating Dock phóng to mượt gắn phím `Meta` mở App Grid Launcher, Dynamic Island nở nguyên khối kiểu macOS 27 kèm **Phone Continuity (iPhone BLE ANCS + Android KDE Connect)**, Notification & Widgets Center trượt cạnh phải và Visual Intelligence (`Shift+Meta+Space`) OCR/quét QR cục bộ.
 
-Toàn bộ widget, helper và cấu hình theme chạy ở **user-space** (`~/.local/share/`, `~/.config/`) kèm sao lưu tự động và khôi phục nguyên trạng chỉ với 1 lệnh.
+Widget và cấu hình giao diện nằm trong thư mục người dùng. Trình cài sao lưu thiết lập panel và theme. Dịch vụ Bluetooth LE tùy chọn cho iPhone cần quyền quản trị. Xem [Cài đặt nhanh](#cài-đặt-nhanh) để biết phần nào có sẵn và cách bật AI.
 
 ## Giao diện Dark & Light Mode
 
@@ -40,15 +40,37 @@ Hỗ trợ chuyển đổi trực tiếp giữa **Dark** và **Light** (`MacSequ
 
 ### Island AI · Trò chuyện với Gemini ngay trên Island (bản xem trước, tùy chọn)
 
-Island AI thêm tab thứ sáu vào Dynamic Island để trò chuyện với Gemini qua Antigravity CLI. **Đây là phần tùy chọn:** riêng bộ cài không thêm tab AI hay dịch vụ AI nào, nên Dynamic Island trên máy bạn vẫn có năm tab. Một lệnh, `scripts/setup-island-ai.sh`, bật nó lên. **Đến nay nó chỉ dành cho một máy, máy của chủ dự án,** và chưa được hỗ trợ ở nơi khác. Trên máy đó, trò chuyện bằng chữ với CLI thật và sửa tin đã gửi đã được thử từ ngày 26/12/2026. Tệp, ghi âm và xóa cuộc trò chuyện mới được thử trong máy ảo. Hãy đọc [các trang về Island AI](docs/island-ai/README.md) trước. Chữ trên giao diện là tiếng Việt.
+Island AI thêm tab thứ sáu để trò chuyện với Gemini qua Antigravity CLI. Làm đủ [hai bước cài đặt](#cài-đặt-nhanh) để bật tab này. Bản xem trước có giao diện tiếng Việt và hiện chỉ hỗ trợ máy của chủ dự án. Trên máy đó đã thử nhắn tin và sửa tin với CLI thật. Tệp, ghi âm và xóa cuộc trò chuyện mới được thử trong máy ảo.
+
+**Hỏi tiếp khi Gemini đang trả lời.** Sau khi Gemini nhận tin, dòng **Đang suy luận…** hiện đến khi có chữ trả lời đầu tiên. Nhấn Enter để đưa câu hỏi tiếp theo vào hàng đợi. Ô nhập trống ngay. Bấm **Hủy** để đưa tin chờ trở lại ô nhập, hoặc để Island tự gửi khi câu trả lời trước kết thúc.
+
+![Xếp hàng câu hỏi tiếp theo, hủy rồi gửi lại khi bảng thời tiết và các liên kết nguồn hiện dần](docs/media/demo-island-ai-queue.webp)
+
+Các đoạn phim quay giao diện thật trong phiên ngoại tuyến, dùng hội thoại, câu trả lời và liên kết mẫu. Dữ liệu thời tiết và thời gian chờ chỉ để minh họa.
+
+<details>
+<summary>Xem cách sửa tin đã gửi</summary>
+
+Đưa chuột lên tin nhắn, bấm biểu tượng bút chì, sửa nội dung rồi nhấn Enter để hỏi lại.
+
+![Sửa câu hỏi về đồ cần mang theo để nói rõ sẽ đi bộ](docs/media/demo-island-ai-edit.webp)
+
+</details>
+
+<details>
+<summary>Xem cách đính kèm tệp bằng @, đổi mô hình và mở lại cuộc trò chuyện</summary>
 
 ![Một câu hỏi, câu trả lời hiện dần, tệp đính kèm, menu mô hình, danh sách lịch sử và việc hỏi tiếp trong một cuộc cũ](docs/media/demo-island-ai.webp)
 
-Đoạn phim quay tab thật, còn dịch vụ phía sau được thay bằng kịch bản viết sẵn: cuộc trò chuyện và câu trả lời đều là giả, không có tài khoản, không có mạng.
+Để gửi ảnh cùng tệp, dán ảnh vào ô soạn tin. Kiểm tra các tệp đính kèm trước khi đồng ý gửi lần đầu.
+
+![Chọn thư mục cho @, đính kèm tệp văn bản, dán ảnh, đồng ý gửi và dừng câu trả lời](docs/media/demo-island-ai-composer.webp)
+
+</details>
 
 Các trang chi tiết bên dưới viết bằng tiếng Anh, có giữ nguyên các nhãn tiếng Việt trên màn hình.
 
-* **[Trò chuyện](docs/island-ai/README.md).** Câu trả lời hiện dần, có định dạng chữ, mã và diff, sao chép và đánh giá. Tab kéo giãn được tới 600 × 800.
+* **[Trò chuyện](docs/island-ai/README.md).** Cuộn ngang bảng rộng, mở liên kết bằng tên nguồn, sao chép và đánh giá câu trả lời. Có thể [đổi kích thước cửa sổ](#đổi-kích-thước-island) từ mọi tab.
 * **[Soạn tin](docs/island-ai/composer.md).** Thêm ảnh, PDF và tệp văn bản bằng nút, kéo thả hoặc dán, tìm tệp bằng `@`, hỏi đồng ý trước khi gửi, dừng câu trả lời. Sửa lại tin đã gửi.
 * **[Lịch sử](docs/island-ai/history.md).** Cuộc trò chuyện được lưu lại, có tìm kiếm, đổi tên, ghim, lưu trữ, xóa và tải xuống. Hỏi tiếp được trong cuộc cũ.
 * **[Mô hình và giọng nói](docs/island-ai/models-voice.md).** Chọn mô hình Gemini và mức suy luận. Ghi âm rồi gửi đi.
@@ -130,7 +152,13 @@ Nhấn `Meta` hoặc bấm Launchpad để mở **App Grid**.
 
 ### 4. Dynamic Island & Phone Continuity (`com.macosglass.island` + `continuity/`)
 
-Bấm vào thanh nhỏ ở giữa mép trên màn hình để mở rộng **Dynamic Island** kiểu macOS 27 ngay tại chỗ trên Wayland (`LayerShell` Monolithic Morph). Năm đoạn dưới đây được quay trực tiếp trong Plasma sandbox với dữ liệu mô phỏng về nhạc, điện thoại, truyền tệp, Bluetooth và trạng thái sử dụng camera, micro.
+Bấm vào thanh nhỏ ở giữa mép trên màn hình để mở rộng **Dynamic Island** ngay tại chỗ trên Wayland. Các đoạn phim quay trong phiên Plasma riêng, dùng tệp mẫu, bản nhạc im lặng trong VLC và sự kiện điện thoại mô phỏng.
+
+#### Đổi kích thước Island
+
+Kéo một trong hai góc dưới để thay đổi cả chiều rộng lẫn chiều cao, hoặc kéo cạnh bên để chỉnh chiều rộng. Mọi tab dùng chung kích thước đã chọn, kể cả khi đóng rồi mở lại Island. Cửa sổ tự điều chỉnh theo diện tích màn hình và kích thước tối thiểu của từng tab. Trong bố cục mặc định, giới hạn là 600 × 800.
+
+![Phóng to và thu nhỏ tab AI, chuyển sang Timer, đóng Island rồi mở lại Play và AI với kích thước đã lưu](docs/media/demo-island-resize.webp)
 
 #### Play · Điều khiển nhạc
 
@@ -150,13 +178,13 @@ Bấm banner Messenger để đọc toàn bộ tin nhắn trong **Live**. Bấm 
 
 Trả lời Telegram ngay trong thẻ thông báo qua **KDE Connect**. Tạm dừng và tiếp tục sao chép tệp, rồi thu gọn Island để theo dõi tiến độ và xem mức pin tai nghe. **Live Activities** cũng hiển thị thông báo khi cắm hoặc rút sạc.
 
-![Trả lời Telegram, điều khiển tiến trình sao chép và xem pin tai nghe Bluetooth](docs/media/demo-island-android.webp)
+![Mở thông báo Telegram từ Pixel 9 và gõ câu trả lời ngay trong tab Live](docs/media/demo-island-android.webp)
 
 #### Privacy và Timer
 
 Xem ứng dụng nào đang dùng camera và micro, sau đó bắt đầu một phiên Pomodoro. Khi cả hai hoạt động cùng lúc, bấm biểu tượng đồng hồ cạnh chỉ báo quyền riêng tư để tạm dừng, thêm một phút hoặc tiếp tục đếm ngược.
 
-![Kiểm tra camera và micro, chạy Pomodoro 25 phút và xem hai chỉ báo trên thanh thu gọn](docs/media/demo-island-focus.webp)
+![Kiểm tra quyền riêng tư, bắt đầu phiên 25 phút, tạm dừng, thêm một phút và tiếp tục](docs/media/demo-island-focus.webp)
 
 #### Shelf · Kéo thả tệp
 
@@ -166,7 +194,7 @@ Kéo tệp từ Dolphin lên Island. Bỏ một tệp khỏi Shelf, bấm vào s
 
 #### Tab Island AI (bản xem trước)
 
-Tab thứ sáu, tùy chọn, để trò chuyện với Gemini, bật bằng một lệnh, đến nay trên một máy. Riêng bộ cài cho Island năm tab. Xem [Island AI](#island-ai--trò-chuyện-với-gemini-ngay-trên-island-bản-xem-trước-tùy-chọn) ở trên và [các trang chi tiết](docs/island-ai/README.md).
+Xem [các đoạn phim về Island AI](#island-ai--trò-chuyện-với-gemini-ngay-trên-island-bản-xem-trước-tùy-chọn) và làm theo [bước 2 của hướng dẫn cài đặt](#2-bật-hoặc-cập-nhật-island-ai-bản-thử-nghiệm-tùy-chọn) để thêm tab thứ sáu.
 
 ### 5. Notification & Widgets Center (`com.macosglass.notifications`)
 
@@ -176,21 +204,21 @@ Tin nhắn có địa chỉ web sẽ có nút để mở địa chỉ đó. Khi 
 
 Bấm tiêu đề nhóm để xem thêm thông báo. Bấm từng thông báo để mở đúng tin nhắn, email hoặc mục liên quan nếu ứng dụng gửi có hỗ trợ. Khi ứng dụng không cung cấp hành động mở, bảng chỉ có thể chuyển sang cửa sổ đang chạy mà KDE xác định được. Khi thu gọn, mỗi nhóm chỉ hiện tin mới nhất. Bấm thẻ iPhone trong bảng này hoặc trong **Dynamic Island → Live** để xem toàn bộ nội dung đã đồng bộ, rồi bấm lại để thu gọn. Bấm banner iPhone trên Island để mở trực tiếp tin đó trong Live.
 
-![Notification & Widgets Center Drawer](docs/media/demo-notifications.webp)
+![Mở trung tâm thông báo, chuyển tháng trên lịch và xóa thông báo chuyển tệp](docs/media/demo-notifications.webp)
 
 ### 6. Visual Intelligence (`com.macosglass.visualintelligence` — `Shift+Meta+Space`)
 
 Lớp phủ Liquid Glass đóng băng màn hình toàn cảnh khi nhấn `Shift+Meta+Space` hoặc click biểu tượng Lens trên Top Bar: khoanh vùng màn hình để chạy **OCR cục bộ** (`libtesseract`), **quét mã QR/Wi-Fi/URL**, tách nhanh **Email / SĐT / Link / Mã màu `#RRGGBB`** và tuỳ chọn **Ask AI**.
 
-![Visual Intelligence Screen OCR & QR Overlay](docs/media/demo-visualintelligence.webp)
+![Chọn vùng chứa lời mời họp và xem nội dung được nhận dạng trong bảng OCR](docs/media/demo-visualintelligence.webp)
 
 ---
 
 ## Đồng bộ điện thoại (iOS & Android Continuity)
 
-Kết nối đồng bộ trực tiếp **iPhone** và **Android** lên **Dynamic Island của KDE Plasma 6** — chạy 100% cục bộ ở user-space (`macos-continuity.service`), **không qua máy chủ trung gian (cloud)** và **không cần cài thêm app thứ 3 trên iPhone**.
+Kết nối **iPhone** và **Android** với Dynamic Island qua dịch vụ cục bộ `macos-continuity.service`. Thành phần Bluetooth LE cho iPhone chạy dưới dạng dịch vụ hệ thống. Bạn không cần máy chủ trung gian hay ứng dụng bên thứ ba trên iPhone.
 
-![Demo trực tiếp Phone Continuity — Tin nhắn OTP, Cuộc gọi thoại, Video Call FaceTime và Copy/Paste 2 chiều](docs/media/demo-continuity.webp)
+![Tab Live hiển thị tin nhắn từ Pixel và iPhone, nội dung bộ nhớ tạm và cuộc gọi mô phỏng](docs/media/demo-continuity.webp)
 
 <details>
 <summary>Xem ảnh tổng quan độ phân giải cao (iPhone 16 Pro BLE ANCS + Android Pixel 9 KDE Connect)</summary>
@@ -216,7 +244,7 @@ Kết nối đồng bộ trực tiếp **iPhone** và **Android** lên **Dynamic
 
 #### Bước 1 — Bật & kiểm tra dịch vụ Continuity trên KDE Linux (chỉ làm 1 lần duy nhất)
 
-Nếu bạn đã cài đặt trọn bộ bằng `./scripts/install-suite.sh --restart`, dịch vụ `macos-continuity.service` đã được bật sẵn và tự chạy mỗi khi khởi động máy. Hoặc cài/kiểm tra độc lập bằng các lệnh sau:
+Bộ cài bật `macos-continuity.service` khi đã có đủ thư viện và phiên systemd của người dùng. Hãy kiểm tra trạng thái trước khi ghép đôi. Nếu trình cài bỏ qua bước này, hãy bổ sung thư viện còn thiếu rồi chạy lệnh cài riêng.
 
 ```bash
 # Cài đặt & bật dịch vụ user-space systemd (tự in mã QR ghép nối)
@@ -282,24 +310,47 @@ Nếu bạn đã cài đặt trọn bộ bằng `./scripts/install-suite.sh --re
 
 ---
 
-## Cài đặt nhanh toàn bộ Suite (1 lệnh — khuyến nghị)
+## Cài đặt nhanh
 
-Script [`scripts/install-suite.sh`](scripts/install-suite.sh) tự động backup cấu hình hiện tại (cả theme lẫn panel), chạy [`scripts/setup-macos-theme.sh`](scripts/setup-macos-theme.sh) ở user-space để thiết lập **Colors (`MacSequoia`)**, **Application Style (`Darkly`/`Kvantum`)**, **Plasma Style**, **Aurorae Window Decorations**, **Icons (`MacTahoe`)**, **Pointers**, **Fonts (`SF Pro Display`)** & **Wallpaper (`Plasma-Tahoe`)**, sau đó cài cả 6 widget + `dock-pin-bridge`, cấu hình Top Panel 3 vùng + Floating Dock, đồng bộ Liquid Glass, bật dịch vụ **Phone Continuity** (`macos-continuity.service`) và gán phím tắt mặc định:
+Chạy lệnh từ thư mục gốc của dự án bằng tài khoản thường trong phiên Plasma 6 Wayland. Chờ panel hiện đầy đủ. Để có các tính năng trong video, hãy dùng phiên bản đã có [bản cập nhật kéo giãn và liên kết nguồn](https://github.com/mthang1801/macos-plasma-suite/commit/2793b0096a2f834d6f6ac1aa46265118adf5b9c1). Nếu cài mới, bạn có thể [tải bản xem trước dạng ZIP](https://github.com/mthang1801/macos-plasma-suite/archive/2793b0096a2f834d6f6ac1aa46265118adf5b9c1.zip), giải nén rồi mở terminal trong thư mục vừa giải nén.
+
+### 1. Cài bộ widget
+
+Trình cài mặc định kiểm tra `unzip`, `kwriteconfig6`, `kpackagetool6`, `jq`, `python3` và `qdbus` hoặc `qdbus-qt6`. Hãy đọc cảnh báo của lệnh `--dry-run` trước khi cài. Nếu thiếu thành phần tùy chọn, một số tính năng có thể chưa dùng được dù trình cài đã chạy xong.
 
 ```bash
-# 1. Xem trước kế hoạch cài đặt (không sửa file nào)
 ./scripts/install-suite.sh --dry-run
-
-# 2. Cài đặt Theme macOS + toàn bộ Suite 6 widget + Phone Continuity và reload plasmashell
-./scripts/install-suite.sh --restart
-
-# Tuỳ chọn: hiện mã QR ghép nối iPhone / kiểm tra trạng thái Phone Continuity
-./scripts/setup-continuity.sh --qr
-./scripts/setup-continuity.sh --status
-
-# Hoặc chỉ cài bộ theme/Colors/Style/Icons/Cursors macOS độc lập:
-./scripts/setup-macos-theme.sh --mode dark --style auto
+./scripts/install-suite.sh --verbose --restart
 ```
+
+[Trình cài đặt](scripts/install-suite.sh) sao lưu cấu hình panel và giao diện, cài theme, 6 widget và cầu nối ghim ứng dụng vào Dock, thiết lập panel, hiệu ứng kính và phím tắt rồi khởi động lại Plasma. **Dynamic Island mặc định có 5 tab.** Cả 5 tab đều cho phép kéo giãn và ghi nhớ kích thước chung.
+
+| Thành phần | Cách kiểm tra |
+| --- | --- |
+| Visual Intelligence, clipboard và thông báo | Kiểm tra Spectacle, Pillow cho Python, Tesseract cùng dữ liệu ngôn ngữ cần nhận dạng, `wl-copy` và `notify-send`. Nếu thiếu công cụ, trình cài chỉ cảnh báo. |
+| System Services và lịch sử thông báo | Trình cài dùng Cargo để biên dịch agent. Nếu biên dịch lỗi, quá trình cài vẫn có thể hoàn tất. Kiểm tra bằng `./scripts/setup-agent.sh --status`. |
+| Phone Continuity | Cần hai mô-đun Python `dbus_next`, `aiohttp` và phiên systemd của người dùng. Dịch vụ Bluetooth LE cho iPhone cần `sudo`. Dùng `--skip-continuity` nếu muốn bỏ qua. Kiểm tra bằng `./scripts/setup-continuity.sh --status`. |
+| Island AI | Tab thứ 6 dùng dịch vụ riêng. Làm tiếp bước 2 để cài hoặc cập nhật. |
+
+### 2. Bật hoặc cập nhật Island AI (bản thử nghiệm, tùy chọn)
+
+Sau khi cài mới, chờ panel hiện lại và kiểm tra 5 tab. Đọc [yêu cầu cài đặt](docs/island-ai/README.md#what-you-need), chuẩn bị Go 1.27 trở lên và đăng nhập Antigravity CLI (`agy`). Tắt [tín dụng trả phí khi vượt hạn mức](docs/island-ai/privacy.md#what-goes-to-google-and-when) trước khi trò chuyện. Đợi câu trả lời đang chạy kết thúc và sao lưu các chỉnh sửa riêng. Trình cài thay toàn bộ widget Island và hỏi trước khi khởi động lại Plasma.
+
+```bash
+go -C island-ai mod download
+./scripts/setup-island-ai.sh
+./scripts/setup-island-ai.sh --status
+```
+
+Kiểm tra phiên bản đã cài khớp với mã nguồn. Mở tab **AI** để sửa tin đã gửi, xem trạng thái suy luận, xếp hàng tin nhắn, bấm **Hủy** từng tin chờ, cuộn ngang bảng và mở liên kết bằng tên nguồn. AI dùng chung kích thước với các tab còn lại.
+
+**Nếu đã cài AI**, trình cài bộ widget chỉ thử khôi phục tab khi phiên bản dịch vụ khớp. Nếu khác phiên bản, bạn có thể chỉ thấy 5 tab. Hãy chạy lại bước 2 sau khi tải mã AI mới để cập nhật cả dịch vụ. Nếu chỉ cập nhật AI, có thể bỏ qua bước 1.
+
+Để chỉ gỡ AI và giữ lịch sử trò chuyện, chạy `./scripts/setup-island-ai.sh --remove`. Khi bạn gỡ cả bộ widget, trình gỡ cũng xóa dịch vụ AI và giữ lại lịch sử.
+
+### Tùy chọn khác
+
+Để chỉ cài giao diện, chạy `./scripts/setup-macos-theme.sh --mode dark --style auto`.
 
 Chuyển nhanh Dark ↔ Light bằng dòng lệnh (giữ nguyên Dock, bố cục panel và hình nền riêng của bạn):
 
@@ -641,7 +692,8 @@ macos-plasma-suite/
 │   ├── visualintelligence/         # [F] com.macosglass.visualintelligence (v1.2.0)
 │   └── dock-pin-bridge/            # Bridge ẩn đồng bộ Pin to Task Manager cho Dock (v1.2.0)
 ├── scripts/
-│   ├── install-suite.sh            # Cài đặt trọn bộ: Theme macOS trước + 6 widget + bố cục + phím tắt + Glass + Phone Continuity
+│   ├── install-suite.sh            # Giao diện, 6 widget, panel, phím tắt và dịch vụ tùy chọn
+│   ├── setup-island-ai.sh          # Bật, cập nhật, kiểm tra hoặc gỡ tab AI
 │   ├── setup-iphone-le.sh          # Dịch vụ hệ thống (sudo) giữ iPhone đã ghép đôi ở Bluetooth LE để nhận được thông báo
 │   ├── setup-continuity.sh         # Cài/quản lý dịch vụ macos-continuity.service (iPhone ANCS + Android KDE Connect) & in QR
 │   ├── setup-macos-theme.sh        # Cài Colors, Style, Icons, Cursors, Fonts & Wallpaper macOS (user-space)
@@ -692,3 +744,12 @@ macos-plasma-suite/
 
 - Hoan nghênh mọi đóng góp — xem hướng dẫn tại [CONTRIBUTING.md](CONTRIBUTING.md) và lịch sử thay đổi tại [CHANGELOG.md](CHANGELOG.md).
 - Dự án được phát hành theo giấy phép **MIT** — xem chi tiết trong [LICENSE](LICENSE).
+
+## Lịch sử sao trên GitHub
+
+<a href="https://www.star-history.com/#mthang1801/macos-plasma-suite&amp;Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=mthang1801/macos-plasma-suite&amp;type=Date&amp;theme=dark">
+    <img src="https://api.star-history.com/svg?repos=mthang1801/macos-plasma-suite&amp;type=Date" alt="Số sao trên GitHub của mthang1801/macos-plasma-suite theo thời gian">
+  </picture>
+</a>
