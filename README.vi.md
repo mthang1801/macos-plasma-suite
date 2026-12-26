@@ -40,7 +40,7 @@ Hỗ trợ chuyển đổi trực tiếp giữa **Dark** và **Light** (`MacSequ
 
 ### Island AI · Trò chuyện với Gemini ngay trên Island (bản xem trước, tùy chọn)
 
-Island AI thêm tab thứ sáu vào Dynamic Island để trò chuyện với Gemini qua Antigravity CLI. **Đây là phần tùy chọn:** riêng bộ cài không thêm tab AI hay dịch vụ AI nào, nên Dynamic Island trên máy bạn vẫn có năm tab. Một lệnh, `scripts/setup-island-ai.sh`, bật nó lên. **Đến nay nó chỉ dành cho một máy, máy của chủ dự án,** và chưa được hỗ trợ ở nơi khác. Tab đã bật mới được thử trong máy ảo, chưa được thử với CLI thật trên máy thật. Hãy đọc [các trang về Island AI](docs/island-ai/README.md) trước. Chữ trên giao diện là tiếng Việt.
+Island AI thêm tab thứ sáu vào Dynamic Island để trò chuyện với Gemini qua Antigravity CLI. **Đây là phần tùy chọn:** riêng bộ cài không thêm tab AI hay dịch vụ AI nào, nên Dynamic Island trên máy bạn vẫn có năm tab. Một lệnh, `scripts/setup-island-ai.sh`, bật nó lên. **Đến nay nó chỉ dành cho một máy, máy của chủ dự án,** và chưa được hỗ trợ ở nơi khác. Trên máy đó, trò chuyện bằng chữ với CLI thật và sửa tin đã gửi đã được thử từ ngày 26/12/2026. Tệp, ghi âm và xóa cuộc trò chuyện mới được thử trong máy ảo. Hãy đọc [các trang về Island AI](docs/island-ai/README.md) trước. Chữ trên giao diện là tiếng Việt.
 
 ![Một câu hỏi, câu trả lời hiện dần, tệp đính kèm, menu mô hình, danh sách lịch sử và việc hỏi tiếp trong một cuộc cũ](docs/media/demo-island-ai.webp)
 
@@ -49,7 +49,7 @@ Island AI thêm tab thứ sáu vào Dynamic Island để trò chuyện với Gem
 Các trang chi tiết bên dưới viết bằng tiếng Anh, có giữ nguyên các nhãn tiếng Việt trên màn hình.
 
 * **[Trò chuyện](docs/island-ai/README.md).** Câu trả lời hiện dần, có định dạng chữ, mã và diff, sao chép và đánh giá. Tab kéo giãn được tới 600 × 800.
-* **[Soạn tin](docs/island-ai/composer.md).** Thêm ảnh, PDF và tệp văn bản bằng nút, kéo thả hoặc dán, tìm tệp bằng `@`, hỏi đồng ý trước khi gửi, dừng câu trả lời.
+* **[Soạn tin](docs/island-ai/composer.md).** Thêm ảnh, PDF và tệp văn bản bằng nút, kéo thả hoặc dán, tìm tệp bằng `@`, hỏi đồng ý trước khi gửi, dừng câu trả lời. Sửa lại tin đã gửi.
 * **[Lịch sử](docs/island-ai/history.md).** Cuộc trò chuyện được lưu lại, có tìm kiếm, đổi tên, ghim, lưu trữ, xóa và tải xuống. Hỏi tiếp được trong cuộc cũ.
 * **[Mô hình và giọng nói](docs/island-ai/models-voice.md).** Chọn mô hình Gemini và mức suy luận. Ghi âm rồi gửi đi.
 * **[Quyền riêng tư](docs/island-ai/privacy.md).** Gửi gì tới Google và vào lúc nào, lưu gì trên đĩa (không mã hóa), môi trường cách ly.

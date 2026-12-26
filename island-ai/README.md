@@ -15,7 +15,8 @@ the panel is complete before running it or `scripts/install.sh`: replacing the
 Island while Plasma loads it leaves it missing until Plasma restarts again (seen
 in the VM). The [user pages](../docs/island-ai/README.md) say
 how to use it, what it stores and what it sends. It was tried in a VM with a
-stand-in for `agy`, not yet with the real `agy` on a real desktop. Before the
+stand-in for `agy`, and since 2026-12-26 on the owner's desktop with the real
+`agy`: text chat and correcting a message, not yet files, voice or deleting. Before the
 build, `agy` 1.6.4 did open a session through the sandbox and the door on the
 owner's desktop, with nothing installed and no message sent
 ([design](../docs/superpowers/specs/2026-12-25-island-ai-real-desktop-design.md),

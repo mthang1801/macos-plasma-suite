@@ -40,14 +40,14 @@ Supports seamless, **Dock-safe** live toggling between **Dark** and **Light** mo
 
 ### Island AI · Chat with Gemini in the Island (preview, optional)
 
-Island AI adds a sixth tab to Dynamic Island for chatting with Gemini through the Antigravity CLI. **It is optional:** the suite installer alone adds neither the tab nor an AI service, so your Dynamic Island keeps its five tabs. One command, `scripts/setup-island-ai.sh`, switches it on. **So far it is meant for one computer, the project owner's own,** and it is not supported elsewhere. The switched-on tab was tried in a virtual machine only, not yet with the real CLI on a real desktop. Read [the Island AI pages](docs/island-ai/README.md) first. The interface text is Vietnamese.
+Island AI adds a sixth tab to Dynamic Island for chatting with Gemini through the Antigravity CLI. **It is optional:** the suite installer alone adds neither the tab nor an AI service, so your Dynamic Island keeps its five tabs. One command, `scripts/setup-island-ai.sh`, switches it on. **So far it is meant for one computer, the project owner's own,** and it is not supported elsewhere. On that desktop, text chat with the real CLI and correcting a sent message have been tried since 26 December 2026. Files, voice and deleting a conversation have been tried in a virtual machine only. Read [the Island AI pages](docs/island-ai/README.md) first. The interface text is Vietnamese.
 
 ![A question, a streamed answer, an attached file, the model menu, the history list and going on with an earlier conversation](docs/media/demo-island-ai.webp)
 
 The clip shows the real tab with a scripted stand-in for the service: invented conversations and answers, no account, no network.
 
 * **[Chat](docs/island-ai/README.md).** Streamed answers with formatted text, code and diffs, copy and rating. The tab can be resized up to 600 × 800.
-* **[Composer](docs/island-ai/composer.md).** Pictures, PDF and text files by button, drag or paste, files found with `@`, a consent question, stop.
+* **[Composer](docs/island-ai/composer.md).** Pictures, PDF and text files by button, drag or paste, files found with `@`, a consent question, stop. Correct a message you already sent.
 * **[History](docs/island-ai/history.md).** Saved conversations with search, rename, pin, archive, delete and download. Go on with an earlier one.
 * **[Models and voice](docs/island-ai/models-voice.md).** Choose the Gemini model and effort. Record a clip and send it.
 * **[Privacy](docs/island-ai/privacy.md).** What goes to Google and when, what stays on disk (not encrypted), the sandbox.

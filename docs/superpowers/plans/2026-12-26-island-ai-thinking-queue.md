@@ -53,5 +53,18 @@
 - [ ] VM step `queue` in the group `desktop`: A slow, B queued, Island closed, B answered once; Stop, held, "Gửi"; "Hủy". The fake agy counts the prompts.
 - [ ] `island-ai/README.md`, `docs/island-ai/composer.md`: thinking, queue, what Stop does to it. `task4.diff`.
 
+### Task 5: known bugs, after Task 4
+Found while the branch was reviewed and tried before it went to `main` on 2026-12-26. None loses a message. Each: a test that fails first, then the fix; one patch per point. The most noticeable comes first.
+
+- [ ] **5.1 A held or double Enter in rename closes the history page.** `ui/AiHistoryRow.qml`, `enterRename`. History, rename, type a name, hold Enter for a second or press it twice quickly: the name is saved once, then the next Enter goes to the row, opens the conversation and the page closes. Escape held in rename or search closes the page in the same way. With the real input method repeated keys mostly come with `isAutoRepeat == false`, so that flag alone does not help. Expected: one press, one effect; Enter and Escape are ignored by the row and the page until the key was released, or for a short time after the rename or search ended. Tests: `tst_History.qml`, and a row in `tests/ime` with several key presses that are not marked as repeats.
+- [ ] **5.2 Enter needs two presses after `@` with a word still underlined.** Type `@báo` and press Enter while `báo` is underlined: the first press only ends the word and starts the search, the second picks the file. Expected: the first press picks the first match once the search has answered, or sends if there is none, never both. If that cannot be done without a surprise, leave it and say why. `ui/TrialChat.qml`, `handleMentionKey`.
+- [ ] **5.3 Test missing for the picture check.** `ui/AiWordCommit.qml`, `commitWord`, the branch without a word: `if (after && allowAction && picture === screenPicture())`. Taking the check out fails no test. It keeps Enter from sending the draft of another conversation when the view changed under an underlined word. Write the test with a draft waiting in the other conversation.
+- [ ] **5.4 Two open copies of the tab (rare).** With the tab open on two screens, a correction begun in one and ended in the other, and a word half typed in the first: the draft from before the correction can be lost when that tab is hidden or "Hủy" is pressed. An open Island closes when it loses the focus, so this hardly happens. A first sketch is in `/var/tmp/island-edit/SMALL-I1.diff`; it is older than `AiWordCommit.qml` and must be adapted. A larger attempt was refused because it could lose the draft with a single tab: any fix must pass `test_message_conservation` for one tab first.
+- [ ] **5.5 Benchmark still to run.** `island-ai/tests/bench-edit.sh` on a quiet computer: opening a conversation of 1,000 messages with 100 corrections costs at most 5 % more than with none. Write the numbers into `island-ai/README.md`.
+
+Known and left as it is: a click on Send with a word underlined sends the word as the screen shows it (`ưindows`), while Enter lets Unikey restore `windows` first.
+
+Not yet tried on the owner's desktop: a picture and a PDF, a file through `@`, a real voice clip, going on after the CLI was let go, deleting a conversation. These need the owner, who sends the messages.
+
 ## Before the owner's desktop
 Whole QML suite, Go gate, `tests/ime/run.sh` in three styles, the trial with the real fcitx5, VM steps `edit` and `queue`, an independent review. Installing, restarting Plasma, merging and pushing need the owner's word each time.

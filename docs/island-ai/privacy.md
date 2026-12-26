@@ -1,6 +1,6 @@
 # Privacy
 
-[Island AI](README.md). This page describes the tab as `scripts/setup-island-ai.sh` [switches it on](README.md#switch-it-on-and-off). It was tried in a virtual machine only, with a stand-in for `agy`, not yet with the real `agy` on a real desktop. Where the developers' trial VM differs, see [the end](#in-the-trial-vm).
+[Island AI](README.md). This page describes the tab as `scripts/setup-island-ai.sh` [switches it on](README.md#switch-it-on-and-off). On a real desktop only text chat and correcting a message have been tried with the real `agy`; the rest was tried in a virtual machine with a stand-in. Where the developers' trial VM differs, see [the end](#in-the-trial-vm).
 
 Island AI is chat only. Gemini gets [no tools](tools.md): it is not meant to read your files or run anything.
 
