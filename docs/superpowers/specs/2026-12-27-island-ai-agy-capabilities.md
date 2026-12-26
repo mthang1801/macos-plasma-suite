@@ -81,3 +81,5 @@ Qua `agy --version`, `agy --help` và trợ giúp của `acp`, `conversations`, 
 | Thiết bị và tài khoản | Chưa thử trực tuyến. Trước thử nghiệm cần xác nhận quyền sử dụng, tín dụng tắt và xin phép theo từng thao tác đã quy định. |
 
 **Kiểm tra nền** — Trên mã gốc `935ced9`, các gói `internal/acp`, `internal/history`, `internal/pref` đã qua kiểm tra với bộ phát hiện tranh chấp dữ liệu. Việc chuẩn bị đĩa công cụ cho kịch bản máy ảo desktop edit và queue đã thành công. Đây chưa phải kết quả chạy các kịch bản đó.
+
+**Phạm vi thư mục · 27/12/2026** — Đối chiếu [Google ACP](https://antigravity.google/docs/ide/extensions/acp/) và [thiết lập phiên ACP v1](https://agentclientprotocol.com/protocol/v1/session-setup). Khi mở lại từ thư mục khác, lệnh có thể chạy ở đích khác. Phải giữ cố định thư mục chính và gửi lại các thư mục bổ sung khi tải hoặc nối phiên. Chỉ gửi danh sách bổ sung khi máy chủ công bố khả năng tương ứng. Cho phép kiểm tra giao thức ngoại tuyến trên dữ liệu giả. Chưa có căn cứ để suy ra Project ID, quyền hay tài khoản từ đường dẫn. Phiên cách ly tiếp tục chỉ dùng thư mục trống.
