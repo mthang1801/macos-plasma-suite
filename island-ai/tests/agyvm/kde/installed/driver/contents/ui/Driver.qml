@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Window
+import QtTest
 import org.kde.plasma.workspace.dbus as DBus
 
 // The driver of the VM trial of the installed product. It stands beside the
@@ -19,6 +20,7 @@ Item {
     property var notifications: notificationsLoader.item
 
     Loader { id: notificationsLoader; source: "Notifications.qml" }
+    TestEvent { id: pointer }
 
     function send(member, signature, values, then) {
         const done = call => {
@@ -161,6 +163,7 @@ Item {
         if (!tab)
             return result
         const composer = composerOf(tab)
+        const editStrip = walk(tab, item => item.objectName === "aiEditStrip" && visibly(item), true)[0]
         const strip = tab.stripSpec
         const trouble = tab.troubleSpec
         Object.assign(result, {
@@ -170,6 +173,7 @@ Item {
             version: String(tab.troubleVersion),
             note: String(tab.note),
             strip: strip ? String(strip.text) : "",
+            editStrip: editStrip ? String(editStrip.text) : "",
             title: trouble ? String(trouble.title) : "",
             words: trouble ? String(trouble.text) : "",
             starting: tab.starting === true,
@@ -190,6 +194,38 @@ Item {
             text: composer ? String(composer.text) : ""
         })
         return result
+    }
+
+    // Read the labels on the actual rows. Leave the original in the picture.
+    function messages(tab, hover) {
+        const list = named(tab, "transcript")[0]
+        if (!list)
+            return { error: "no-transcript" }
+        const users = []
+        for (let i = list.model.count - 1; i >= 0; --i) {
+            const block = list.model.get(i)
+            if (block.role !== "user" || (hover && block.body !== hover))
+                continue
+            list.positionViewAtIndex(i, ListView.Beginning)
+            list.forceLayout()
+            const row = list.itemAtIndex(i)
+            if (!row)
+                return { error: "no-row" }
+            const bubble = named(row, "userBubble")[0]
+            if (!bubble)
+                return { error: "no-bubble" }
+            if (hover) {
+                if (!pointer.mouseMove(bubble, bubble.width / 2, bubble.height / 2, 0, Qt.NoButton, Qt.NoModifier)
+                        || !named(row, "editMessage").length)
+                    return { error: "no-pencil" }
+                return {}
+            }
+            const marks = named(row, "editedMark")
+            if (marks.some(m => m.height <= 0 || m.mapToItem(bubble, 0, 0).y < bubble.height))
+                return { error: "misplaced-mark" }
+            users.unshift({ text: block.body, marks: marks.map(m => m.text) })
+        }
+        return hover ? { error: "no-message" } : { users: users }
     }
 
     // ---- acting ----
@@ -253,6 +289,14 @@ Item {
                 return { error: "no-composer" }
             composer.text = c.text
             composer.cursorPosition = composer.text.length
+            return {}
+        }
+        if (c.op === "hover" || c.op === "marks")
+            return messages(tab, c.text)
+        if (c.op === "click" && c.name === "editMessage") {
+            const pencil = named(tab, c.name)[0]
+            if (!pencil || !pointer.mouseClick(pencil, pencil.width / 2, pencil.height / 2, Qt.LeftButton, Qt.NoModifier, 0))
+                return { error: "no-pencil" }
             return {}
         }
         if (c.op === "click")

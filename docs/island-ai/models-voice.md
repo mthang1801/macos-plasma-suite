@@ -34,6 +34,8 @@ A clip is a file that goes with your message. It is not a live voice conversatio
 3. On the card, **Nghe lại** (listen) plays it, **Dừng nghe** stops playing, **Gỡ** removes it.
 4. Send it like any file. The first time, the tab asks for [consent](composer.md#the-first-files-consent).
 
+A clip sent on its own has no pencil. If you sent text with the clip, you can [edit the text](composer.md#edit-a-sent-message). The clip does not go along with the correction.
+
 The microphone button appears only when the PipeWire tools exist and a microphone is found. The check does not open the microphone. It goes away if `agy` turns out not to take audio; a clip then gets **Gemini này không nhận ghi âm.**
 
 ## Limits

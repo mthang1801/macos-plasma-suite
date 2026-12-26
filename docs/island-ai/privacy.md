@@ -18,6 +18,8 @@ Opening the tab and reading old conversations send nothing.
 
 Gemini keeps the context of a session, so earlier messages of a conversation stay part of it. Google may store and review what you send, depending on your account and its settings, and it cannot be taken back after sending.
 
+[Editing a message](composer.md#edit-a-sent-message) sends the correction as a new message in that session. Gemini still has the original and its answer. Island does not send the old attachments again.
+
 Never sent by Island: folder paths, the lists of files in your folders, files you did not attach, ratings, and the history files. Pictures are encoded again without their metadata. PDF files are sent as they are, metadata included.
 
 **Use for training:** by Google's [terms](https://antigravity.google/terms/), it uses your interactions to improve its products, and you change that in Antigravity's settings; the [FAQ](https://antigravity.google/docs/faq/) also speaks of opting out there (both read 26 December 2026). So it is on unless you turn it off. Whether that switch reaches `agy`'s folder inside Island was not checked.

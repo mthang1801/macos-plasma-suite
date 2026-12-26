@@ -5,6 +5,56 @@
 step_desktop_install() { install_product; }
 step_desktop_qml_errors() { check_qml; }
 
+edit_pencil() {
+    ui_soon hover "text=q-edit thứ hai" && ui_quiet click name=editMessage &&
+        wait_for 10 state_is '.editStrip == "Đang sửa tin đã gửi" and .text == "q-edit thứ hai"'
+}
+
+edit_mark() {
+    ui marks | jq -e '.users == [{"text":"q-edit thứ hai","marks":["Đã sửa"]},{"text":"q-fix thứ ba","marks":[]}]' >/dev/null
+}
+
+# Count other sessions too: a stray send need not have the same tag or an answer.
+edit_prompts() { # folder, count before editing, original session
+    local now
+    now=$(awk 'END {print NR}' "$1"/*.db) || return 1
+    N=$((now - $2))
+    ((N == 1)) &&
+        printf '%s\n' 'q-edit thứ hai' 'q-fix thứ ba' | cmp -s - "$1/$3.db"
+}
+
+step_desktop_edit() {
+    local dir=$STATE/cli/.gemini/island/conversations id before old next
+    local draft='.expanded and .tab and .shown and .text == "Tôi đang viết" and .editStrip == ""'
+    new_chat && send "q-edit thứ hai" && answered q-edit 45 || { fail no-answer; return 1; }
+    id=$(cli_id q-edit)
+    [[ -n $id ]] && before=$(awk 'END {print NR}' "$dir"/*.db) || { fail no-session; return 1; }
+    ui marks | jq -e '.users == [{"text":"q-edit thứ hai","marks":[]}]' >/dev/null || { fail premature-mark; return 1; }
+    ui_soon type "text=Tôi đang viết" && wait_for 10 state_is "$draft" || { fail no-draft; return 1; }
+    edit_pencil || { fail edit-not-open; return 1; }
+    picture "$T/pictures/edit-strip.png" || { fail no-strip-picture; return 1; }
+    ui_quiet type "text=q-fix thứ ba" && wait_for 10 state_is '.text == "q-fix thứ ba"' &&
+        sudo "$TRIAL" key enter || { fail no-enter; return 1; }
+    wait_for 45 answer_in q-fix 2 || { fail no-second-answer; return 1; }
+    edit_prompts "$dir" "$before" "$id" && received_once q-fix 2 || { fail wrong-prompts; return 1; }
+    wait_for 10 state_is "$draft" || { fail draft-not-restored; return 1; }
+    wait_for 10 edit_mark || { fail wrong-mark; return 1; }
+    picture "$T/pictures/edit-mark.png" && ship pictures || { fail no-mark-picture; return 1; }
+
+    # Leave the page first so a surviving delegate cannot supply the mark.
+    old=$(helper_pid) && [[ $old =~ ^[1-9][0-9]*$ ]] && close_tab && stop_helper && new_chat &&
+        next=$(helper_pid) && [[ $next =~ ^[1-9][0-9]*$ && $next != "$old" ]] ||
+        { fail no-helper-restart; return 1; }
+    ui_soon click name=aiHeaderHistory && ui_soon row title=q-edit &&
+        wait_for 20 answer_in q-edit 1 && answer_in q-fix 2 && wait_for 10 edit_mark ||
+        { fail mark-not-restored; return 1; }
+    wait_for 10 state_is "$draft" && edit_pencil || { fail no-second-edit; return 1; }
+    sudo "$TRIAL" key esc && wait_for 10 state_is "$draft" || { fail escape-failed; return 1; }
+    nap 1
+    state_is "$draft" || { fail escape-failed; return 1; }
+    edit_prompts "$dir" "$before" "$id" || { fail sent-on-escape; return 1; }
+}
+
 shell_script() { # JavaScript of the desktop's shell; prints what it prints
     busctl --user --json=short --timeout=60 call org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell evaluateScript s "$1" | jq -r '.data[0]'
 }

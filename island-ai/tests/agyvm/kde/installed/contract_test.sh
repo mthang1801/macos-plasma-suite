@@ -4,7 +4,7 @@ set -uo pipefail
 cd "$(dirname "$0")" || exit 1
 failed=0
 need() { grep -Eq -- "$2" "$1" || { echo "FAIL $1 lacks $2"; failed=1; }; }
-for pair in life:reopen life:stop life:attachments life:model life:disconnect life:three-deaths life:limits life:emergency \
+for pair in desktop:edit life:reopen life:stop life:attachments life:model life:disconnect life:three-deaths life:limits life:emergency \
     setup:uninstall setup:delete-history setup:new-login slow:send-at-release; do
     need steps.list "^${pair%:*} [12] ${pair#*:}$"
 done

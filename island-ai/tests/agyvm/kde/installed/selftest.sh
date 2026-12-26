@@ -16,7 +16,7 @@ else
     echo "shellcheck is not there: skipped"
 fi
 
-for test in checks scenarios evidence contract journal cycles; do
+for test in checks edit_step scenarios evidence contract journal cycles; do
     bash "$here/${test}_test.sh" || bad "$test"
 done
 "$here/verdict_test.sh" || bad "verdict"

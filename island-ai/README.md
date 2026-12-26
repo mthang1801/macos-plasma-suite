@@ -21,6 +21,21 @@ owner's desktop, with nothing installed and no message sent
 ([design](../docs/superpowers/specs/2026-12-25-island-ai-real-desktop-design.md),
 part 2). Other computers are untested, and Google's terms apply to each user.
 
+### Editing a sent message
+
+Point at a message you sent and press the pencil (**Sửa tin**) on its left.
+The composer shows the old text under **Đang sửa tin đã gửi**. Change it and
+press `Enter` to send. `Shift+Enter` starts a new line. `Escape` or **Hủy** cancels.
+Your draft and waiting files come back either way. Old attachments are not
+sent again. A voice clip without text and messages in archived or read-only
+conversations have no pencil.
+
+Gemini remembers the original and its answer. Both stay in the conversation.
+The correction goes to the same session as one new message, exactly as typed.
+**Đã sửa** under the original means the helper passed the correction to `agy`.
+**Chưa xác nhận** means the tab still lacks confirmation that a message went
+through. See the [composer](../docs/island-ai/composer.md#edit-a-sent-message).
+
 ### Program and parts
 
 `cmd/island-ai` is one program: `serve` (the service), `check` (checks the `agy`
@@ -120,6 +135,23 @@ GOWORK=off GOPROXY=off CGO_ENABLED=0 go build -trimpath -o /tmp/island-ai ./cmd/
 The installed product is tried in a VM with a real Plasma and a stand-in `agy`:
 [how to run it](tests/agyvm/kde/installed/README.md). Its numbers are in the
 [user pages](../docs/island-ai/README.md#speed-and-memory-of-the-switched-on-tab).
+
+### Opening a conversation with edits
+
+From the repository root, on an idle machine, run
+
+```sh
+bash island-ai/tests/bench-edit.sh
+```
+
+The script builds the reader at `871dfe3` with today's
+[`BenchmarkOpen1000Messages`](internal/history/bench_test.go) and alternates it
+with the working tree. It prints the folder holding `before.txt` and `after.txt`.
+Compare the same row in each file. Each conversation has 500 questions and
+500 answers, with 0 or 100 of the questions correcting earlier ones.
+`first` times `Read` on a newly opened store with its index ready. `repeated`
+times it with the conversation already loaded. The target for each case is
+at most 5% slower than before.
 
 ## P0.0 · Integration record · 2026-12-17
 

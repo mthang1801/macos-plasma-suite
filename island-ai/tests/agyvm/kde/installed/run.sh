@@ -58,11 +58,12 @@ for step in "${steps[@]}"; do
     grep -qE "^$group [0-9] ${step//./\\.}\$" "$list" || die "no step '$step' in group $group"
 done
 
+[[ -f $disk && $disk != *,* ]] || die "not a guest disk: $disk"
 [[ $EUID != 0 && -w /dev/kvm ]] || die "needs /dev/kvm, and not root"
 for tool in qemu-system-x86_64 qemu-img isoinfo cpio mkfs.ext4 blkid go; do
     command -v "$tool" >/dev/null || die "$tool is missing"
 done
-[[ -f $disk && $disk != *,* && $(blkid -p -s LABEL -o value "$disk") == ISLAND43 ]] || die "not a guest disk: $disk"
+[[ $(blkid -p -s LABEL -o value "$disk") == ISLAND43 ]] || die "not a guest disk: $disk"
 [[ -n ${ISLAND_CHECKED:-} ]] ||
     [[ $(sha256sum <"$iso") == 181fe3e265fb5850c929f5afb7bdca91bb433b570ef39ece4a7076187435fdab* ]] ||
     die "not the Fedora KDE 43 Live image: $iso"

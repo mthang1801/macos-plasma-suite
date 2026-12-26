@@ -21,6 +21,7 @@ ISLAND_PREPARE_ONLY=1 ./run.sh $B/target.iso $B/guest.raw life   # no VM: are th
 ./run.sh $B/target.iso $B/guest.raw all       # all six, numbers alone
 
 ./run.sh $B/target.iso $B/guest.raw desktop wallet-locked wallet-stopped   # single steps
+./run.sh $B/target.iso $B/guest.raw desktop edit
 ./run.sh --list                                                            # every step
 ```
 
@@ -87,6 +88,12 @@ Review `not-tried.txt` and the pictures with the verdict.
 
 - A complete answer needs exactly one head and end, in order, the expected
   `lượt` and one prompt at that turn in the stand-in's conversation files.
+- `desktop.edit` saves `edit-strip.png` and `edit-mark.png` under `pictures/`.
+  Its `n` counts new prompts across all sessions since the first answer.
+  Enter must add just the corrected text to the original session. Only the old
+  bubble gets **Đã sửa**, also after restarting the helper and reopening it
+  from history. Escape must leave the Island open with the draft back and
+  the count unchanged.
 - `desktop.do-not-disturb` requires silence through the picture before “Mở”.
   With the switch off, the same KWin observer must see a popup for a second answer.
 - `life.model` checks the selected model in the tab and the stand-in's reply
@@ -125,7 +132,8 @@ initrd (`pack_test.sh`: the guest's user can read all of it) and the opening of
 KWallet with this computer's `ksecretd` in a sandbox (`wallet_test.sh`). Also the
 full disk (`fill_test.sh`), the cut network (`net_test.sh`), the host's watching
 of a guest (`watch_test.sh`), the taking away of the second panel
-(`panel_test.sh`), what the wallet steps demand (`wallet_step_test.sh`), and,
+(`panel_test.sh`), the draft, marks and prompt files (`edit_step_test.sh`),
+what the wallet steps demand (`wallet_step_test.sh`), and,
 with `ISLAND_QMLTESTRUNNER`, two driver widgets on one
 screen (`driver_test.sh`).
 `trial secret …` changes a password store only in the guest or such a sandbox.

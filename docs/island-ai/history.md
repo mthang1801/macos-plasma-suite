@@ -34,6 +34,8 @@ Open it and type. The message goes to the same CLI session, so Gemini knows what
 
 While one conversation is answering, another shows **Gemini đang trả lời ở cuộc khác** with **Quay lại** (go to it) and **Dừng** (stop).
 
+**Đã sửa** (edited) under a message means you sent a [correction](composer.md#edit-a-sent-message) later in the same conversation. The original and its answer stay in the history and in Gemini's context. The mark stays when you reopen the conversation. Archived and read-only conversations have no pencil.
+
 ## Manage one conversation
 
 Each row has a menu:
@@ -62,6 +64,8 @@ The menu at the top (**Tùy chọn lịch sử**) has:
 ## Download
 
 The KDE save dialog opens, first in Downloads and then in the last folder used. One conversation becomes a `.md` file, several become `island-ai-YYYY-MM-DD.zip`. The file holds the title, model, date, your messages and Gemini's. Attached files are not included, only their names (**Không gồm tệp đính kèm.**).
+
+In both kinds of download, `*Đã sửa.*` appears under the original text. The correction comes later, in the order you sent it.
 
 While a zip is made, the tab shows **Đang tạo tệp zip…** with a count and **Hủy** (cancel). Then **Đã lưu** (saved) and **Mở thư mục** (open folder). One download runs at a time. If it fails: **Không lưu được tệp. Kiểm tra dung lượng hoặc chọn thư mục khác.** with **Thử lại** (try again).
 

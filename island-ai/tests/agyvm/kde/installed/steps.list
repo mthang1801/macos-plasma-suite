@@ -26,6 +26,7 @@ life 1 suspend
 life 1 qml-errors
 
 desktop 1 install
+desktop 1 edit
 desktop 1 two-screens
 desktop 1 do-not-disturb
 desktop 1 open-later

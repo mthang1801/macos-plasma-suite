@@ -9,15 +9,29 @@ The clip uses a scripted stand-in for the service. Files and answers are invente
 ## Write and send
 
 1. Type in the box **Nhập câu hỏi…** (type a question). In a conversation it reads **Nhập câu hỏi tiếp theo…** (next question).
-2. Press `Enter` or the send button (**Gửi**). `Shift+Enter` starts a new line. With a Vietnamese input method, the message is sent after the word is composed.
+2. Press `Enter` (also on the number pad) or **Gửi** (send). `Shift+Enter` starts a new line. If you are composing a Vietnamese word, Island finishes the word and sends on the same press. If the input method takes that key itself and the text stays in the box, press `Enter` again.
 
 A box that reads **Chỉ đọc** means you cannot write here now: the [conversation is read-only](history.md#go-on-with-a-conversation), the session was interrupted or has stopped, or, in the [trial VM](README.md#limits-of-the-trial), the messages are used up.
 
-While an answer arrives, the send button stops it (**Dừng trả lời**). The text received so far stays, followed by **Đã dừng.** (stopped). Closing the tab does not stop it: the answer [goes on](README.md#how-it-behaves).
+While Gemini answers, you can write or edit. `Enter` neither sends nor adds a line. Wait for the answer to end or press **Dừng trả lời** (stop answering), then send. If you stop the answer, the text received so far stays, followed by **Đã dừng.** (stopped). Closing the tab lets the answer [go on](README.md#how-it-behaves).
 
 The text and files you have not sent stay with their conversation when you move to another one. They are not saved to disk.
 
+## Edit a sent message
+
+1. Point at any message you wrote. Press the pencil **Sửa tin** (edit message) on its left. You can also reach it with `Tab` and press `Enter`.
+2. The strip **Đang sửa tin đã gửi** (editing a sent message) appears above the box. The old text is in the box, with the cursor at the end. If the message had files, the strip reads **Đang sửa tin đã gửi · tệp cũ không gửi kèm**. The history keeps only their names. Attach any files you want to send again.
+3. Change the text and press `Enter` to send. `Shift+Enter` starts a new line. To cancel, press `Escape` or **Hủy**. If a menu or the `@` list is open, the first `Escape` closes it.
+
+The draft and files you had waiting come back after you send or cancel. If you cancel, files you added while editing stay with the draft too. A voice clip without text has no pencil. Neither do messages in archived or [read-only conversations](history.md#go-on-with-a-conversation).
+
+**Gemini remembers the old message and its answer.** Both stay where they were. Your correction is one new message at the end of the same conversation. Island adds no explanation. If it matters which words you meant to correct, say so in the message.
+
+**Đã sửa** (edited) appears under the old message once the helper has passed the correction to `agy`. It stays even if the answer is cut off. If the helper refuses the correction, the old message gets no mark and you can still change the text in the box.
+
 ## Sent once
+
+**Chưa xác nhận** (unconfirmed) under a message means the tab cannot yet tell whether it was sent. Check the conversation when the helper is back before sending the same text again.
 
 A message is sent once. Island never sends it again by itself: not after a failure, not when the quota is used up, not after a restart. A message that could not be sent stays in the box, and you send it again yourself. If an answer is cut off, your message stays in the conversation and is not sent again.
 

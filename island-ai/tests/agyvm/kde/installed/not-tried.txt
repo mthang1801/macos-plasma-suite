@@ -7,8 +7,9 @@ Not tried in this VM:
   kwallet's PAM module does it), and a wallet with the owner's settings
 - a text console typed at by hand: setup.text-console is a login of its own on tty6, run by a unit
 - two real monitors: the second one is forced on a virtual card; no GPU, no real scaling hardware
-- clicks of a pointer and keys of a keyboard: buttons are pressed by calling them, "Mở" through the
-  notification model, the file dialog of an export is answered for it
+- a physical pointer and keyboard: Qt Test moves the pointer and clicks the pencil, a virtual
+  keyboard presses Enter and Escape. Other buttons are called directly, "Mở" through the
+  notification model, and the file dialog of an export is answered for it
 - sound: the microphone records silence
 - a power cut with the disk's own write cache: the VM is killed, what qemu had written stays
 - first-answer times the stand-in, including recovery after killing its worker, with no time from Google

@@ -18,6 +18,7 @@ The clips and pictures on these pages show the real tab (the project's QML in a 
 
 | Feature | Page |
 | --- | --- |
+| Correct a message you sent | [Edit a sent message](composer.md#edit-a-sent-message) |
 | Attach pictures, PDF and text files, paste or drop them, find files with `@`, stop an answer | [Composer](composer.md) |
 | Saved conversations: search, rename, pin, archive, delete, download as Markdown or zip | [History](history.md) |
 | Choose the Gemini model and effort, record voice clips | [Models and voice](models-voice.md) |
@@ -93,7 +94,7 @@ The suite scripts know about the tab:
 
 ## Reading an answer
 
-The answer appears as it arrives. Your messages and Gemini's are kept apart. While it arrives it is plain text; headings, lists, tables, code and diffs are formatted when it is complete.
+Island formats the answer as it arrives, including headings, lists, tables, code and diffs. The last part can change as more text comes in.
 
 | On screen | What it does |
 | --- | --- |
@@ -104,7 +105,7 @@ The answer appears as it arrives. Your messages and Gemini's are kept apart. Whi
 | **Tiếp tục** (continue) | Under the last answer, when it was [too long](composer.md#limits-of-one-message) and stopped. |
 | Time under an answer | When it ended and how long it took, for example `14:32 · 8 giây` (8 seconds). For an earlier day it shows the date instead of the time. |
 
-With the keyboard focus in the conversation, `↑` `↓`, `Page Up`, `Page Down`, `Home`, `End`, `Space` and `Shift+Space` scroll it. `Tab` and `Shift+Tab` move within the answers.
+With the keyboard focus in the conversation, `↑` `↓`, `Page Up`, `Page Down`, `Home`, `End`, `Space` and `Shift+Space` scroll it. `Tab` and `Shift+Tab` move between the pencils on your messages and the buttons on answers.
 
 The header has **Lịch sử** (history), **Cuộc mới** (new chat) and a gear, **Cài đặt** (settings). The gear is hidden in a very narrow tab. Its menu shows the state and has **Ngắt kết nối** (disconnect) or **Kết nối lại** (connect again), or **Thử lại** (try again) while the helper is not reachable. See [Disconnecting](privacy.md#disconnecting).
 
