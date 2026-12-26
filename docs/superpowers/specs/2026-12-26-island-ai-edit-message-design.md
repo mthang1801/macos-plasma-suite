@@ -1,6 +1,6 @@
 # Island AI: editing a message already sent
 
-Status: waiting for the owner's approval. Drawing: `docs/specs/assets/2026-12-26-edit-message.html`.
+Status: approved by the owner, 2026-12-26 ("Duyệt, bắt đầu"). Drawing: `docs/specs/assets/2026-12-26-edit-message.html`.
 
 ## Why
 On the first day of real use the owner sent a message with a mistake and found no way to correct it.
