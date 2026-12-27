@@ -33,11 +33,13 @@ Messages queued during an answer appear below it with **Đang chờ gửi** (wai
 
 1. Point at any message you wrote. Press the pencil **Sửa tin** (edit message) on its left. You can also reach it with `Tab` and press `Enter`.
 2. The strip **Đang sửa tin đã gửi** (editing a sent message) appears above the box. The old text is in the box, with the cursor at the end. If the message had files, the strip reads **Đang sửa tin đã gửi · tệp cũ không gửi kèm**. The history keeps only their names. Attach any files you want to send again.
-3. Change the text and press `Enter` to send. `Shift+Enter` starts a new line. To cancel, press `Escape` or **Hủy**. If a menu or the `@` list is open, the first `Escape` closes it. Correcting a sent message still waits for a running answer to end: pressing `Enter` while Gemini answers shows **Chờ Gemini trả lời xong để gửi bản sửa.** instead of queuing the correction.
+3. Change the text and press **Gửi lại** (resend) or `Enter`. Use `Shift+Enter` for a new line. If Gemini is answering, Island requests a stop and waits for the current turn to finish before sending the correction once. If you change the draft, cancel the edit or leave the chat during that wait, Island cancels the automatic resend. Check any waiting messages before resending.
+
+**Dừng** (stop) above the desktop composer stops the answer and keeps your edit open. **Hủy sửa** (cancel edit) discards the correction and lets the answer continue. You can also press `Escape` to cancel the edit. If a menu or the `@` list is open, the first `Escape` closes it.
 
 The draft and files you had waiting come back after you send or cancel. If you cancel, files you added while editing stay with the draft too. Moving to another conversation while editing cancels the edit: the waiting draft comes back and the unfinished correction is dropped. A voice clip without text has no pencil. Neither do messages in archived or [read-only conversations](history.md#go-on-with-a-conversation).
 
-**Gemini remembers the old message and its answer.** Both stay where they were. Your correction is one new message at the end of the same conversation. Island adds no explanation. If it matters which words you meant to correct, say so in the message.
+**Gemini remembers the old message and its answer.** Your correction appears at the end of the same conversation. The desktop folds the original pair when the correction is accepted. Choose **Xem bản cũ** (show previous version) to read it and **Thu gọn** (collapse) to fold it again. Island sends only the correction. If it matters which words you meant to correct, say so in the message.
 
 **Đã sửa** (edited) appears under the old message once the helper has passed the correction to `agy`. It stays even if the answer is cut off. If the helper refuses the correction, the old message gets no mark and you can still change the text in the box.
 
@@ -109,7 +111,7 @@ The check looks for private keys, some common key formats and lines such as `pas
 | Không thể thêm thư mục này. Hãy chọn một thư mục nhỏ hơn bên trong. | Choose a smaller folder inside. |
 | Chưa gửi được. Tin nhắn trống hoặc quá dài, hãy sửa rồi gửi lại. | The message is empty or too long. |
 | Hàng đợi đã đủ 5 tin. | Already 5 messages waiting in the queue; the new text stays in the box. |
-| Chờ Gemini trả lời xong để gửi bản sửa. | A correction to a sent message waits until the running answer finishes. |
+| Chờ Gemini trả lời xong để gửi bản sửa. | Island could not stop and resend safely. Keep the draft and try again when the current turn ends. |
 | Câu trả lời bị ngắt. Tin nhắn không tự gửi lại. | The answer was cut off. The message is not sent again. In the trial VM it reads **Câu trả lời bị ngắt. Lượt này vẫn được tính và không tự gửi lại.** (it also counts). |
 | Chưa mở được Gemini. Tin nhắn chưa được gửi và vẫn còn ở dưới. | `agy` could not be started. The message is still in the box. |
 | Phiên Gemini đã dừng. Gửi lại để tiếp tục. | `agy` stopped before it could take the message. Send it again. |

@@ -133,6 +133,18 @@ Item {
         && !shareNoticeOpen && !showingSendingTurn && !turnInFlight && !openingTurn
     property bool editStripHadFocus: false
     property bool scopeBarHadFocus: false
+    // Captured edit-resend intent while cancelling an active stream in this chat.
+    // { view, chat, run, message, text, itemIdsKey, turnToken, stopId }
+    property var pendingEditResend: null
+    readonly property bool editResendEnabled: dockActive && editSynced && !editUnsynced
+        && pendingEditResend === null
+        && !troubleLocks && !chatReadOnly && !waitingElsewhere && !recordingActive
+        && (chatAccess === "" || chatAccess === "open")
+        && (!morePending || phase === "streaming") && !shareNoticeOpen && !sendBlockedByPending && !turnHolds
+        && !switchQueued && !editQueued && hasComposerContent
+        && (phase === "ready" || phase === "streaming")
+    readonly property bool showDesktopStopText: desktop && aiComposer.visible && !narrow
+        && phase === "streaming" && !waitingElsewhere && !recordingActive
     // Escape held down to cancel an edit must not let key repeats close the Island.
     property bool editEscapeHeld: false
     property var handleEscapeKey: function (event) {
@@ -389,7 +401,24 @@ Item {
     property string pressedOn: ""
     property alias sendWanted: composerWord.wantedPicture
     property string hiddenEcho: ""
-    onChatAccessChanged: sendWanted = ""
+    onChatAccessChanged: {
+        sendWanted = ""
+        if (chatAccess !== "" && chatAccess !== "open")
+            disarmEditResend()
+    }
+    onViewedChatChanged: disarmEditResend()
+    onViewNoChanged: disarmEditResend()
+    onEditingMessageChanged: if (pendingEditResend && editingMessage !== pendingEditResend.message) disarmEditResend()
+    onEditLoadedMessageChanged: if (pendingEditResend && editLoadedMessage !== pendingEditResend.message) disarmEditResend()
+    onEditLoadedChatChanged: if (pendingEditResend && editLoadedChat !== pendingEditResend.chat) disarmEditResend()
+    onComposingChanged: if (composing) disarmEditResend()
+    onDockActiveChanged: if (!dockActive) disarmEditResend()
+    onQueuedViewChanged: if (queuedView.length > 0) disarmEditResend("Có tin đang chờ nên chưa tự gửi bản sửa.")
+    onQueueHeldChanged: if (queueHeld) disarmEditResend("Có tin đang chờ nên chưa tự gửi bản sửa.")
+    onWaitingElsewhereChanged: if (waitingElsewhere) disarmEditResend()
+    onTroubleLocksChanged: if (troubleLocks) disarmEditResend()
+    onRecordingActiveChanged: if (recordingActive) disarmEditResend()
+    onTurnUnsettledChanged: if (turnUnsettled) disarmEditResend()
 
     AiWordCommit {
         id: composerWord
@@ -444,6 +473,8 @@ Item {
     }
     property bool updatingAccess: false
     property bool stopQueued: false
+    property int stopSeq: 0
+    property int activeStopId: 0
     property int callSerial: 0
     property bool turnQueued: false
     property var inFlightTurn: null
@@ -646,7 +677,7 @@ Item {
     // One unsettled turn at a time, and none while the conversation is about to change.
     // A lost turn holds Send only while its page is being read.
     readonly property bool turnHolds: turnUnsettled && !(turnLost && (helperGone || !lostHere))
-    readonly property bool sendLocked: sendBlockedByPending || turnHolds || switchQueued || editQueued || editUnsynced
+    readonly property bool sendLocked: sendBlockedByPending || turnHolds || switchQueued || editQueued || editUnsynced || pendingEditResend !== null
     // "Tiếp tục" goes like a typed message. It is not offered beside a draft or
     // files that wait to be sent.
     readonly property bool offersContinue: !editingActive && conversationTakes() && stagedCount === 0
@@ -659,7 +690,7 @@ Item {
             && (chatAccess === "" || chatAccess === "open") && !recordingActive
     }
     function maySend() {
-        return transportActive && conversationTakes() && !morePending && !sendLocked && !composing
+        return transportActive && conversationTakes() && !morePending && !sendLocked && !composing && pendingEditResend === null
     }
     function mayQueue() {
         return transportActive && canQueueMode && !morePending && !shareNoticeOpen
@@ -731,8 +762,22 @@ Item {
         panelWidth: chat.width
     }
 
+    function hasFailureBlock(list) {
+        if (!Array.isArray(list))
+            return false
+        for (let i = 0; i < list.length; ++i) {
+            const b = list[i]
+            if (b && (b.Status === "interrupted" || (b.Role === "notice" && b.Kind === "error")))
+                return true
+        }
+        return false
+    }
+
     function acceptPage(p, isReplay) {
         if (p.State !== undefined) {
+            // Raw "idle" means no running worker (e.g. failure), never a finished cancel.
+            if (p.State !== "ready" && p.State !== "streaming")
+                chat.disarmEditResend()
             chat.lazy = p.Lazy === true
             chat.unlimited = p.Unlimited === true
             chat.counted = p.Unlimited !== true
@@ -748,6 +793,14 @@ Item {
             // With no CLI yet, "idle" takes what "ready" takes.
             chat.phase = p.State === "idle" ? "ready" : String(p.State)
             chat.invalidReply = false
+        }
+        const replay = Boolean(isReplay) || p.Reset === true
+        if (chat.pendingEditResend !== null) {
+            const lastBlock = Array.isArray(p.Blocks) && p.Blocks.length > 0 ? p.Blocks[p.Blocks.length - 1] : null
+            if ((!replay && chat.hasFailureBlock(p.Blocks))
+                    || (replay && lastBlock && (lastBlock.Status === "interrupted" || (lastBlock.Role === "notice" && lastBlock.Kind === "error")))
+                    || (p.Tail && chat.hasFailureBlock(p.Tail.Blocks)))
+                chat.disarmEditResend()
         }
         if (p.Used !== undefined)
             chat.used = Number(p.Used)
@@ -780,7 +833,7 @@ Item {
         }
         // Action acknowledgements contain status only. Advance the
         // cursor and change the transcript exclusively on poll replies.
-        panel.acceptPage(p, Boolean(isReplay) || p.Reset === true)
+        panel.acceptPage(p, replay)
         if (p.Next === undefined)
             return
         chat.morePending = Boolean(p.More)
@@ -968,6 +1021,7 @@ Item {
     function openHistory() {
         if (disposed || !historyAllowed || !dockActive)
             return
+        disarmEditResend()
         sendWanted = ""
         dropCopy()
         dragActive = false
@@ -1341,6 +1395,9 @@ Item {
         // The notice asks about the items it was opened with.
         if ((removedAny || addedAny) && chat.shareNoticeOpen)
             chat.dropFileQuestion()
+        if ((removedAny || addedAny) && chat.pendingEditResend
+                && JSON.stringify(chat.stagedIds()) !== chat.pendingEditResend.itemIdsKey)
+            chat.disarmEditResend()
     }
 
     // Empty, or over the broker's limit of bytes; anything else it refuses is not the words.
@@ -1554,6 +1611,7 @@ Item {
             return
         if (turnObj && turnObj.Token && turnObj.Token === revokedToken)
             return
+        disarmEditResend()
         chat.closeHistory(false)
         closeMention(false)
         closeFolderPopup(false)
@@ -2211,7 +2269,16 @@ Item {
         }
     }
 
+    function disarmEditResend(notice = "") {
+        if (pendingEditResend === null)
+            return
+        pendingEditResend = null
+        if (notice.length > 0)
+            showDockNotice([notice], false)
+    }
+
     function clearEditView() {
+        disarmEditResend()
         editingMessage = 0
         editingFiles = false
         editLoadedMessage = 0
@@ -2283,6 +2350,7 @@ Item {
             return
         if (composing)
             return composerWord.commitWord(() => requestEdit(msg))
+        disarmEditResend()
         if (staleEditPending)
             storeStaleEdit(currentDraftKey(), composer.text, composer.cursorPosition, false)
         closeMenus(null)
@@ -2344,6 +2412,7 @@ Item {
             return
         if (composing)
             return composerWord.commitWord(() => cancelEdit(restoreFocus))
+        disarmEditResend()
         if (staleEditPending)
             storeStaleEdit(currentDraftKey(), composer.text, composer.cursorPosition, false)
         closeMenus(null)
@@ -2429,6 +2498,7 @@ Item {
         const chatId = String(id || "")
         if (chatId.length === 0)
             return false
+        disarmEditResend()
         closeMenus(null)
         closeShareNotice(false)
         clearDockNotice()
@@ -2439,6 +2509,7 @@ Item {
     function newChat(carry) {
         if (disposed || !transportActive || !chatsAllowed)
             return false
+        disarmEditResend()
         closeMenus(null)
         closeShareNotice(false)
         clearDockNotice()
@@ -2470,6 +2541,8 @@ Item {
         if (s.Items === undefined || s.Items === null)
             itemsModel.clear()
         clearEditView()
+        stopQueued = false
+        activeStopId = 0
         serverCanEdit = false
         queueHeld = false
         hydratedByLegacy = false
@@ -2557,6 +2630,7 @@ Item {
             finishRate(req, false)
         setQueue([])
         stopQueued = false
+        activeStopId = 0
         // What was only queued will never be answered.
         if (inFlightRequest !== "rec-start")
             recStartPending = false
@@ -2606,6 +2680,22 @@ Item {
         return pending && requestQueue.length === 0 && inFlightRequest.indexOf("poll:") === 0
     }
 
+    function beginStopAttempt() {
+        stopSeq += 1
+        activeStopId = stopSeq
+        stopQueued = true
+        return { id: activeStopId, view: viewNo, chat: viewedChat, run: chatRun, turnToken: turnTokenId }
+    }
+
+    function stopAttemptMatches(stopCtx) {
+        return stopCtx !== null
+            && activeStopId === stopCtx.id
+            && viewNo === stopCtx.view
+            && viewedChat === stopCtx.chat
+            && chatRun === stopCtx.run
+            && turnTokenId === stopCtx.turnToken
+    }
+
     function enqueue(request, options = {}) {
         if (disposed || !transportActive)
             return false
@@ -2637,15 +2727,60 @@ Item {
             sendDeletions()
             setQueue(["logout"])
             stopQueued = false
+            activeStopId = 0
             return true
         }
         if (req === stopCommand && (stopQueued || inFlightRequest === stopCommand || requestQueue.indexOf(stopCommand) !== -1))
             return false
         // Nor behind one that waits its turn.
         if (req === stopCommand && (isSlow(inFlightRequest) || requestQueue.some(isSlow))) {
-            stopQueued = true
+            const stopCtx = beginStopAttempt()
+            const finishStop = call => {
+                try {
+                    if (!chat || chat.disposed || !chat.transportActive)
+                        return
+                    const matchesStop = chat.stopAttemptMatches(stopCtx)
+                    const matchesIntent = chat.pendingEditResend !== null
+                        && chat.pendingEditResend.stopId === stopCtx.id
+                        && chat.pendingEditResend.view === stopCtx.view
+                        && chat.pendingEditResend.chat === stopCtx.chat
+                        && chat.pendingEditResend.run === stopCtx.run
+                        && chat.pendingEditResend.turnToken === stopCtx.turnToken
+                    if (!call || call.isError) {
+                        if (matchesStop) {
+                            chat.stopQueued = false
+                            chat.activeStopId = 0
+                        }
+                        if (matchesIntent)
+                            chat.disarmEditResend()
+                        if (matchesStop || matchesIntent) {
+                            chat.showDockNotice([chat.actionRefusedText], false)
+                            if (!chat.pending)
+                                chat.schedulePoll(true)
+                        }
+                        return
+                    }
+                    const s = chat.parseReply(call.value, false)
+                    const badState = !s || (s.State !== undefined && s.State !== "ready" && s.State !== "streaming")
+                    const viewMoved = s && ((s.View !== undefined && stopCtx.view > 0 && s.View !== stopCtx.view)
+                        || (s.Run !== undefined && s.Run !== "" && stopCtx.run !== "" && s.Run !== stopCtx.run))
+                    if (badState || viewMoved) {
+                        if (matchesStop) {
+                            chat.stopQueued = false
+                            chat.activeStopId = 0
+                        }
+                        if (matchesIntent)
+                            chat.disarmEditResend()
+                        if ((matchesStop || matchesIntent) && !chat.pending)
+                            chat.schedulePoll(true)
+                    }
+                } finally {
+                    if (call)
+                        call.destroy()
+                }
+            }
             // The next poll shows the result, and a lost service.
-            sessionBus.asyncCall(serviceCall(req), AiDraft.release, AiDraft.release)
+            sessionBus.asyncCall(serviceCall(req), finishStop, finishStop)
             return true
         }
         if (isTurnRequest(req) && (isTurnRequest(inFlightRequest) || turnQueued
@@ -2671,7 +2806,7 @@ Item {
         const waitPage = Boolean(turn && turn.Token && viewedChat && (!hasHydrated || morePending))
         if (!pending && requestQueue.length === 0 && !waitPage) {
             if (req === stopCommand)
-                stopQueued = true
+                beginStopAttempt()
             dispatch(req)
             return true
         }
@@ -2691,7 +2826,7 @@ Item {
             return false
         setQueue(requestQueue.concat([req]))
         if (req === stopCommand)
-            stopQueued = true
+            beginStopAttempt()
         if (waitPage && !pending)
             drainQueue()
         return true
@@ -2753,6 +2888,8 @@ Item {
             showDraft(AiDraft.applyLoseTurn(composing, lazy))
         clearSendingTurn()
         clearEditView()
+        stopQueued = false
+        activeStopId = 0
         serverCanEdit = false
         serverCanQueue = false
         turnTokenId = ""
@@ -2957,6 +3094,7 @@ Item {
     }
 
     function protocolError() {
+        disarmEditResend()
         pollTimer.stop()
         if (turnUnsettled)
             showDraft(AiDraft.applyLoseTurn(composing, lazy))
@@ -3279,6 +3417,7 @@ Item {
     function reconnect() {
         if (!transportActive)
             return
+        disarmEditResend()
         pollTimer.stop()
         brokerConnected = false
         hasHydrated = false
@@ -3328,10 +3467,60 @@ Item {
     }
 
     function requestStop() {
+        disarmEditResend()
         sendWanted = ""
         if (!transportActive || disposed || stopQueued)
             return
         enqueue(stopCommand)
+    }
+
+    function checkPendingEditResend(s) {
+        const intent = pendingEditResend
+        if (intent === null)
+            return
+        if (disposed || !transportActive || !dockActive || !brokerConnected || helperGone
+                || viewNo !== intent.view || viewedChat !== intent.chat || chatRun !== intent.run
+                || editingMessage !== intent.message || !editSynced
+                || editLoadedMessage !== intent.message || editLoadedChat !== intent.chat
+                || composer.text !== intent.text
+                || JSON.stringify(stagedIds()) !== intent.itemIdsKey
+                || composing || troubleLocks || chatReadOnly || waitingElsewhere || recordingActive
+                || (chatAccess !== "" && chatAccess !== "open")
+                || turnUnsettled || turnInFlight || switchQueued || editQueued || editSyncPending
+                || shareNoticeOpen) {
+            disarmEditResend()
+            return
+        }
+        if (queuedView.length > 0 || queueHeld) {
+            disarmEditResend("Có tin đang chờ nên chưa tự gửi bản sửa.")
+            return
+        }
+        if (phase === "streaming") {
+            if (turnTokenId !== intent.turnToken)
+                disarmEditResend()
+            return
+        }
+        if (phase !== "ready"
+                || (turnTokenId !== "" && turnTokenId !== intent.turnToken)
+                || (s && s.State !== undefined && s.State !== "ready" && s.State !== "streaming")
+                || (s && s.Turn && s.Turn.State === "refused" && s.Turn.Reason !== "cancelled")) {
+            disarmEditResend()
+            return
+        }
+        // Wait for remaining pages of a multi-page stopped reply before sending once.
+        if (!hasHydrated || morePending || pageOwed || pollOwed)
+            return
+        // Check send readiness without tripping the pendingEditResend guard in sendLocked/maySend().
+        const readyToSend = transportActive && conversationTakes() && !morePending && !composing
+            && !sendBlockedByPending && !turnHolds && !switchQueued && !editQueued && !editUnsynced
+        if (requestQueue.length > 0 || pending || stopQueued || !readyToSend
+                || (itemsModel.count === 0 && composer.text.trim().length === 0)) {
+            disarmEditResend()
+            return
+        }
+        // Consume before sendTurn so no follow-up poll or signal can fire twice.
+        pendingEditResend = null
+        sendTurn(composer.text, stagedIds())
     }
 
     function dispatch(request, replay = false) {
@@ -3393,6 +3582,13 @@ Item {
                     return
                 }
                 if (call.isError) {
+                    if (req === chat.stopCommand) {
+                        chat.stopQueued = false
+                        chat.activeStopId = 0
+                        chat.disarmEditResend()
+                    }
+                    if (req.indexOf("attach:") === 0 || req.indexOf("detach:") === 0)
+                        chat.disarmEditResend()
                     const errName = call.error && call.error.name !== undefined ? String(call.error.name) : ""
                     const beforeSend = chat.showingSendingTurn && panel.followTail ? chat.sendingTurn.readingPlace : null
                     const question = errName === Bus.errorPrefix + "ConsentRequired" || errName === Bus.errorPrefix + "SecretWarning"
@@ -3562,9 +3758,12 @@ Item {
                         chat.dispatch(chat.pollRequest(), replay)
                         return
                     }
-                    if (req === "edit-end")
+                    if (req === "edit-end") {
                         chat.editCancelFocus = false
+                        chat.disarmEditResend()
+                    }
                     else if (req.indexOf("edit:") === 0) {
+                        chat.disarmEditResend()
                         const autoSync = chat.editSyncPending
                         chat.editFocusPending = false
                         chat.editSyncPending = false
@@ -3588,8 +3787,6 @@ Item {
                         return
                     }
                     if (errName === Bus.errorPrefix + "InvalidAction") {
-                        if (req === chat.stopCommand)
-                            chat.stopQueued = false
                         if (req === "share-accept" && chat.requestQueue.length > 0
                                 && (chat.requestQueue[0].indexOf("turn:") === 0 || chat.isQueueRequest(chat.requestQueue[0]))) {
                             chat.setQueue(chat.requestQueue.slice(1))
@@ -3913,8 +4110,11 @@ Item {
                     // The notice is measured beside the cards of this same reply.
                     if (s.Items !== undefined && s.Items !== null)
                         chat.syncItems(s.Items)
-                    if (s.Rejected.length > 0)
+                    if (s.Rejected.length > 0) {
+                        if (chat.pendingEditResend && (req.indexOf("attach:") === 0 || req.indexOf("mention:") === 0 || req === "paste"))
+                            chat.disarmEditResend()
                         chat.showDockNotice(chat.formatRejectedLines(s.Rejected), false)
+                    }
                     else if (req.indexOf("attach:") === 0 || req.indexOf("mention:") === 0 || req === "paste")
                         chat.clearDockNotice()
                 }
@@ -4032,8 +4232,10 @@ Item {
                     }
                 }
 
-                if (req === chat.stopCommand && chat.phase !== "streaming" && !chat.openingTurn)
+                if (req === chat.stopCommand && chat.phase !== "streaming" && !chat.openingTurn) {
                     chat.stopQueued = false
+                    chat.activeStopId = 0
+                }
 
                 if (req === "logout" || chat.phase === "closed") {
                     // The desktop's helper stays after a disconnect.
@@ -4081,6 +4283,7 @@ Item {
                     chat.dragActive = false
                     const kept = chat.keepWithoutWorker()
                     chat.stopQueued = false
+                    chat.activeStopId = 0
                     if (kept.length > 0) {
                         chat.drainQueue()
                         return
@@ -4097,6 +4300,12 @@ Item {
                 }
                 if (chat.drainQueue())
                     return
+
+                if (isPoll && chat.pendingEditResend !== null) {
+                    chat.checkPendingEditResend(s)
+                    if (chat.pending || chat.requestQueue.length > 0)
+                        return
+                }
 
                 if (!isPoll) {
                     // An export reply leaves no page to read; the finally below sees to an owed one.
@@ -4168,9 +4377,55 @@ Item {
             composerWord.commitWord(submit, on)
     }
 
+    function pressEditResend() {
+        if (!dockActive || !editResendEnabled)
+            return
+        pressSend(screenPicture())
+    }
+
     function submit() {
+        if (pendingEditResend !== null)
+            return
         if (editingActive && (phase === "streaming" || openingTurn) && !waitingElsewhere) {
-            showDockNotice(["Chờ Gemini trả lời xong để gửi bản sửa."], false)
+            if (!editSynced)
+                return
+            if (queuedView.length > 0 || queueHeld) {
+                showDockNotice(["Có tin đang chờ. Gửi hoặc hủy tin chờ trước khi gửi bản sửa."], false)
+                return
+            }
+            if (phase !== "streaming" || !transportActive || !dockActive || troubleLocks || chatReadOnly
+                    || recordingActive || (chatAccess !== "" && chatAccess !== "open")
+                    || shareNoticeOpen || composing || turnInFlight || turnHolds
+                    || switchQueued || editQueued || sendBlockedByPending || !hasComposerContent) {
+                showDockNotice(["Chờ Gemini trả lời xong để gửi bản sửa."], false)
+                return
+            }
+            if (itemsModel.count === 0 && composer.text.trim().length === 0)
+                return
+            const reuseStop = stopQueued
+            const intent = {
+                view: viewNo,
+                chat: viewedChat,
+                run: chatRun,
+                message: editingMessage,
+                text: composer.text,
+                itemIdsKey: JSON.stringify(stagedIds()),
+                turnToken: turnTokenId,
+                stopId: reuseStop ? activeStopId : (stopSeq + 1)
+            }
+            // Arm before enqueue so a synchronous cancel failure disarms cleanly.
+            pendingEditResend = intent
+            if (reuseStop) {
+                clearDockNotice()
+                return
+            }
+            if (!enqueue(stopCommand)) {
+                if (pendingEditResend === intent)
+                    pendingEditResend = null
+                return
+            }
+            if (pendingEditResend === intent)
+                clearDockNotice()
             return
         }
         if (mayQueue()) {
@@ -4330,6 +4585,7 @@ Item {
     }
 
     Component.onDestruction: {
+        disarmEditResend()
         if (composing)
             composerWord.commitWord(null)
         if (staleEditPending)
@@ -4368,6 +4624,7 @@ Item {
 
     onChatReadOnlyChanged: {
         if (chatReadOnly) {
+            disarmEditResend()
             dragActive = false
             closeMenus(headerRow.settingsMenu)
             fileDialogLoader.active = false
@@ -4378,11 +4635,15 @@ Item {
 
     onPhaseChanged: {
         sendWanted = ""
+        if (phase !== "streaming" && phase !== "ready")
+            disarmEditResend()
         // Signed out elsewhere, or the broker ended: the next account asks its own.
         if (phase === "login" || phase === "closed" || phase === "disconnected")
             exporter.forget()
-        if (phase !== "streaming" && !openingTurn)
+        if (phase !== "streaming" && !openingTurn) {
             stopQueued = false
+            activeStopId = 0
+        }
         // canAttach may not have followed the phase yet, so the phase is asked too.
         if (!canAttach || (phase !== "ready" && phase !== "streaming")) {
             dragActive = false
@@ -4426,6 +4687,7 @@ Item {
 
     onTransportActiveChanged: {
         if (!transportActive) {
+            disarmEditResend()
             pollTimer.stop()
             sendOwed()
             clearQueue()
@@ -4459,7 +4721,11 @@ Item {
     readonly property bool hearsSeen: desktop && brokerConnected && serviceOwned && !helperGone && phase !== "offline"
         && phase !== "closed"
     onHearsSeenChanged: tellSeen(isShown)
-    onChatRunChanged: tellSeen(isShown)
+    onChatRunChanged: {
+        if (pendingEditResend && chatRun !== pendingEditResend.run)
+            disarmEditResend()
+        tellSeen(isShown)
+    }
 
     function tellSeen(shown) {
         if (!transportActive)
@@ -4486,8 +4752,10 @@ Item {
 
     onIsShownChanged: {
         tellSeen(isShown)
-        if (!isShown)
+        if (!isShown) {
+            disarmEditResend()
             scopeBar.closePopup()
+        }
         if (!isShown && (headerRow.settingsMenu.visible || headerRow.settingsMenu.opened))
             headerRow.settingsMenu.close()
         if (!isShown && (attachMenu.visible || attachMenu.opened))
@@ -4940,6 +5208,7 @@ Item {
 
         AgentPanel {
             id: panel
+            desktop: chat.desktop
             onAwaitedNoticeChanged: if (!awaitedNotice)
                 AiDraft.unsaidView = 0
             visible: !chat.historyOpen
@@ -5216,15 +5485,31 @@ Item {
                 theme: aiTheme
                 visible: chat.editingStripVisible
                 kind: "info"
+                wrapText: true
                 text: chat.editingFiles
                     ? "Đang sửa tin đã gửi · tệp cũ không gửi kèm"
                     : "Đang sửa tin đã gửi"
-                actions: [{ text: "Hủy", run: () => chat.cancelEdit(true) }]
+                actions: chat.editSynced
+                    ? [
+                        { text: "Hủy sửa", run: () => chat.cancelEdit(true) },
+                        { text: "Gửi lại", enabled: chat.editResendEnabled, tabOnly: true, run: () => chat.pressEditResend() }
+                    ]
+                    : [{ text: "Hủy sửa", run: () => chat.cancelEdit(true) }]
                 onVisibleChanged: {
                     if (!visible && chat.editStripHadFocus) {
                         chat.editStripHadFocus = false
                         Qt.callLater(chat.restoreFocusFromStrip)
                     }
+                }
+                onActionLostFocus: {
+                    Qt.callLater(() => {
+                        if (chat.disposed || !chat.dockActive)
+                            return
+                        const win = chat.Window.window
+                        const cur = win ? win.activeFocusItem : null
+                        if (chat.isAncestorOrSelf(cur) || (cur && !cur.enabled && editStrip.containsItem(cur)))
+                            chat.focusComposer()
+                    })
                 }
             }
 
@@ -5266,10 +5551,14 @@ Item {
                     panel: chat
                     canOpen: chat.dockActive
                     allowEscapeClose: !(chat.recordingActive || chat.recEndRequested)
+                    showStopAction: chat.showDesktopStopText
+                    stopEnabled: !chat.stopQueued
                     visible: chat.desktop && aiComposer.visible && !chat.narrow
                         && !(chat.troubleOnPage && chat.troubleLocks)
-                        && !(editStrip.visible && dockLayout.room < 320)
+                        && (!(editStrip.visible && dockLayout.room < 320) || chat.showDesktopStopText)
                     onMenuRequested: menu => chat.closeMenus(menu)
+                    onStopRequested: chat.requestStop()
+                    onStopHiddenWithFocus: Qt.callLater(chat.restoreFocusFromStrip)
                     onVisibleChanged: {
                         if (!visible && chat.scopeBarHadFocus) {
                             chat.scopeBarHadFocus = false
@@ -5521,6 +5810,8 @@ Item {
                             onTextChanged: {
                                 if (!chat.draftReady || chat.disposed)
                                     return
+                                if (chat.pendingEditResend && text !== chat.pendingEditResend.text)
+                                    chat.disarmEditResend()
                                 chat.note = ""
                                 chat.clearDockNotice()
                                 const prev = chat.lastDraftText
@@ -5603,8 +5894,10 @@ Item {
                             && chat.canQueueMode && chat.hasComposerContent
                         readonly property bool hasBesideBtn: chat.canRecord || showStopBeside
                         readonly property real micRoom: hasBesideBtn ? aiTheme.control + toolGap : 0
-                        readonly property real maxModelW: Math.max(0, width - attachBtn.width - reviewModeBox.width
+                        readonly property real availModelAndReview: Math.max(0, width - attachBtn.width
                             - sendBtn.width - micRoom - 3 * toolGap)
+                        readonly property real reviewTakenW: desktopReviewLock.visible ? desktopReviewLock.width : reviewModeBox.width
+                        readonly property real maxModelW: Math.max(0, availModelAndReview - reviewTakenW)
                         onShowStopBesideChanged: {
                             if (!showStopBeside && chat.isShown
                                     && (chat.phase !== "streaming" || stopBesideBtn.hovered || sendBtn.hovered))
@@ -6026,6 +6319,89 @@ Item {
                                     return
                                 }
                                 chat.autoDemo = index === 1
+                            }
+                        }
+
+                        T.Control {
+                            id: desktopReviewLock
+                            objectName: "aiDesktopReviewLock"
+                            readonly property string fullLabel: "Auto / Ask Review"
+                            readonly property string compactLabel: "Auto / Ask"
+                            readonly property int padX: 6
+                            readonly property int innerGap: 4
+                            readonly property real chromeW: 2 * padX + aiTheme.small + innerGap + 2
+                            readonly property real fullW: chromeW + Math.ceil(desktopReviewMetrics.advanceWidth(fullLabel))
+                            readonly property real compactW: chromeW + Math.ceil(desktopReviewMetrics.advanceWidth(compactLabel))
+                            // Keep the full dual-choice label whenever the model chip still gets comfortable width.
+                            readonly property bool useFull: toolsRow.availModelAndReview >= fullW + 110
+                            readonly property string labelText: useFull ? fullLabel : compactLabel
+                            visible: chat.desktop && !(chat.transportEnabled && chat.phase === "offline")
+                                && !chat.narrow && toolsRow.availModelAndReview >= compactW
+                            enabled: false
+                            hoverEnabled: false
+                            focus: false
+                            focusPolicy: Qt.NoFocus
+                            activeFocusOnTab: false
+                            opacity: 1
+                            Accessible.ignored: !visible
+                            Accessible.role: Accessible.StaticText
+                            Accessible.name: "Auto / Ask Review, đã khóa"
+                            Accessible.description: "Auto và Ask Review chưa khả dụng trên desktop. Chat đang cách ly và Agent đang tắt nên không thể chọn hoặc bật chế độ duyệt."
+                            font.family: aiTheme.sansFamily
+                            font.pixelSize: aiTheme.metaSize
+                            font.weight: Font.Medium
+                            x: modelChip.x + modelChip.width + toolsRow.toolGap
+                            width: visible ? (useFull ? fullW : compactW) : 0
+                            height: aiTheme.control
+                            implicitWidth: width
+                            implicitHeight: height
+                            padding: 0
+                            topPadding: 0
+                            bottomPadding: 0
+                            leftPadding: 0
+                            rightPadding: 0
+                            topInset: 0
+                            bottomInset: 0
+                            leftInset: 0
+                            rightInset: 0
+
+                            FontMetrics {
+                                id: desktopReviewMetrics
+                                font: desktopReviewLock.font
+                            }
+
+                            background: Rectangle {
+                                radius: aiTheme.button
+                                color: aiTheme.panel
+                                border.width: aiTheme.line
+                                border.color: aiTheme.hairline
+                            }
+
+                            contentItem: Item {
+                                Row {
+                                    anchors.centerIn: parent
+                                    spacing: desktopReviewLock.innerGap
+
+                                    AiGlyph {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: aiTheme.small
+                                        height: aiTheme.small
+                                        weight: 2.2
+                                        name: "lock"
+                                        color: aiTheme.disabled
+                                    }
+
+                                    Text {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: desktopReviewLock.labelText
+                                        textFormat: Text.PlainText
+                                        maximumLineCount: 1
+                                        font: desktopReviewLock.font
+                                        lineHeightMode: Text.FixedHeight
+                                        lineHeight: aiTheme.metaLine
+                                        color: aiTheme.disabled
+                                    }
+                                }
                             }
                         }
 

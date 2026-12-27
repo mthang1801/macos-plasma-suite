@@ -8,14 +8,17 @@ Rectangle {
 
     required property AiTheme theme
     property string kind: "info"
+    // Allow "info" strips that opt in to wrap instead of eliding long text.
+    property bool wrapText: false
     property string iconName: ""
     property string text
     property string textObjectName: "aiStripText"
-    // [{ text, primary, danger, run }]
+    // [{ text, primary, danger, enabled, tabOnly, run }]
     property var actions: []
     readonly property var actionList: actions && actions.length ? actions : []
     readonly property int actionCount: actionList.length
     signal actionFocused(Item button)
+    signal actionLostFocus()
     // False where the owner walks Tab through the buttons itself.
     property bool tabStop: true
     // False for a line that is part of a text being read, not news.
@@ -60,7 +63,8 @@ Rectangle {
 
     color: isShelf ? theme.raised : kind === "error" ? theme.errTint : kind === "warning" ? theme.warnTint : theme.bubble
     radius: theme.radius
-    implicitHeight: isShelf ? theme.shelf : oneRow ? theme.control + 8
+    implicitHeight: isShelf ? theme.shelf : oneRow
+        ? Math.max(theme.control + 8, wrapText ? Math.ceil(words.height) + 12 : 0)
         : 24 + words.height + (actionList.length > 0 ? 4 + buttons.implicitHeight : 0)
 
     // State is never shown by colour alone.
@@ -83,8 +87,8 @@ Rectangle {
         width: Math.min(Math.ceil(implicitWidth), room)
         text: strip.text
         textFormat: Text.PlainText
-        wrapMode: strip.oneRow ? Text.NoWrap : Text.Wrap
-        elide: strip.oneRow ? Text.ElideRight : Text.ElideNone
+        wrapMode: strip.oneRow && !strip.wrapText ? Text.NoWrap : Text.Wrap
+        elide: strip.oneRow && !strip.wrapText ? Text.ElideRight : Text.ElideNone
         font.family: strip.theme.sansFamily
         font.pixelSize: strip.oneRow && !strip.isShelf ? strip.theme.metaSize : strip.theme.labelSize
         font.weight: Font.Medium
@@ -121,14 +125,43 @@ Rectangle {
                 objectName: "aiStripAction"
                 theme: strip.theme
                 text: entry.text || ""
-                primary: entry.primary === true
-                ink: entry.danger === true ? strip.theme.error : strip.oneRow ? strip.theme.accent : strip.ink
+                enabled: entry.enabled !== false
+                primary: entry.primary === true && enabled
+                ink: !enabled ? strip.theme.disabled
+                    : entry.danger === true ? strip.theme.error : strip.oneRow ? strip.theme.accent : strip.ink
                 sidePadding: strip.isShelf ? 8 : strip.oneRow ? 4 : 12
                 textSize: strip.oneRow && !strip.isShelf ? strip.theme.metaSize : strip.theme.labelSize
                 textLine: strip.oneRow && !strip.isShelf ? strip.theme.metaLine : strip.theme.labelLine
-                onClicked: if (entry.run) entry.run()
-                activeFocusOnTab: strip.tabStop
-                onActiveFocusChanged: if (activeFocus) strip.actionFocused(this)
+                focusPolicy: entry.tabOnly === true ? Qt.TabFocus : Qt.StrongFocus
+                onClicked: if (enabled && entry.run) entry.run()
+                activeFocusOnTab: strip.tabStop && enabled
+                property bool hadFocus: false
+                onActiveFocusChanged: {
+                    if (activeFocus) {
+                        hadFocus = true
+                        strip.actionFocused(this)
+                    } else if (visible && enabled) {
+                        hadFocus = false
+                    }
+                }
+                onEnabledChanged: {
+                    if (!enabled && hadFocus) {
+                        hadFocus = false
+                        strip.actionLostFocus()
+                    }
+                }
+                onVisibleChanged: {
+                    if (!visible && hadFocus) {
+                        hadFocus = false
+                        strip.actionLostFocus()
+                    }
+                }
+                Component.onDestruction: {
+                    if (hadFocus) {
+                        hadFocus = false
+                        strip.actionLostFocus()
+                    }
+                }
             }
         }
     }

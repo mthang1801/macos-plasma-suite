@@ -19,6 +19,7 @@ Item {
     signal queueCancelRequested(string token)
     signal queueSendRequested()
     property bool canEdit: false
+    property bool desktop: false
     property string placeholderTitle: ""
     property string placeholderText: ""
     // null, or { text, enabled, run(button), other }: the button under the text of the
@@ -217,9 +218,11 @@ Item {
         property bool firstInMsg: false
         property bool afterUser: false
         property int rowIndex: 0
+        property bool foldHidden: false
         property string textObjectName: "blockText"
         readonly property real topGap: newConv ? 10 : (afterUser ? 12 : (rowIndex === 0 ? 0 : (firstInMsg ? 12 : 8)))
-        implicitHeight: nCol.implicitHeight + topGap
+        visible: !foldHidden
+        implicitHeight: foldHidden ? 0 : (nCol.implicitHeight + topGap)
 
         Column {
             id: nCol
@@ -329,6 +332,9 @@ Item {
     property string lastRole: ""
     property string lastKind: ""
     property bool lastShowActions: false
+    property int activeFoldAnchor: -1
+    property int activeFoldConv: -1
+    property bool activeFoldExpanded: false
     property bool hasPreview: false
     // The user is at the end. Only the user moving up, or a long hold, takes them off it.
     property bool atTail: true
@@ -731,6 +737,8 @@ Item {
             const del = rows[i]
             if (del.editButton && isButtonPartlyInView(del.editButton, true))
                 out.push(del.editButton)
+            if (del.foldButton && isButtonPartlyInView(del.foldButton))
+                out.push(del.foldButton)
             if (del.noticeStrip && isButtonPartlyInView(del.noticeStrip.actionAt(0)))
                 out.push(del.noticeStrip.actionAt(0))
             if (del.copyCodeBtn && isButtonPartlyInView(del.copyCodeBtn))
@@ -920,6 +928,9 @@ Item {
         lastRole = ""
         lastKind = ""
         lastShowActions = false
+        activeFoldAnchor = -1
+        activeFoldConv = -1
+        activeFoldExpanded = false
         hasNewMessages = false
         holdingEdit = false
         editedMessage = 0
@@ -1551,6 +1562,86 @@ Item {
         }
     }
 
+    function sameFoldUserMsg(prev, conv, answerMsg, msgId) {
+        if (!prev || prev.conv !== conv || prev.role !== "user")
+            return false
+        return answerMsg > 0
+            ? prev.answerMsg === answerMsg
+            : (msgId > 0 && prev.msgId === msgId)
+    }
+
+    function foldHeadInfo(anchorIdx, conv, answerMsg, msgId) {
+        let headIdx = anchorIdx
+        for (let j = anchorIdx - 1; j >= 0; --j) {
+            const prev = blockModel.get(j)
+            if (!sameFoldUserMsg(prev, conv, answerMsg, msgId))
+                break
+            headIdx = j
+        }
+        if (headIdx >= anchorIdx)
+            return { headIdx: anchorIdx, headNewConv: false, headTopGap: -1 }
+        const headRow = blockModel.get(headIdx)
+        return {
+            headIdx: headIdx,
+            headNewConv: headRow.newConv,
+            headTopGap: headRow.newConv ? 10 : (headIdx === 0 ? 0 : (headRow.afterActions ? 24 : 12))
+        }
+    }
+
+    function foldEditedAt(anchorIdx) {
+        if (anchorIdx < 0 || anchorIdx >= blockModel.count)
+            return
+        const anchor = blockModel.get(anchorIdx)
+        if (anchor.role !== "user" || anchor.foldAnchor)
+            return
+        const head = foldHeadInfo(anchorIdx, anchor.conv, anchor.answerMsg, anchor.msgId)
+        blockModel.setProperty(anchorIdx, "foldAnchor", true)
+        blockModel.setProperty(anchorIdx, "foldGroup", anchorIdx)
+        blockModel.setProperty(anchorIdx, "foldHidden", false)
+        blockModel.setProperty(anchorIdx, "foldExpanded", false)
+        blockModel.setProperty(anchorIdx, "foldHeadNewConv", head.headNewConv)
+        blockModel.setProperty(anchorIdx, "foldHeadTopGap", head.headTopGap)
+        for (let k = head.headIdx; k < anchorIdx; ++k) {
+            blockModel.setProperty(k, "foldGroup", anchorIdx)
+            blockModel.setProperty(k, "foldHidden", true)
+            blockModel.setProperty(k, "foldExpanded", false)
+        }
+        // Hide the pair's answer and turn notices up to the next user turn or conversation.
+        for (let k = anchorIdx + 1; k < blockModel.count; ++k) {
+            const nxt = blockModel.get(k)
+            if (nxt.conv !== anchor.conv || (nxt.role !== "assistant" && nxt.role !== "notice"))
+                break
+            blockModel.setProperty(k, "foldGroup", anchorIdx)
+            blockModel.setProperty(k, "foldHidden", true)
+            blockModel.setProperty(k, "foldExpanded", false)
+        }
+    }
+
+    function toggleFold(anchorIdx) {
+        if (!desktop || anchorIdx < 0 || anchorIdx >= blockModel.count)
+            return
+        const anchor = blockModel.get(anchorIdx)
+        if (!anchor.foldAnchor)
+            return
+        const nextExpanded = !anchor.foldExpanded
+        if (!nextExpanded)
+            clearTip()
+        blockModel.setProperty(anchorIdx, "foldExpanded", nextExpanded)
+        for (let i = anchorIdx - 1; i >= 0 && blockModel.get(i).foldGroup === anchorIdx; --i)
+            blockModel.setProperty(i, "foldExpanded", nextExpanded)
+        for (let i = anchorIdx + 1; i < blockModel.count && blockModel.get(i).foldGroup === anchorIdx; ++i)
+            blockModel.setProperty(i, "foldExpanded", nextExpanded)
+        if (anchorIdx === activeFoldAnchor)
+            activeFoldExpanded = nextExpanded
+        if (nextExpanded) {
+            // Keep the reader at the expanded prompt instead of tail-jumping past it.
+            atTail = false
+            pendingEditRestore = null
+        } else {
+            pruneCodeHolds()
+        }
+    }
+
     function acceptPage(p, isReplay) {
         const hasPage = p.Next !== undefined
         const more = hasPage ? Boolean(p.More) : incompletePage
@@ -1683,6 +1774,39 @@ Item {
                 lastMsgHasText = true
             const showActions = role === "assistant" && (viewType === "prose" || viewType === "code" || viewType === "table")
                 && answerMsg > 0 && isFinishedStatus(status) && lastMsgHasText
+            const isFoldAnchor = role === "user" && b.Edited === true
+            let foldGroup = -1
+            let foldHidden = false
+            let foldExpanded = false
+            let foldHeadNewConv = false
+            let foldHeadTopGap = -1
+            if (newConv || role === "user") {
+                activeFoldAnchor = -1
+                activeFoldConv = -1
+                activeFoldExpanded = false
+            }
+            if (isFoldAnchor) {
+                const head = foldHeadInfo(rowIndex, conv, answerMsg, msgId)
+                foldGroup = rowIndex
+                foldHeadNewConv = head.headNewConv
+                foldHeadTopGap = head.headTopGap
+                for (let k = head.headIdx; k < rowIndex; ++k) {
+                    blockModel.setProperty(k, "foldGroup", rowIndex)
+                    blockModel.setProperty(k, "foldHidden", true)
+                    blockModel.setProperty(k, "foldExpanded", false)
+                }
+                activeFoldAnchor = rowIndex
+                activeFoldConv = conv
+                activeFoldExpanded = false
+            } else if (activeFoldAnchor >= 0 && conv === activeFoldConv && (role === "assistant" || role === "notice")) {
+                foldGroup = activeFoldAnchor
+                foldHidden = true
+                foldExpanded = activeFoldExpanded
+            } else if (activeFoldAnchor >= 0) {
+                activeFoldAnchor = -1
+                activeFoldConv = -1
+                activeFoldExpanded = false
+            }
             putRow(rowIndex, {
                 msgId: msgId,
                 conv: conv,
@@ -1706,7 +1830,13 @@ Item {
                 rating: rating,
                 showActions: showActions,
                 tableText: "",
-                tableMode: 0
+                tableMode: 0,
+                foldAnchor: isFoldAnchor,
+                foldGroup: foldGroup,
+                foldHidden: foldHidden,
+                foldExpanded: foldExpanded,
+                foldHeadNewConv: foldHeadNewConv,
+                foldHeadTopGap: foldHeadTopGap
             })
             // Numbering starts over on reset. Only the final block carries the mark.
             if (role === "user" && b.Edits > 0) {
@@ -1717,6 +1847,7 @@ Item {
                     if (old.role === "user" && old.answerMsg === b.Edits) {
                         if (!old.edited)
                             blockModel.setProperty(j, "edited", true)
+                        foldEditedAt(j)
                         break
                     }
                 }
@@ -1849,7 +1980,13 @@ Item {
                     rating: "",
                     showActions: false,
                     tableText: "",
-                    tableMode: 0
+                    tableMode: 0,
+                    foldAnchor: false,
+                    foldGroup: -1,
+                    foldHidden: false,
+                    foldExpanded: false,
+                    foldHeadNewConv: false,
+                    foldHeadTopGap: -1
                 })
                 pConv = conv
                 pRole = role
@@ -2146,19 +2283,29 @@ Item {
                     Item {
                         id: uRow
                         width: ListView.view ? ListView.view.width : 0
-                        readonly property real topGap: model.newConv ? 10 : (index === 0 ? 0 : (model.afterActions ? 24 : 12))
+                        readonly property bool isFoldAnchor: panel.desktop && Boolean(model && model.foldAnchor)
+                        readonly property bool isFoldExpanded: Boolean(model && model.foldExpanded)
+                        readonly property bool foldHidden: panel.desktop && Boolean(model && model.foldHidden && !model.foldExpanded)
+                        readonly property bool effNewConv: isFoldAnchor && !isFoldExpanded && model.foldHeadTopGap >= 0
+                            ? Boolean(model.foldHeadNewConv)
+                            : Boolean(model && model.newConv)
+                        readonly property real topGap: isFoldAnchor && !isFoldExpanded && model.foldHeadTopGap >= 0
+                            ? model.foldHeadTopGap
+                            : (model.newConv ? 10 : (index === 0 ? 0 : (model.afterActions ? 24 : 12)))
                         readonly property real contentW: Math.max(0, width - panel.theme.gap - panel.theme.gutter)
                         readonly property real maxBubbleW: Math.floor(contentW * panel.theme.limit)
-                        implicitHeight: uCol.implicitHeight + topGap
+                        visible: !foldHidden
+                        implicitHeight: foldHidden ? 0 : (uCol.implicitHeight + topGap)
                         readonly property int rowModelIndex: index
-                        readonly property Item editButton: pencil.item
+                        readonly property Item editButton: foldHidden ? null : pencil.item
+                        readonly property Item foldButton: isFoldAnchor ? foldToggle : null
                         readonly property Item bubbleItem: userBubbleRect
 
                         HoverHandler { id: overMessage }
 
                         Loader {
                             id: pencil
-                            active: panel.canEdit && model.editable === true && model.conv === panel.lastConv
+                            active: !uRow.foldHidden && panel.canEdit && model.editable === true && model.conv === panel.lastConv
                             x: uCol.x + userBubbleRect.x - panel.theme.unit - width
                             y: uCol.y + userBubbleRect.y + Math.round((userBubbleRect.height - height) / 2)
                             width: panel.theme.target
@@ -2166,7 +2313,7 @@ Item {
                             sourceComponent: T.AbstractButton {
                                 id: edit
                                 objectName: "editMessage"
-                                visible: overMessage.hovered || activeFocus
+                                visible: overMessage.hovered || (foldToggle.visible && foldToggle.hovered) || activeFocus
                                 hoverEnabled: true
                                 focusPolicy: Qt.StrongFocus
                                 activeFocusOnTab: false
@@ -2231,7 +2378,7 @@ Item {
                             spacing: 4
 
                             Rectangle {
-                                visible: model.newConv
+                                visible: uRow.effNewConv
                                 width: parent.width
                                 height: panel.theme.line
                                 color: panel.theme.hairline
@@ -2241,8 +2388,14 @@ Item {
                                 id: userBubbleRect
                                 objectName: "userBubble"
                                 anchors.right: parent.right
-                                width: Math.min(uRow.maxBubbleW, Math.ceil(userText.implicitWidth) + 24)
-                                height: Math.ceil(userText.implicitHeight) + 16
+                                readonly property bool showBody: !uRow.isFoldAnchor || uRow.isFoldExpanded
+                                readonly property bool showToggle: uRow.isFoldAnchor
+                                readonly property real bodyW: showBody ? Math.ceil(userText.implicitWidth) : 0
+                                readonly property real toggleW: showToggle ? Math.ceil(foldToggle.implicitWidth) : 0
+                                width: Math.min(uRow.maxBubbleW, Math.max(bodyW, toggleW) + 24)
+                                height: showBody
+                                    ? (Math.ceil(userText.implicitHeight) + 16 + (showToggle ? (4 + foldToggle.implicitHeight) : 0))
+                                    : (foldToggle.implicitHeight + 12)
                                 radius: panel.theme.round
                                 color: panel.theme.bubble
                                 border.width: 0
@@ -2261,6 +2414,7 @@ Item {
                                 Text {
                                     id: userText
                                     objectName: "blockText"
+                                    visible: userBubbleRect.showBody
                                     x: 12
                                     y: 8
                                     width: Math.max(0, userBubbleRect.width - 24)
@@ -2273,6 +2427,68 @@ Item {
                                     lineHeightMode: Text.FixedHeight
                                     lineHeight: panel.theme.bodyLine
                                     color: panel.theme.text
+                                }
+
+                                T.AbstractButton {
+                                    id: foldToggle
+                                    objectName: "editFoldToggle"
+                                    visible: userBubbleRect.showToggle
+                                    x: 12
+                                    y: userBubbleRect.showBody ? (userText.y + Math.ceil(userText.implicitHeight) + 4) : 6
+                                    implicitWidth: Math.min(Math.max(0, uRow.maxBubbleW - 24), Math.ceil(foldLabel.implicitWidth) + 8)
+                                    implicitHeight: Math.max(20, Math.ceil(foldLabel.implicitHeight) + 4)
+                                    leftPadding: 4
+                                    rightPadding: 4
+                                    topPadding: 0
+                                    bottomPadding: 0
+                                    hoverEnabled: true
+                                    focusPolicy: Qt.StrongFocus
+                                    activeFocusOnTab: false
+                                    text: uRow.isFoldExpanded ? "Thu gọn" : "Xem bản cũ"
+                                    Accessible.role: Accessible.Button
+                                    Accessible.name: foldToggle.text
+                                    onClicked: panel.toggleFold(uRow.rowModelIndex)
+                                    onVisualFocusChanged: if (visualFocus) panel.ensureItemVisible(foldToggle)
+                                    PointHandler {
+                                        onActiveChanged: if (active) foldToggle.focusReason = Qt.MouseFocusReason
+                                    }
+                                    Keys.onReturnPressed: event => {
+                                        if (!event.isAutoRepeat) {
+                                            event.accepted = true
+                                            clicked()
+                                        }
+                                    }
+                                    Keys.onEnterPressed: event => {
+                                        if (!event.isAutoRepeat) {
+                                            event.accepted = true
+                                            clicked()
+                                        }
+                                    }
+                                    Keys.onSpacePressed: event => {
+                                        if (!event.isAutoRepeat)
+                                            clicked()
+                                        event.accepted = true
+                                    }
+                                    background: Rectangle {
+                                        radius: panel.theme.button
+                                        color: foldToggle.hovered || foldToggle.down ? panel.theme.hover : "transparent"
+                                        border.width: foldToggle.visualFocus ? panel.theme.focus : 0
+                                        border.color: panel.theme.accent
+                                    }
+                                    contentItem: Text {
+                                        id: foldLabel
+                                        text: foldToggle.text
+                                        textFormat: Text.PlainText
+                                        elide: Text.ElideRight
+                                        font.family: panel.theme.sansFamily
+                                        font.pixelSize: panel.theme.metaSize
+                                        font.weight: Font.Medium
+                                        lineHeightMode: Text.FixedHeight
+                                        lineHeight: panel.theme.metaLine
+                                        color: panel.theme.accent
+                                        horizontalAlignment: Text.AlignHCenter
+                                        verticalAlignment: Text.AlignVCenter
+                                    }
                                 }
                             }
 
@@ -2301,6 +2517,7 @@ Item {
                         firstInMsg: model.firstInMsg
                         afterUser: model.afterUser
                         rowIndex: index
+                        foldHidden: panel.desktop && Boolean(model && model.foldHidden && !model.foldExpanded)
                     }
                 }
 
@@ -2314,8 +2531,10 @@ Item {
                         readonly property string headerStatus: isAssistant && Boolean(model && model.firstInMsg)
                             ? panel.headerStatusText(model.status) : ""
                         readonly property bool docked: index === panel.dockedNoticeRow
-                        visible: !docked
-                        implicitHeight: docked ? 0 : eCol.implicitHeight + topGap
+                        readonly property bool foldHidden: panel.desktop && Boolean(model && model.foldHidden && !model.foldExpanded)
+                            && !(index === panel.errorNoticeRow && panel.noticeActions.length > 0)
+                        visible: !docked && !foldHidden
+                        implicitHeight: (docked || foldHidden) ? 0 : eCol.implicitHeight + topGap
                         readonly property int rowModelIndex: index
                         readonly property Item copyCodeBtn: null
                         readonly property Item answerActionsItem: null
@@ -2395,7 +2614,9 @@ Item {
                             : (model.firstInMsg ? 12
                             : (isList && model.prevKind === "list" ? 0
                             : (isList || model.prevKind === "code" || model.prevKind === "diff" || model.prevKind === "table" ? 8 : 3)))))
-                        implicitHeight: pBody.y + pBody.implicitHeight + (pActionsLoader.active ? panel.theme.unit + pActionsLoader.height : 0)
+                        readonly property bool foldHidden: panel.desktop && Boolean(model && model.foldHidden && !model.foldExpanded)
+                        visible: !foldHidden
+                        implicitHeight: foldHidden ? 0 : (pBody.y + pBody.implicitHeight + (pActionsLoader.active ? panel.theme.unit + pActionsLoader.height : 0))
 
                         Rectangle {
                             id: pDivider
@@ -2545,7 +2766,9 @@ Item {
                         readonly property Item answerActionsItem: cActionsLoader.item
                         readonly property real topGap: model.newConv ? 10 : (model.afterUser ? 12 : (index === 0 ? 0 : (model.firstInMsg ? 12 : 8)))
                         readonly property real contentTop: cRow.topGap + (model.newConv ? panel.theme.line + 4 : 0)
-                        implicitHeight: codeBox.y + codeBox.implicitHeight + (cActionsLoader.active ? panel.theme.unit + cActionsLoader.height : 0)
+                        readonly property bool foldHidden: panel.desktop && Boolean(model && model.foldHidden && !model.foldExpanded)
+                        visible: !foldHidden
+                        implicitHeight: foldHidden ? 0 : (codeBox.y + codeBox.implicitHeight + (cActionsLoader.active ? panel.theme.unit + cActionsLoader.height : 0))
 
                         Rectangle {
                             visible: model.newConv
@@ -2807,10 +3030,11 @@ Item {
                         readonly property Item answerActionsItem: tActionsLoader.item
                         readonly property real topGap: merged ? 0 : (model.newConv ? 10 : (model.afterUser ? 12 : (index === 0 ? 0 : (model.firstInMsg ? 12 : 8))))
                         readonly property real contentTop: tRow.topGap + (!merged && model.newConv ? panel.theme.line + 4 : 0)
-                        visible: !merged || tActionsLoader.active
-                        implicitHeight: merged
+                        readonly property bool foldHidden: panel.desktop && Boolean(model && model.foldHidden && !model.foldExpanded)
+                        visible: !foldHidden && (!merged || tActionsLoader.active)
+                        implicitHeight: foldHidden ? 0 : (merged
                             ? (tActionsLoader.active ? panel.theme.unit + tActionsLoader.height : 0)
-                            : (tableView.y + tableView.height + (tActionsLoader.active ? panel.theme.unit + tActionsLoader.height : 0))
+                            : (tableView.y + tableView.height + (tActionsLoader.active ? panel.theme.unit + tActionsLoader.height : 0)))
 
                         Rectangle {
                             visible: !tRow.merged && model.newConv

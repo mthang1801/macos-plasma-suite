@@ -34,6 +34,7 @@ Item {
     property var recordingState: null
     property var blocks: []
     property var messageTexts: ({})
+    property var messageFiles: ({})
     property var staged: []
     property var aside: []
     property var draftsByChat: ({})
@@ -47,6 +48,9 @@ Item {
     property bool queueStarting: false
     property bool stripQueueText: false
     property var openingItemIds: []
+    property bool delayedCancel: false
+    property string streamText: ""
+    property string troubleWord: ""
     property int nextMsgId: 10
     property int nextBlockId: 10
 
@@ -97,6 +101,9 @@ Item {
         queueStarting = false
         stripQueueText = false
         openingItemIds = []
+        delayedCancel = false
+        streamText = ""
+        troubleWord = ""
         nextMsgId = 10
         nextBlockId = 10
         blocks = [
@@ -104,6 +111,7 @@ Item {
             { ID: 3, Conversation: 1, Role: "assistant", Kind: "text", Text: "Trả lời đầu", Message: 3, Status: "done" }
         ]
         messageTexts = { 2: "Câu đầu" }
+        messageFiles = ({})
     }
 
     function makeItem(id, name, warn) {
@@ -167,6 +175,8 @@ Item {
             v.QueueHeld = true
         if (editing)
             v.Editing = { Message: editing.Message, Files: Boolean(editing.Files) }
+        if (troubleWord)
+            v.Trouble = troubleWord
         if (recordingState)
             v.Recording = Object.assign({}, recordingState)
         if (turnStatus)
@@ -190,6 +200,17 @@ Item {
         turnStatus = { Token: tok, State: "sent" }
     }
 
+    // Completes a delayed cancel like broker finishTurnEvent (cancelled -> ready/other).
+    function finishDelayedCancel(nextState = "ready", noticeText = "[Đã dừng.]") {
+        streamText = ""
+        brokerState = nextState
+        liveChatId = ""
+        if (queueMsgs.length > 0)
+            queueHeld = true
+        if (noticeText)
+            blocks = blocks.concat([{ ID: nextBlockId++, Conversation: 1, Role: "notice", Kind: "text", Text: noticeText }])
+    }
+
     function handleRequest(req) {
         if (override) {
             const custom = override(req)
@@ -204,13 +225,21 @@ Item {
             const parts = raw.split(":")
             const reqView = parts.length === 3 ? Number(parts[0]) : -1
             const from = reqView >= 0 && reqView !== viewNo ? 0 : Number(parts[parts.length - 2])
+            const fromK = reqView >= 0 && reqView !== viewNo ? 0 : Number(parts[parts.length - 1])
             const outBlocks = blocks.slice(from).map(b => {
                 const copy = Object.assign({}, b)
                 if (!asksEdit)
                     delete copy.Editable
                 return copy
             })
-            const extra = { Next: blocks.length + ":0", More: false, Blocks: outBlocks }
+            const hasStreamTail = brokerState === "streaming" && streamText.length > 0
+            const extra = { Next: blocks.length + ":" + (hasStreamTail ? 1 : 0), More: false, Blocks: outBlocks }
+            if (hasStreamTail && fromK < 1) {
+                extra.Tail = {
+                    Keep: 0,
+                    Blocks: [{ ID: nextBlockId + 1000, Conversation: 1, Role: "assistant", Kind: "text", Text: streamText }]
+                }
+            }
             if (asksEdit)
                 extra.CanEdit = canEditServer && chatAccess === "open" && chatId.length > 0
             if (queueHere() && (queueDirty || (queueMsgs.length > 0 && from === 0))) {
@@ -294,7 +323,8 @@ Item {
             return { value: JSON.stringify(viewPayload()) }
         }
         if (req === "cancel") {
-            if (brokerState === "streaming") {
+            if (brokerState === "streaming" && !delayedCancel) {
+                streamText = ""
                 brokerState = "ready"
                 liveChatId = ""
                 if (queueMsgs.length > 0)
@@ -313,9 +343,9 @@ Item {
                 aside = staged
                 staged = []
             }
-            editing = { Message: body.Message, Files: false }
+            editing = { Message: body.Message, Files: Boolean(messageFiles[body.Message]) }
             const v = viewPayload()
-            v.Editing = { Message: editing.Message, Text: text, Files: false }
+            v.Editing = { Message: editing.Message, Text: text, Files: editing.Files }
             return { value: JSON.stringify(v) }
         }
         if (req === "edit-end") {
@@ -389,8 +419,30 @@ Item {
             const target = editing ? editing.Message : 0
             if ((body.Edits || 0) !== target)
                 return { error: "com.macosglass.IslandAI1.Error.InvalidTurn" }
+            if (brokerState !== "ready" && brokerState !== "idle")
+                return { error: "com.macosglass.IslandAI1.Error.InvalidTurn" }
+            const reqItems = Array.isArray(body.Items) ? body.Items : []
+            if (reqItems.length !== staged.length)
+                return { error: "com.macosglass.IslandAI1.Error.ItemsChanged" }
+            for (let i = 0; i < reqItems.length; ++i) {
+                if (reqItems[i] !== staged[i].ID)
+                    return { error: "com.macosglass.IslandAI1.Error.ItemsChanged" }
+            }
+            if (staged.length > 0 && !shareAccepted)
+                return { error: "com.macosglass.IslandAI1.Error.ConsentRequired" }
+            if (!body.Confirm && staged.some(s => s.Warn === "secret"))
+                return { error: "com.macosglass.IslandAI1.Error.SecretWarning" }
             const msgNo = nextMsgId++
             const b = { ID: nextBlockId++, Conversation: 1, Role: "user", Kind: "text", Text: body.Text, Message: msgNo, Editable: true }
+            if (target > 0) {
+                b.Edits = target
+                for (let i = blocks.length - 1; i >= 0; --i) {
+                    if (blocks[i].Role === "user" && blocks[i].Message === target) {
+                        blocks[i] = Object.assign({}, blocks[i], { Edited: true })
+                        break
+                    }
+                }
+            }
             blocks = blocks.concat([b])
             messageTexts[msgNo] = body.Text
             staged = []
@@ -594,6 +646,131 @@ Item {
             const row = bubble.parent ? bubble.parent.parent : chat
             tryVerify(() => findAll(row, "editMessage", true).length === 1, 500)
             mouseClick(findAll(row, "editMessage", true)[0])
+        }
+
+        function isAncestorOrSelf(a, b) {
+            for (let p = b; p; p = p.parent) {
+                if (p === a)
+                    return true
+            }
+            for (let p = a; p; p = p.parent) {
+                if (p === b)
+                    return true
+            }
+            return false
+        }
+
+        function rectsOverlap(a, b) {
+            return a.x < b.x + b.width - 0.5 && b.x < a.x + a.width - 0.5
+                && a.y < b.y + b.height - 0.5 && b.y < a.y + a.height - 0.5
+        }
+
+        // Finds visible clickable action controls by rendered label without coupling to internal objectNames.
+        function findActionButtons(root, label, excludeItems = null) {
+            const out = []
+            const seen = new Set()
+            const excluded = excludeItems || []
+            const walk = n => {
+                if (!n || seen.has(n) || n.visible === false || (n.opacity !== undefined && n.opacity <= 0))
+                    return
+                seen.add(n)
+                const isButton = n.down !== undefined && typeof n.clicked === "function"
+                if (isButton && excluded.indexOf(n) === -1 && n.width > 0 && n.height > 0) {
+                    const labels = textsIn(n).map(t => t.trim()).filter(t => t.length > 0)
+                    const matched = labels.length > 0
+                        ? labels.indexOf(label) !== -1
+                        : String(n.text || "").trim() === label
+                    if (matched)
+                        out.push(n)
+                }
+                for (const list of [n.children, n.data, n.contentItem ? [n.contentItem] : null]) {
+                    for (let i = 0; list && i < list.length; ++i)
+                        walk(list[i])
+                }
+            }
+            walk(root)
+            return out
+        }
+
+        function findEditAction(chat, label) {
+            const strip = find(chat, "aiEditStrip", true)
+            if (!strip)
+                return null
+            const list = findActionButtons(strip, label)
+            return list.length > 0 ? list[0] : null
+        }
+
+        function findStopTextAction(chat) {
+            const sendBtn = find(chat, "aiSend", false)
+            const stopBeside = find(chat, "aiStopBeside", false)
+            const list = findActionButtons(chat, "Dừng", [sendBtn, stopBeside])
+            return list.length > 0 ? list[0] : null
+        }
+
+        function verifyNoOverlap(chat, items, tag) {
+            const live = items.filter(it => it !== null && it !== undefined && it.visible !== false && it.width > 0 && it.height > 0)
+            for (let i = 0; i < live.length; ++i) {
+                const bi = boxIn(live[i], chat)
+                verify(bi.x >= -0.5 && bi.y >= -0.5 && bi.x + bi.width <= chat.width + 0.5 && bi.y + bi.height <= chat.height + 0.5,
+                    tag + ": item out of bounds (" + live[i].objectName + " / " + (live[i].text || "") + ") "
+                    + JSON.stringify(bi) + " in " + chat.width + "x" + chat.height)
+            }
+            for (let i = 0; i < live.length; ++i) {
+                const bi = boxIn(live[i], chat)
+                for (let j = i + 1; j < live.length; ++j) {
+                    if (isAncestorOrSelf(live[i], live[j]))
+                        continue
+                    const bj = boxIn(live[j], chat)
+                    verify(!rectsOverlap(bi, bj),
+                        tag + ": layout overlap between (" + live[i].objectName + " / " + (live[i].text || "") + " " + JSON.stringify(bi)
+                        + ") and (" + live[j].objectName + " / " + (live[j].text || "") + " " + JSON.stringify(bj) + ")")
+                }
+            }
+        }
+
+        function verifyRenderedPrompt(chat, promptText) {
+            const panel = panelOf(chat)
+            compare(panel.countText(promptText), 1, "rendered prompt must appear once in transcript")
+            panel.scrollToLatest()
+            waitForPolish(chat)
+            const bubbles = findAll(chat, "userBubble", true)
+            verify(bubbles.some(b => textsIn(b).join("\n").indexOf(promptText) !== -1),
+                "new prompt must render in a visible userBubble: " + promptText)
+        }
+
+        Component {
+            id: inputEvents
+            QtObject {
+                property bool inputMethodComposing: true
+                property string preeditText: ""
+                property int commits: 0
+                required property var editor
+                property int cursorPosition: editor.cursorPosition
+                onCursorPositionChanged: {
+                    if (cursorPosition !== editor.cursorPosition) {
+                        editor.cursorPosition = cursorPosition
+                        preeditText = ""
+                    }
+                }
+            }
+        }
+
+        function installInput(chat, c, underlined, synchronous) {
+            const ime = inputEvents.createObject(chat, { editor: c })
+            chat.composerInput = ime
+            chat.commitInput = () => {
+                ++ime.commits
+                if (!synchronous)
+                    return
+                const word = ime.preeditText
+                ime.preeditText = ""
+                c.insert(c.cursorPosition, word)
+            }
+            c.forceActiveFocus()
+            c.text = underlined ? "xin  nhé" : "xin chào nhé"
+            c.cursorPosition = underlined ? 4 : 8
+            ime.preeditText = underlined ? "chào" : ""
+            return ime
         }
 
         // 1. Enter, keypad Enter, and Send queue while answering; optimistic bubble before reply;
@@ -981,6 +1158,79 @@ Item {
             compare(findAll(chat, "queuedMessage", true).length, 4)
         }
 
+        function desktopReviewControls(chat) {
+            const compBox = find(chat, "aiComposer", true)
+            const modelChip = compBox ? find(compBox, "aiModelChip", true) : null
+            if (!modelChip || !modelChip.parent)
+                return []
+            const known = ["aiAttach", "aiModelChip", "aiMic", "aiStopBeside", "aiSend"]
+            const out = []
+            const kids = modelChip.parent.children
+            for (let i = 0; i < kids.length; ++i) {
+                const c = kids[i]
+                if (c && c.visible === true && c.width > 0 && c.height > 0
+                        && known.indexOf(c.objectName) === -1)
+                    out.push(c)
+            }
+            return out
+        }
+
+        function hasLockGlyph(node) {
+            const seen = new Set()
+            const stack = [node]
+            while (stack.length > 0) {
+                const cur = stack.pop()
+                if (!cur || seen.has(cur) || cur.visible === false)
+                    continue
+                seen.add(cur)
+                if (typeof cur.name === "string" && cur.name === "lock" && cur.width > 0 && cur.height > 0
+                        && (cur.objectName === "aiGlyph" || (cur.paths && typeof cur.paths === "object")))
+                    return true
+                if (cur.text !== undefined && typeof cur.text === "string"
+                        && /[\uD83D][\uDD12\uDD10\uDD0F]/.test(cur.text))
+                    return true
+                for (const list of [cur.children, cur.data, cur.contentItem ? [cur.contentItem] : null,
+                        ("indicator" in cur && cur.indicator) ? [cur.indicator] : null]) {
+                    for (let i = 0; list && i < list.length; ++i)
+                        stack.push(list[i])
+                }
+            }
+            return false
+        }
+
+        function verifyDesktopReviewLocked(chat, tag) {
+            const extras = desktopReviewControls(chat)
+            compare(extras.length, 1, tag + ": desktop must show one locked Auto / Ask Review control beside aiModelChip")
+            const ctrl = extras[0]
+            compare(ctrl.enabled, false, tag + ": desktop review control must be disabled")
+            compare(ctrl.activeFocusOnTab, false, tag + ": desktop review control must not take Tab focus")
+            if ("focusPolicy" in ctrl)
+                compare(ctrl.focusPolicy, Qt.NoFocus, tag + ": desktop review control must have Qt.NoFocus")
+            compare(chat.autoDemo, false, tag + ": desktop must never activate simulated Auto mode")
+            verify(hasLockGlyph(ctrl), tag + ": desktop review control must show a visible lock")
+            const label = textsIn(ctrl).map(s => s.trim()).filter(s => s.length > 0).join(" ")
+            verify(label.length > 0 && label !== "Auto" && label !== "Ask Review",
+                tag + ": desktop review control must not show a single active mode, got '" + label + "'")
+            if (chat.width >= 442)
+                verify(label.indexOf("Auto") !== -1 && label.indexOf("Ask Review") !== -1,
+                    tag + ": desktop (" + chat.width + "px) must show Auto and Ask Review, got '" + label + "'")
+            else
+                verify(label.indexOf("Auto") !== -1 && (label.indexOf("Ask") !== -1 || label.indexOf("Review") !== -1),
+                    tag + ": compact desktop label must indicate both choices, got '" + label + "'")
+            verify(ctrl.Accessible && ctrl.Accessible.ignored !== true, tag + ": locked control must remain accessible")
+            const a11y = ((ctrl.Accessible.name || "") + " " + (ctrl.Accessible.description || "")).trim()
+            verify(a11y.indexOf("Auto") !== -1 && a11y.indexOf("Ask Review") !== -1
+                    && /khóa|chưa hỗ trợ|không hỗ trợ|không khả dụng|cách ly|tắt/i.test(a11y),
+                tag + ": accessible text must explain Auto, Ask Review, and unavailable state, got '" + a11y + "'")
+            const hiddenReview = find(chat, "aiReviewMode", false)
+            if (hiddenReview && hiddenReview !== ctrl) {
+                compare(hiddenReview.visible, false, tag + ": simulated aiReviewMode stays hidden on desktop")
+                compare(hiddenReview.enabled, false, tag + ": simulated aiReviewMode stays disabled on desktop")
+                compare(hiddenReview.width, 0, tag + ": simulated aiReviewMode takes zero width on desktop")
+            }
+            return ctrl
+        }
+
         // 7. Stop stays in reach: round Stop when empty, aiStopBeside in mic's spot when text/files present.
         function test_stop_stays_in_reach_data() {
             const out = []
@@ -992,6 +1242,9 @@ Item {
                             mic: mic,
                             desktop: desktop
                         }))
+            out.push({ tag: "442-light-mic-desktop", w: 442, h: 350, dark: false, mic: true, desktop: true })
+            out.push({ tag: "442-dark-nomic-desktop", w: 442, h: 350, dark: true, mic: false, desktop: true })
+            out.push({ tag: "544-dark-mic-desktop", w: 544, h: 472, dark: true, mic: true, desktop: true })
             return out
         }
         function test_stop_stays_in_reach(d) {
@@ -1008,14 +1261,11 @@ Item {
             verify(attachBtn !== null && attachBtn.width > 0 && attachBtn.height > 0, "aiAttach visible")
             verify(modelChip !== null && modelChip.width > 0 && modelChip.height > 0, "aiModelChip visible")
             verify(sendBtn !== null && sendBtn.width > 0 && sendBtn.height > 0, "aiSend visible")
-            // Desktop replaces the simulated review selector with the scope bar above the composer.
-            const review = find(chat, "aiReviewMode", true)
-            if (d.desktop) {
-                compare(review, null, "review mode invisible on desktop")
-                const hiddenReview = find(chat, "aiReviewMode", false)
-                verify(!hiddenReview || !hiddenReview.visible, "aiReviewMode stays hidden on desktop")
-            } else {
+            // Desktop shows a locked Auto / Ask Review control beside model; non-desktop keeps aiReviewMode.
+            const review = d.desktop ? verifyDesktopReviewLocked(chat, d.tag + "-empty") : find(chat, "aiReviewMode", true)
+            if (!d.desktop) {
                 verify(review !== null && review.width > 0 && review.height > 0, "review mode visible off desktop")
+                compare(desktopReviewControls(chat), [review], "non-desktop shows only aiReviewMode")
             }
 
             // Empty composer: round Stop, no aiStopBeside.
@@ -1028,14 +1278,15 @@ Item {
             const sendBoxEmpty = boxIn(sendBtn, chat)
             const micX = d.mic ? boxIn(micBtn, chat).x : (sendBoxEmpty.x - chat.theme.step - chat.theme.control)
             const stopEdgeEmpty = d.mic ? micX : sendBoxEmpty.x
+            const abEmpty = boxIn(attachBtn, chat)
             const mbEmpty = boxIn(modelChip, chat)
-            if (d.desktop) {
-                verify(mbEmpty.x + mbEmpty.width <= stopEdgeEmpty + 0.5, "model chip does not overlap Stop controls")
-            } else {
-                const rbEmpty = boxIn(review, chat)
-                verify(mbEmpty.x + mbEmpty.width <= rbEmpty.x + 0.5, "model chip does not overlap review mode")
-                verify(rbEmpty.x + rbEmpty.width <= stopEdgeEmpty + 0.5, "review mode does not overlap Stop controls")
-            }
+            const rbEmpty = boxIn(review, chat)
+            verify(abEmpty.x + abEmpty.width <= mbEmpty.x + 0.5, "aiAttach does not overlap aiModelChip")
+            verify(mbEmpty.x + mbEmpty.width <= rbEmpty.x + 0.5, "model chip does not overlap review control")
+            verify(rbEmpty.x + rbEmpty.width <= stopEdgeEmpty + 0.5, "review control does not overlap Stop/mic controls")
+            const modelNameEmpty = find(modelChip, "aiModelName", true)
+            verify(modelNameEmpty !== null && modelNameEmpty.width >= 40,
+                d.tag + ": aiModelName must keep usable width (>=40px) when empty")
 
             // With text: round button is Send, aiStopBeside sits in mic's spot, mic hidden.
             c.forceActiveFocus()
@@ -1058,18 +1309,26 @@ Item {
             const sb = boxIn(stopBeside, chat), sendBox = boxIn(sendBtn, chat)
             fuzzyCompare(sb.x, micX, 1)
             verify(ab.x + ab.width <= mb.x + 0.5, "aiAttach does not overlap aiModelChip")
-            if (d.desktop) {
-                compare(find(chat, "aiReviewMode", true), null, "review mode stays invisible on desktop")
-                verify(mb.x + mb.width <= sb.x + 0.5, "model chip does not overlap aiStopBeside")
-            } else {
-                const liveReview = find(chat, "aiReviewMode", true)
+            const liveReview = d.desktop ? verifyDesktopReviewLocked(chat, d.tag + "-typing") : find(chat, "aiReviewMode", true)
+            if (!d.desktop)
                 verify(liveReview !== null && liveReview.width > 0 && liveReview.height > 0,
                     "review mode remains visible off desktop")
-                const rb = boxIn(liveReview, chat)
-                verify(mb.x + mb.width <= rb.x + 0.5, "model chip does not overlap review mode")
-                verify(rb.x + rb.width <= sb.x + 0.5, "review mode does not overlap aiStopBeside")
-            }
+            const rb = boxIn(liveReview, chat)
+            verify(mb.x + mb.width <= rb.x + 0.5, "model chip does not overlap review control")
+            verify(rb.x + rb.width <= sb.x + 0.5, "review control does not overlap aiStopBeside")
             verify(sb.x + sb.width <= sendBox.x + 0.5, "aiStopBeside does not overlap aiSend")
+            const modelNameLive = find(liveModelChip, "aiModelName", true)
+            verify(modelNameLive !== null && modelNameLive.width >= 40,
+                d.tag + ": aiModelName must keep usable width (>=40px) beside aiStopBeside")
+
+            if (d.desktop) {
+                scene.sent = []
+                mouseClick(liveReview)
+                wait(20)
+                compare(scene.sent, [], "clicking locked review control while streaming must send nothing")
+                compare(chat.autoDemo, false)
+                compare(liveReview.activeFocus, false)
+            }
 
             // Clicking aiStopBeside stops the answer.
             scene.sent = []
@@ -1158,37 +1417,145 @@ Item {
             compare(c.text, "Chữ mới hiện")
         }
 
-        // 9. Correcting a sent message during an answer waits and shows exact notice on Enter.
-        function test_correction_waits_with_words() {
+        // 9. Editing during thinking/streaming: opening or typing alone never stops;
+        //    Return or edit strip "Gửi lại" sends ONE cancel then ONE edited turn (not queue)
+        //    once broker is ready, with round Stop kept available and new prompt rendered.
+        function test_streaming_edit_resend_data() {
+            return [
+                { tag: "366-light-thinking-return", w: 366, h: 350, dark: false, mode: "thinking", trigger: "return" },
+                { tag: "366-dark-thinking-button", w: 366, h: 350, dark: true, mode: "thinking", trigger: "button" },
+                { tag: "366-light-streaming-button", w: 366, h: 350, dark: false, mode: "streaming", trigger: "button" },
+                { tag: "600-dark-streaming-return", w: 600, h: 472, dark: true, mode: "streaming", trigger: "return" }
+            ]
+        }
+        function test_streaming_edit_resend(d) {
             failOnWarning(/Binding loop|TypeError|ReferenceError/)
+            scene.desktopMode = true
             scene.startAnswering("turnA", "Câu A")
-            const chat = loadTab(366, 350, false)
+            if (d.mode === "streaming")
+                scene.streamText = "Đang viết câu trả lời..."
+            const chat = loadTab(d.w, d.h, d.dark)
             const c = composerOf(chat)
+            const panel = panelOf(chat)
+            compare(chat.desktop, true)
+            if (d.mode === "thinking")
+                compare(panel.thinking, true, "setup must be in thinking state")
+            else
+                verify(!panel.thinking && panel.tailCount > 0, "setup must be actively streaming")
 
+            c.text = "Nháp giữ"
+            scene.sent = []
             clickPencil(chat, 0)
-            tryVerify(() => !chat.pending && chat.editSynced && find(chat, "aiEditStrip", true) !== null, 1000)
+            tryVerify(() => !chat.pending && chat.editSynced && find(chat, "aiEditStrip", true) !== null, 1500)
+            waitForPolish(chat)
+
+            // Opening editor alone never stops the active stream and keeps round Stop available.
+            compare(requests("cancel").length, 0, "opening editor must not cancel active stream")
+            compare(requests("turn:").length, 0)
+            compare(requests("queue:").length, 0)
             compare(find(chat, "aiSend", true).showStopButton, true, "edit during streaming keeps round Stop")
             compare(find(chat, "aiStopBeside", true), null)
 
+            const resendBtn = findEditAction(chat, "Gửi lại")
+            const cancelEditBtn = findEditAction(chat, "Hủy sửa")
+            verify(resendBtn !== null && resendBtn.enabled, "edit strip must show enabled Gửi lại action")
+            verify(cancelEditBtn !== null && cancelEditBtn.enabled, "edit strip must show enabled Hủy sửa action")
+            compare(findEditAction(chat, "Hủy"), null, "edit strip must not show bare Hủy")
+
+            // Typing a correction alone never cancels or sends.
             c.forceActiveFocus()
             c.text = "Câu đầu đã sửa"
-            scene.sent = []
-            keyClick(Qt.Key_Return)
             wait(40)
+            compare(requests("cancel").length, 0, "typing alone must never cancel")
+            compare(requests("turn:").length, 0, "typing alone must never send")
+            compare(requests("queue:").length, 0)
+            compare(chat.phase, "streaming")
+
+            // Trigger via Return or visible "Gửi lại": ONE cancel then ONE edited turn, no second user action.
+            scene.sent = []
+            if (d.trigger === "return")
+                keyClick(Qt.Key_Return)
+            else
+                mouseClick(findEditAction(chat, "Gửi lại"))
+
+            tryVerify(() => !chat.pending && requests("turn:").length === 1 && panel.countText("Câu đầu đã sửa") === 1, 2000)
+            compare(requests("cancel").length, 1, "must send exactly one cancel for active stream")
+            compare(requests("queue:").length, 0, "streaming edit resend must not queue")
+            const cancelIdx = scene.sent.indexOf("cancel")
+            const turnIdx = scene.sent.findIndex(r => r.indexOf("turn:") === 0)
+            verify(cancelIdx !== -1 && turnIdx > cancelIdx, "cancel must precede edited turn")
+            const payload = JSON.parse(requests("turn:")[0].slice(5))
+            compare(payload.Text, "Câu đầu đã sửa")
+            compare(payload.Edits, 2)
+            verifyRenderedPrompt(chat, "Câu đầu đã sửa")
+            compare(find(chat, "aiEditStrip", true), null)
+            compare(c.text, "Nháp giữ", "aside draft returns after edited turn is sent")
+        }
+
+        // 9b. Normal ready edit works via "Gửi lại" and Return; mere edit or "Hủy sửa" never sends.
+        function test_ready_edit_resend_button_and_mere_edit() {
+            failOnWarning(/Binding loop|TypeError|ReferenceError/)
+            scene.desktopMode = true
+            const chat = loadTab(366, 350, false)
+            const c = composerOf(chat)
+            const panel = panelOf(chat)
+            c.text = "Nháp ban đầu"
+
+            // Mere edit and typing send nothing; Hủy sửa restores draft.
+            clickPencil(chat, 0)
+            tryVerify(() => !chat.pending && chat.editSynced && find(chat, "aiEditStrip", true) !== null, 1500)
+            waitForPolish(chat)
+            const resendBtn = findEditAction(chat, "Gửi lại")
+            const cancelEditBtn = findEditAction(chat, "Hủy sửa")
+            verify(resendBtn !== null && resendBtn.enabled, "ready edit strip must offer Gửi lại")
+            verify(cancelEditBtn !== null && cancelEditBtn.enabled, "ready edit strip must offer Hủy sửa")
+            c.forceActiveFocus()
+            c.text = "Chỉ gõ thử"
+            scene.sent = []
+            wait(40)
+            compare(requests("cancel").length, 0)
             compare(requests("turn:").length, 0)
             compare(requests("queue:").length, 0)
-            compare(c.text, "Câu đầu đã sửa")
-            compare(chat.dockNoticeLines, ["Chờ Gemini trả lời xong để gửi bản sửa."])
 
-            // Once answer finishes, Enter sends the correction normally.
+            mouseClick(cancelEditBtn)
+            tryVerify(() => !chat.pending && find(chat, "aiEditStrip", true) === null, 1500)
+            compare(requests("edit-end").length, 1)
+            compare(requests("cancel").length, 0)
+            compare(requests("turn:").length, 0)
+            compare(c.text, "Nháp ban đầu")
+
+            // Normal ready edit submitted by clicking "Gửi lại" in edit strip.
+            clickPencil(chat, 0)
+            tryVerify(() => !chat.pending && chat.editSynced && find(chat, "aiEditStrip", true) !== null, 1500)
+            c.forceActiveFocus()
+            c.text = "Sửa lúc rảnh bằng nút"
+            scene.sent = []
+            mouseClick(findEditAction(chat, "Gửi lại"))
+            tryVerify(() => !chat.pending && requests("turn:").length === 1 && panel.countText("Sửa lúc rảnh bằng nút") === 1, 2000)
+            compare(requests("cancel").length, 0, "ready edit must not send cancel")
+            compare(requests("queue:").length, 0)
+            const p1 = JSON.parse(requests("turn:")[0].slice(5))
+            compare(p1.Text, "Sửa lúc rảnh bằng nút")
+            compare(p1.Edits, 2)
+            verifyRenderedPrompt(chat, "Sửa lúc rảnh bằng nút")
+            compare(find(chat, "aiEditStrip", true), null)
+            compare(c.text, "Nháp ban đầu")
+
+            // Normal ready edit submitted via Return still works.
             scene.brokerState = "ready"
             scene.liveChatId = ""
             chat.pollNow()
-            tryVerify(() => !chat.pending && chat.phase === "ready", 1000)
+            tryVerify(() => !chat.pending && chat.phase === "ready", 1500)
+            clickPencil(chat, 0)
+            tryVerify(() => !chat.pending && chat.editSynced && find(chat, "aiEditStrip", true) !== null, 1500)
+            c.forceActiveFocus()
+            c.text = "Sửa lúc rảnh bằng phím"
             scene.sent = []
             keyClick(Qt.Key_Return)
-            tryVerify(() => !chat.pending && requests("turn:").length === 1, 1000)
+            tryVerify(() => !chat.pending && requests("turn:").length === 1 && panel.countText("Sửa lúc rảnh bằng phím") === 1, 2000)
+            compare(requests("cancel").length, 0)
             compare(JSON.parse(requests("turn:")[0].slice(5)).Edits, 2)
+            verifyRenderedPrompt(chat, "Sửa lúc rảnh bằng phím")
         }
 
         // 10. Helper gone recovers queued texts to the right chat, preserves typing/preedit;
@@ -1660,6 +2027,685 @@ Item {
             verify(textsIn(rows[0]).join("\n").indexOf("b1.txt") !== -1)
             verify(textsIn(rows[1]).join("\n").indexOf("Tin nhanh C") !== -1)
             verify(textsIn(rows[1]).join("\n").indexOf("b1.txt") === -1)
+        }
+
+        // 17. Delayed cancel (broker replies still streaming before ready as in production):
+        //     waits for ready without early turn, deduplicates repeated submits, handles multi-page stop.
+        function test_delayed_cancel_edit_resend_and_no_duplicates_data() {
+            return [
+                { tag: "return", trigger: "return", multipage: false, activePrompt: false, inflightPoll: false },
+                { tag: "button", trigger: "button", multipage: false, activePrompt: false, inflightPoll: false },
+                { tag: "return-multipage", trigger: "return", multipage: true, activePrompt: false, inflightPoll: false },
+                { tag: "latest-active-return", trigger: "return", multipage: false, activePrompt: true, inflightPoll: false },
+                { tag: "latest-active-button-inflight-poll", trigger: "button", multipage: false, activePrompt: true, inflightPoll: true }
+            ]
+        }
+        function test_delayed_cancel_edit_resend_and_no_duplicates(d) {
+            failOnWarning(/Binding loop|TypeError|ReferenceError/)
+            scene.desktopMode = true
+            scene.delayedCancel = true
+            scene.startAnswering("turnA", "Câu A")
+            scene.streamText = "Đang trả lời..."
+            const chat = loadTab(366, 350, false)
+            const c = composerOf(chat)
+            const panel = panelOf(chat)
+            c.text = "Nháp riêng"
+
+            const targetIdx = d.activePrompt ? 1 : 0, targetMsg = d.activePrompt ? 10 : 2
+            clickPencil(chat, targetIdx)
+            tryVerify(() => !chat.pending && chat.editSynced && find(chat, "aiEditStrip", true) !== null, 1500)
+            compare(chat.editingMessage, targetMsg)
+            if (d.activePrompt)
+                compare(c.text, "Câu A")
+            c.forceActiveFocus()
+            c.text = "Sửa khi dừng chậm"
+
+            scene.sent = []
+            if (d.trigger === "return")
+                keyClick(Qt.Key_Return)
+            else {
+                const resendBtn = findEditAction(chat, "Gửi lại")
+                verify(resendBtn !== null && resendBtn.enabled, "Gửi lại button must be visible and enabled")
+                if (d.inflightPoll) {
+                    scene.holdWhen = r => r.indexOf("poll:") === 0
+                    chat.pollNow()
+                    tryVerify(() => chat.pending && scene.held.length === 1, 1000)
+                    mousePress(resendBtn)
+                    scene.streamText += " tiếp"
+                    scene.holdWhen = null
+                    scene.flushHeld()
+                    tryVerify(() => !chat.pending, 1000)
+                    mouseRelease(resendBtn)
+                } else
+                    mouseClick(resendBtn)
+            }
+            tryVerify(() => !chat.pending && requests("cancel").length === 1, 1500)
+            compare(chat.phase, "streaming", "broker must still report streaming after delayed cancel")
+            compare(requests("turn:").length, 0, "must not send turn before broker returns ready")
+            compare(requests("queue:").length, 0)
+            compare(c.text, "Sửa khi dừng chậm", "edited draft must stay intact while waiting")
+
+            // Intermediate streaming polls + repeated Return/button clicks must not duplicate cancel or turn.
+            chat.pollNow()
+            tryVerify(() => !chat.pending, 1000)
+            c.forceActiveFocus()
+            keyClick(Qt.Key_Return)
+            keyClick(Qt.Key_Enter)
+            const resendAgain = findEditAction(chat, "Gửi lại")
+            if (resendAgain && resendAgain.enabled)
+                mouseClick(resendAgain)
+            wait(60)
+            compare(requests("cancel").length, 1, "repeated submit must not duplicate cancel")
+            compare(requests("turn:").length, 0, "repeated submit must not send turn while still streaming")
+            compare(requests("queue:").length, 0)
+            compare(c.text, "Sửa khi dừng chậm")
+
+            // Now broker completes the cancel (optionally across a More: true -> More: false ready page).
+            if (d.multipage) {
+                const baseLen = scene.blocks.length
+                const b1 = { ID: scene.nextBlockId++, Conversation: 1, Role: "assistant", Kind: "text", Text: "Phần đã dừng", Message: scene.nextMsgId++, Status: "stopped" }
+                const b2 = { ID: scene.nextBlockId++, Conversation: 1, Role: "notice", Kind: "text", Text: "[Đã dừng.]" }
+                scene.streamText = ""
+                scene.brokerState = "ready"
+                scene.liveChatId = ""
+                scene.blocks = scene.blocks.concat([b1, b2])
+                let readyPolls = 0
+                scene.override = req => {
+                    if (req.indexOf("poll:") === 0 && readyPolls < 2) {
+                        readyPolls += 1
+                        const extra = {
+                            Next: (baseLen + readyPolls) + ":0",
+                            More: readyPolls === 1,
+                            Blocks: [readyPolls === 1 ? b1 : b2],
+                            CanEdit: true
+                        }
+                        return { value: JSON.stringify(scene.viewPayload(extra)) }
+                    }
+                    return undefined
+                }
+            } else {
+                scene.finishDelayedCancel("ready", "[Đã dừng.]")
+            }
+
+            // No second user action: tab auto-sends once ready & hydrated and renders the new prompt.
+            tryVerify(() => !chat.pending && requests("turn:").length === 1 && panel.countText("Sửa khi dừng chậm") === 1, 2500)
+            scene.override = null
+            wait(80)
+            chat.pollNow()
+            tryVerify(() => !chat.pending, 1000)
+            compare(requests("cancel").length, 1, "exactly one cancel in total")
+            compare(requests("turn:").length, 1, "exactly one edited turn in total")
+            compare(requests("queue:").length, 0)
+            const payload = JSON.parse(requests("turn:")[0].slice(5))
+            compare(payload.Text, "Sửa khi dừng chậm")
+            compare(payload.Edits, targetMsg)
+            verifyRenderedPrompt(chat, "Sửa khi dừng chậm")
+            if (d.activePrompt)
+                compare(findAll(chat, "editedMark", true).length, 1, "latest active prompt must get Đã sửa mark")
+            compare(find(chat, "aiEditStrip", true), null)
+            compare(c.text, "Nháp riêng")
+        }
+
+        // 18. Safety races while waiting for delayed cancel: no auto-send if draft changes,
+        //     edit target changes, editing is canceled, view/chat changes, queued items would be
+        //     overtaken, or stream ends non-ready. Always preserve draft.
+        function test_delayed_cancel_safety_races_data() {
+            return [
+                { tag: "draft-changed" },
+                { tag: "target-changed" },
+                { tag: "edit-canceled-button" },
+                { tag: "edit-canceled-escape" },
+                { tag: "chat-changed" },
+                { tag: "queue-arrived" },
+                { tag: "queue-already-present" },
+                { tag: "ended-interrupted" },
+                { tag: "stop-failed-desktop-idle" },
+                { tag: "stop-failed-slow-bypass" }
+            ]
+        }
+        function test_delayed_cancel_safety_races(d) {
+            failOnWarning(/Binding loop|TypeError|ReferenceError/)
+            scene.desktopMode = true
+            scene.delayedCancel = true
+            scene.startAnswering("turnA", "Câu A")
+            scene.streamText = "Đang trả lời..."
+            const chat = loadTab(366, 350, false)
+            const c = composerOf(chat)
+
+            if (d.tag === "queue-already-present") {
+                c.forceActiveFocus()
+                c.text = "Tin chờ trước"
+                keyClick(Qt.Key_Return)
+                tryVerify(() => !chat.pending && findAll(chat, "queuedMessage", true).length === 1, 1500)
+            }
+
+            c.text = "Nháp ban đầu"
+            clickPencil(chat, 0)
+            tryVerify(() => !chat.pending && chat.editSynced && find(chat, "aiEditStrip", true) !== null, 1500)
+            c.forceActiveFocus()
+            c.text = "Sửa gốc"
+
+            if (d.tag === "stop-failed-slow-bypass") {
+                scene.holdWhen = r => r.indexOf("poll:") === 0
+                chat.pollNow()
+                tryVerify(() => chat.pending && scene.held.length === 1, 1000)
+                verify(chat.enqueue("find:a"))
+                scene.override = r => r === "cancel" ? { error: "com.macosglass.IslandAI1.Error.InvalidAction" } : undefined
+                scene.sent = []
+                keyClick(Qt.Key_Return)
+                scene.holdWhen = null; scene.flushHeld()
+                tryVerify(() => !chat.pending && requests("cancel").length === 1, 1500)
+                scene.override = null
+                compare(chat.stopQueued, false, "failed slow-bypass cancel must clear stopQueued")
+                scene.finishDelayedCancel("ready", "[Đã dừng.]")
+                chat.pollNow(); tryVerify(() => !chat.pending, 1500); wait(80)
+                compare(requests("turn:").length, 0, "failed slow-bypass cancel must not stale auto-send")
+                compare(c.text, "Sửa gốc"); return
+            }
+
+            scene.sent = []
+            keyClick(Qt.Key_Return)
+            if (d.tag === "queue-already-present") {
+                wait(60)
+                tryVerify(() => !chat.pending, 1000)
+                compare(requests("turn:").length, 0, "must not overtake existing queued item")
+                compare(requests("queue:").length, 0)
+                compare(requests("queue-send").length, 0)
+                scene.finishDelayedCancel("ready", "[Đã dừng.]")
+                chat.pollNow()
+                tryVerify(() => !chat.pending && chat.phase === "ready", 1500)
+                wait(100)
+                compare(requests("turn:").length, 0, "must not auto-send edited turn ahead of held queue")
+                compare(requests("queue-send").length, 0)
+                compare(c.text, "Sửa gốc", "edited draft must be preserved")
+                compare(chat.editSynced, true)
+                compare(findAll(chat, "queuedMessage", true).length, 1)
+                return
+            }
+
+            tryVerify(() => !chat.pending && requests("cancel").length === 1, 1500)
+            compare(chat.phase, "streaming")
+            compare(requests("turn:").length, 0)
+
+            if (d.tag === "draft-changed") {
+                c.forceActiveFocus()
+                c.insert(c.text.length, " thêm")
+                compare(c.text, "Sửa gốc thêm")
+            } else if (d.tag === "target-changed") {
+                // Switch edit target to the second user message ("Câu A") while cancel is pending.
+                clickPencil(chat, 1)
+                tryVerify(() => !chat.pending && chat.editingMessage !== 2 && chat.editSynced, 1500)
+                compare(c.text, "Câu A")
+            } else if (d.tag === "edit-canceled-button") {
+                const cancelEditBtn = findEditAction(chat, "Hủy sửa")
+                verify(cancelEditBtn !== null && cancelEditBtn.enabled, "Hủy sửa must stay usable while cancel is pending")
+                mouseClick(cancelEditBtn)
+                tryVerify(() => !chat.pending && find(chat, "aiEditStrip", true) === null, 1500)
+                compare(c.text, "Nháp ban đầu")
+            } else if (d.tag === "edit-canceled-escape") {
+                c.forceActiveFocus()
+                keyClick(Qt.Key_Escape)
+                tryVerify(() => !chat.pending && find(chat, "aiEditStrip", true) === null, 1500)
+                compare(c.text, "Nháp ban đầu")
+            } else if (d.tag === "chat-changed") {
+                verify(chat.openChat(scene.otherChatId))
+                tryVerify(() => !chat.pending && chat.viewedChat === scene.otherChatId, 1500)
+            } else if (d.tag === "queue-arrived") {
+                scene.queueMsgs = [{ token: "otherQ", text: "Tin chờ đến sau", items: [] }]
+                scene.queueChat = scene.chatId
+                scene.queueView = scene.viewNo
+                scene.queueDirty = true
+            } else if (d.tag === "ended-interrupted") {
+                scene.finishDelayedCancel("interrupted", "Lượt bị ngắt.")
+                chat.pollNow()
+                tryVerify(() => !chat.pending && chat.phase === "interrupted", 1500)
+                wait(80)
+                compare(requests("turn:").length, 0, "must not auto-send on interrupted state")
+                compare(c.text, "Sửa gốc")
+                // Later recovery to ready must NOT revive the stale pending auto-resend.
+                scene.brokerState = "ready"
+                chat.pollNow()
+                tryVerify(() => !chat.pending && chat.phase === "ready", 1500)
+                wait(100)
+                compare(requests("turn:").length, 0, "stale pending resend must stay disarmed after non-ready state")
+                compare(c.text, "Sửa gốc")
+                return
+            } else if (d.tag === "stop-failed-desktop-idle") {
+                // Desktop supervisor failWrite/worker loss ends live turn in State:"idle" + error notice.
+                scene.streamText = ""; scene.brokerState = "idle"; scene.liveChatId = ""
+                scene.blocks = scene.blocks.concat([
+                    { ID: scene.nextBlockId++, Conversation: 1, Role: "assistant", Kind: "text", Text: "Phần ngắt", Message: scene.nextMsgId++, Status: "interrupted" },
+                    { ID: scene.nextBlockId++, Conversation: 1, Role: "notice", Kind: "error", Text: "Câu trả lời bị ngắt. Tin nhắn không tự gửi lại." }
+                ])
+                const pollsBefore = requests("poll:").length
+                chat.pollNow(); tryVerify(() => !chat.pending && requests("poll:").length > pollsBefore, 1500); wait(80)
+                compare(requests("turn:").length, 0, "desktop worker-loss idle/error-notice must not auto-send")
+                compare(c.text, "Sửa gốc"); return
+            }
+
+            scene.finishDelayedCancel("ready", "[Đã dừng.]")
+            chat.pollNow()
+            tryVerify(() => !chat.pending && chat.phase === "ready", 1500)
+            wait(100)
+            chat.pollNow()
+            tryVerify(() => !chat.pending, 1000)
+
+            compare(requests("turn:").length, 0, d.tag + ": must not auto-send after race")
+            compare(requests("queue:").length, 0)
+            compare(requests("queue-send").length, 0)
+
+            if (d.tag === "draft-changed") {
+                compare(c.text, "Sửa gốc thêm", "modified draft must be preserved")
+                compare(chat.editSynced, true)
+                compare(chat.editingMessage, 2)
+            } else if (d.tag === "target-changed") {
+                compare(c.text, "Câu A", "new target text must be preserved")
+                compare(chat.editSynced, true)
+                verify(chat.editingMessage !== 2)
+            } else if (d.tag === "edit-canceled-button" || d.tag === "edit-canceled-escape") {
+                compare(c.text, "Nháp ban đầu", "restored draft must stay untouched")
+                compare(find(chat, "aiEditStrip", true), null)
+            } else if (d.tag === "chat-changed") {
+                compare(c.text, "", "other chat must not receive edited text")
+                compare(AiDraft.get("a".repeat(32)).text, "Nháp ban đầu")
+                verify(chat.openChat("a".repeat(32)))
+                tryVerify(() => !chat.pending && chat.viewedChat === "a".repeat(32), 1500)
+                wait(80)
+                compare(requests("turn:").length, 0, "returning to original chat must not revive stale resend")
+            } else if (d.tag === "queue-arrived") {
+                compare(c.text, "Sửa gốc", "edited draft must be preserved when queue would be overtaken")
+                compare(chat.editSynced, true)
+                compare(chat.queueHeld, true)
+                compare(findAll(chat, "queuedMessage", true).length, 1)
+            }
+        }
+
+        // 19. Honor existing guards during streaming edit resend: IME composition,
+        //     no auto-sharing (consent & secret), and waitingElsewhere.
+        function test_streaming_edit_guards_ime_and_no_auto_share() {
+            failOnWarning(/Binding loop|TypeError|ReferenceError/)
+            // (a) IME: changing underlined word before commit cancels neither stream nor sends;
+            //     clean IME commit sends ONE cancel then ONE edited turn;
+            //     starting IME composition while waiting for delayed cancel suppresses auto-send.
+            scene.desktopMode = true
+            scene.delayedCancel = true
+            scene.startAnswering("turnA", "Câu A")
+            let chat = loadTab(366, 350, false)
+            let c = composerOf(chat)
+
+            clickPencil(chat, 0)
+            tryVerify(() => !chat.pending && chat.editSynced && find(chat, "aiEditStrip", true) !== null, 1500)
+            let ime = installInput(chat, c, true, false)
+            scene.sent = []
+            keyClick(Qt.Key_Return)
+            compare(ime.commits, 1)
+            compare(requests("cancel").length, 0, "must wait for IME commit before cancelling stream")
+            compare(requests("turn:").length, 0)
+            ime.preeditText = "chào bạn"
+            c.insert(4, ime.preeditText)
+            ime.preeditText = ""
+            wait(180)
+            compare(requests("cancel").length, 0, "changed IME word must not trigger cancel")
+            compare(requests("turn:").length, 0)
+            compare(c.text, "xin chào bạn nhé")
+
+            // Clean synchronous IME commit triggers cancel, then sends once ready.
+            ime = installInput(chat, c, true, true)
+            scene.sent = []
+            keyClick(Qt.Key_Return)
+            tryVerify(() => !chat.pending && requests("cancel").length === 1, 1500)
+            compare(c.text, "xin chào nhé")
+            compare(requests("turn:").length, 0)
+            scene.finishDelayedCancel("ready", "[Đã dừng.]")
+            tryVerify(() => !chat.pending && requests("turn:").length === 1, 2000)
+            const imePayload = JSON.parse(requests("turn:")[0].slice(5))
+            compare(imePayload.Text, "xin chào nhé")
+            compare(imePayload.Edits, 2)
+
+            // Composing started while waiting for delayed cancel blocks auto-send.
+            tab.source = ""
+            wait(0)
+            AiDraft.clear()
+            scene.resetBroker()
+            scene.desktopMode = true
+            scene.delayedCancel = true
+            scene.startAnswering("turnA", "Câu A")
+            chat = loadTab(366, 350, false)
+            c = composerOf(chat)
+            clickPencil(chat, 0)
+            tryVerify(() => !chat.pending && chat.editSynced && find(chat, "aiEditStrip", true) !== null, 1500)
+            c.forceActiveFocus()
+            c.text = "Sửa chờ IME"
+            scene.sent = []
+            keyClick(Qt.Key_Return)
+            tryVerify(() => !chat.pending && requests("cancel").length === 1, 1500)
+            ime = inputEvents.createObject(chat, { editor: c })
+            chat.composerInput = ime
+            ime.preeditText = "gõ"
+            compare(chat.composing, true)
+            scene.finishDelayedCancel("ready", "[Đã dừng.]")
+            chat.pollNow()
+            tryVerify(() => !chat.pending && chat.phase === "ready", 1500)
+            wait(80)
+            compare(requests("turn:").length, 0, "must not auto-send while IME is composing")
+            c.insert(c.text.length, " gõ")
+            ime.preeditText = ""
+            wait(80)
+            compare(requests("turn:").length, 0, "committing new IME word must not trigger stale auto-send")
+            compare(c.text, "Sửa chờ IME gõ")
+
+            // (b) No auto-sharing: ConsentRequired and SecretWarning are never bypassed or auto-accepted.
+            for (const mode of ["consent", "secret"]) {
+                tab.source = ""
+                wait(0)
+                AiDraft.clear()
+                scene.resetBroker()
+                scene.desktopMode = true
+                scene.delayedCancel = true
+                scene.shareAccepted = mode !== "consent"
+                scene.startAnswering("turnA", "Câu A")
+                chat = loadTab(366, 350, false)
+                c = composerOf(chat)
+
+                clickPencil(chat, 0)
+                tryVerify(() => !chat.pending && chat.editSynced && find(chat, "aiEditStrip", true) !== null, 1500)
+                scene.staged = [scene.makeItem("f-" + mode, mode === "secret" ? "secret.env" : "doc.txt", mode === "secret" ? "secret" : "")]
+                chat.pollNow()
+                tryVerify(() => !chat.pending && chat.stagedCount === 1, 1500)
+
+                c.forceActiveFocus()
+                c.text = "Sửa kèm tệp " + mode
+                const blocksBefore = scene.blocks.length
+                scene.sent = []
+                const resendBtn = findEditAction(chat, "Gửi lại")
+                verify(resendBtn !== null && resendBtn.enabled)
+                mouseClick(resendBtn)
+                tryVerify(() => !chat.pending, 1500)
+                if (requests("cancel").length > 0) {
+                    scene.finishDelayedCancel("ready", "[Đã dừng.]")
+                    chat.pollNow()
+                    tryVerify(() => !chat.pending && chat.phase === "ready", 1500)
+                }
+                wait(120)
+                tryVerify(() => !chat.pending, 1000)
+
+                compare(requests("share-accept").length, 0, mode + ": must never auto-accept file sharing")
+                for (const r of requests("turn:"))
+                    compare(JSON.parse(r.slice(5)).Confirm, false, mode + ": must never auto-confirm secret")
+                compare(scene.blocks.filter(b => b.Text === "Sửa kèm tệp " + mode).length, 0,
+                    mode + ": must not commit turn without explicit user confirmation")
+                verify(chat.shareNoticeMode === mode || requests("turn:").length === 0,
+                    mode + ": must ask user or refuse auto-send without sharing")
+                if (chat.shareNoticeOpen) {
+                    chat.closeShareNotice(true, false)
+                    compare(chat.shareNoticeOpen, false)
+                }
+                compare(c.text, "Sửa kèm tệp " + mode, mode + ": draft preserved")
+                compare(chat.editSynced, true)
+                compare(requests("share-accept").length, 0)
+                verify(scene.blocks.length <= blocksBefore + 1)
+            }
+
+            // (c) waitingElsewhere guard: streaming in another chat must not be cancelled by edit here.
+            tab.source = ""
+            wait(0)
+            AiDraft.clear()
+            scene.resetBroker()
+            scene.desktopMode = true
+            scene.brokerState = "streaming"
+            scene.liveChatId = scene.otherChatId
+            scene.turnStatus = { Token: "otherTurn", State: "sent" }
+            chat = loadTab(366, 350, false)
+            c = composerOf(chat)
+            compare(chat.waitingElsewhere, true)
+            clickPencil(chat, 0)
+            tryVerify(() => !chat.pending && chat.editSynced && find(chat, "aiEditStrip", true) !== null, 1500)
+            c.forceActiveFocus()
+            c.text = "Sửa khi cuộc khác chạy"
+            scene.sent = []
+            keyClick(Qt.Key_Return)
+            wait(60)
+            compare(requests("cancel").length, 0, "must not silently cancel another conversation's stream")
+            compare(requests("turn:").length, 0)
+            compare(c.text, "Sửa khi cuộc khác chạy")
+        }
+
+        // 20. Clear distinction between "Hủy sửa" (cancel editing) and "Dừng" (stop stream):
+        //     desktop shows visible text action "Dừng" in addition to round Stop while thinking or
+        //     streaming (idle, editing, and typing next queued message), clicks prove cancel with
+        //     no turn and queue held, and layout has no overlap at 366x350 and 600x472.
+        function test_desktop_stop_text_action_and_edit_label_distinction_data() {
+            return [
+                { tag: "366-light-thinking-nomic", w: 366, h: 350, dark: false, mode: "thinking", mic: false },
+                { tag: "366-dark-streaming-mic", w: 366, h: 350, dark: true, mode: "streaming", mic: true },
+                { tag: "600-light-streaming-mic", w: 600, h: 472, dark: false, mode: "streaming", mic: true },
+                { tag: "600-dark-thinking-nomic", w: 600, h: 472, dark: true, mode: "thinking", mic: false }
+            ]
+        }
+        function test_desktop_stop_text_action_and_edit_label_distinction(d) {
+            failOnWarning(/Binding loop|TypeError|ReferenceError/)
+            scene.desktopMode = true
+            scene.canRecordServer = d.mic
+            scene.startAnswering("turnA", "Câu A")
+            if (d.mode === "streaming")
+                scene.streamText = "Đang viết câu trả lời..."
+            const chat = loadTab(d.w, d.h, d.dark)
+            const c = composerOf(chat)
+            const panel = panelOf(chat)
+            compare(chat.desktop, true)
+            if (d.mode === "thinking")
+                compare(panel.thinking, true)
+            else
+                verify(!panel.thinking && panel.tailCount > 0)
+
+            // Queue one message so every stop check also proves the queue stays held.
+            c.forceActiveFocus()
+            c.text = "Tin chờ 1"
+            keyClick(Qt.Key_Return)
+            tryVerify(() => !chat.pending && findAll(chat, "queuedMessage", true).length === 1, 1500)
+            compare(c.text, "")
+            waitForPolish(chat)
+
+            // (1) Idle composer while thinking/streaming: round Stop AND visible text action "Dừng".
+            let sendBtn = find(chat, "aiSend", true)
+            compare(sendBtn.showStopButton, true, d.tag + ": round Stop must stay available")
+            compare(sendBtn.Accessible.name, "Dừng trả lời")
+            let stopText = findStopTextAction(chat)
+            verify(stopText !== null && stopText.enabled, d.tag + ": visible text action Dừng required on desktop")
+            verify(stopText !== sendBtn, d.tag + ": text action Dừng must be distinct from round Stop")
+            const statusStrip1 = find(chat, "aiStatusStrip", true)
+            const locked1 = verifyDesktopReviewLocked(chat, d.tag + "-idle-review")
+            verify(find(chat, "aiModelName", true).width >= 40, d.tag + "-idle: aiModelName keeps usable width")
+            verifyNoOverlap(chat, [
+                find(chat, "aiAttach", true),
+                find(chat, "aiModelChip", true),
+                locked1,
+                find(chat, "aiMic", true),
+                sendBtn,
+                stopText,
+                statusStrip1 ? find(statusStrip1, "aiStripText", true) : null,
+                find(chat, "aiScopeMachine", true),
+                find(chat, "aiScopeProject", true),
+                find(chat, "aiScopeRemote", true)
+            ], d.tag + "-idle")
+            verify(find(chat, "aiComposer", true).height >= (d.w === 366 ? 76 : 80), d.tag + ": composer must stay whole")
+            verify(panel.height > 0, d.tag + ": transcript panel must keep height")
+
+            // Click "Dừng" -> proves cancel, no turn, queue remains held, and "Dừng" disappears on ready.
+            waitSwapGuard(chat)
+            scene.sent = []
+            mouseClick(stopText)
+            tryVerify(() => !chat.pending && chat.phase === "ready" && requests("cancel").length === 1, 1500)
+            compare(requests("turn:").length, 0)
+            compare(requests("queue:").length, 0)
+            compare(requests("queue-send").length, 0)
+            compare(chat.queueHeld, true, d.tag + ": clicking Dừng must leave queue held")
+            compare(findAll(chat, "queuedMessage", true).length, 1)
+            verify(textsIn(findAll(chat, "queuedMessage", true)[0]).indexOf("Chưa gửi") !== -1)
+            waitForPolish(chat)
+            compare(findStopTextAction(chat), null, d.tag + ": Dừng text action must hide when ready")
+
+            // (2) While editing during thinking/streaming: "Hủy sửa" vs "Gửi lại" vs "Dừng" + round Stop.
+            scene.queueHeld = false
+            scene.queueDirty = true
+            scene.startAnswering("turnB", "Câu B")
+            if (d.mode === "streaming")
+                scene.streamText = "Đang viết tiếp..."
+            chat.pollNow()
+            tryVerify(() => !chat.pending && chat.phase === "streaming", 1500)
+            c.text = "Nháp riêng"
+            clickPencil(chat, 0)
+            tryVerify(() => !chat.pending && chat.editSynced && find(chat, "aiEditStrip", true) !== null, 1500)
+            c.forceActiveFocus()
+            c.text = "Đang sửa tin"
+            waitForPolish(chat)
+
+            const editStrip = find(chat, "aiEditStrip", true)
+            const cancelEditBtn = findEditAction(chat, "Hủy sửa")
+            const resendBtn = findEditAction(chat, "Gửi lại")
+            sendBtn = find(chat, "aiSend", true)
+            stopText = findStopTextAction(chat)
+            verify(cancelEditBtn !== null && cancelEditBtn.enabled, d.tag + ": edit strip must show Hủy sửa")
+            compare(findEditAction(chat, "Hủy"), null, d.tag + ": edit strip must not show ambiguous Hủy")
+            verify(resendBtn !== null && resendBtn.enabled, d.tag + ": edit strip must show Gửi lại")
+            compare(sendBtn.showStopButton, true, d.tag + ": round Stop stays available while editing")
+            verify(stopText !== null && stopText.enabled, d.tag + ": visible text action Dừng required while editing")
+            verify(stopText !== cancelEditBtn && stopText !== resendBtn && stopText !== sendBtn)
+
+            const statusStrip2 = find(chat, "aiStatusStrip", true)
+            const locked2 = verifyDesktopReviewLocked(chat, d.tag + "-editing-review")
+            verify(find(chat, "aiModelName", true).width >= 40, d.tag + "-editing: aiModelName keeps usable width")
+            verifyNoOverlap(chat, [
+                find(editStrip, "aiStripText", true),
+                cancelEditBtn,
+                resendBtn,
+                stopText,
+                statusStrip2 ? find(statusStrip2, "aiStripText", true) : null,
+                find(chat, "aiAttach", true),
+                find(chat, "aiModelChip", true),
+                locked2,
+                find(chat, "aiMic", true),
+                sendBtn,
+                find(chat, "aiScopeMachine", true),
+                find(chat, "aiScopeProject", true),
+                find(chat, "aiScopeRemote", true)
+            ], d.tag + "-editing")
+            verify(find(chat, "aiComposer", true).height >= (d.w === 366 ? 76 : 80), d.tag + ": composer stays whole while editing")
+            verify(panel.height > 0, d.tag + ": panel keeps height while editing")
+
+            // Clicking "Hủy sửa" cancels editing ONLY — never cancels the stream.
+            scene.sent = []
+            mouseClick(cancelEditBtn)
+            tryVerify(() => !chat.pending && find(chat, "aiEditStrip", true) === null, 1500)
+            compare(requests("edit-end").length, 1)
+            compare(requests("cancel").length, 0, d.tag + ": Hủy sửa must never stop the stream")
+            compare(requests("turn:").length, 0)
+            compare(chat.phase, "streaming")
+            compare(c.text, "Nháp riêng")
+
+            // Reopen edit and click "Dừng" -> stops stream, keeps edit open & draft intact, holds queue.
+            clickPencil(chat, 0)
+            tryVerify(() => !chat.pending && chat.editSynced && find(chat, "aiEditStrip", true) !== null, 1500)
+            c.forceActiveFocus()
+            c.text = "Giữ bản sửa khi dừng"
+            waitForPolish(chat)
+            waitSwapGuard(chat)
+            scene.sent = []
+            stopText = findStopTextAction(chat)
+            verify(stopText !== null && stopText.enabled)
+            mouseClick(stopText)
+            tryVerify(() => !chat.pending && chat.phase === "ready" && requests("cancel").length === 1, 1500)
+            compare(requests("turn:").length, 0)
+            compare(requests("edit-end").length, 0, d.tag + ": Dừng must not cancel editing")
+            compare(requests("queue-send").length, 0)
+            compare(chat.editSynced, true)
+            compare(c.text, "Giữ bản sửa khi dừng")
+            compare(chat.queueHeld, true)
+            compare(findAll(chat, "queuedMessage", true).length, 1)
+
+            // Leave edit for state (3).
+            mouseClick(findEditAction(chat, "Hủy sửa"))
+            tryVerify(() => !chat.pending && find(chat, "aiEditStrip", true) === null, 1500)
+
+            // (3) Typing next queued message during thinking/streaming: aiSend (Gửi) + aiStopBeside + visible "Dừng".
+            scene.queueHeld = false
+            scene.queueDirty = true
+            scene.startAnswering("turnC", "Câu C")
+            if (d.mode === "streaming")
+                scene.streamText = "Đang viết phần ba..."
+            chat.pollNow()
+            tryVerify(() => !chat.pending && chat.phase === "streaming", 1500)
+            c.forceActiveFocus()
+            c.text = "Tin sắp xếp hàng"
+            waitForPolish(chat)
+
+            sendBtn = find(chat, "aiSend", true)
+            const stopBeside = find(chat, "aiStopBeside", true)
+            stopText = findStopTextAction(chat)
+            compare(sendBtn.showStopButton, false, d.tag + ": aiSend switches to Send when typing queued message")
+            compare(sendBtn.Accessible.name, "Gửi")
+            compare(sendBtn.enabled, true)
+            verify(stopBeside !== null && stopBeside.enabled, d.tag + ": aiStopBeside stays available")
+            compare(stopBeside.Accessible.name, "Dừng trả lời")
+            verify(stopText !== null && stopText.enabled, d.tag + ": visible text action Dừng required while typing queued message")
+            verify(stopText !== sendBtn && stopText !== stopBeside)
+
+            const statusStrip3 = find(chat, "aiStatusStrip", true)
+            const locked3 = verifyDesktopReviewLocked(chat, d.tag + "-typing-queue-review")
+            verify(find(chat, "aiModelName", true).width >= 40, d.tag + "-typing-queue: aiModelName keeps usable width")
+            verifyNoOverlap(chat, [
+                find(chat, "aiAttach", true),
+                find(chat, "aiModelChip", true),
+                locked3,
+                stopBeside,
+                sendBtn,
+                stopText,
+                statusStrip3 ? find(statusStrip3, "aiStripText", true) : null,
+                find(chat, "aiScopeMachine", true),
+                find(chat, "aiScopeProject", true),
+                find(chat, "aiScopeRemote", true)
+            ], d.tag + "-typing-queue")
+
+            waitSwapGuard(chat)
+            scene.sent = []
+            mouseClick(stopText)
+            tryVerify(() => !chat.pending && chat.phase === "ready" && requests("cancel").length === 1, 1500)
+            compare(requests("turn:").length, 0)
+            compare(requests("queue:").length, 0)
+            compare(requests("queue-send").length, 0)
+            compare(c.text, "Tin sắp xếp hàng", d.tag + ": clicking Dừng must preserve typed queued draft")
+            compare(chat.queueHeld, true)
+            compare(findAll(chat, "queuedMessage", true).length, 1)
+        }
+
+        // 21. Desktop 366px: old-file warning stays unclipped and keyboard Gửi lại keeps focus valid.
+        function test_desktop_366_old_file_warning_and_resend_focus_data() {
+            return [{ tag: "old-file-warning" }, { tag: "keyboard-resend-focus" }]
+        }
+        function test_desktop_366_old_file_warning_and_resend_focus(d) {
+            failOnWarning(/Binding loop|TypeError|ReferenceError/)
+            scene.desktopMode = true; scene.delayedCancel = true
+            scene.startAnswering("turnA", "Câu A"); scene.messageFiles = { 10: true }
+            const chat = loadTab(366, 350, false), c = composerOf(chat)
+            clickPencil(chat, 1)
+            tryVerify(() => !chat.pending && chat.editSynced && find(chat, "aiEditStrip", true) !== null, 1500)
+            waitForPolish(chat)
+            if (d.tag === "old-file-warning") {
+                const strip = find(chat, "aiEditStrip", true), stripText = find(strip, "aiStripText", true)
+                compare(strip.text, "Đang sửa tin đã gửi · tệp cũ không gửi kèm")
+                verify(!stripText.truncated && stripText.paintedWidth <= stripText.width + 1,
+                    "366px edit strip clips old-file warning: width=" + stripText.width + " painted=" + stripText.paintedWidth)
+                return
+            }
+            c.text = "Sửa kèm cảnh báo tệp"
+            const resendBtn = findEditAction(chat, "Gửi lại")
+            verify(resendBtn !== null && resendBtn.enabled)
+            resendBtn.forceActiveFocus(Qt.TabFocusReason); compare(resendBtn.activeFocus, true)
+            keyClick(Qt.Key_Return)
+            tryVerify(() => !chat.pending && requests("cancel").length === 1, 1500); wait(20)
+            const cur = Window.window ? Window.window.activeFocusItem : null
+            verify(cur !== null && cur.enabled && !chat.isAncestorOrSelf(cur),
+                "disabling focused Gửi lại during delayed cancel must restore focus inside chat, got=" + cur)
         }
     }
 }

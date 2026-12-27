@@ -34,7 +34,7 @@ Open it and type. The message goes to the same CLI session, so Gemini knows what
 
 While one conversation is answering, another shows **Gemini đang trả lời ở cuộc khác** with **Quay lại** (go to it) and **Dừng** (stop).
 
-**Đã sửa** (edited) under a message means you sent a [correction](composer.md#edit-a-sent-message) later in the same conversation. The original and its answer stay in the history and in Gemini's context. The mark stays when you reopen the conversation. Archived and read-only conversations have no pencil.
+**Đã sửa** (edited) under a message means you sent a [correction](composer.md#edit-a-sent-message) later in the same conversation. The original and its answer stay in the history and in Gemini's context. On the desktop, **Xem bản cũ** shows the original pair and **Thu gọn** folds it again. Reopening the conversation folds old versions and keeps their marks. Archived and read-only conversations have no pencil.
 
 ## Manage one conversation
 

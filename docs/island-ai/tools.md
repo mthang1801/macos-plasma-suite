@@ -21,7 +21,7 @@ On the desktop, the scope bar sits above the message box. Select **Máy này** (
 
 The bar makes room for blocking messages and for edits in short windows. It also hides at widths of 260 logical pixels or less. In a compact window, attachments can scroll in one row to keep queued messages in reach.
 
-The **Ask Review / Auto** selector is a simulation for the separate trial interface. It grants no permissions.
+The lock beside **Auto / Ask Review** on the desktop means both modes are unavailable in isolated chat. The separate trial interface simulates the selector. Neither grants permission to modify files or run commands.
 
 ## Earlier design proposals
 

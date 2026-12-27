@@ -151,6 +151,7 @@ Item {
                 return []
             return [
                 ("contentItem" in node && node.contentItem) ? [node.contentItem] : null,
+                ("indicator" in node && node.indicator) ? [node.indicator] : null,
                 ("contentData" in node) ? node.contentData : null,
                 ("data" in node) ? node.data : null,
                 ("children" in node) ? node.children : null
@@ -256,7 +257,7 @@ Item {
             if (!node || seen.indexOf(node) !== -1 || node.visible === false)
                 return out
             seen.push(node)
-            if (node.objectName === "aiGlyph" && typeof node.name === "string")
+            if (typeof node.name === "string" && (node.objectName === "aiGlyph" || (node.paths && typeof node.paths === "object")))
                 out.push(node)
             const lists = childLists(node)
             for (let l = 0; l < lists.length; ++l) {
@@ -455,18 +456,132 @@ Item {
                 tag + ": explanation copy must not imply an unlock affordance")
         }
 
+        function desktopReviewControls(chat) {
+            const compBox = findVisible(chat, "aiComposer")
+            const modelChip = compBox ? findVisible(compBox, "aiModelChip") : null
+            if (!modelChip || !modelChip.parent)
+                return []
+            const known = ["aiAttach", "aiModelChip", "aiMic", "aiStopBeside", "aiSend"]
+            const out = []
+            const kids = modelChip.parent.children
+            for (let i = 0; i < kids.length; ++i) {
+                const c = kids[i]
+                if (c && c.visible === true && c.width > 0 && c.height > 0
+                        && known.indexOf(c.objectName) === -1)
+                    out.push(c)
+            }
+            return out
+        }
+
+        function verifyDesktopReviewLocked(chat, tag, checkContrast) {
+            const compBox = findVisible(chat, "aiComposer")
+            const attach = compBox ? findVisible(compBox, "aiAttach") : null
+            const modelChip = compBox ? findVisible(compBox, "aiModelChip") : null
+            const sendBtn = compBox ? findVisible(compBox, "aiSend") : null
+            verify(compBox && attach && modelChip && sendBtn, tag + ": composer tools must be visible")
+
+            const extras = desktopReviewControls(chat)
+            compare(extras.length, 1, tag + ": desktop must show one locked Auto / Ask Review control beside aiModelChip")
+            const ctrl = extras[0]
+
+            compare(ctrl.enabled, false, tag + ": desktop review control must be disabled")
+            compare(ctrl.activeFocusOnTab, false, tag + ": desktop review control must not take Tab focus")
+            if ("focusPolicy" in ctrl)
+                compare(ctrl.focusPolicy, Qt.NoFocus, tag + ": desktop review control must have Qt.NoFocus")
+            if ("popup" in ctrl && ctrl.popup)
+                verify(!ctrl.popup.opened && !ctrl.popup.visible, tag + ": desktop review control must keep menu closed")
+            compare(chat.autoDemo, false, tag + ": desktop must never activate simulated Auto mode")
+
+            verify(hasLockIndicator(ctrl), tag + ": desktop review control must show a visible lock indicator")
+            const texts = collectVisibleTexts(ctrl, [], [])
+            verify(texts.length > 0, tag + ": desktop review control must show a visible label")
+            const combined = texts.map(t => String(t.text).trim()).filter(s => s.length > 0).join(" ")
+            verify(combined !== "Auto" && combined !== "Ask Review",
+                tag + ": desktop review control must not present a single active mode, got '" + combined + "'")
+            if (chat.width >= 442) {
+                verify(combined.indexOf("Auto") !== -1 && combined.indexOf("Ask Review") !== -1,
+                    tag + ": desktop (" + chat.width + "px) must label both Auto and Ask Review, got '" + combined + "'")
+            } else {
+                verify(combined.indexOf("Auto") !== -1 && (combined.indexOf("Ask") !== -1 || combined.indexOf("Review") !== -1),
+                    tag + ": compact desktop label must indicate both choices, got '" + combined + "'")
+            }
+            for (let i = 0; i < texts.length; ++i) {
+                verify(!texts[i].truncated && texts[i].paintedWidth <= texts[i].width + 1,
+                    tag + ": desktop review label must not truncate, got '" + texts[i].text + "'")
+                if (checkContrast) {
+                    const bg = effectiveBg(ctrl, chat.theme.panel)
+                    const c = texts[i].color
+                    const fg = Qt.rgba(c.r, c.g, c.b, (c.a !== undefined ? c.a : 1) * ctrl.opacity)
+                    const ratio = contrast(fg, bg)
+                    verify(ratio >= 4.5, tag + ": desktop review label contrast must be >= 4.5, got " + ratio.toFixed(2))
+                }
+            }
+
+            verify(ctrl.Accessible && ctrl.Accessible.ignored !== true,
+                tag + ": locked desktop review control must remain exposed to assistive tech")
+            const a11yName = ctrl.Accessible && ctrl.Accessible.name ? String(ctrl.Accessible.name) : ""
+            const a11yDesc = ctrl.Accessible && ctrl.Accessible.description ? String(ctrl.Accessible.description) : ""
+            const a11yFull = (a11yName + " " + a11yDesc).trim()
+            verify(a11yName.length > 0, tag + ": locked desktop review control needs non-empty Accessible.name")
+            verify(a11yFull.indexOf("Auto") !== -1 && a11yFull.indexOf("Ask Review") !== -1
+                    && /khóa|chưa hỗ trợ|không hỗ trợ|không khả dụng|cách ly|tắt/i.test(a11yFull),
+                tag + ": accessible text must explain Auto, Ask Review, and unavailable state, got '" + a11yFull + "'")
+
+            const rA = rectIn(attach, compBox)
+            const rMo = rectIn(modelChip, compBox)
+            const rRev = rectIn(ctrl, compBox)
+            const rS = rectIn(sendBtn, compBox)
+            const micBtn = findVisible(compBox, "aiMic")
+            const stopBeside = findVisible(compBox, "aiStopBeside")
+            const rRight = rectIn(stopBeside || micBtn || sendBtn, compBox)
+            verify(rA.r <= rMo.x + 0.5 && rMo.r <= rRev.x + 0.5 && rRev.r <= rRight.x + 0.5 && rS.r <= compBox.width + 0.5,
+                tag + ": attach, model chip, locked review and right buttons must stay ordered without overlap")
+            verify(Math.abs((rRev.y + rRev.h / 2) - (rMo.y + rMo.h / 2)) <= 2 && rRev.y >= -0.5 && rRev.b <= compBox.height + 0.5,
+                tag + ": locked review control must stay aligned inside composer tool row")
+
+            const minModelW = chat.width >= 520 ? 140 : (chat.width >= 442 ? 110 : 76)
+            verify(modelChip.width >= minModelW,
+                tag + ": aiModelChip lost usable width at " + chat.width + "px (got " + modelChip.width + ")")
+            const modelNameLbl = findVisible(modelChip, "aiModelName")
+            verify(modelNameLbl !== null && modelNameLbl.width >= 40 && String(modelNameLbl.text).trim().length > 0,
+                tag + ": aiModelName must keep usable text (>=40px), got w=" + (modelNameLbl ? modelNameLbl.width : -1))
+            if (chat.width >= 544)
+                verify(!modelNameLbl.truncated && modelNameLbl.paintedWidth <= modelNameLbl.width + 1,
+                    tag + ": aiModelName must not truncate at " + chat.width + "px")
+
+            const review = findObj(chat, "aiReviewMode")
+            verify(review !== null, tag + ": expected aiReviewMode object")
+            if (review !== ctrl) {
+                compare(review.visible, false, tag + ": simulated aiReviewMode must stay hidden on desktop")
+                compare(review.enabled, false, tag + ": simulated aiReviewMode must stay disabled on desktop")
+                compare(review.width, 0, tag + ": simulated aiReviewMode must take zero width on desktop")
+                compare(review.activeFocusOnTab, false, tag + ": simulated aiReviewMode must not take Tab focus")
+                compare(review.focusPolicy, Qt.NoFocus, tag + ": simulated aiReviewMode focusPolicy must be Qt.NoFocus")
+                verify(review.Accessible.ignored === true || review.Accessible.role === Accessible.NoRole,
+                    tag + ": hidden aiReviewMode must have no interactive accessible role on desktop")
+                verify(!review.popup.opened && !review.popup.visible, tag + ": simulated aiReviewMode popup must stay closed")
+            }
+            return { ctrl: ctrl, review: review }
+        }
+
         function test_desktop_layout_labels_and_accessibility_data() {
             return [
-                { tag: "366x350-light", w: 366, h: 350, dark: false },
-                { tag: "366x350-dark", w: 366, h: 350, dark: true },
-                { tag: "600x800-light", w: 600, h: 800, dark: false },
-                { tag: "600x800-dark", w: 600, h: 800, dark: true }
+                { tag: "366x350-light", w: 366, h: 350, dark: false, mic: false },
+                { tag: "366x350-dark", w: 366, h: 350, dark: true, mic: true },
+                { tag: "442x350-light", w: 442, h: 350, dark: false, mic: true },
+                { tag: "544x472-dark", w: 544, h: 472, dark: true, mic: true },
+                { tag: "600x800-light", w: 600, h: 800, dark: false, mic: false },
+                { tag: "600x800-dark", w: 600, h: 800, dark: true, mic: true }
             ]
         }
 
         function test_desktop_layout_labels_and_accessibility(data) {
             failOnWarning(/Binding loop|TypeError|ReferenceError/)
-            const chat = loadChat(data.w, data.h, data.dark)
+            const chat = loadChat(data.w, data.h, data.dark, {
+                CanRecord: data.mic,
+                Models: sampleModels,
+                Efforts: sampleEfforts
+            })
             compare(chat.desktop, true)
             compare(chat.phase, "ready")
             compare(chat.note, "")
@@ -493,15 +608,11 @@ Item {
             verify(rBar.b <= rComp.y + 1 && rComp.y - rBar.b <= 16,
                 data.tag + ": aiScopeBar must sit immediately above aiComposer (bar.b=" + rBar.b + ", comp.y=" + rComp.y + ")")
 
-            // Composer usable area and tool row stay intact.
+            // Composer usable area, model chip, locked review control, mic and send stay intact.
             verify(rComp.b <= chat.height + 0.5, data.tag + ": aiComposer must stay inside chat")
             verify(composer.width >= 200 && composer.height >= 20,
                 data.tag + ": composer must keep usable area, got " + composer.width + "x" + composer.height)
-            const rA = rectIn(attach, compBox)
-            const rMo = rectIn(modelChip, compBox)
-            const rS = rectIn(sendBtn, compBox)
-            verify(rA.r <= rMo.x + 0.5 && rMo.r <= rS.x + 0.5 && rS.r <= compBox.width + 0.5,
-                data.tag + ": attach, model chip and send must stay non-overlapping")
+            verifyDesktopReviewLocked(chat, data.tag + "/review", true)
 
             // Three enabled, keyboard-focusable controls on one horizontal row, left-to-right.
             const items = [
@@ -689,7 +800,13 @@ Item {
             compare(chat.desktop, true)
 
             const scope = requireScopeItems(chat)
+            const lockedReview = verifyDesktopReviewLocked(chat, data.tag + "/review", false)
             scene.sent = []
+            mouseClick(lockedReview.ctrl)
+            wait(20)
+            compare(chat.autoDemo, false, data.tag + ": clicking locked review control must stay inert")
+            compare(chat.anyPopupOpen, false, data.tag + ": clicking locked review control must not open a menu")
+            verifyNoRawMetadata([scope.bar, lockedReview.ctrl], data.forbidden, data.tag + "/review")
 
             const checks = [
                 { btn: scope.machine, kind: "machine" },
@@ -716,62 +833,58 @@ Item {
 
         function test_desktop_review_mode_inert() {
             failOnWarning(/Binding loop|TypeError|ReferenceError/)
-            const chat = loadChat(520, 500, true, { Models: sampleModels, Efforts: sampleEfforts })
-            const review = findObj(chat, "aiReviewMode")
-            verify(review !== null, "Expected aiReviewMode object to inspect inert state")
-
-            // Hidden and completely inert on desktop: visibility, width, focus, keyboard, popup, role.
-            compare(review.visible, false, "aiReviewMode must be invisible on desktop")
-            compare(review.enabled, false, "aiReviewMode must be disabled on desktop")
-            compare(review.width, 0, "aiReviewMode must take zero width on desktop")
-            compare(review.activeFocusOnTab, false, "aiReviewMode must not take Tab focus on desktop")
-            compare(review.focusPolicy, Qt.NoFocus, "aiReviewMode focusPolicy must be Qt.NoFocus on desktop")
-            verify(review.Accessible.ignored === true || review.Accessible.role === Accessible.NoRole,
-                "aiReviewMode must have no interactive accessible role on desktop")
-            verify(!review.popup.opened && !review.popup.visible, "aiReviewMode popup must stay closed on desktop")
-            compare(chat.autoDemo, false)
-
-            // No replacement control next to model chip and no visible "Auto"/"Ask Review" in composer.
+            const chat = loadChat(544, 472, true, { Models: sampleModels, Efforts: sampleEfforts })
+            const res = verifyDesktopReviewLocked(chat, "desktop-544", true)
+            const ctrl = res.ctrl
+            const review = res.review
             const compBox = findVisible(chat, "aiComposer")
             const modelChip = findVisible(compBox, "aiModelChip")
-            verify(compBox && modelChip)
-            const toolsRow = modelChip.parent
-            const visibleTools = []
-            for (let i = 0; i < toolsRow.children.length; ++i) {
-                const c = toolsRow.children[i]
-                if (c.visible && c.width > 0 && c.height > 0)
-                    visibleTools.push(c.objectName || "(unnamed)")
-            }
-            compare(visibleTools, ["aiAttach", "aiModelChip", "aiSend"],
-                "No replacement control may appear next to aiModelChip on desktop")
-
-            const composerTexts = collectVisibleTexts(compBox, [], []).map(t => String(t.text)).join(" ")
-            verify(composerTexts.indexOf("Auto") === -1 && composerTexts.indexOf("Ask Review") === -1,
-                "Desktop composer must not display Ask Review or Auto")
-
-            // Tabbing past modelChip goes straight to aiSend and never lands on aiReviewMode.
             const composer = findComposer(chat, [])
             const sendBtn = findVisible(compBox, "aiSend")
-            verify(composer && sendBtn)
+            verify(compBox && modelChip && composer && sendBtn)
+
+            // Pointer click on locked review control never focuses, opens a menu, toggles Auto, or sends.
+            scene.sent = []
+            mouseClick(ctrl)
+            wait(20)
+            compare(ctrl.activeFocus, false, "clicking locked review control must not give focus")
+            compare(chat.anyPopupOpen, false, "clicking locked review control must not open any menu")
+            compare(chat.autoDemo, false, "clicking locked review control must not activate Auto")
+            compare(scene.sent, [], "clicking locked review control must not send D-Bus actions")
+
+            // Tabbing past modelChip skips locked review control and hidden aiReviewMode to aiSend (and Backtab returns).
             composer.text = "Kiểm tra Tab"
             waitLayout(chat)
             modelChip.forceActiveFocus(Qt.TabFocusReason)
             compare(modelChip.activeFocus, true)
             keyClick(Qt.Key_Tab)
             tryCompare(Window.window, "activeFocusItem", sendBtn, 500)
-            verify(!review.activeFocus)
+            verify(!ctrl.activeFocus && !review.activeFocus)
+            keyClick(Qt.Key_Backtab)
+            tryCompare(Window.window, "activeFocusItem", modelChip, 500)
+            verify(!ctrl.activeFocus && !review.activeFocus)
 
-            // Direct activation attempts stay inert on desktop.
+            // Programmatic focus, popup open, click, and activation attempts stay inert on desktop.
+            ctrl.forceActiveFocus(Qt.TabFocusReason)
+            compare(ctrl.activeFocus, false, "disabled locked review control must refuse programmatic focus")
+            review.popup.open()
             review.activated(1)
+            if (ctrl !== review && "popup" in ctrl && ctrl.popup)
+                ctrl.popup.open()
+            if (ctrl !== review && typeof ctrl.clicked === "function")
+                ctrl.clicked()
             wait(20)
-            compare(chat.autoDemo, false, "Hidden review selector must ignore Auto activation on desktop")
-            verify(!review.popup.opened && !review.popup.visible)
+            compare(chat.autoDemo, false, "Desktop review control and hidden selector must ignore Auto activation")
+            compare(review.currentIndex, 0, "Hidden review selector index must remain reset on desktop")
+            verify(!review.popup.opened && !review.popup.visible, "Review popup must stay closed on desktop")
+            compare(chat.anyPopupOpen, false, "No popup may open from desktop review control")
+            compare(scene.sent, [], "No D-Bus action may be sent from desktop review control")
         }
 
         function test_desktop_switch_resets_auto_and_toggles_scope_bar() {
             failOnWarning(/Binding loop|TypeError|ReferenceError/)
             // Start in non-desktop mode: old review selector works and scope bar stays hidden.
-            const chat = loadChat(520, 500, true, {
+            const chat = loadChat(544, 472, true, {
                 Desktop: false,
                 Lazy: false,
                 Unlimited: false,
@@ -785,6 +898,7 @@ Item {
 
             const review = findVisible(chat, "aiReviewMode")
             verify(review !== null, "Non-desktop harness must keep visible aiReviewMode")
+            compare(desktopReviewControls(chat), [review], "Non-desktop must show only aiReviewMode beside model")
             compare(review.displayText, "Ask Review")
             review.forceActiveFocus(Qt.TabFocusReason)
             keyClick(Qt.Key_Down)
@@ -794,7 +908,8 @@ Item {
             keyClick(Qt.Key_Space)
             tryCompare(review.popup, "opened", true, 1000)
 
-            // Switch to desktop on the same View: resets pending Auto mode, closes review popup, shows scope bar.
+            // Switch to desktop on the same View: resets pending Auto mode, closes review popup,
+            // shows scope bar and clearly locked Auto / Ask Review control without stale Auto state.
             scene.world = {
                 State: "ready",
                 Desktop: true,
@@ -812,8 +927,12 @@ Item {
             compare(chat.autoDemo, false, "Switching to desktop must safely reset pending simulated Auto mode")
             compare(review.currentIndex, 0, "Review ComboBox index must reset on desktop")
             verify(!review.popup.opened && !review.popup.visible, "Review popup must close when switching to desktop")
-            compare(review.visible, false, "Review selector must disappear on desktop")
-            compare(review.width, 0)
+            const switched = verifyDesktopReviewLocked(chat, "switch-to-desktop", true)
+            mouseClick(switched.ctrl)
+            review.activated(1)
+            wait(20)
+            compare(chat.autoDemo, false, "Stale non-desktop mode must not re-enable Auto on desktop")
+            compare(chat.anyPopupOpen, false)
             const topNotice = findVisible(chat, "aiTopNoticeText")
             if (topNotice)
                 verify(String(topNotice.text).indexOf("Auto") === -1, "Auto demo hint must clear on desktop")
@@ -824,7 +943,7 @@ Item {
             verify(popup !== null)
             tryVerify(() => isPopupOpen(popup), 1000)
 
-            // Switch back to non-desktop: closes scope popup, hides scope bar, restores non-desktop selector.
+            // Switch back to non-desktop: closes scope popup, hides scope bar and locked control, restores selector.
             scene.world = {
                 State: "ready",
                 Desktop: false,
@@ -842,6 +961,8 @@ Item {
             compare(review.visible, true, "Non-desktop review selector must return when desktop becomes false")
             compare(review.enabled, true)
             verify(review.width > 0)
+            compare(review.displayText, "Ask Review")
+            compare(desktopReviewControls(chat), [review], "Switching off desktop must hide locked review control")
         }
 
         function test_popup_close_triggers_and_menu_coordination() {
@@ -999,6 +1120,8 @@ Item {
                 compare(review.focusPolicy, Qt.NoFocus, tag + ": aiReviewMode must have Qt.NoFocus")
                 verify(review.Accessible.ignored === true || review.Accessible.role === Accessible.NoRole,
                     tag + ": aiReviewMode must have no accessible role")
+                compare(desktopReviewControls(chat).length, 0,
+                    tag + ": offline/initial unknown page must hide desktop review control too")
                 review.popup.open()
                 review.activated(1)
                 wait(20)
@@ -1030,6 +1153,7 @@ Item {
             tryVerify(() => loader.status === Loader.Ready, 2000)
             const hr = findVisible(loader.item, "aiReviewMode")
             verify(hr !== null && hr.enabled && hr.width > 0, "transportEnabled=false must keep aiReviewMode available")
+            compare(desktopReviewControls(loader.item), [hr], "transportEnabled=false must show only aiReviewMode")
             compare(held.length, 0, "transportEnabled=false must not send bus calls")
         }
     }

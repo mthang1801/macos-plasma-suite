@@ -439,6 +439,18 @@ Item {
             return scene.sent.filter(r => r.indexOf(prefix) === 0)
         }
 
+        function findCancelEditAction(chat) {
+            const strip = find(chat, "aiEditStrip", true)
+            if (!strip)
+                return null
+            const actions = findAll(strip, "aiStripAction", true)
+            for (let i = 0; i < actions.length; ++i) {
+                if (actions[i].text === "Hủy sửa")
+                    return actions[i]
+            }
+            return null
+        }
+
         function test_poll_edit_and_older_helper() {
             failOnWarning(/Binding loop|TypeError|ReferenceError/)
             // 1. Current helper: uses poll:edit:, CanEdit stays true across non-poll replies (Rule 1).
@@ -599,8 +611,8 @@ Item {
             // Cancelling afterwards restores both the draft text and the aside file.
             scene.override = null
             scene.turnStatus = null
-            const cancelBtn = find(find(chat, "aiEditStrip", true), "aiStripAction", true)
-            verify(cancelBtn !== null)
+            const cancelBtn = findCancelEditAction(chat)
+            verify(cancelBtn !== null, "edit strip must expose Hủy sửa action")
             mouseClick(cancelBtn)
             tryVerify(() => !chat.pending && find(chat, "aiEditStrip", true) === null, 2000)
             compare(c.text, "Bản nháp ban đầu")
@@ -632,7 +644,8 @@ Item {
             compare(chat.stagedCount, 1)
 
             // Cancel restores first draft and puts aside file before the newly attached file.
-            const cancelBtn = find(find(chat, "aiEditStrip", true), "aiStripAction", true)
+            const cancelBtn = findCancelEditAction(chat)
+            verify(cancelBtn !== null, "edit strip must expose Hủy sửa action")
             mouseClick(cancelBtn)
             tryVerify(() => !chat.pending && find(chat, "aiEditStrip", true) === null, 2000)
             compare(c.text, "Nháp ban đầu")
@@ -774,8 +787,9 @@ Item {
             compare(c.text, "Câu 1")
             compare(c.cursorPosition, c.text.length)
 
-            // Clicking Hủy gives the draft back and keeps focus in the composer.
-            const cancelBtn = find(find(chat, "aiEditStrip", true), "aiStripAction", true)
+            // Clicking Hủy sửa gives the draft back and keeps focus in the composer.
+            const cancelBtn = findCancelEditAction(chat)
+            verify(cancelBtn !== null, "edit strip must expose Hủy sửa action")
             mouseClick(cancelBtn)
             tryVerify(() => !chat.pending && find(chat, "aiEditStrip", true) === null, 2000)
             compare(c.text, "Nháp đang gõ")
@@ -1023,7 +1037,9 @@ Item {
             compare(AiDraft.aside[scene.chatId].text, "xin chào nhé")
             if (d.tag === "cancel") {
                 ime.preeditText = " thêm"
-                mouseClick(find(find(chat, "aiEditStrip"), "aiStripAction"))
+                const cancelBtn = findCancelEditAction(chat)
+                verify(cancelBtn !== null, "edit strip must expose Hủy sửa action")
+                mouseClick(cancelBtn)
             } else {
                 keyClick(Qt.Key_Escape)
             }
@@ -1320,7 +1336,9 @@ Item {
             compare(AiDraft.aside[scene.chatId].text, "Chữ vừa gõ", "composer text must never be lost on reload edit sync")
             verify(find(chat, "aiEditStrip", true) !== null)
             // Cancelling returns the preserved composer text.
-            mouseClick(find(find(chat, "aiEditStrip", true), "aiStripAction", true))
+            const cancelBtn = findCancelEditAction(chat)
+            verify(cancelBtn !== null, "edit strip must expose Hủy sửa action")
+            mouseClick(cancelBtn)
             tryVerify(() => !chat.pending && find(chat, "aiEditStrip", true) === null, 2000)
             compare(c.text, "Chữ vừa gõ")
         }
@@ -1601,7 +1619,8 @@ Item {
             if (d.place === "middle") {
                 keyClick(Qt.Key_Escape)
             } else {
-                const cancelBtn = find(find(chat, "aiEditStrip", true), "aiStripAction", true)
+                const cancelBtn = findCancelEditAction(chat)
+                verify(cancelBtn !== null, "edit strip must expose Hủy sửa action")
                 mouseClick(cancelBtn)
             }
             tryVerify(() => !chat.pending && find(chat, "aiEditStrip", true) === null, 2000)
@@ -1750,7 +1769,9 @@ Item {
             chat.submit()
             compare(requests("turn:").length, 0)
 
-            mouseClick(find(find(chat, "aiEditStrip", true), "aiStripAction", true))
+            const cancelUnsynced = findCancelEditAction(chat)
+            verify(cancelUnsynced !== null, "unsynced edit strip must expose Hủy sửa action")
+            mouseClick(cancelUnsynced)
             tryVerify(() => !chat.pending && find(chat, "aiEditStrip", true) === null, 2000)
             compare(requests("edit-end").length, 1)
             compare(c.text, "chữ mới", "owner text was never put aside and must stay intact")
@@ -1828,9 +1849,11 @@ Item {
             tryVerify(() => !chat.pending, 2000)
             c = composerOf(chat)
             c.text = "chữ mở lại"
-            verify(find(chat, "aiEditStrip", true) !== null, "after opening ends with edit: refused, strip must offer Hủy")
+            verify(find(chat, "aiEditStrip", true) !== null, "after opening ends with edit: refused, strip must offer Hủy sửa")
             compare(find(chat, "aiSend", false).enabled, false)
-            mouseClick(find(find(chat, "aiEditStrip", true), "aiStripAction", true))
+            const cancelRefused = findCancelEditAction(chat)
+            verify(cancelRefused !== null, "refused opening edit strip must expose Hủy sửa action")
+            mouseClick(cancelRefused)
             tryVerify(() => !chat.pending && find(chat, "aiEditStrip", true) === null, 2000)
             compare(c.text, "chữ mở lại")
             compare(find(chat, "aiSend", false).enabled, true)
@@ -2011,8 +2034,8 @@ Item {
             tabB.z = 2
             wait(30)
             waitForPolish(chatB)
-            const cancelB = find(find(chatB, "aiEditStrip", true), "aiStripAction", true)
-            verify(cancelB !== null && cancelB.visible && cancelB.width > 0 && cancelB.height > 0)
+            const cancelB = findCancelEditAction(chatB)
+            verify(cancelB !== null && cancelB.visible && cancelB.width > 0 && cancelB.height > 0, "edit strip in B must expose Hủy sửa")
             scene.sent = []
             mouseClick(cancelB)
             tabB.z = -1
@@ -2600,7 +2623,9 @@ Item {
             scene.holdWhen = req => req === "edit-end"
             wait(20)
             waitForPolish(chat)
-            mouseClick(find(find(chat, "aiEditStrip", true), "aiStripAction", true))
+            const cancelPending = findCancelEditAction(chat)
+            verify(cancelPending !== null, "edit strip must expose Hủy sửa action")
+            mouseClick(cancelPending)
             tryVerify(() => requests("edit-end").length === 1, 1000)
             c.forceActiveFocus()
             compare(c.readOnly, true, "composer must block typing while edit-end is in flight")
@@ -3795,6 +3820,559 @@ Item {
                 tab.source = ""
             }
             compare(stat, { lost: 0, twice: 0, stuck: 0, doubled: 0, differs: 0, helperOnly: 0, tabOnly: 0 }, detail)
+        }
+
+        function isDescendant(item, ancestor) {
+            for (let p = item; p; p = p.parent) {
+                if (p === ancestor)
+                    return true
+            }
+            return false
+        }
+
+        function isShownIn(item, root) {
+            if (!item || item.width <= 0 || item.height <= 0 || (root && !isDescendant(item, root)))
+                return false
+            for (let p = item; p && p !== root; p = p.parent) {
+                if (p.visible === false || p.opacity === 0)
+                    return false
+            }
+            return !root || root.visible !== false
+        }
+
+        function visibleTextsIn(node, root, out, seen) {
+            out = out || []
+            seen = seen || new Set()
+            if (!node || seen.has(node) || node.visible === false || node.opacity === 0)
+                return out
+            seen.add(node)
+            const r = root || node
+            if (node.text !== undefined && typeof node.text === "string" && node.text.length > 0
+                    && (node.textFormat !== undefined || node.cursorPosition !== undefined)
+                    && isShownIn(node, r)) {
+                out.push(node.text)
+            }
+            const lists = [node.children, node.data, node.contentItem ? [node.contentItem] : null]
+            for (const list of lists) {
+                if (!list)
+                    continue
+                for (let i = 0; i < list.length; ++i)
+                    visibleTextsIn(list[i], r, out, seen)
+            }
+            return out
+        }
+
+        function findToggle(root, label) {
+            const seen = new Set()
+            const stack = [root]
+            while (stack.length > 0) {
+                const cur = stack.pop()
+                if (!cur || seen.has(cur) || cur.visible === false || cur.opacity === 0)
+                    continue
+                seen.add(cur)
+                if (typeof cur.clicked === "function" && cur.enabled !== false && isShownIn(cur, root)) {
+                    if (cur.text === label || visibleTextsIn(cur, cur).indexOf(label) !== -1)
+                        return cur
+                }
+                const lists = [cur.children, cur.data, cur.contentItem ? [cur.contentItem] : null]
+                for (const list of lists) {
+                    if (!list)
+                        continue
+                    for (let i = 0; i < list.length; ++i)
+                        stack.push(list[i])
+                }
+            }
+            return null
+        }
+
+        function clickPencilAtRow(chat, rowIdx) {
+            const list = find(chat, "transcript", false)
+            list.positionViewAtIndex(rowIdx, ListView.Center)
+            list.forceLayout()
+            waitForPolish(chat)
+            const row = list.itemAtIndex(rowIdx)
+            verify(row !== null, "row " + rowIdx + " must exist")
+            const bubble = find(row, "userBubble", true)
+            verify(bubble !== null, "row " + rowIdx + " must have visible userBubble")
+            mouseMove(scene, 0, 0)
+            waitForPolish(chat)
+            mouseMove(bubble, Math.floor(bubble.width / 2), Math.floor(bubble.height / 2))
+            tryVerify(() => findAll(row, "editMessage", true).length === 1, 500)
+            mouseClick(findAll(row, "editMessage", true)[0])
+        }
+
+        function verifyRowsFolded(list, hiddenIndices, prevVisIdx, nextVisIdx, tag) {
+            list.forceLayout()
+            waitForPolish(list)
+            for (let i = 0; i < hiddenIndices.length; ++i) {
+                const idx = hiddenIndices[i]
+                const del = list.itemAtIndex(idx)
+                if (del) {
+                    verify(!del.visible && del.height <= 0.5,
+                        tag + ": hidden row " + idx + " must have !visible and height 0 (visible=" + del.visible + " h=" + del.height + ")")
+                    compare(visibleTextsIn(del, del).length, 0, tag + ": hidden row " + idx + " must render no text")
+                }
+            }
+            if (prevVisIdx >= 0 && nextVisIdx >= 0) {
+                const prevDel = list.itemAtIndex(prevVisIdx)
+                const nextDel = list.itemAtIndex(nextVisIdx)
+                verify(prevDel !== null && prevDel.visible && prevDel.height > 0, tag + ": prev visible row " + prevVisIdx + " missing")
+                verify(nextDel !== null && nextDel.visible && nextDel.height > 0, tag + ": next visible row " + nextVisIdx + " missing")
+                verify(Math.abs(nextDel.y - (prevDel.y + prevDel.height)) <= 0.5,
+                    tag + ": blank row gap between " + prevVisIdx + " and " + nextVisIdx
+                    + " (prevEnd=" + (prevDel.y + prevDel.height) + " nextY=" + nextDel.y + ")")
+            }
+        }
+
+        // Desktop auto-fold on incremental Edits (all assistant display formats + adjacent pair),
+        // pointer expand/collapse, old-pencil access, and non-desktop preservation.
+        function test_desktop_edit_fold_incremental_and_non_desktop_preserve_data() {
+            return [
+                { tag: "desktop-366", desktop: true, w: 366, h: 350 },
+                { tag: "non-desktop", desktop: false, w: 366, h: 350 }
+            ]
+        }
+
+        function test_desktop_edit_fold_incremental_and_non_desktop_preserve(d) {
+            failOnWarning(/Binding loop|TypeError|ReferenceError/)
+            scene.desktopMode = d.desktop
+            scene.blocks = [
+                { ID: 2, Conversation: 1, Role: "user", Kind: "text", Text: "Câu cũ đầu", Message: 2, Editable: true },
+                { ID: 3, Conversation: 1, Role: "assistant", Kind: "heading", Text: "Tiêu đề cũ", Message: 3 },
+                { ID: 3, Conversation: 1, Role: "assistant", Kind: "text", Text: "Đoạn trả lời cũ", Message: 3 },
+                { ID: 3, Conversation: 1, Role: "assistant", Kind: "list", Text: "Mục danh sách cũ", Message: 3 },
+                { ID: 3, Conversation: 1, Role: "assistant", Kind: "code", Language: "js", Text: "const oldCode = 1", Message: 3 },
+                { ID: 3, Conversation: 1, Role: "assistant", Kind: "diff", Text: "-oldLine\n+newLine", Message: 3 },
+                { ID: 3, Conversation: 1, Role: "assistant", Kind: "table", Text: "| Cột | Giá trị |\n| --- | --- |\n| cũ | 42 |", Message: 3, Status: "done" },
+                { ID: 4, Conversation: 1, Role: "user", Kind: "text", Text: "Câu kế bên", Message: 4, Editable: true },
+                { ID: 5, Conversation: 1, Role: "assistant", Kind: "text", Text: "Trả lời kế bên", Message: 5, Status: "done" }
+            ]
+            scene.messageTexts = { 2: "Câu cũ đầu", 4: "Câu kế bên" }
+            const origSnapshot = scene.blocks.slice(0, 7).map(b => b.Text)
+
+            const chat = loadTab(d.w, d.h, false)
+            const panel = panelOf(chat)
+            const list = find(chat, "transcript", false)
+            const c = composerOf(chat)
+
+            // Real user edit on message 2 via hover-pencil + Return; broker accepts with Edits: 2 and answers.
+            clickPencilAtRow(chat, 0)
+            tryVerify(() => !chat.pending && chat.editSynced && find(chat, "aiEditStrip", true) !== null, 2000)
+            c.forceActiveFocus()
+            c.text = "Câu đầu bản sửa"
+            keyClick(Qt.Key_Return)
+            tryVerify(() => !chat.pending && !chat.turnUnsettled && panel.blockCount === 10, 2000)
+            scene.blocks = scene.blocks.concat([
+                { ID: scene.nextBlockId++, Conversation: 1, Role: "assistant", Kind: "text", Text: "Trả lời mới sau sửa", Message: scene.nextMsgId++, Status: "done" }
+            ])
+            chat.pollNow()
+            tryVerify(() => !chat.pending && panel.blockCount === 11, 2000)
+            settleLayout(chat)
+
+            // Stored data and model text remain intact (no deletion or rewrite).
+            for (let i = 0; i < origSnapshot.length; ++i) {
+                compare(scene.blocks[i].Text, origSnapshot[i], d.tag + ": stored block " + i + " must stay unchanged")
+                compare(list.model.get(i).body, origSnapshot[i], d.tag + ": model block " + i + " must stay unchanged")
+            }
+
+            // Inspect original pair at top of transcript.
+            list.positionViewAtIndex(0, ListView.Beginning)
+            list.forceLayout()
+            waitForPolish(chat)
+            const row0 = list.itemAtIndex(0)
+            verify(row0 !== null && row0.visible, d.tag + ": original user row must remain materialized")
+            const bubble0 = find(row0, "userBubble", true)
+            const mark0 = find(row0, "editedMark", true)
+            verify(bubble0 !== null && bubble0.height > 0, d.tag + ": userBubble must remain visible")
+            verify(mark0 !== null && mark0.text === "Đã sửa", d.tag + ": editedMark must remain visible")
+            verify(mark0.mapToItem(bubble0, 0, 0).y >= bubble0.height, d.tag + ": editedMark must sit below userBubble")
+
+            if (!d.desktop) {
+                // Non-desktop preserves full unfolded original question and answer, with no fold toggle.
+                compare(findToggle(panel, "Xem bản cũ"), null, "non-desktop must not fold edited messages")
+                compare(findToggle(panel, "Thu gọn"), null)
+                verify(visibleTextsIn(bubble0, bubble0).indexOf("Câu cũ đầu") !== -1, "non-desktop keeps old prompt text visible")
+                const ans0 = list.itemAtIndex(1)
+                verify(ans0 !== null && ans0.visible && ans0.height > 0, "non-desktop keeps old answer visible")
+                return
+            }
+
+            // Desktop: folded userBubble shows clickable "Xem bản cũ" in place of body; old answer hidden across all formats.
+            const expandBtn = findToggle(bubble0, "Xem bản cũ")
+            verify(expandBtn !== null, "desktop folded userBubble must show clickable Xem bản cũ toggle")
+            compare(visibleTextsIn(bubble0, bubble0).indexOf("Câu cũ đầu"), -1, "folded userBubble must hide original prompt body")
+            verifyRowsFolded(list, [1, 2, 3, 4, 5, 6], 0, 7, "desktop-folded")
+
+            // Adjacent unrelated pair (rows 7-8) and latest revised pair (rows 9-10) remain normally visible.
+            const row7 = list.itemAtIndex(7)
+            verify(row7 !== null && visibleTextsIn(row7, row7).indexOf("Câu kế bên") !== -1, "unrelated prompt stays visible")
+            compare(findAll(row7, "editedMark", true).length, 0)
+            list.positionViewAtIndex(10, ListView.End)
+            list.forceLayout()
+            waitForPolish(chat)
+            verify(visibleTextsIn(list.itemAtIndex(9), list.itemAtIndex(9)).indexOf("Câu đầu bản sửa") !== -1, "revised prompt stays visible")
+            verify(visibleTextsIn(list.itemAtIndex(10), list.itemAtIndex(10)).indexOf("Trả lời mới sau sửa") !== -1, "new answer stays visible")
+
+            // Old pencil stays operable on folded userBubble (VM edit_pencil & re-edit compatibility).
+            clickPencilAtRow(chat, 0)
+            tryVerify(() => !chat.pending && chat.editSynced && find(chat, "aiEditStrip", true) !== null, 2000)
+            compare(c.text, "Câu cũ đầu")
+            mouseClick(findCancelEditAction(chat))
+            tryVerify(() => !chat.pending && find(chat, "aiEditStrip", true) === null, 2000)
+
+            // Pointer expand restores original question body and all old assistant display formats.
+            list.positionViewAtIndex(0, ListView.Beginning)
+            list.forceLayout()
+            waitForPolish(chat)
+            const expandAgain = findToggle(find(list.itemAtIndex(0), "userBubble", true), "Xem bản cũ")
+            verify(expandAgain !== null, "folded pair must stay folded after cancelling re-edit")
+            mouseClick(expandAgain)
+            waitForPolish(chat)
+            list.forceLayout()
+            waitForPolish(chat)
+
+            const row0Exp = list.itemAtIndex(0)
+            verify(visibleTextsIn(row0Exp, row0Exp).indexOf("Câu cũ đầu") !== -1, "expanding must restore original prompt text")
+            const collapseBtn = findToggle(row0Exp, "Thu gọn")
+            verify(collapseBtn !== null, "expanded pair must show clickable Thu gọn toggle")
+            const expectedOld = [
+                [1, "Tiêu đề cũ"], [2, "Đoạn trả lời cũ"], [3, "Mục danh sách cũ"],
+                [4, "const oldCode = 1"], [5, "-oldLine\n+newLine"], [6, "42"]
+            ]
+            for (const pair of expectedOld) {
+                list.positionViewAtIndex(pair[0], ListView.Center)
+                list.forceLayout()
+                waitForPolish(chat)
+                const del = list.itemAtIndex(pair[0])
+                verify(del !== null && del.visible && del.height > 0, "expanded old row " + pair[0] + " must be visible")
+                verify(visibleTextsIn(del, del).join("\n").indexOf(pair[1]) !== -1,
+                    "expanded old row " + pair[0] + " must render " + pair[1])
+            }
+            verify(find(list.itemAtIndex(6), "answerActionsLoader", true) !== null, "expanded final old answer restores actions")
+
+            // Pointer collapse hides old question body and all old answer formats again with zero blank rows.
+            list.positionViewAtIndex(0, ListView.Beginning)
+            list.forceLayout()
+            waitForPolish(chat)
+            const collapseNow = findToggle(list.itemAtIndex(0), "Thu gọn")
+            verify(collapseNow !== null)
+            mouseClick(collapseNow)
+            waitForPolish(chat)
+            list.forceLayout()
+            waitForPolish(chat)
+            const collapsedBubble = find(list.itemAtIndex(0), "userBubble", true)
+            verify(findToggle(collapsedBubble, "Xem bản cũ") !== null, "collapsing must restore Xem bản cũ")
+            compare(visibleTextsIn(collapsedBubble, collapsedBubble).indexOf("Câu cũ đầu"), -1)
+            verifyRowsFolded(list, [1, 2, 3, 4, 5, 6], 0, 7, "desktop-recollapsed")
+        }
+
+        // Cold restore with Edited: true (no Edits on revised block), multi-block user prompt,
+        // notice/error answer blocks, and multi-page hydration split across the folded pair.
+        function test_desktop_edit_fold_cold_restore_split_page_and_multiblock_user_data() {
+            return [{ tag: "single-page", split: false }, { tag: "split-page", split: true }]
+        }
+
+        function test_desktop_edit_fold_cold_restore_split_page_and_multiblock_user(d) {
+            failOnWarning(/Binding loop|TypeError|ReferenceError/)
+            scene.desktopMode = true
+            const all = [
+                { ID: 1, Conversation: 1, Role: "user", Kind: "text", Text: "Đoạn hỏi một", Message: 2, Editable: false },
+                { ID: 2, Conversation: 1, Role: "user", Kind: "text", Text: "Đoạn hỏi hai\n📎 tep.txt", Message: 2, Editable: true, Edited: true },
+                { ID: 3, Conversation: 1, Role: "assistant", Kind: "text", Text: "Phần đáp cũ", Message: 3 },
+                { ID: 3, Conversation: 1, Role: "assistant", Kind: "code", Language: "sh", Text: "echo old", Message: 3, Status: "stopped" },
+                { ID: 4, Conversation: 1, Role: "notice", Kind: "text", Text: "[Đã dừng.]" },
+                { ID: 5, Conversation: 1, Role: "notice", Kind: "error", Text: "Câu trả lời này chưa được lưu vào lịch sử." },
+                { ID: 6, Conversation: 1, Role: "user", Kind: "text", Text: "Câu kế bên", Message: 4, Editable: true },
+                { ID: 7, Conversation: 1, Role: "assistant", Kind: "text", Text: "Đáp kế bên", Message: 5, Status: "done" },
+                { ID: 8, Conversation: 1, Role: "user", Kind: "text", Text: "Bản sửa sau tải lại", Message: 6, Editable: true },
+                { ID: 9, Conversation: 1, Role: "assistant", Kind: "text", Text: "Đáp mới sau tải lại", Message: 7, Status: "done" }
+            ]
+            scene.blocks = all
+            if (d.split) {
+                const cuts = [1, 3, all.length]
+                let page = 0
+                scene.override = req => {
+                    if (req.indexOf("poll:edit:") === 0 && page < cuts.length) {
+                        const from = page === 0 ? 0 : cuts[page - 1]
+                        const to = cuts[page++]
+                        return { value: JSON.stringify(scene.viewPayload({
+                            Next: to + ":0", More: to < all.length, Blocks: all.slice(from, to), CanEdit: true
+                        })) }
+                    }
+                    return undefined
+                }
+            }
+
+            const chat = loadTab(600, 472, false)
+            const panel = panelOf(chat)
+            const list = find(chat, "transcript", false)
+            tryVerify(() => !chat.pending && !chat.morePending && panel.blockCount === all.length, 2500)
+            scene.override = null
+            settleLayout(chat)
+
+            list.positionViewAtIndex(1, ListView.Beginning)
+            list.forceLayout()
+            waitForPolish(chat)
+            const row1 = list.itemAtIndex(1)
+            verify(row1 !== null && row1.visible, d.tag + ": final block of folded multiblock user must stay visible")
+            const bubble1 = find(row1, "userBubble", true)
+            verify(bubble1 !== null && findToggle(bubble1, "Xem bản cũ") !== null, d.tag + ": cold restore must fold on Edited:true without Edits")
+            compare(visibleTextsIn(bubble1, bubble1).indexOf("Đoạn hỏi hai"), -1)
+            verify(find(row1, "editedMark", true) !== null, d.tag + ": editedMark preserved on cold restore")
+            verifyRowsFolded(list, [0, 2, 3, 4, 5], 1, 6, d.tag + "-cold-folded")
+            const topOrigin = list.originY + (list.headerItem ? list.headerItem.height : 0)
+            verify(Math.abs(row1.y - topOrigin) <= 0.5, d.tag + ": hidden earlier user block 0 must leave no top gap, y=" + row1.y + " top=" + topOrigin)
+            list.positionViewAtIndex(9, ListView.End)
+            list.forceLayout()
+            waitForPolish(chat)
+            verify(visibleTextsIn(list.itemAtIndex(8), list.itemAtIndex(8)).indexOf("Bản sửa sau tải lại") !== -1)
+            verify(visibleTextsIn(list.itemAtIndex(9), list.itemAtIndex(9)).indexOf("Đáp mới sau tải lại") !== -1)
+
+            // Expand restores earlier user chunk + final user chunk + prose/code/notice/error answer rows.
+            list.positionViewAtIndex(1, ListView.Beginning)
+            list.forceLayout()
+            waitForPolish(chat)
+            mouseClick(findToggle(find(list.itemAtIndex(1), "userBubble", true), "Xem bản cũ"))
+            waitForPolish(chat)
+            list.forceLayout()
+            waitForPolish(chat)
+            for (const pair of [[0, "Đoạn hỏi một"], [1, "Đoạn hỏi hai"], [2, "Phần đáp cũ"], [3, "echo old"], [4, "[Đã dừng.]"], [5, "chưa được lưu"]]) {
+                list.positionViewAtIndex(pair[0], ListView.Center)
+                list.forceLayout()
+                waitForPolish(chat)
+                const del = list.itemAtIndex(pair[0])
+                verify(del !== null && del.visible && del.height > 0, d.tag + ": expanded row " + pair[0] + " visible")
+                verify(visibleTextsIn(del, del).join("\n").indexOf(pair[1]) !== -1, d.tag + ": expanded row " + pair[0] + " text")
+            }
+
+            // Collapse hides row 0 and rows 2..5 again with original data intact.
+            list.positionViewAtIndex(1, ListView.Beginning)
+            list.forceLayout()
+            waitForPolish(chat)
+            const colBtn = findToggle(list.itemAtIndex(1), "Thu gọn")
+            verify(colBtn !== null)
+            mouseClick(colBtn)
+            waitForPolish(chat)
+            verifyRowsFolded(list, [0, 2, 3, 4, 5], 1, 6, d.tag + "-cold-recollapsed")
+            compare(panel.blockCount, all.length)
+            compare(list.model.get(0).body, "Đoạn hỏi một")
+            compare(list.model.get(1).body, "Đoạn hỏi hai\n📎 tep.txt")
+        }
+
+        // Conversation ID boundary (cold restore + incremental Edits) and independent repeated revisions.
+        function test_desktop_edit_fold_repeated_revision_and_conversation_boundary() {
+            failOnWarning(/Binding loop|TypeError|ReferenceError/)
+            scene.desktopMode = true
+            scene.blocks = [
+                { ID: 1, Conversation: 1, Role: "user", Kind: "text", Text: "Phiên 1 câu 2", Message: 2, Editable: false },
+                { ID: 2, Conversation: 1, Role: "assistant", Kind: "text", Text: "Phiên 1 đáp 2", Message: 3, Status: "done" },
+                { ID: 3, Conversation: 1, Role: "user", Kind: "text", Text: "Phiên 1 cuối đã sửa", Message: 4, Editable: false, Edited: true },
+                { ID: 4, Conversation: 2, Role: "notice", Kind: "text", Text: "— Phiên mới · chưa gửi lại nội dung cũ —" },
+                { ID: 5, Conversation: 2, Role: "user", Kind: "text", Text: "Phiên 2 câu 2", Message: 2, Editable: true },
+                { ID: 6, Conversation: 2, Role: "assistant", Kind: "text", Text: "Phiên 2 đáp 2", Message: 3, Status: "done" }
+            ]
+            scene.messageTexts = { 2: "Phiên 2 câu 2" }
+            scene.override = req => {
+                if (req.indexOf("turn:") === 0) {
+                    const body = JSON.parse(req.slice(5))
+                    const target = scene.editing ? scene.editing.Message : 0
+                    const msgNo = scene.nextMsgId++
+                    const nb = { ID: scene.nextBlockId++, Conversation: 2, Role: "user", Kind: "text", Text: body.Text, Message: msgNo, Editable: true }
+                    if (target > 0) {
+                        nb.Edits = target
+                        for (let i = scene.blocks.length - 1; i >= 0; --i) {
+                            if (scene.blocks[i].Conversation === 2 && scene.blocks[i].Role === "user" && scene.blocks[i].Message === target) {
+                                scene.blocks[i] = Object.assign({}, scene.blocks[i], { Edited: true })
+                                break
+                            }
+                        }
+                    }
+                    scene.blocks = scene.blocks.concat([nb])
+                    scene.messageTexts[msgNo] = body.Text
+                    scene.staged = []
+                    scene.endBrokerEdit()
+                    scene.turnStatus = { Token: body.Token, State: "sent" }
+                    return { value: JSON.stringify(scene.viewPayload()) }
+                }
+                return undefined
+            }
+
+            const chat = loadTab(600, 472, false)
+            const panel = panelOf(chat)
+            const list = find(chat, "transcript", false)
+            const c = composerOf(chat)
+
+            // Conv 1 row 2 (Edited: true) folds without crossing into Conv 2's separator/rows.
+            list.positionViewAtIndex(0, ListView.Beginning)
+            list.forceLayout()
+            waitForPolish(chat)
+            verify(findToggle(find(list.itemAtIndex(2), "userBubble", true), "Xem bản cũ") !== null, "Conv 1 edited row folds")
+            verify(visibleTextsIn(list.itemAtIndex(3), list.itemAtIndex(3)).join("").indexOf("Phiên mới") !== -1, "Conv 2 separator stays visible")
+            verify(visibleTextsIn(list.itemAtIndex(4), list.itemAtIndex(4)).indexOf("Phiên 2 câu 2") !== -1, "Conv 2 prompt stays visible")
+
+            // Edit Conv 2 Message 2 (row 4) -> folds ONLY Conv 2 (rows 4-5), never Conv 1 Message 2 (rows 0-1).
+            clickPencilAtRow(chat, 4)
+            tryVerify(() => !chat.pending && chat.editSynced && find(chat, "aiEditStrip", true) !== null, 2000)
+            c.forceActiveFocus()
+            c.text = "Phiên 2 sửa lần 1"
+            keyClick(Qt.Key_Return)
+            tryVerify(() => !chat.pending && !chat.turnUnsettled && panel.blockCount === 7, 2000)
+            scene.blocks = scene.blocks.concat([
+                { ID: scene.nextBlockId++, Conversation: 2, Role: "assistant", Kind: "text", Text: "Đáp sửa lần 1", Message: scene.nextMsgId++, Status: "done" }
+            ])
+            chat.pollNow()
+            tryVerify(() => !chat.pending && panel.blockCount === 8, 2000)
+            settleLayout(chat)
+
+            list.positionViewAtIndex(0, ListView.Beginning)
+            list.forceLayout()
+            waitForPolish(chat)
+            verify(visibleTextsIn(list.itemAtIndex(0), list.itemAtIndex(0)).indexOf("Phiên 1 câu 2") !== -1, "Conv 1 Message 2 must not fold")
+            verify(visibleTextsIn(list.itemAtIndex(1), list.itemAtIndex(1)).indexOf("Phiên 1 đáp 2") !== -1, "Conv 1 Message 3 must not fold")
+            compare(findAll(list.itemAtIndex(0), "editedMark", true).length, 0)
+            list.positionViewAtIndex(4, ListView.Center)
+            list.forceLayout()
+            waitForPolish(chat)
+            verify(findToggle(find(list.itemAtIndex(4), "userBubble", true), "Xem bản cũ") !== null, "Conv 2 Message 2 must fold")
+            verifyRowsFolded(list, [5], 4, 6, "conv2-first-revision")
+
+            // Repeated revision: edit revised row 6 -> folds rows 6-7 independently while rows 8-9 stay visible.
+            clickPencilAtRow(chat, 6)
+            tryVerify(() => !chat.pending && chat.editSynced && find(chat, "aiEditStrip", true) !== null, 2000)
+            c.forceActiveFocus()
+            c.text = "Phiên 2 sửa lần 2"
+            keyClick(Qt.Key_Return)
+            tryVerify(() => !chat.pending && !chat.turnUnsettled && panel.blockCount === 9, 2000)
+            scene.blocks = scene.blocks.concat([
+                { ID: scene.nextBlockId++, Conversation: 2, Role: "assistant", Kind: "text", Text: "Đáp sửa lần 2", Message: scene.nextMsgId++, Status: "done" }
+            ])
+            chat.pollNow()
+            tryVerify(() => !chat.pending && panel.blockCount === 10, 2000)
+            settleLayout(chat)
+
+            list.positionViewAtIndex(4, ListView.Beginning)
+            list.forceLayout()
+            waitForPolish(chat)
+            verify(findToggle(find(list.itemAtIndex(4), "userBubble", true), "Xem bản cũ") !== null)
+            verify(findToggle(find(list.itemAtIndex(6), "userBubble", true), "Xem bản cũ") !== null, "second revision must also fold first revised pair")
+            verifyRowsFolded(list, [5], 4, 6, "repeated-pair-1")
+            verifyRowsFolded(list, [7], 6, 8, "repeated-pair-2")
+            verify(visibleTextsIn(list.itemAtIndex(8), list.itemAtIndex(8)).indexOf("Phiên 2 sửa lần 2") !== -1)
+            verify(visibleTextsIn(list.itemAtIndex(9), list.itemAtIndex(9)).indexOf("Đáp sửa lần 2") !== -1)
+
+            // Expanding first pair does not expand second folded pair.
+            mouseClick(findToggle(find(list.itemAtIndex(4), "userBubble", true), "Xem bản cũ"))
+            waitForPolish(chat)
+            list.forceLayout()
+            waitForPolish(chat)
+            verify(visibleTextsIn(list.itemAtIndex(4), list.itemAtIndex(4)).indexOf("Phiên 2 câu 2") !== -1)
+            verify(visibleTextsIn(list.itemAtIndex(5), list.itemAtIndex(5)).indexOf("Phiên 2 đáp 2") !== -1)
+            verify(findToggle(find(list.itemAtIndex(6), "userBubble", true), "Xem bản cũ") !== null, "second folded pair stays folded")
+            verifyRowsFolded(list, [7], 6, 8, "repeated-pair-2-still-folded")
+        }
+
+        // Failure/cancel/ordinary send must never fold; keyboard Tab + Return/Space operates Xem bản cũ / Thu gọn.
+        function test_desktop_edit_fold_keyboard_and_no_fold_on_cancel_or_refusal() {
+            failOnWarning(/Binding loop|TypeError|ReferenceError/)
+            scene.desktopMode = true
+            const chat = loadTab(600, 472, false)
+            const panel = panelOf(chat)
+            const list = find(chat, "transcript", false)
+            const c = composerOf(chat)
+
+            // 1. Cancel edit -> no fold, no mark.
+            clickPencilAtRow(chat, 0)
+            tryVerify(() => !chat.pending && chat.editSynced && find(chat, "aiEditStrip", true) !== null, 2000)
+            c.text = "Sửa rồi hủy"
+            mouseClick(findCancelEditAction(chat))
+            tryVerify(() => !chat.pending && find(chat, "aiEditStrip", true) === null, 2000)
+            compare(findToggle(panel, "Xem bản cũ"), null)
+            compare(findAll(panel, "editedMark", true).length, 0)
+            verify(visibleTextsIn(list.itemAtIndex(0), list.itemAtIndex(0)).indexOf("Câu cũ đầu") !== -1)
+            verify(visibleTextsIn(list.itemAtIndex(1), list.itemAtIndex(1)).indexOf("Trả lời đầu") !== -1)
+
+            // 2. Refused edit -> no fold, no mark.
+            clickPencilAtRow(chat, 0)
+            tryVerify(() => !chat.pending && chat.editSynced && find(chat, "aiEditStrip", true) !== null, 2000)
+            c.text = "Sửa bị từ chối"
+            scene.override = req => {
+                if (req.indexOf("turn:") === 0) {
+                    const tok = JSON.parse(req.slice(5)).Token
+                    scene.turnStatus = { Token: tok, State: "refused", Reason: "start" }
+                    return { value: JSON.stringify(scene.viewPayload()) }
+                }
+                return undefined
+            }
+            chat.submit()
+            tryVerify(() => !chat.pending && !chat.turnUnsettled, 2000)
+            scene.override = null
+            scene.turnStatus = null
+            compare(findToggle(panel, "Xem bản cũ"), null, "refused edit must not fold")
+            compare(findAll(panel, "editedMark", true).length, 0)
+            verify(visibleTextsIn(list.itemAtIndex(1), list.itemAtIndex(1)).indexOf("Trả lời đầu") !== -1)
+
+            // Exit edit via Escape, send an ordinary non-edit turn -> still no fold.
+            c.forceActiveFocus()
+            keyClick(Qt.Key_Escape)
+            tryVerify(() => !chat.pending && find(chat, "aiEditStrip", true) === null, 2000)
+            c.text = "Tin mới bình thường"
+            keyClick(Qt.Key_Return)
+            tryVerify(() => !chat.pending && !chat.turnUnsettled && panel.blockCount === 5, 2000)
+            compare(findToggle(panel, "Xem bản cũ"), null, "ordinary turn must not fold")
+
+            // 3. Accepted edit -> folds, then Tab reaches Xem bản cũ without visiting hidden M3 actions,
+            //    Return expands to Thu gọn, Space collapses back to Xem bản cũ.
+            clickPencilAtRow(chat, 0)
+            tryVerify(() => !chat.pending && chat.editSynced && find(chat, "aiEditStrip", true) !== null, 2000)
+            c.forceActiveFocus()
+            c.text = "Sửa để mở bằng phím"
+            keyClick(Qt.Key_Return)
+            tryVerify(() => !chat.pending && !chat.turnUnsettled && panel.blockCount === 6, 2000)
+            settleLayout(chat)
+
+            list.positionViewAtIndex(0, ListView.Beginning)
+            list.forceLayout()
+            waitForPolish(chat)
+            const row0 = list.itemAtIndex(0)
+            const row1 = list.itemAtIndex(1)
+            const expandToggle = findToggle(find(row0, "userBubble", true), "Xem bản cũ")
+            verify(expandToggle !== null, "accepted edit must show Xem bản cũ")
+            verifyRowsFolded(list, [1], 0, 2, "keyboard-initial-folded")
+
+            panel.focusTranscript()
+            let reached = false
+            for (let step = 0; step < 8; ++step) {
+                keyClick(Qt.Key_Tab)
+                const cur = Window.window ? Window.window.activeFocusItem : null
+                verify(!row1 || !isDescendant(cur, row1), "Tab must skip hidden folded answer controls")
+                if (cur === expandToggle) {
+                    reached = true
+                    break
+                }
+            }
+            verify(reached && expandToggle.activeFocus && expandToggle.visualFocus,
+                "Tab in transcript must reach Xem bản cũ with visual focus")
+
+            // Return expands and keeps keyboard focus on Thu gọn.
+            keyClick(Qt.Key_Return)
+            wait(0)
+            waitForPolish(chat)
+            list.forceLayout()
+            waitForPolish(chat)
+            verify(visibleTextsIn(list.itemAtIndex(0), list.itemAtIndex(0)).indexOf("Câu cũ đầu") !== -1, "Return expands old prompt")
+            verify(list.itemAtIndex(1).visible && list.itemAtIndex(1).height > 0, "Return expands old answer")
+            const collapseToggle = findToggle(list.itemAtIndex(0), "Thu gọn")
+            verify(collapseToggle !== null && collapseToggle.activeFocus, "Thu gọn must be visible and keep focus after Return")
+
+            // Space collapses back to Xem bản cũ and keeps focus valid.
+            keyClick(Qt.Key_Space)
+            wait(0)
+            waitForPolish(chat)
+            list.forceLayout()
+            waitForPolish(chat)
+            verifyRowsFolded(list, [1], 0, 2, "keyboard-space-recollapsed")
+            const reExpand = findToggle(find(list.itemAtIndex(0), "userBubble", true), "Xem bản cũ")
+            verify(reExpand !== null && reExpand.activeFocus, "Xem bản cũ must return and keep focus after Space")
         }
     }
 }

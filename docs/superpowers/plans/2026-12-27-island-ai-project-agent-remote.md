@@ -210,3 +210,12 @@ Chạy tại cây làm việc riêng đã đối chiếu với nền được du
 - [x] Chỉ kiểm tra bằng dữ liệu mẫu và máy ảo với agy giả. Chat cách ly luôn giữ giới hạn hiện có. Dịch vụ cũ hoặc thông tin chưa xác minh không thể mở khóa tính năng.
 - [x] Kiểm tra độ rộng 366 và 600, bàn phím, bộ gõ tiếng Việt, đổi tab, hàng đợi, kích thước lưu và trường hợp dịch vụ cũ.
 - [x] Đã kiểm tra ngoại tuyến các khả năng ACP, ràng buộc phiên, duyệt thao tác trên dữ liệu mẫu và thanh phạm vi của desktop. Phần thực thi và duyệt lệnh thật vẫn phụ thuộc G0–G2. Chưa mở chọn Project, nối lại phiên CLI, Fork hoặc Remote. Không đồng bộ danh sách Project và lịch sử từ App.
+
+### Điều chỉnh sau khi thử trên desktop ngày 27/12/2026
+
+Bản `f36f26a` chưa được chủ máy nghiệm thu. Các lựa chọn sau thay thế yêu cầu cũ về ẩn bộ chọn duyệt, chờ hết câu trả lời khi sửa và cách trình bày cặp tin cũ.
+
+- [x] Tách **Hủy sửa**, **Dừng** và **Gửi lại**. Chỉ mở trình sửa hoặc thay đổi văn bản không làm dừng câu trả lời. Khi người dùng gửi lại trong lúc đang nhận câu trả lời, yêu cầu dừng và đợi xác nhận lượt cũ đã kết thúc trước khi gửi bản sửa đúng một lần. Không tự gửi sau khi đổi cuộc, đổi nội dung, hủy sửa hoặc mất kết nối. Giữ bước duyệt tệp và không làm mất hàng đợi.
+- [x] Sau khi nhận bản sửa, hiển thị câu hỏi mới và phản hồi mới. Thu gọn câu cũ cùng phản hồi tương ứng, cho phép mở lại ngay cả sau khi tải lại lịch sử. Giữ nguyên dữ liệu đã lưu và ngữ cảnh phiên. Không thu gọn nếu bản sửa bị từ chối.
+- [x] Hiện bộ chọn **Auto / Ask Review** với khóa cạnh tên model. Trong chat cách ly, không cho phép chuyển chế độ hoặc ngụ ý máy đang cấp quyền.
+- [x] Chủ máy xác nhận ba nút phạm vi mở phần giải thích. Giữ khóa Project và Remote cho đến khi xác minh được thao tác trên đúng phiên Island theo các điều kiện ở trên. Không thay bằng một phiên terminal khác.
