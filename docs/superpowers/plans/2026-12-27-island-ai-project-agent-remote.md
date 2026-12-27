@@ -1,6 +1,6 @@
 # Island AI · Kế hoạch triển khai Project, Agent và Remote Control
 
-> **Dành cho người triển khai** — Theo dõi bằng các ô bên dưới. Dùng quy trình `superpowers:executing-plans` theo từng việc. Astra điều phối và kiểm tra độc lập. Neon thực hiện TDD, mỗi lần một việc.
+> **Dành cho người triển khai** — Theo dõi bằng các ô bên dưới. Dùng quy trình `superpowers:executing-plans` theo từng việc. Astra điều phối, review và nghiệm thu cuối. Gemini Neon xhigh viết test, review mã của Helium và tìm nguyên nhân lỗi. Gemini Helium xhigh viết mã sản phẩm và chạy test. Mỗi lần chỉ chạy một lượt agy.
 
 **Mục tiêu** — Chọn đúng Project, giao cho agy thực hiện công việc trên máy theo quyền gốc và tiếp tục đúng cuộc trò chuyện từ điện thoại hoặc web.
 
@@ -54,7 +54,7 @@ Theo [Điều khoản Google Antigravity, mục 4–6](https://antigravity.googl
 | Hạng mục | Điều đã kiểm tra | Đánh giá |
 | --- | --- | --- |
 | Giao diện, bộ lọc và chọn thư mục | [TrialChat.qml](../../../island-ai/ui/TrialChat.qml) có ô nhập, menu và hộp chọn thư mục. [folders.go](../../../island-ai/internal/folders/folders.go) chỉ quản lý tìm tệp cho `@`. | Cao cho giao diện. Có thể hiển thị các Project đã chọn trong Island theo tài khoản và máy. |
-| Agent thực thi trên máy | [sandbox.go](../../../island-ai/internal/sandbox/sandbox.go) tạo `/workspace` trống. [settings.go](../../../island-ai/internal/worker/settings.go) từ chối thao tác tệp và lệnh. [Chế độ hiện tại](../../island-ai/tools.md) chỉ mô phỏng Ask Review và Auto. | Có cơ sở với phiên gốc. Phải kiểm chứng quyền, trả lời yêu cầu duyệt và hủy từ Island. |
+| Agent thực thi trên máy | [sandbox.go](../../../island-ai/internal/sandbox/sandbox.go) tạo `/workspace` trống. [settings.go](../../../island-ai/internal/worker/settings.go) từ chối thao tác tệp và lệnh. [Bản ban đầu](../../island-ai/tools.md) chỉ mô phỏng Ask Review và Auto. | Có cơ sở với phiên gốc. Phải kiểm chứng quyền, trả lời yêu cầu duyệt và hủy từ Island. |
 | Project và Fork | CLI chính có `--project`, `--new-project`, `--conversation`. [Projects](https://antigravity.google/docs/projects/?tab=cli) mô tả `/fork` và Project mặc định. Trợ giúp `agy acp` có `--add-dir`, không liệt kê các cờ Project và Remote tương ứng. | Phải xác minh riêng thao tác chọn theo ID, tạo Project và Fork sang Project khác qua giao diện được hỗ trợ. |
 | Lịch sử và nối lại phiên CLI | [client.go](../../../island-ai/internal/acp/client.go) bỏ cập nhật sau lượt và nội dung phát lại khi nối phiên. [sessions.go](../../../island-ai/internal/history/sessions.go) lưu liên hệ với ID ACP. | Cần kiểm tra phục hồi đúng phiên, đúng Project và nhận đủ tin của cùng cuộc chat khi nối lại. |
 | Remote đúng phiên | [Remote Control](https://antigravity.google/docs/remote-control/?tab=cli) phân biệt phiên tương tác có liên kết trực tiếp với dịch vụ nền phạm vi máy. [Agent View](https://antigravity.google/docs/cli/agent-view/) mô tả máy chủ dùng chung. | Rủi ro cao nhất. Liên kết mở đúng chat chưa chứng minh quyền chỉ giới hạn trong chat. Không tự bật dịch vụ toàn máy. |
@@ -89,7 +89,7 @@ Theo [Điều khoản Google Antigravity, mục 4–6](https://antigravity.googl
 
 Mọi đường dẫn `internal/`, `cmd/`, `tests/`, `ui/` dưới đây tính từ `island-ai/`. Tên tệp Go đứng riêng trong danh sách tích hợp thuộc `island-ai/internal/broker/`. Các tệp mới là đề xuất phân công. Chốt loại kết nối cụ thể từ bằng chứng giai đoạn 0. Không định nghĩa trước API chưa được xác nhận của Google.
 
-**Mỗi việc là một brief riêng**. Neon viết ca hồi quy trước, chạy và ghi nguyên nhân trượt, sau đó mới sửa tối thiểu và chạy lại. Astra đọc toàn bộ diff, chạy lại ca mới và ca lân cận, thử bỏ từng thay đổi trên bản sao để ít nhất ba ca mới trượt đúng nguyên nhân. Lưu diff và báo cáo trước khi chuyển việc. Không để hai tác nhân ghi cùng thư mục.
+**Mỗi việc là một brief riêng**. Neon viết ca hồi quy, chạy và ghi nguyên nhân trượt. Sau khi Astra xác nhận, Helium sửa mã và chạy lại trên cùng bộ test. Neon review kết quả, tìm nguyên nhân lỗi còn lại và bổ sung test nếu cần. Astra đọc toàn bộ diff, chạy lại ca mới và ca lân cận, thử bỏ từng thay đổi trên bản sao để ít nhất ba ca mới trượt đúng nguyên nhân. Lưu diff và báo cáo trước khi chuyển việc. Không để hai tác nhân ghi cùng thư mục.
 
 **Thứ tự ưu tiên** — Sau bước 0, làm 1–3 để chứng minh Agent có thể thực hiện việc trên máy từ Island. Làm 4–6 để quản lý ngữ cảnh. Làm 7–8 để tiếp tục từ thiết bị khác. Việc 9 kiểm tra toàn bộ trước phát hành. Khả năng bị chặn ở một cổng không ngăn kiểm tra phần độc lập bằng dữ liệu giả.
 
@@ -203,3 +203,10 @@ Chạy tại cây làm việc riêng đã đối chiếu với nền được du
 - **Có thể bàn giao riêng Agent · No Project** khi đã chứng minh không kế thừa nhầm Project theo G1 và qua G2 cho chính chế độ này, các ca hồi quy liên quan đạt và giao diện không hứa các tính năng chưa có. Agent trong Project cần G1, G2 và G3. Nối lại phiên CLI cần G4. Fork cần G5.
 - **Có thể bàn giao Remote** khi G1, G2, G4 và G6 cùng đạt với phiên gốc. Quyền của agy khi điều khiển từ xa không được rộng hơn quyền phiên gốc và không được giả lập duyệt bằng việc gửi văn bản.
 - **Hoàn tất toàn bộ** khi người dùng tạo Project trong Island, giao việc, kiểm tra diff, tiếp tục trên điện thoại và web, quay về Island, Fork sang Project khác và ngắt Remote mà cuộc gốc, phiên khác và lịch sử cách ly vẫn đúng. Báo cáo tách phần đo được, phần mô phỏng và phần chưa thử.
+
+### Giao diện ngoại tuyến được chọn ngày 27/12/2026
+
+- [x] Chủ máy chọn thanh **Máy này · Project · Remote** ngay trên ô nhập thay cho bộ chọn duyệt mô phỏng trên desktop. Không thêm nút Cách ly cạnh tên model. Mỗi mục mở phần giải thích ngay trong Island.
+- [x] Chỉ kiểm tra bằng dữ liệu mẫu và máy ảo với agy giả. Chat cách ly luôn giữ giới hạn hiện có. Dịch vụ cũ hoặc thông tin chưa xác minh không thể mở khóa tính năng.
+- [x] Kiểm tra độ rộng 366 và 600, bàn phím, bộ gõ tiếng Việt, đổi tab, hàng đợi, kích thước lưu và trường hợp dịch vụ cũ.
+- [x] Đã kiểm tra ngoại tuyến các khả năng ACP, ràng buộc phiên, duyệt thao tác trên dữ liệu mẫu và thanh phạm vi của desktop. Phần thực thi và duyệt lệnh thật vẫn phụ thuộc G0–G2. Chưa mở chọn Project, nối lại phiên CLI, Fork hoặc Remote. Không đồng bộ danh sách Project và lịch sử từ App.

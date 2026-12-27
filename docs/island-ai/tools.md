@@ -17,11 +17,15 @@ What the CLI may do on Google's side without asking for a permission has not bee
 
 One thing to know: `agy` itself can reach KWallet through its [sandbox](privacy.md#the-shared-sign-in). That is how it gets your sign-in. It is not a tool that Gemini is given, but it is the one place where the sandbox lets `agy` change something of yours.
 
-The composer has a box **Chế độ duyệt** (review mode) with **Ask Review** and **Auto**. **It changes nothing yet.** Choosing **Auto** only shows **Auto chỉ minh họa · Công cụ bị khóa** (Auto is for show, tools are locked).
+On the desktop, the scope bar sits above the message box. Select **Máy này** (This computer) to see the limits of isolated chat. **Project** and **Remote** show a lock. Select either to see why it is unavailable. Opening an explanation sends no request and grants no permissions. Press Escape to close it. While recording, Escape finishes the recording.
 
-## Planned
+The bar makes room for blocking messages and for edits in short windows. It also hides at widths of 260 logical pixels or less. In a compact window, attachments can scroll in one row to keep queued messages in reach.
 
-None of this is built. The order and the dates are not promised. The source is the [design](../specs/2026-12-16-island-ai.html) (Vietnamese).
+The **Ask Review / Auto** selector is a simulation for the separate trial interface. It grants no permissions.
+
+## Earlier design proposals
+
+The ideas below describe an earlier design. They are unavailable in the desktop app. Any future Agent integration must follow the permissions and approval options provided by Antigravity. The source is the [design](../specs/2026-12-16-island-ai.html) (Vietnamese).
 
 ### Ask Review and Auto
 

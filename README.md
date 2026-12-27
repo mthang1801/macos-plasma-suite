@@ -73,7 +73,7 @@ To share a picture alongside a file, paste it into the composer. Review the atta
 * **[History](docs/island-ai/history.md).** Saved conversations with search, rename, pin, archive, delete and download. Go on with an earlier one.
 * **[Models and voice](docs/island-ai/models-voice.md).** Choose the Gemini model and effort. Record a clip and send it.
 * **[Privacy](docs/island-ai/privacy.md).** What goes to Google and when, what stays on disk (not encrypted), the sandbox.
-* **[Tools](docs/island-ai/tools.md).** The agent has none today. **Ask Review / Auto** changes nothing yet.
+* **[Tools](docs/island-ai/tools.md).** Open **Máy này** above the message box to check what isolated chat can access. **Project** and **Remote** are locked.
 
 Tried with real accounts in the VM: text, a picture, a note, a PDF, two synthetic voice clips, a model change, stop and going back to an earlier conversation. A real microphone has not been tried.
 

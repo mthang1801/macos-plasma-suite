@@ -198,7 +198,7 @@ Drag the left, right or bottom edge, or a bottom corner, to resize the expanded 
 ## What is not there yet
 
 * It has not been used with the real `agy` on a real desktop. The release criteria in the [design](../specs/2026-12-16-island-ai.html) (Vietnamese) are not met.
-* The agent has no tools. **Ask Review / Auto** can be opened and changes nothing yet. See [Tools](tools.md).
+* The desktop scope bar shows **Máy này · Project · Remote** above the message box. Select an item to see its limits. File edits and command execution are disabled. See [Tools](tools.md).
 * The interface has no English text.
 * A real microphone has not been tried.
 * Going on with a conversation after `agy` was let go or restarted was tried with a stand-in only.

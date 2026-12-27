@@ -62,7 +62,7 @@ Google mô tả [ACP cho client tùy chỉnh](https://antigravity.google/docs/id
 
 Qua `agy --version`, `agy --help` và trợ giúp của `acp`, `conversations`, `conversations list`, `remote-control`, `server` đã xác nhận các cờ Project và Remote ở CLI chính. Trợ giúp ACP công bố `--add-dir` và `--process-per-session`, không liệt kê cờ Project hoặc Remote tương ứng. Trợ giúp danh sách hội thoại có tùy chọn giới hạn và sắp xếp. Không chạy lệnh liệt kê dữ liệu thật.
 
-1. **Ngoại tuyến** — Trong cây riêng, dùng dữ liệu tổng hợp để kiểm tra cách Island xử lý khả năng thiếu, lỗi quyền, nhầm thư mục và việc không tự gửi lại. Khi được giao triển khai, Neon làm TDD và Astra kiểm tra.
+1. **Ngoại tuyến** — Trong cây riêng, dùng dữ liệu tổng hợp để kiểm tra cách Island xử lý khả năng thiếu, lỗi quyền, nhầm thư mục và việc không tự gửi lại. Neon viết test, review mã của Helium và phân tích lỗi. Helium triển khai và chạy test. Astra điều phối, review và nghiệm thu độc lập.
 2. **Agent** — Sau khi qua G0, kiểm chứng bằng tệp mẫu và lệnh vô hại trong máy ảo. Đối chiếu cho phép, hỏi, từ chối và dừng. Không dùng thư mục cá nhân hay lệnh cập nhật hệ thống. Mọi lượt gửi Gemini thật cần xin phép riêng.
 3. **Project** — Dùng ID CLI của Project A và tạo Project B trùng tên trong môi trường thử. Chỉ lưu ID khi đã xác minh. Mở lại từng Project và kiểm tra đúng thư mục, quyền và lịch sử đã chọn. Nếu chỉ có đường dẫn thì dừng ở khả năng thư mục làm việc.
 4. **Remote** — Chỉ khi có căn cứ chính thức cho cùng phiên và được phép kết nối, dùng một cuộc thử, một cuộc đối chứng và một thiết bị đủ điều kiện. Đối chiếu từng tin theo hai hướng, thử đóng popup, phê duyệt một lần và thu hồi liên kết. Không chạy đồng thời hai phiên agy để giả lập đồng bộ.
