@@ -40,6 +40,8 @@ Item {
     // The helper of the owner's desktop: it can be disconnected, has words for
     // what keeps it from working, and is told when the tab is seen.
     property bool desktop: false
+    // Hide the simulated review selector on desktop and before a non-desktop reply arrives.
+    readonly property bool hideReviewMode: desktop || (transportEnabled && phase === "offline")
     property string trouble: ""
     property string troubleSays: ""
     property string troubleVersion: ""
@@ -130,6 +132,7 @@ Item {
         && !editQueued && !isEditRequest(inFlightRequest) && !editSyncPending
         && !shareNoticeOpen && !showingSendingTurn && !turnInFlight && !openingTurn
     property bool editStripHadFocus: false
+    property bool scopeBarHadFocus: false
     // Escape held down to cancel an edit must not let key repeats close the Island.
     property bool editEscapeHeld: false
     property var handleEscapeKey: function (event) {
@@ -635,6 +638,7 @@ Item {
     readonly property bool anyPopupOpen: mentionOpen || folderPopup.opened || modelMenu.opened
         || attachMenu.opened || attachMenu.visible
         || reviewModeBox.popup.opened || reviewModeBox.popup.visible
+        || scopeBar.popupOpen
         || headerRow.settingsMenu.opened || headerRow.settingsMenu.visible
         || fileDialogOpen
     readonly property bool turnInFlight: isTurnRequest(inFlightRequest) || turnQueued
@@ -951,6 +955,8 @@ Item {
             closeFolderPopup(false)
         if (except !== modelMenu)
             closeModelMenu(false)
+        if (except !== scopeBar.popupItem)
+            scopeBar.closePopup()
         for (const menu of [headerRow.settingsMenu, attachMenu, reviewModeBox.popup]) {
             if (menu !== except && (menu.visible || menu.opened))
                 menu.close()
@@ -1527,7 +1533,7 @@ Item {
             return []
         const all = rejected.slice(0, 3).map(r => rejectionSentence(String(r.Name), String(r.Reason)))
         // Keep one text line of the composer. Word wrap wastes part of a line.
-        const free = dockLayout.room - dockLayout.composerMin - dockLayout.spacing
+        const free = dockLayout.room - dockLayout.composerMin - dockLayout.spacing - dockLayout.scopeBarTaken
         const cards = itemsModel.count > 0 && free >= aiTheme.card ? aiTheme.card + dockLayout.spacing : 0
         const room = mainLayout.height > 0 ? free - cards - 16 : 1000
         const height = lines => lines.reduce((sum, t) =>
@@ -1552,6 +1558,7 @@ Item {
         closeMention(false)
         closeFolderPopup(false)
         closeModelMenu(false)
+        scopeBar.closePopup()
         if (attachMenu.visible || attachMenu.opened) {
             attachMenu.close()
         }
@@ -2780,6 +2787,7 @@ Item {
         closeMention(false)
         closeFolderPopup(false)
         closeModelMenu(false)
+        scopeBar.closePopup()
         clearModelCatalog()
         if (attachMenu.visible || attachMenu.opened) {
             attachMenu.close()
@@ -2848,6 +2856,7 @@ Item {
         closeMention(false)
         closeFolderPopup(false)
         closeModelMenu(false)
+        scopeBar.closePopup()
         folderDialogLoader.active = false
         mentionAwaitsFolder = false
         AiDraft.forgetFiles()
@@ -2958,6 +2967,7 @@ Item {
         closeMention(false)
         closeFolderPopup(false)
         closeModelMenu(false)
+        scopeBar.closePopup()
         folderDialogLoader.active = false
         mentionAwaitsFolder = false
         forgetVoice()
@@ -4343,6 +4353,7 @@ Item {
         closeMention(false)
         closeFolderPopup(false)
         closeModelMenu(false)
+        scopeBar.closePopup()
         fileDialogLoader.active = false
         folderDialogLoader.active = false
         pollTimer.stop()
@@ -4390,8 +4401,10 @@ Item {
         if (!modelCanOpen)
             closeModelMenu(false)
         // Signing out can still be asked for while the session has stopped.
-        if (phase === "offline" || phase === "login" || phase === "closed" || phase === "disconnected")
+        if (phase === "offline" || phase === "login" || phase === "closed" || phase === "disconnected") {
             closeShareNotice(false)
+            scopeBar.closePopup()
+        }
         else if (phase === "failed" || phase === "limit" || phase === "choose" || phase === "interrupted")
             dropFileQuestion()
     }
@@ -4429,6 +4442,7 @@ Item {
             closeMention(false)
             closeFolderPopup(false)
             closeModelMenu(false)
+            scopeBar.closePopup()
         }
         if (narrow && (headerRow.settingsMenu.visible || headerRow.settingsMenu.opened))
             headerRow.settingsMenu.close()
@@ -4456,8 +4470,24 @@ Item {
             sessionBus.asyncCall(serviceCall(word), AiDraft.release, AiDraft.release)
     }
 
+    onHideReviewModeChanged: {
+        if (hideReviewMode) {
+            resetReviewMode()
+            if (reviewModeBox.popup.visible || reviewModeBox.popup.opened)
+                reviewModeBox.popup.close()
+        }
+    }
+
+    onDesktopChanged: {
+        // Desktop shows fixed scope explanations instead of the simulated review selector.
+        if (!desktop)
+            scopeBar.closePopup()
+    }
+
     onIsShownChanged: {
         tellSeen(isShown)
+        if (!isShown)
+            scopeBar.closePopup()
         if (!isShown && (headerRow.settingsMenu.visible || headerRow.settingsMenu.opened))
             headerRow.settingsMenu.close()
         if (!isShown && (attachMenu.visible || attachMenu.opened))
@@ -4946,7 +4976,8 @@ Item {
                 ? errorNoticeRow : -1
             // The dock comes after the panel, and a tip goes over it, short of the composer.
             z: tipShown ? 1 : 0
-            tipOverhang: Math.max(0, (aiComposer.visible ? dockLayout.y + aiComposer.y : mainLayout.height) - y - height)
+            tipOverhang: Math.max(0, (scopeBar.visible ? dockLayout.y + composerGroup.y + scopeBar.y
+                : aiComposer.visible ? dockLayout.y + composerGroup.y + aiComposer.y : mainLayout.height) - y - height)
             onCopyRequested: message => chat.copyAnswer(message)
             onRateRequested: (message, value) => chat.rateAnswer(message, value)
             canContinue: chat.offersContinue
@@ -4986,9 +5017,12 @@ Item {
                 ? mainLayout.height - aiTheme.header - 2 * mainLayout.spacing : Infinity
             // The composer with one line of text.
             readonly property real composerMin: composerScroll.composerChromeHeight + composerScroll.minLineHeight
+            // Reserve full multiline composer growth before allowing a second attachment row.
+            readonly property real composerMax: composerScroll.composerChromeHeight + 64
             readonly property real editStripTaken: editStrip.visible ? editStrip.implicitHeight + dockLayout.spacing : 0
+            readonly property real scopeBarTaken: scopeBar.visible ? scopeBar.implicitHeight + composerGroup.spacing : 0
             readonly property real statusStripTaken: (statusStrip.visible ? statusStrip.implicitHeight + dockLayout.spacing : 0)
-                + editStripTaken
+                + editStripTaken + scopeBarTaken
 
             AiAttachmentStrip {
                 id: attachStrip
@@ -4999,7 +5033,7 @@ Item {
                 itemsModel: itemsModel
                 // A second row only where the answer above keeps some room, and never beside a notice.
                 maxRows: mainLayout.height > 0 && !dockNotice.visible && !chat.shareNoticeOpen
-                    && dockLayout.room - dockLayout.spacing - dockLayout.composerMin - dockLayout.statusStripTaken
+                    && dockLayout.room - dockLayout.spacing - dockLayout.composerMax - dockLayout.statusStripTaken
                     >= 2 * aiTheme.card + aiTheme.gap + 32 ? 2 : 1
                 // Files must not be sent unseen: the question and a notice scroll. The cards give way
                 // only where not even their smallest form fits beside them.
@@ -5207,11 +5241,45 @@ Item {
                         chat.editStripHadFocus = true
                     else if (!chat.isAncestorOrSelf(cur))
                         chat.editStripHadFocus = false
+                    if (cur && scopeBar.containsItem(cur))
+                        chat.scopeBarHadFocus = true
+                    else if (!chat.isAncestorOrSelf(cur))
+                        chat.scopeBarHadFocus = false
                 }
             }
 
-            Rectangle {
-                id: aiComposer
+            ColumnLayout {
+                id: composerGroup
+                visible: !chat.shareNoticeOpen
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                Layout.minimumHeight: 0
+                // Keep the scope bar tightly paired with the composer to preserve short-height room.
+                spacing: aiTheme.wide ? 4 : 2
+
+                AiScopeBar {
+                    id: scopeBar
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    Layout.preferredHeight: implicitHeight
+                    theme: aiTheme
+                    panel: chat
+                    canOpen: chat.dockActive
+                    allowEscapeClose: !(chat.recordingActive || chat.recEndRequested)
+                    visible: chat.desktop && aiComposer.visible && !chat.narrow
+                        && !(chat.troubleOnPage && chat.troubleLocks)
+                        && !(editStrip.visible && dockLayout.room < 320)
+                    onMenuRequested: menu => chat.closeMenus(menu)
+                    onVisibleChanged: {
+                        if (!visible && chat.scopeBarHadFocus) {
+                            chat.scopeBarHadFocus = false
+                            Qt.callLater(chat.restoreFocusFromStrip)
+                        }
+                    }
+                }
+
+                Rectangle {
+                    id: aiComposer
                 objectName: "aiComposer"
                 visible: !chat.shareNoticeOpen
                 Layout.fillWidth: true
@@ -5359,7 +5427,12 @@ Item {
 
                         C.TextArea {
                             id: composer
-                            onActiveFocusChanged: if (activeFocus) chat.closeModelMenu(false)
+                            onActiveFocusChanged: {
+                                if (activeFocus) {
+                                    chat.closeModelMenu(false)
+                                    scopeBar.closePopup()
+                                }
+                            }
                             function handleMentionKey(event) {
                                 if (!chat.mentionOpen || chat.composing) {
                                     event.accepted = false
@@ -5811,16 +5884,21 @@ Item {
                         C.ComboBox {
                             id: reviewModeBox
                             objectName: "aiReviewMode"
-                            Accessible.name: "Chế độ duyệt"
-                            // The mode cannot change while the model cannot.
+                            Accessible.name: chat.hideReviewMode ? "" : "Chế độ duyệt"
+                            Accessible.role: chat.hideReviewMode ? Accessible.NoRole : Accessible.ComboBox
+                            Accessible.ignored: chat.hideReviewMode
+                            // The mode cannot change while the model cannot, and is hidden on desktop or before a non-desktop reply.
                             readonly property bool locked: chat.chatReadOnly || chat.phase === "streaming"
                                 || chat.phase === "connecting" || chat.sessionStopped || chat.modelLocked
                             readonly property color ink: locked ? aiTheme.disabled
                                 : reviewMenu.opened ? aiTheme.accent : aiTheme.text
-                            enabled: !locked
+                            visible: !chat.hideReviewMode
+                            enabled: !chat.hideReviewMode && !locked
+                            focusPolicy: chat.hideReviewMode ? Qt.NoFocus : Qt.StrongFocus
+                            activeFocusOnTab: !chat.hideReviewMode && !locked
                             onLockedChanged: if (locked) popup.close()
                             x: modelChip.x + modelChip.width + toolsRow.toolGap
-                            width: aiTheme.reviewWidth
+                            width: chat.hideReviewMode ? 0 : aiTheme.reviewWidth
                             height: aiTheme.control
                             implicitWidth: width
                             implicitHeight: height
@@ -5883,7 +5961,7 @@ Item {
                             // The pointer highlights rows that the ComboBox does not know about.
                             // It takes a key from its own row, so that row is moved along.
                             function follow(index) {
-                                if (!popup.visible)
+                                if (chat.hideReviewMode || !popup.visible)
                                     return
                                 while (highlightedIndex >= 0 && highlightedIndex < index)
                                     incrementCurrentIndex()
@@ -5891,6 +5969,10 @@ Item {
                                     decrementCurrentIndex()
                             }
                             function pick(index) {
+                                if (chat.hideReviewMode) {
+                                    chat.resetReviewMode()
+                                    return
+                                }
                                 currentIndex = index
                                 activated(index)
                                 // Keyboard choices go through ComboBox directly.
@@ -5906,8 +5988,16 @@ Item {
                                 // The ComboBox keeps the focus and the keys.
                                 focus: false
                                 onAboutToShow: {
+                                    if (chat.hideReviewMode) {
+                                        Qt.callLater(reviewMenu.close)
+                                        return
+                                    }
                                     chat.closeMenus(reviewMenu)
                                     current = reviewModeBox.currentIndex
+                                }
+                                onOpened: {
+                                    if (chat.hideReviewMode)
+                                        reviewMenu.close()
                                 }
                                 entries: [
                                     AiMenuEntry {
@@ -5930,7 +6020,13 @@ Item {
                                 value: reviewModeBox.highlightedIndex
                                 restoreMode: Binding.RestoreNone
                             }
-                            onActivated: index => chat.autoDemo = index === 1
+                            onActivated: index => {
+                                if (chat.hideReviewMode) {
+                                    chat.resetReviewMode()
+                                    return
+                                }
+                                chat.autoDemo = index === 1
+                            }
                         }
 
                         T.Button {
@@ -6140,6 +6236,7 @@ Item {
                         id: swapGuardTimer
                         interval: Qt.styleHints.mouseDoubleClickInterval
                     }
+                }
                 }
             }
         }

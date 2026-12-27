@@ -272,6 +272,31 @@ Item {
             tryVerify(() => !owes(top), 1000)
         }
 
+        // Wait for transcript hydration and queued tailLayout to settle at the end before simulating scroll.
+        function waitForTranscriptAtTail(panel, minOffset) {
+            const list = findByName(panel, "transcript", [], false)
+            verify(list !== null, "transcript must exist")
+            const tailTimer = findByName(panel, "tailLayout", [], true)
+            verify(tailTimer !== null, "tailLayout timer must exist")
+            const offset = minOffset || 0
+            tryVerify(() => !isPolishScheduled(popupLayout)
+                && !isPolishScheduled(panel)
+                && !isPolishScheduled(list)
+                && (!list.footerItem || !isPolishScheduled(list.footerItem))
+                && !tailTimer.running
+                && !panel.needsLayoutPass
+                && !panel.autoScrolling
+                && list.count > 0
+                && list.height > 0
+                && list.contentHeight > list.height
+                && panel.atTail
+                && panel.endShown()
+                && panel.isExactlyAtEnd()
+                && Math.abs(panel.lastContentY - list.contentY) <= 0.5
+                && list.contentY > list.originY + offset + 1, 2000)
+            return list
+        }
+
         function findByName(node, target, seen, includeHidden) {
             if (!node || (!includeHidden && !node.visible) || seen.indexOf(node) !== -1)
                 return null
@@ -714,11 +739,10 @@ Item {
             scene.queuedReplies = [{ isError: false, value: pollViewReply("ready", 1, "chat-a", "24:0", longBlocks("A", 24)) }]
             chat.pollNow()
             tryCompare(chat, "pending", false, 2000)
-            waitForPolish(popupLayout)
-            const list = findByName(panel, "transcript", [], false)
-            verify(list !== null)
-            tryVerify(() => list.contentHeight > list.height, 1000)
+            const list = waitForTranscriptAtTail(panel)
+            const tailY = list.contentY
             list.contentY = list.originY
+            verify(list.contentY < tailY - 1, "simulated scroll must move away from tail")
             tryCompare(panel, "atTail", false, 1000)
 
             // Keep background 40ms streaming polls from consuming queued turn transitions.
@@ -775,10 +799,10 @@ Item {
             verify(chat.openChat("chat-b"))
             tryVerify(() => !chat.pending && chat.viewedChat === "chat-b" && panel.countText("B dòng số 1 ") === 1, 2000)
             composer.text = "Nháp B"
-            waitForPolish(popupLayout)
-            const listB = findByName(panel, "transcript", [], false)
-            tryVerify(() => listB.contentHeight > listB.height, 1000)
+            const listB = waitForTranscriptAtTail(panel)
+            const tailYB = listB.contentY
             listB.contentY = listB.originY
+            verify(listB.contentY < tailYB - 1, "simulated scroll must move away from tail")
             tryCompare(panel, "atTail", false, 1000)
 
             // Turn.State "sent" arrives as streaming while viewing B: clears A only, keeps B, does not scroll B.
@@ -811,10 +835,10 @@ Item {
             compare(composer.text, "Nháp mới A", "repeated sent reply must not clear edited draft")
 
             // Same conversation still open: scrollToLatest runs once on streaming sent, not on repeat.
-            waitForPolish(popupLayout)
-            const listA = findByName(panel, "transcript", [], false)
-            tryVerify(() => listA.contentHeight > listA.height, 1000)
+            const listA = waitForTranscriptAtTail(panel)
+            const tailYA = listA.contentY
             listA.contentY = listA.originY
+            verify(listA.contentY < tailYA - 1, "simulated scroll must move away from tail")
             tryCompare(panel, "atTail", false, 1000)
             scene.sentRequests = []
             composer.text = "Câu hỏi 2"
@@ -837,7 +861,9 @@ Item {
             tryCompare(chat, "pending", false, 2000)
             compare(composer.text, "")
             tryCompare(panel, "atTail", true, 1000)
+            const tailYA2 = waitForTranscriptAtTail(panel).contentY
             listA.contentY = listA.originY
+            verify(listA.contentY < tailYA2 - 1, "simulated scroll must move away from tail")
             tryCompare(panel, "atTail", false, 1000)
             scene.queuedReplies = [
                 { isError: false, value: turnReply("streaming", { poll: true, view: 3, chat: "chat-a", live: "chat-a", token: tok2, used: 2, next: "24:0", blocks: longBlocks("A", 24) }) }
@@ -945,12 +971,14 @@ Item {
             verify(typeof chat.openChat === "function", "TrialChat.openChat must exist")
             verify(typeof chat.newChat === "function", "TrialChat.newChat must exist")
             chat.transportEnabled = true
-            const reviewBox = findByName(chat, "aiReviewMode", [], false)
-            verify(reviewBox !== null)
+            // Simulated review mode stays hidden until the first non-desktop reply arrives.
+            compare(findByName(chat, "aiReviewMode", [], false), null)
 
             scene.queuedReplies = [{ isError: false, value: pollViewReply("ready", 1, "chat-a", "0:0", null) }]
             chat.pollNow()
             tryCompare(chat, "pending", false, 2000)
+            const reviewBox = findByName(chat, "aiReviewMode", [], false)
+            verify(reviewBox !== null)
 
             // Switch to Auto in chat-a.
             reviewBox.currentIndex = 1
@@ -2844,9 +2872,10 @@ Item {
             const panel = findAgentPanel(chat, [])
             const attachBtn = findByName(chat, "aiAttach", [], false)
             const modelChip = findByName(chat, "aiModelChip", [], false)
-            const reviewBox = findByName(chat, "aiReviewMode", [], false)
             const sendBtn = findByName(chat, "aiSend", [], false)
-            verify(composer && panel && attachBtn && modelChip && reviewBox && sendBtn)
+            verify(composer && panel && attachBtn && modelChip && sendBtn)
+            // Simulated review mode stays hidden until the first non-desktop reply arrives.
+            compare(findByName(chat, "aiReviewMode", [], false), null)
 
             const cat = sampleCatalog()
             const blocks = [{ ID: 1, Conversation: 1, Role: "user", Kind: "text", Text: "Tin còn đọc được", Language: "" }]
@@ -2860,6 +2889,8 @@ Item {
             tryCompare(chat, "pending", false, 2000)
             waitForPolish(popupLayout)
 
+            const reviewBox = findByName(chat, "aiReviewMode", [], false)
+            verify(reviewBox !== null)
             const strip = findByName(chat, "aiStatusStrip", [], false)
             verify(strip !== null, "damaged chat must show aiStatusStrip")
             compare(strip.kind, "warning")
@@ -6447,11 +6478,14 @@ Item {
             scene.queuedReplies = [{ isError: false, value: pollViewReply("ready", 1, idA, "24:0", longBlocks("A", 24), { Title: "Cuộc trò chuyện A", Rev: 3 }) }]
             chat.pollNow()
             tryCompare(chat, "pending", false, 2000)
-            waitForPolish(popupLayout)
-            const transcript = findByName(transcriptPanel, "transcript", [], false)
-            verify(transcript !== null)
-            tryVerify(() => transcript.contentHeight > transcript.height, 1000)
+            const transcript = waitForTranscriptAtTail(transcriptPanel, 42)
+            const tailTimer = findByName(transcriptPanel, "tailLayout", [], true)
+            const tailY = transcript.contentY
             transcript.contentY = transcript.originY + 42
+            tryCompare(transcriptPanel, "atTail", false, 1000)
+            tryVerify(() => !isPolishScheduled(transcript) && !tailTimer.running, 1000)
+            compare(transcriptPanel.atTail, false, "simulated scroll must stay off tail")
+            verify(transcript.contentY < tailY - 1, "simulated scroll must move away from tail")
             const keptY = transcript.contentY
             composer.text = "Bản nháp giữ nguyên"
             composer.cursorPosition = 8

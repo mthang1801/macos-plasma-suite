@@ -984,25 +984,58 @@ Item {
         // 7. Stop stays in reach: round Stop when empty, aiStopBeside in mic's spot when text/files present.
         function test_stop_stays_in_reach_data() {
             const out = []
-            for (const st of sizesThemes())
-                for (const mic of [false, true])
-                    out.push(Object.assign({}, st, { tag: st.tag + (mic ? "-mic" : "-nomic"), mic: mic }))
+            for (const desktop of [true, false])
+                for (const st of sizesThemes())
+                    for (const mic of [false, true])
+                        out.push(Object.assign({}, st, {
+                            tag: st.tag + (mic ? "-mic" : "-nomic") + (desktop ? "-desktop" : "-nondesktop"),
+                            mic: mic,
+                            desktop: desktop
+                        }))
             return out
         }
         function test_stop_stays_in_reach(d) {
             failOnWarning(/Binding loop|TypeError|ReferenceError/)
+            scene.desktopMode = d.desktop
             scene.canRecordServer = d.mic
             scene.startAnswering("turnA", "Câu A")
             const chat = loadTab(d.w, d.h, d.dark)
+            compare(chat.desktop, d.desktop)
             const c = composerOf(chat)
+            const attachBtn = find(chat, "aiAttach", true)
+            const modelChip = find(chat, "aiModelChip", true)
             const sendBtn = find(chat, "aiSend", true)
+            verify(attachBtn !== null && attachBtn.width > 0 && attachBtn.height > 0, "aiAttach visible")
+            verify(modelChip !== null && modelChip.width > 0 && modelChip.height > 0, "aiModelChip visible")
+            verify(sendBtn !== null && sendBtn.width > 0 && sendBtn.height > 0, "aiSend visible")
+            // Desktop replaces the simulated review selector with the scope bar above the composer.
             const review = find(chat, "aiReviewMode", true)
+            if (d.desktop) {
+                compare(review, null, "review mode invisible on desktop")
+                const hiddenReview = find(chat, "aiReviewMode", false)
+                verify(!hiddenReview || !hiddenReview.visible, "aiReviewMode stays hidden on desktop")
+            } else {
+                verify(review !== null && review.width > 0 && review.height > 0, "review mode visible off desktop")
+            }
 
             // Empty composer: round Stop, no aiStopBeside.
             compare(sendBtn.showStopButton, true)
             compare(sendBtn.Accessible.name, "Dừng trả lời")
             compare(find(chat, "aiStopBeside", true), null)
-            const micX = d.mic ? boxIn(find(chat, "aiMic", true), chat).x : (boxIn(sendBtn, chat).x - chat.theme.step - chat.theme.control)
+            const micBtn = d.mic ? find(chat, "aiMic", true) : null
+            if (d.mic)
+                verify(micBtn !== null && micBtn.width > 0 && micBtn.height > 0, "aiMic visible when mic is available")
+            const sendBoxEmpty = boxIn(sendBtn, chat)
+            const micX = d.mic ? boxIn(micBtn, chat).x : (sendBoxEmpty.x - chat.theme.step - chat.theme.control)
+            const stopEdgeEmpty = d.mic ? micX : sendBoxEmpty.x
+            const mbEmpty = boxIn(modelChip, chat)
+            if (d.desktop) {
+                verify(mbEmpty.x + mbEmpty.width <= stopEdgeEmpty + 0.5, "model chip does not overlap Stop controls")
+            } else {
+                const rbEmpty = boxIn(review, chat)
+                verify(mbEmpty.x + mbEmpty.width <= rbEmpty.x + 0.5, "model chip does not overlap review mode")
+                verify(rbEmpty.x + rbEmpty.width <= stopEdgeEmpty + 0.5, "review mode does not overlap Stop controls")
+            }
 
             // With text: round button is Send, aiStopBeside sits in mic's spot, mic hidden.
             c.forceActiveFocus()
@@ -1012,12 +1045,30 @@ Item {
             compare(sendBtn.Accessible.name, "Gửi")
             compare(sendBtn.enabled, true)
             const stopBeside = find(chat, "aiStopBeside", true)
-            verify(stopBeside !== null, "aiStopBeside visible when composer has text during streaming")
+            verify(stopBeside !== null && stopBeside.width > 0 && stopBeside.height > 0,
+                "aiStopBeside visible when composer has text during streaming")
             compare(stopBeside.Accessible.name, "Dừng trả lời")
             compare(find(chat, "aiMic", true), null, "mic hidden while aiStopBeside takes its place")
-            const sb = boxIn(stopBeside, chat), rb = boxIn(review, chat), sendBox = boxIn(sendBtn, chat)
+            const liveAttach = find(chat, "aiAttach", true)
+            const liveModelChip = find(chat, "aiModelChip", true)
+            verify(liveAttach !== null && liveAttach.width > 0 && liveAttach.height > 0, "aiAttach remains visible")
+            verify(liveModelChip !== null && liveModelChip.width > 0 && liveModelChip.height > 0,
+                "aiModelChip remains visible alongside aiStopBeside")
+            const ab = boxIn(liveAttach, chat), mb = boxIn(liveModelChip, chat)
+            const sb = boxIn(stopBeside, chat), sendBox = boxIn(sendBtn, chat)
             fuzzyCompare(sb.x, micX, 1)
-            verify(rb.x + rb.width <= sb.x + 0.5, "review mode does not overlap aiStopBeside")
+            verify(ab.x + ab.width <= mb.x + 0.5, "aiAttach does not overlap aiModelChip")
+            if (d.desktop) {
+                compare(find(chat, "aiReviewMode", true), null, "review mode stays invisible on desktop")
+                verify(mb.x + mb.width <= sb.x + 0.5, "model chip does not overlap aiStopBeside")
+            } else {
+                const liveReview = find(chat, "aiReviewMode", true)
+                verify(liveReview !== null && liveReview.width > 0 && liveReview.height > 0,
+                    "review mode remains visible off desktop")
+                const rb = boxIn(liveReview, chat)
+                verify(mb.x + mb.width <= rb.x + 0.5, "model chip does not overlap review mode")
+                verify(rb.x + rb.width <= sb.x + 0.5, "review mode does not overlap aiStopBeside")
+            }
             verify(sb.x + sb.width <= sendBox.x + 0.5, "aiStopBeside does not overlap aiSend")
 
             // Clicking aiStopBeside stops the answer.

@@ -27,6 +27,7 @@ AiOpener.qml
 AiPointer.qml
 AiPopup.qml
 AiRecorder.qml
+AiScopeBar.qml
 AiScrollBody.qml
 AiScrollThumb.qml
 AiShareNotice.qml
