@@ -168,6 +168,7 @@ type Turn struct {
 	cancelled bool
 	lost      bool
 	closed    bool
+	actions   *turnActions
 }
 
 func (Turn) MarshalJSON() ([]byte, error) { return nil, ErrNotSerializable }
@@ -366,9 +367,7 @@ func (b *Binding) BeginTurn(target Target, sessionID string) (*Turn, error) {
 	return turn, nil
 }
 
-// CompleteTurn verifies and settles an in-flight turn against the pinned target
-// and bound native session ID.
-func (b *Binding) CompleteTurn(turn *Turn, target Target, sessionID string) error {
+func (b *Binding) checkActiveTurnSession(turn *Turn, target Target, sessionID string) error {
 	if b == nil || b.state == nil || b.self != b || turn == nil || turn.owner != b {
 		return ErrTargetMismatch
 	}
@@ -394,8 +393,21 @@ func (b *Binding) CompleteTurn(turn *Turn, target Target, sessionID string) erro
 	if sessionID != s.sessionID {
 		return ErrSessionMismatch
 	}
+	return nil
+}
+
+// CompleteTurn verifies and settles an in-flight turn against the pinned target
+// and bound native session ID.
+func (b *Binding) CompleteTurn(turn *Turn, target Target, sessionID string) error {
+	if err := b.checkActiveTurnSession(turn, target, sessionID); err != nil {
+		return err
+	}
+	if turn.hasPendingPermission() {
+		return ErrPermissionPending
+	}
+	turn.clearActions()
 	turn.closed = true
-	s.inFlight = nil
+	b.state.inFlight = nil
 	return nil
 }
 
@@ -410,6 +422,7 @@ func (b *Binding) CancelTurn(turn *Turn) error {
 	if turn.closed || s.inFlight != turn {
 		return ErrTurnClosed
 	}
+	turn.clearActions()
 	turn.cancelled = true
 	turn.closed = true
 	s.inFlight = nil
@@ -426,6 +439,7 @@ func (b *Binding) Cancel() {
 	}
 	s := b.state
 	if s.inFlight != nil {
+		s.inFlight.clearActions()
 		s.inFlight.cancelled = true
 		s.inFlight.closed = true
 		s.inFlight = nil
@@ -444,6 +458,7 @@ func (b *Binding) MarkConnectionLost() {
 	s := b.state
 	s.connLost = true
 	if s.inFlight != nil {
+		s.inFlight.clearActions()
 		s.inFlight.lost = true
 		s.inFlight.closed = true
 		s.inFlight = nil
