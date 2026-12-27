@@ -73,30 +73,32 @@ type editView struct {
 // ChatView is what every reply says about the conversations.
 // Empty fields are left out: the answer is polled many times a second.
 type ChatView struct {
-	CanQueue  bool        `json:",omitempty"`
-	Queue     *[]queueRow `json:",omitempty"`
-	QueueHeld bool        `json:",omitempty"`
-	Dropped   *queueRow   `json:",omitempty"`
-	Editing   *editView   `json:",omitempty"`
-	View      int         `json:",omitempty"`
-	Chat      string      `json:",omitempty"`
-	Title     string      `json:",omitempty"`
-	Live      string      `json:",omitempty"`
-	Access    string      `json:",omitempty"`
-	Rev       int         `json:",omitempty"`
-	Turn      turnStatus  `json:",omitzero"`
-	Run       string      `json:",omitempty"` // names this broker run to a deletion
-	Lazy      bool        `json:",omitempty"` // the CLI is started when it is needed
-	Unlimited bool        `json:",omitempty"` // messages are not counted
-	Starting  bool        `json:",omitempty"` // a CLI is on its way
-	Lock      string      `json:",omitempty"` // why sending is locked until "retry"
-	Desktop   bool        `json:",omitempty"` // this is the helper of the owner's desktop
-	Trouble   string      `json:",omitempty"` // what keeps it from working, a word the tab knows
-	Version   string      `json:",omitempty"` // of an agy that failed its check
-	Says      string      `json:",omitempty"` // the helper's sentence about the trouble
-	Hint      string      `json:",omitempty"` // how to finish signing in
-	Unclean   bool        `json:",omitempty"` // the CLI still has something of a deleted conversation
-	Cleaning  bool        `json:",omitempty"` // it is being removed now
+	CanQueue  bool          `json:",omitempty"`
+	Queue     *[]queueRow   `json:",omitempty"`
+	QueueHeld bool          `json:",omitempty"`
+	Dropped   *queueRow     `json:",omitempty"`
+	Editing   *editView     `json:",omitempty"`
+	View      int           `json:",omitempty"`
+	Chat      string        `json:",omitempty"`
+	Title     string        `json:",omitempty"`
+	Live      string        `json:",omitempty"`
+	Access    string        `json:",omitempty"`
+	Rev       int           `json:",omitempty"`
+	Turn      turnStatus    `json:",omitzero"`
+	Run       string        `json:",omitempty"` // names this broker run to a deletion
+	Lazy      bool          `json:",omitempty"` // the CLI is started when it is needed
+	Unlimited bool          `json:",omitempty"` // messages are not counted
+	Starting  bool          `json:",omitempty"` // a CLI is on its way
+	Lock      string        `json:",omitempty"` // why sending is locked until "retry"
+	Desktop   bool          `json:",omitempty"` // this is the helper of the owner's desktop
+	Trouble   string        `json:",omitempty"` // what keeps it from working, a word the tab knows
+	Version   string        `json:",omitempty"` // of an agy that failed its check
+	Says      string        `json:",omitempty"` // the helper's sentence about the trouble
+	Hint      string        `json:",omitempty"` // how to finish signing in
+	Unclean   bool          `json:",omitempty"` // the CLI still has something of a deleted conversation
+	Cleaning  bool          `json:",omitempty"` // it is being removed now
+	Source    string        `json:",omitempty"` // "isolated"; absent from older or non-desktop helpers means isolated
+	Locks     *FeatureLocks `json:",omitempty"` // conservative desktop per-feature lock reason codes
 }
 
 // pendingTurn is an accepted text that the worker has not been given yet.
@@ -267,6 +269,7 @@ func (t *Broker) chatViewLocked() *ChatView {
 		now := t.troubleViewLocked()
 		v.Desktop, v.Trouble, v.Says, v.Version = true, now.word, now.says, now.version
 		v.Unclean, v.Cleaning = t.uncleanLocked(), t.desk.clean.busy
+		v.Source, v.Locks = t.backendViewLocked()
 	}
 	if t.live != nil && t.live.asked != nil {
 		v.Live = t.live.asked.p.chat

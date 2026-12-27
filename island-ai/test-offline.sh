@@ -58,7 +58,7 @@ ISLAND_HOST_CANARY=1 bwrap "${args[@]}" -- /bin/bash -eu <<'SANDBOX'
         go version
         go mod verify
         go vet ./... && go vet -tags guestcycle ./internal/broker ./tests/agyvm || exit 1
-        go test -timeout=90s -coverpkg=./internal/... -coverprofile=/tmp/island.out -count=1 ./tests ./internal/mcp ./internal/attach ./internal/folders ./internal/pref ./internal/voice ./internal/history ./internal/text ./internal/broker ./internal/worker ./internal/tunnel ./internal/sandbox ./cmd/island-ai ./tests/internal/trialtunnel
+        go test -timeout=90s -coverpkg=./internal/... -coverprofile=/tmp/island.out -count=1 ./tests ./internal/mcp ./internal/attach ./internal/folders ./internal/pref ./internal/voice ./internal/history ./internal/text ./internal/native ./internal/broker ./internal/worker ./internal/tunnel ./internal/sandbox ./cmd/island-ai ./tests/internal/trialtunnel
         go tool cover -func=/tmp/island.out | tail -1
         go test -timeout=180s -race -count=1 ./...
         CGO_ENABLED=0 go build -trimpath ./...
