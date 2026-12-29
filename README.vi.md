@@ -22,11 +22,9 @@
 
 Widget và cấu hình giao diện nằm trong thư mục người dùng. Trình cài sao lưu thiết lập panel và theme. Dịch vụ Bluetooth LE tùy chọn cho iPhone cần quyền quản trị. Xem [Cài đặt nhanh](#cài-đặt-nhanh) để biết phần nào có sẵn và cách bật AI.
 
-<video src="docs/media/macos-plasma-suite-promo.mp4" poster="docs/media/preview-dark.png" controls preload="metadata" width="100%">
-  <a href="docs/media/macos-plasma-suite-promo.mp4">Xem video giới thiệu (1080p, 1:30)</a>
-</video>
+[![Xem video giới thiệu macOS Liquid Glass Plasma Suite trên YouTube](docs/media/promo-thumbnail.jpg)](https://www.youtube.com/watch?v=0JLFfjljgrY)
 
-<sub>Video giới thiệu (1080p · 1:30): [macos-plasma-suite-promo.mp4](docs/media/macos-plasma-suite-promo.mp4) — nhạc nền: "Inspired" của Kevin MacLeod (incompetech.com), CC BY 4.0.</sub>
+<sub>Xem trên [YouTube](https://www.youtube.com/watch?v=0JLFfjljgrY) (1080p · 1:30) hoặc file cục bộ: [macos-plasma-suite-promo.mp4](docs/media/macos-plasma-suite-promo.mp4) — nhạc nền: "Inspired" của Kevin MacLeod (incompetech.com), CC BY 4.0.</sub>
 
 ## Giao diện Dark & Light Mode
 

@@ -22,11 +22,9 @@
 
 Widgets and theme settings live in your user profile. The installer backs up the panel and theme configuration. The optional iPhone Bluetooth LE system service needs administrator access. See [Quick installation](#quick-installation) for the default features and the separate AI setup.
 
-<video src="docs/media/macos-plasma-suite-promo.mp4" poster="docs/media/preview-dark.png" controls preload="metadata" width="100%">
-  <a href="docs/media/macos-plasma-suite-promo.mp4">Watch the promo video (1080p, 1:30)</a>
-</video>
+[![Watch the macOS Liquid Glass Plasma Suite promo video on YouTube](docs/media/promo-thumbnail.jpg)](https://www.youtube.com/watch?v=0JLFfjljgrY)
 
-<sub>Promo video (1080p · 1:30): [macos-plasma-suite-promo.mp4](docs/media/macos-plasma-suite-promo.mp4) — music: "Inspired" by Kevin MacLeod (incompetech.com), CC BY 4.0.</sub>
+<sub>Watch on [YouTube](https://www.youtube.com/watch?v=0JLFfjljgrY) (1080p · 1:30) or locally: [macos-plasma-suite-promo.mp4](docs/media/macos-plasma-suite-promo.mp4) — music: "Inspired" by Kevin MacLeod (incompetech.com), CC BY 4.0.</sub>
 
 ## Dark & Light Mode Previews
 
