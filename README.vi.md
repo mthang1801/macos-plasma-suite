@@ -22,6 +22,12 @@
 
 Widget và cấu hình giao diện nằm trong thư mục người dùng. Trình cài sao lưu thiết lập panel và theme. Dịch vụ Bluetooth LE tùy chọn cho iPhone cần quyền quản trị. Xem [Cài đặt nhanh](#cài-đặt-nhanh) để biết phần nào có sẵn và cách bật AI.
 
+<video src="docs/media/macos-plasma-suite-promo.mp4" poster="docs/media/preview-dark.png" controls preload="metadata" width="100%">
+  <a href="docs/media/macos-plasma-suite-promo.mp4">Xem video giới thiệu (1080p, 1:30)</a>
+</video>
+
+<sub>Video giới thiệu (1080p · 1:30): [macos-plasma-suite-promo.mp4](docs/media/macos-plasma-suite-promo.mp4) — nhạc nền: "Inspired" của Kevin MacLeod (incompetech.com), CC BY 4.0.</sub>
+
 ## Giao diện Dark & Light Mode
 
 Hỗ trợ chuyển đổi trực tiếp giữa **Dark** và **Light** (`MacSequoia-Dark` / `MacSequoia-Light`, bề mặt KWin Blur, viền cửa sổ Aurorae, GTK 3/4, Dolphin và cả 6 widget Liquid Glass) ngay trên Control Center hoặc dòng lệnh mà **không** làm hỏng icon hay bố cục Floating Dock.

@@ -22,6 +22,12 @@
 
 Widgets and theme settings live in your user profile. The installer backs up the panel and theme configuration. The optional iPhone Bluetooth LE system service needs administrator access. See [Quick installation](#quick-installation) for the default features and the separate AI setup.
 
+<video src="docs/media/macos-plasma-suite-promo.mp4" poster="docs/media/preview-dark.png" controls preload="metadata" width="100%">
+  <a href="docs/media/macos-plasma-suite-promo.mp4">Watch the promo video (1080p, 1:30)</a>
+</video>
+
+<sub>Promo video (1080p · 1:30): [macos-plasma-suite-promo.mp4](docs/media/macos-plasma-suite-promo.mp4) — music: "Inspired" by Kevin MacLeod (incompetech.com), CC BY 4.0.</sub>
+
 ## Dark & Light Mode Previews
 
 Supports seamless, **Dock-safe** live toggling between **Dark** and **Light** modes (`MacSequoia-Dark` / `MacSequoia-Light`, KWin Blur surfaces, Aurorae window decorations, GTK 3/4, Dolphin, and all 6 Liquid Glass widgets) directly from Control Center or the CLI without breaking your Floating Dock icons or panel layout.
