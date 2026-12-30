@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/godbus/dbus/v5"
+	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/pref"
 	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/worker"
 )
 
@@ -16,8 +17,9 @@ type queueRow struct {
 	Names []string `json:",omitempty"`
 }
 type waitingMessage struct {
-	token, text string
-	items       []internalStaged
+	token, text, quickAction string
+	replyStyle               pref.ReplyStyle
+	items                    []internalStaged
 }
 type messageQueue struct {
 	chat                             string
@@ -190,7 +192,7 @@ func (t *Broker) canQueueLocked(req turnRequest) bool {
 	return turnChat == t.chat && (t.chat != "" || turnView == t.viewNo)
 }
 
-func (t *Broker) enqueueLocked(req turnRequest, items []internalStaged) (string, *dbus.Error) {
+func (t *Broker) enqueueLocked(req turnRequest, replyStyle pref.ReplyStyle, items []internalStaged) (string, *dbus.Error) {
 	q := &t.queue
 	if len(q.messages) >= 5 {
 		return t.rejectTurnLocked("QueueFull")
@@ -198,7 +200,7 @@ func (t *Broker) enqueueLocked(req turnRequest, items []internalStaged) (string,
 	if len(q.messages) == 0 {
 		*q = messageQueue{chat: t.chat, view: t.viewNo}
 	}
-	q.messages = append(q.messages, waitingMessage{req.Token, req.Text, slices.Clone(items)})
+	q.messages = append(q.messages, waitingMessage{req.Token, req.Text, req.QuickAction, replyStyle, slices.Clone(items)})
 	q.dirty, q.sentEmpty = true, false
 	if len(items) > 0 {
 		taken := make(map[string]bool, len(items))
@@ -228,7 +230,8 @@ func (t *Broker) enqueueLocked(req turnRequest, items []internalStaged) (string,
 func (t *Broker) startQueueLocked() (string, *dbus.Error) {
 	q := &t.queue
 	q.starting, q.held = true, false
-	return t.beginTurnLocked(q.messages[0].token, q.messages[0].text, true)
+	m := q.messages[0]
+	return t.beginTurnLocked(m.token, m.text, m.quickAction, m.replyStyle, true)
 }
 
 func (t *Broker) sendQueue() (string, *dbus.Error) {

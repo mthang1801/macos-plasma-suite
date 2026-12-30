@@ -56,7 +56,7 @@ func validateCatalog(raw string) ([]acp.Choice, []acp.Choice, bool) {
 	seenModel := make(map[string]bool, len(p.Models))
 	curModels := 0
 	for _, m := range p.Models {
-		if !strings.HasPrefix(m.Value, "gemini-") || !worker.SafeModelValue(m.Value) || !isValidDisplayName(m.Name) || seenModel[m.Value] {
+		if !acp.IsSupportedModel(m.Value) || !isValidDisplayName(m.Name) || seenModel[m.Value] {
 			return nil, nil, false
 		}
 		seenModel[m.Value] = true

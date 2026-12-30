@@ -17,11 +17,7 @@ What the CLI may do on Google's side without asking for a permission has not bee
 
 One thing to know: `agy` itself can reach KWallet through its [sandbox](privacy.md#the-shared-sign-in). That is how it gets your sign-in. It is not a tool that Gemini is given, but it is the one place where the sandbox lets `agy` change something of yours.
 
-On the desktop, the scope bar sits above the message box. Select **Máy này** (This computer) to see the limits of isolated chat. **Project** and **Remote** show a lock. Select either to see why it is unavailable. Opening an explanation sends no request and grants no permissions. Press Escape to close it. While recording, Escape finishes the recording.
-
-The bar makes room for blocking messages and for edits in short windows. It also hides at widths of 260 logical pixels or less. In a compact window, attachments can scroll in one row to keep queued messages in reach.
-
-The lock beside **Auto / Ask Review** on the desktop means both modes are unavailable in isolated chat. The separate trial interface simulates the selector. Neither grants permission to modify files or run commands.
+The desktop composer has no project, remote control or approval mode selector. During a reply, use **Dừng** (stop) to interrupt it. In a compact window, attachments can scroll in one row to keep queued messages in reach.
 
 ## Earlier design proposals
 

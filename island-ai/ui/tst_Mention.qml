@@ -1265,5 +1265,86 @@ Item {
             if (overlay)
                 compare(overlay.children.filter(c => c.visible).length, 0, "no overlay leak on destroy (folder)")
         }
+
+        function typeKeys(text) {
+            for (let i = 0; i < text.length; ++i)
+                keyClick(text.charAt(i))
+        }
+
+        function test_arrow_undo_redo_does_not_interfere_with_mention() {
+            failOnWarning(/TypeError|ReferenceError|Binding loop|Cannot read|Cannot assign/)
+            scene.holdReplies = true
+            const chat = loadChat(350, false)
+            chat.transportEnabled = true
+            chat.phase = "ready"
+            const composer = findComposer(chat, [])
+            const mention = findByName(chat, "aiMention", [], true)
+            verify(composer && mention)
+            if (Window.window)
+                Window.window.requestActivate()
+            composer.forceActiveFocus()
+            tryCompare(composer, "activeFocus", true, 500)
+
+            // Real typing creates native Qt undo history and opens the @ popup.
+            typeKeys("@bao")
+            compare(composer.text, "@bao")
+            verify(composer.canUndo, "typing @bao must create a Qt undo unit")
+            tryCompare(mention, "opened", true, 500)
+
+            // While @ popup is open and loading, Up/Down must not undo composer text.
+            keyClick(Qt.Key_Up)
+            compare(composer.text, "@bao", "Up while @ popup is loading must not undo")
+            compare(mention.opened, true)
+
+            // Create both canUndo and canRedo on "@bao", then re-open @ with results.
+            composer.cursorPosition = 0
+            typeKeys("x ")
+            compare(composer.text, "x @bao")
+            composer.undo()
+            compare(composer.text, "@bao")
+            compare(composer.canUndo, true)
+            compare(composer.canRedo, true)
+
+            scene.sentRequests = []
+            scene.heldCallbacks = []
+            scene.queuedReplies = [{ isError: false, value: findReply(sampleFolders7(), sampleMatches3(), false) }]
+            composer.cursorPosition = composer.length
+            tryCompare(mention, "opened", true, 500)
+            tryVerify(() => scene.sentRequests.length === 1, 500)
+            scene.flushOneReply()
+            waitForPolish(popupLayout)
+            wait(20)
+            waitUntilLaidOut()
+
+            compare(mention.opened, true)
+            compare(mention.currentIndex, 0)
+            compare(composer.canUndo, true)
+            compare(composer.canRedo, true)
+
+            // Down navigates the @ list instead of redoing.
+            keyClick(Qt.Key_Down)
+            compare(mention.currentIndex, 1, "Down must navigate @ popup, not redo")
+            compare(composer.text, "@bao")
+            compare(composer.canRedo, true)
+            compare(mention.opened, true)
+
+            // Up navigates the @ list instead of undoing, including wrap-around.
+            keyClick(Qt.Key_Up)
+            compare(mention.currentIndex, 0, "Up must navigate @ popup, not undo")
+            compare(composer.text, "@bao")
+            compare(composer.canUndo, true)
+            keyClick(Qt.Key_Up)
+            compare(mention.currentIndex, 2, "Up from top of @ popup must wrap, not undo")
+            compare(composer.text, "@bao")
+            compare(scene.sentRequests.filter(r => r.indexOf("turn:") === 0), [])
+
+            // Once @ is dismissed, plain Up undoes and plain Down redoes again.
+            keyClick(Qt.Key_Escape)
+            tryCompare(mention, "opened", false, 500)
+            keyClick(Qt.Key_Up)
+            compare(composer.text, "", "Up after closing @ popup must undo")
+            keyClick(Qt.Key_Down)
+            compare(composer.text, "@bao", "Down after closing @ popup must redo")
+        }
     }
 }

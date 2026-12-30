@@ -25,6 +25,8 @@ Item {
     property bool enablePrivacy: true
     property bool enableTimer: true
     property bool enableShelf: true
+    property bool aiBusy: false
+    property string rememberedTab: ""
     property bool expanded: false
     property bool morphedAway: false
     property int glassIntensity: 1
@@ -70,6 +72,9 @@ Item {
         if (enableShelf && shelfCtrl && shelfCtrl.count > 0) {
             list.push("shelf");
         }
+        if (aiBusy) {
+            list.push("ai");
+        }
         return list;
     }
 
@@ -90,6 +95,7 @@ Item {
         if (primaryKind === "privacy") return "privacy";
         if (primaryKind === "timer") return "timer";
         if (primaryKind === "media") return "media";
+        if (primaryKind === "ai") return "ai";
         if (enableMedia) return "media";
         if (enableLive) return "live";
         if (enablePrivacy) return "privacy";
@@ -98,12 +104,35 @@ Item {
         return "media";
     }
 
+    readonly property bool hasValidRememberedTab: {
+        if (rememberedTab === "media") return enableMedia;
+        if (rememberedTab === "live") return enableLive;
+        if (rememberedTab === "privacy") return enablePrivacy;
+        if (rememberedTab === "timer") return enableTimer;
+        if (rememberedTab === "shelf") return enableShelf;
+        if (rememberedTab === "ai") return true;
+        return false;
+    }
+
+    // Keep urgent overrides and explicit primary AI busy ahead of the remembered tab.
+    readonly property string primaryTargetTab: {
+        if (primaryKind === "drop"
+                || primaryKind === "call"
+                || primaryKind === "continuity_banner"
+                || primaryKind === "banner"
+                || primaryKind === "ai") {
+            return defaultTargetTab;
+        }
+        return hasValidRememberedTab ? rememberedTab : defaultTargetTab;
+    }
+
     readonly property string secondaryTargetTab: {
         if (secondaryKind === "privacy") return "privacy";
         if (secondaryKind === "jobs" || secondaryKind === "call" || secondaryKind === "continuity_banner") return "live";
         if (secondaryKind === "timer") return "timer";
         if (secondaryKind === "media") return "media";
         if (secondaryKind === "shelf") return "shelf";
+        if (secondaryKind === "ai") return "ai";
         return defaultTargetTab;
     }
 
@@ -129,13 +158,23 @@ Item {
     Layout.maximumWidth: pillRow.implicitWidth
     Layout.fillHeight: true
 
+    component AiSparkle: Text {
+        text: "✦"
+        textFormat: Text.PlainText
+        color: "#64D2FF"
+        font.pixelSize: 12
+        horizontalAlignment: Text.AlignHCenter
+        verticalAlignment: Text.AlignVCenter
+        Accessible.ignored: true
+    }
+
     Timer {
         id: hoverIntentTimer
         interval: Math.max(80, Math.min(600, compactRoot.hoverIntentMs))
         repeat: false
         onTriggered: {
             if (compactRoot.hoverToExpand && mainHover.hovered && !compactRoot.expanded) {
-                compactRoot.hoverExpandTriggered(compactRoot.defaultTargetTab);
+                compactRoot.hoverExpandTriggered(compactRoot.primaryTargetTab);
             }
         }
     }
@@ -605,6 +644,25 @@ Item {
                     }
                 }
 
+                // === Activity 6: AI Processing ===
+                RowLayout {
+                    visible: compactRoot.primaryKind === "ai"
+                    spacing: 5
+
+                    AiSparkle {
+                        color: (compactRoot.isObsidian || Glass.GlassTokens.isDark) ? "#64D2FF" : "#0A84FF"
+                        Layout.alignment: Qt.AlignVCenter
+                    }
+
+                    Label {
+                        text: i18n("AI đang xử lý")
+                        font.pixelSize: 12
+                        font.weight: Font.Medium
+                        color: compactRoot.fgPrimary
+                        Layout.alignment: Qt.AlignVCenter
+                    }
+                }
+
                 // === Idle Minimal Capsule / Compact Status ===
                 RowLayout {
                     visible: compactRoot.primaryKind === "idle" && compactRoot.idleMode !== 0
@@ -654,6 +712,8 @@ Item {
                 anchors.fill: parent
                 cursorShape: Qt.PointingHandCursor
                 acceptedButtons: Qt.LeftButton | Qt.MiddleButton
+                Accessible.role: compactRoot.primaryKind === "ai" ? Accessible.Button : Accessible.NoRole
+                Accessible.name: compactRoot.primaryKind === "ai" ? i18n("AI đang xử lý") : ""
                 onClicked: function(mouse) {
                     hoverIntentTimer.stop();
                     if (mouse.button === Qt.MiddleButton
@@ -669,7 +729,7 @@ Item {
                             ctrl.expandedAncsUid = ctrl.bannerUid;
                         }
                     }
-                    compactRoot.pillClicked(compactRoot.defaultTargetTab);
+                    compactRoot.pillClicked(compactRoot.primaryTargetTab);
                 }
                 onWheel: function(wheel) {
                     if (compactRoot.primaryKind === "media" && compactRoot.mediaCtrl) {
@@ -815,6 +875,13 @@ Item {
                         Layout.alignment: Qt.AlignVCenter
                     }
                 }
+
+                // AI processing badge in secondary pill
+                AiSparkle {
+                    visible: compactRoot.secondaryKind === "ai"
+                    color: (compactRoot.isObsidian || Glass.GlassTokens.isDark) ? "#64D2FF" : "#0A84FF"
+                    Layout.alignment: Qt.AlignVCenter
+                }
             }
 
             HoverHandler { id: secHover }
@@ -822,6 +889,8 @@ Item {
                 id: secMouse
                 anchors.fill: parent
                 cursorShape: Qt.PointingHandCursor
+                Accessible.role: compactRoot.secondaryKind === "ai" ? Accessible.Button : Accessible.NoRole
+                Accessible.name: compactRoot.secondaryKind === "ai" ? i18n("AI đang xử lý") : ""
                 onClicked: compactRoot.pillClicked(compactRoot.secondaryTargetTab)
             }
         }

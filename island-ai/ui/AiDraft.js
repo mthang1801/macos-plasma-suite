@@ -3,9 +3,28 @@
 // Drafts contain only composer text. A turn owns its backup until it gives it back.
 var drafts = Object.create(null)
 var aside = Object.create(null)
+// Bounded in-memory undo/redo snapshots keyed separately from draft text so
+// undone-to-empty drafts stay empty and edits stay isolated from originals.
+var histories = Object.create(null)
+var asideHistories = Object.create(null)
+var editHistories = Object.create(null)
+var historySerial = 0
+var maxHistoryUndo = 32
+var maxHistoryRedo = 32
+var maxHistoryChars = 65536
+var maxHistoryDrafts = 20
+var maxTotalHistoryChars = 262144
 var sent = null
 // Waiting messages queued behind a running answer. Never enter sent.
 var queued = []
+// Per-chat quick-action selection/pin state in RAM; survives popup reloads.
+var quickActions = Object.create(null)
+var quickActionSerial = 0
+var pendingQueueQA = Object.create(null)
+// Per-chat reply style selection in RAM (absent means default); survives popup reloads.
+var replyStyles = Object.create(null)
+var replyStyleGens = Object.create(null)
+var replyStyleGenSerial = 0
 // Queued texts recovered while an input method is composing, applied on commit.
 var queueReturns = Object.create(null)
 // Lost turns waiting for their own page while another chat sends.
@@ -58,12 +77,111 @@ function draftKey(chat) {
     return (chat === undefined || chat === null || String(chat) === "") ? "new" : String(chat)
 }
 
+function cloneQuickActions(src) {
+    const out = Object.create(null)
+    if (!src)
+        return out
+    for (const k of Object.keys(src)) {
+        if (src[k])
+            out[k] = Object.assign({}, src[k])
+    }
+    return out
+}
+
+function clonePendingQueueQA(src) {
+    const out = Object.create(null)
+    if (!src)
+        return out
+    for (const k of Object.keys(src)) {
+        if (src[k])
+            out[k] = Object.assign({}, src[k])
+    }
+    return out
+}
+
+function settleQuickActionAckOn(st, qaKey, qaGen, promoteToChat) {
+    if (!st.quickActions)
+        return
+    if (promoteToChat) {
+        const curNew = st.quickActions["new"]
+        if (curNew) {
+            if (qaKey === "new" && qaGen > 0 && curNew.gen === qaGen) {
+                if (curNew.pinned && !st.quickActions[promoteToChat])
+                    st.quickActions[promoteToChat] = curNew
+            } else if (!st.quickActions[promoteToChat]) {
+                st.quickActions[promoteToChat] = curNew
+            }
+            delete st.quickActions["new"]
+        }
+        return
+    }
+    if (!qaKey || !(qaGen > 0))
+        return
+    const cur = st.quickActions[qaKey]
+    if (cur && cur.gen === qaGen && !cur.pinned)
+        delete st.quickActions[qaKey]
+}
+
+function cloneReplyStyleObj(style) {
+    if (!style || typeof style !== "object" || style.Kind === "default")
+        return null
+    if (style.Kind === "custom")
+        return { Kind: "custom", Prompt: String(style.Prompt || "") }
+    return { Kind: String(style.Kind) }
+}
+
+function sameReplyStyleObj(a, b) {
+    const ca = cloneReplyStyleObj(a)
+    const cb = cloneReplyStyleObj(b)
+    if (!ca && !cb)
+        return true
+    if (!ca || !cb || ca.Kind !== cb.Kind)
+        return false
+    return ca.Kind !== "custom" || ca.Prompt === cb.Prompt
+}
+
+function cloneReplyStyles(src) {
+    const out = Object.create(null)
+    if (!src)
+        return out
+    for (const k of Object.keys(src)) {
+        const c = cloneReplyStyleObj(src[k])
+        if (c)
+            out[k] = c
+    }
+    return out
+}
+
+function setReplyStyleOn(st, key, style) {
+    if (!st.replyStyles)
+        st.replyStyles = Object.create(null)
+    if (!st.replyStyleGens)
+        st.replyStyleGens = Object.create(null)
+    const c = cloneReplyStyleObj(style)
+    if (c)
+        st.replyStyles[key] = c
+    else
+        delete st.replyStyles[key]
+    st.replyStyleGens[key] = ++replyStyleGenSerial
+}
+
+function clearReplyStyleOn(st, key) {
+    setReplyStyleOn(st, key, null)
+}
+
 function emptyState() {
     return {
         drafts: Object.create(null),
         aside: Object.create(null),
+        histories: Object.create(null),
+        asideHistories: Object.create(null),
+        editHistories: Object.create(null),
         sent: null,
         queued: [],
+        quickActions: Object.create(null),
+        pendingQueueQA: Object.create(null),
+        replyStyles: Object.create(null),
+        replyStyleGens: Object.create(null),
         queueReturns: Object.create(null),
         waiting: Object.create(null),
         shownKey: "new",
@@ -79,11 +197,18 @@ function cloneState(st) {
     return {
         drafts: Object.assign(Object.create(null), st.drafts),
         aside: Object.assign(Object.create(null), st.aside),
+        histories: Object.assign(Object.create(null), st.histories),
+        asideHistories: Object.assign(Object.create(null), st.asideHistories),
+        editHistories: Object.assign(Object.create(null), st.editHistories),
         waiting: Object.assign(Object.create(null), st.waiting),
         sent: st.sent ? Object.assign({}, st.sent) : null,
         queued: (st.queued || []).map(q => Object.assign({}, q, {
             names: Array.isArray(q.names) ? q.names.slice() : []
         })),
+        quickActions: cloneQuickActions(st.quickActions),
+        pendingQueueQA: clonePendingQueueQA(st.pendingQueueQA),
+        replyStyles: cloneReplyStyles(st.replyStyles),
+        replyStyleGens: Object.assign(Object.create(null), st.replyStyleGens),
         queueReturns: Object.assign(Object.create(null), st.queueReturns),
         shownKey: st.shownKey,
         composerKey: st.composerKey,
@@ -92,6 +217,107 @@ function cloneState(st) {
         carryFrom: st.carryFrom || "",
         endAside: st.endAside ? Object.assign({}, st.endAside) : null
     }
+}
+
+// Computes the minimal single-span replacement from before to after without splitting UTF-16 surrogates.
+function diffText(before, after) {
+    const a = typeof before === "string" ? before : ""
+    const b = typeof after === "string" ? after : ""
+    const minLen = Math.min(a.length, b.length)
+    let prefix = 0
+    while (prefix < minLen && a.charCodeAt(prefix) === b.charCodeAt(prefix))
+        ++prefix
+    if (prefix > 0) {
+        const hi = a.charCodeAt(prefix - 1)
+        if (hi >= 0xD800 && hi <= 0xDBFF)
+            --prefix
+    }
+    let suffix = 0
+    const maxSuffix = minLen - prefix
+    while (suffix < maxSuffix && a.charCodeAt(a.length - 1 - suffix) === b.charCodeAt(b.length - 1 - suffix))
+        ++suffix
+    if (suffix > 0) {
+        const lo = a.charCodeAt(a.length - suffix)
+        if (lo >= 0xDC00 && lo <= 0xDFFF)
+            --suffix
+    }
+    return {
+        pos: prefix,
+        del: a.slice(prefix, a.length - suffix),
+        ins: b.slice(prefix, b.length - suffix)
+    }
+}
+
+function historyEntryChars(h) {
+    if (!h)
+        return 0
+    if (typeof h.chars === "number")
+        return h.chars
+    let n = typeof h.text === "string" ? h.text.length : 0
+    if (Array.isArray(h.ops)) {
+        for (let i = 0; i < h.ops.length; ++i)
+            n += h.ops[i].del.length + h.ops[i].ins.length
+    }
+    return n
+}
+
+function pruneHistories(keepKind, keepKey) {
+    const entries = []
+    let totalChars = 0
+    const pushMap = (map, kind) => {
+        for (const k of Object.keys(map)) {
+            const raw = map[k]
+            const hist = kind === "draft" ? raw : (raw ? raw.history : null)
+            if (!hist)
+                continue
+            const chars = historyEntryChars(hist)
+            totalChars += chars
+            entries.push({ kind: kind, key: k, seq: hist.seq || 0, chars: chars })
+        }
+    }
+    pushMap(histories, "draft")
+    pushMap(editHistories, "edit")
+    pushMap(asideHistories, "aside")
+    if (entries.length <= maxHistoryDrafts && totalChars <= maxTotalHistoryChars)
+        return
+    entries.sort((a, b) => {
+        const aAside = a.kind === "aside" ? 1 : 0
+        const bAside = b.kind === "aside" ? 1 : 0
+        if (aAside !== bAside)
+            return aAside - bAside
+        return a.seq - b.seq
+    })
+    let remaining = entries.length
+    for (let i = 0; i < entries.length && (remaining > maxHistoryDrafts || totalChars > maxTotalHistoryChars); ++i) {
+        const e = entries[i]
+        if (e.kind === keepKind && e.key === keepKey)
+            continue
+        if (e.kind === "draft")
+            delete histories[e.key]
+        else if (e.kind === "edit")
+            delete editHistories[e.key]
+        else
+            delete asideHistories[e.key]
+        totalChars -= e.chars
+        --remaining
+    }
+}
+
+function moveHistory(st, from, to, hadSrc, hadDest, hadQr) {
+    if (from === to) {
+        if (hadQr)
+            delete st.histories[to]
+        return
+    }
+    const srcHist = st.histories[from]
+    const destText = textAt(st, to)
+    if (!hadDest && !hadQr && srcHist && srcHist.text === destText
+            && (hadSrc || !st.histories[to])) {
+        st.histories[to] = srcHist
+    } else if (hadSrc || hadQr) {
+        delete st.histories[to]
+    }
+    delete st.histories[from]
 }
 
 function textAt(st, key) {
@@ -128,8 +354,12 @@ function carry(st, from) {
     const pending = st.sent
     const onItsWay = pending && pending.key === from
     if (!(pending && pending.key === "new") && !(onItsWay && st.drafts["new"])) {
+        const hadDest = Boolean(st.drafts["new"] && st.drafts["new"].text)
+        const hadSrc = Boolean(st.drafts[from] && st.drafts[from].text)
+        const hadQr = Boolean(st.queueReturns[from] && st.queueReturns[from].text)
         mergeKeyInto(st.queueReturns, from, "new")
         mergeKeyInto(st.drafts, from, "new")
+        moveHistory(st, from, "new", hadSrc, hadDest, hadQr)
         if (onItsWay)
             pending.key = "new"
     }
@@ -161,10 +391,13 @@ function returnQueuedText(st, key, text, composing) {
     if (!text)
         return
     const piece = { text: text, cursor: text.length }
-    if (composing && st.composerKey === key)
+    if (composing && st.composerKey === key) {
         st.queueReturns[key] = mergeDrafts(st.queueReturns[key], piece)
-    else
+    } else {
         st.drafts[key] = mergeDrafts(piece, st.drafts[key])
+        delete st.histories[key]
+        delete st.editHistories[key]
+    }
 }
 
 function recoverQueuedInto(st, predicate, composing) {
@@ -177,6 +410,8 @@ function recoverQueuedInto(st, predicate, composing) {
             kept.push(q)
             continue
         }
+        if (st.pendingQueueQA)
+            delete st.pendingQueueQA[q.token]
         if (!q.text)
             continue
         const slot = queueDraftSlot(st, q.chat, q.view)
@@ -198,8 +433,12 @@ function beginQueue(prev, token, text, chatId, run, names = [], options = {}) {
     const view = options.view !== undefined ? Number(options.view) : next.viewNo
     const slot = queueDraftSlot(next, chat, view)
     const draftEntry = next.drafts[slot]
-    if (!options.keepDraft && draftEntry && draftEntry.text === text)
+    if (!options.keepDraft && draftEntry && draftEntry.text === text) {
         delete next.drafts[slot]
+        delete next.histories[slot]
+        if (chat)
+            delete next.editHistories[chat]
+    }
     const list = Array.isArray(names) ? names.slice() : []
     next.queued.push({
         token: String(token),
@@ -243,12 +482,15 @@ function orphanQueued(prev, token = "") {
 function recoverQueued(prev, composing = false, keepRun = "") {
     const next = cloneState(prev)
     recoverQueuedInto(next, q => !keepRun || (q.run && q.run !== keepRun), composing)
+    if (!keepRun)
+        next.pendingQueueQA = Object.create(null)
     return result(prev, next, composing)
 }
 
 function clearQueued(prev, composing = false) {
     const next = cloneState(prev)
     next.queued = []
+    next.pendingQueueQA = Object.create(null)
     return result(prev, next, composing)
 }
 
@@ -256,7 +498,19 @@ function beginEdit(prev, chat, message, text) {
     const next = cloneState(prev)
     if (next.endAside && next.endAside.chat === chat)
         next.endAside = null
+    const hadAside = Boolean(next.aside[chat])
     const saved = next.aside[chat] || next.drafts[chat] || { text: "", cursor: 0 }
+    if (!hadAside) {
+        const origHist = next.histories[chat]
+        if (origHist && origHist.text === saved.text)
+            next.asideHistories[chat] = { message: message, history: origHist }
+        else
+            delete next.asideHistories[chat]
+    } else if (next.asideHistories[chat]) {
+        next.asideHistories[chat] = { message: message, history: next.asideHistories[chat].history }
+    }
+    delete next.histories[chat]
+    delete next.editHistories[chat]
     next.aside[chat] = { message: message, text: saved.text, cursor: saved.cursor }
     next.drafts[chat] = { text: text, cursor: text.length }
     return result(prev, next, false)
@@ -266,10 +520,22 @@ function restoreAside(st, chat, keepText, sent) {
     const saved = st.aside[chat]
     if (!saved)
         return
+    const hadDraft = Boolean(st.drafts[chat] && st.drafts[chat].text)
     const draft = { text: saved.text, cursor: saved.cursor }
     // After sending, typing belongs after the saved draft. On loss keep the correction first.
     const restored = sent ? mergeDrafts(draft, st.drafts[chat])
         : mergeDrafts(keepText ? st.drafts[chat] : null, draft)
+    const restoredText = restored ? restored.text : ""
+    const savedHist = st.asideHistories[chat]
+    const unmodified = !hadDraft || (!sent && !keepText)
+    if (savedHist && savedHist.message === saved.message && unmodified
+            && savedHist.history && savedHist.history.text === restoredText) {
+        st.histories[chat] = savedHist.history
+    } else {
+        delete st.histories[chat]
+    }
+    delete st.asideHistories[chat]
+    delete st.editHistories[chat]
     if (restored)
         st.drafts[chat] = restored
     else
@@ -315,28 +581,51 @@ function settle(st, composing, targetChat = st.viewedChat) {
     if (composing && (st.composerKey === turn.key || st.composerKey === to))
         return
     const draft = st.drafts[turn.key]
+    const hadDraft = Boolean(draft && draft.text)
     if (turn.state === "refused" && !turn.synthetic && !turn.given && turn.text) {
         if (turn.fromAside && turn.chat && st.aside[turn.chat]) {
             const saved = st.aside[turn.chat]
             const merged = mergeDrafts({ text: turn.text, cursor: turn.cursor },
                 saved.text ? { text: saved.text, cursor: saved.cursor } : null)
             st.aside[turn.chat] = { message: saved.message, text: merged.text, cursor: merged.cursor }
+            if (saved.text)
+                delete st.asideHistories[turn.chat]
+            else if (turn.history && turn.history.text === merged.text)
+                st.asideHistories[turn.chat] = { message: saved.message, history: turn.history }
         } else {
             st.drafts[turn.key] = mergeDrafts({ text: turn.text, cursor: turn.cursor }, draft)
+            if (!hadDraft && turn.history && turn.history.text === turn.text) {
+                if (turn.edits > 0 && turn.chat && st.aside[turn.chat] && st.aside[turn.chat].message === turn.edits)
+                    st.editHistories[turn.chat] = { message: turn.edits, history: turn.history }
+                else
+                    st.histories[turn.key] = turn.history
+            } else if (hadDraft) {
+                delete st.histories[turn.key]
+                if (turn.edits > 0 && turn.chat)
+                    delete st.editHistories[turn.chat]
+            }
         }
     }
     if (draft && draft.returned === turn.token) {
-        if (turn.state === "sent")
+        if (turn.state === "sent") {
             delete st.drafts[turn.key]
-        else
+            delete st.histories[turn.key]
+            if (turn.edits > 0 && turn.chat)
+                delete st.editHistories[turn.chat]
+        } else {
             st.drafts[turn.key] = { text: draft.text, cursor: draft.cursor }
+        }
     }
     if (turn.edits && turn.state === "sent")
         restoreAside(st, turn.chat, false, true)
     else if (turn.edits && turn.state === "refused" && turn.chat && targetChat !== turn.chat)
         restoreAside(st, turn.chat, true, false)
+    const hadDest = Boolean(st.drafts[to] && st.drafts[to].text)
+    const hadSrc = Boolean(st.drafts[turn.key] && st.drafts[turn.key].text)
+    const hadQr = Boolean(st.queueReturns[turn.key] && st.queueReturns[turn.key].text)
     mergeKeyInto(st.queueReturns, turn.key, to)
     mergeKeyInto(st.drafts, turn.key, to)
+    moveHistory(st, turn.key, to, hadSrc, hadDest, hadQr)
     st.sent = null
 }
 
@@ -377,6 +666,12 @@ function giveBack(st) {
     if (t && !t.synthetic && !t.given && t.text && t.key === st.composerKey && !st.drafts[t.key]
             && !(t.fromAside && t.chat && st.aside[t.chat])) {
         st.drafts[t.key] = { text: t.text, cursor: t.cursor, returned: t.token }
+        if (t.history && t.history.text === t.text) {
+            if (t.edits > 0 && t.chat && st.aside[t.chat] && st.aside[t.chat].message === t.edits)
+                st.editHistories[t.chat] = { message: t.edits, history: t.history }
+            else
+                st.histories[t.key] = t.history
+        }
         t.given = true
     }
 }
@@ -386,6 +681,10 @@ function takeBack(st) {
     const draft = t && st.drafts[t.key]
     if (draft && draft.returned === t.token) {
         delete st.drafts[t.key]
+        if (t.edits > 0 && t.chat)
+            delete st.editHistories[t.chat]
+        else
+            delete st.histories[t.key]
         t.given = false
     }
 }
@@ -408,19 +707,42 @@ function beginTurn(prev, token, text, chatId, after, options = {}) {
             && (asideEntry.text === text || !draftEntry || draftEntry.text !== text)
         const draft = fromAside ? asideEntry : draftEntry
         const rawCursor = draft ? draft.cursor : text.length
-        next.sent = { token: token, chat: chat, key: key, view: next.viewNo, text: text,
-                      cursor: Math.min(rawCursor, text.length), after: after || 0,
-                      edits: edits, fromAside: fromAside, given: false, synthetic: !!options.synthetic,
-                      itemIds: Array.isArray(options.itemIds) ? options.itemIds.slice() : [] }
+        let savedHist = null
         // The turn owns this text until settlement. The earlier draft stays aside.
         if (!options.synthetic) {
             if (fromAside) {
-                if (asideEntry.text === text)
+                if (asideEntry.text === text) {
+                    const ah = next.asideHistories[chat]
+                    if (ah && ah.message === asideEntry.message && ah.history && ah.history.text === text)
+                        savedHist = ah.history
                     next.aside[chat] = { message: asideEntry.message, text: "", cursor: 0 }
+                    delete next.asideHistories[chat]
+                }
             } else if (draftEntry && draftEntry.text === text) {
-                delete next.drafts[chat || "new"]
+                const slot = chat || "new"
+                if (edits > 0 && chat) {
+                    const eh = next.editHistories[chat]
+                    if (eh && eh.message === edits && eh.history && eh.history.text === text)
+                        savedHist = eh.history
+                    delete next.editHistories[chat]
+                } else {
+                    const h = next.histories[slot]
+                    if (h && h.text === text)
+                        savedHist = h
+                    delete next.histories[slot]
+                }
+                delete next.drafts[slot]
             }
         }
+        next.sent = { token: token, chat: chat, key: key, view: next.viewNo, text: text,
+                      cursor: Math.min(rawCursor, text.length), after: after || 0,
+                      edits: edits, fromAside: fromAside, given: false, synthetic: !!options.synthetic,
+                      history: savedHist,
+                      qaKey: (!options.synthetic && options.qaKey) ? String(options.qaKey) : "",
+                      qaGen: (!options.synthetic && options.qaGen) ? Number(options.qaGen) : 0,
+                      replyStyle: (!options.synthetic && options.replyStyle) ? cloneReplyStyleObj(options.replyStyle) : null,
+                      replyStyleGen: (!options.synthetic && !chat) ? ((prev.replyStyleGens && prev.replyStyleGens["new"]) || 0) : 0,
+                      itemIds: Array.isArray(options.itemIds) ? options.itemIds.slice() : [] }
         if (!chat && next.composerKey === "new")
             next.composerKey = key
     } else if (next.sent.state !== "question" || next.sent.token !== token) {
@@ -486,7 +808,7 @@ function resolveDraftReply(prev, reply, req, firstReply, composing) {
     const hasView = s.View !== undefined && s.View !== null
     const view = hasView ? Number(s.View) : prev.viewNo
     const chat = s.Chat ? String(s.Chat) : (hasView ? "" : prev.viewedChat)
-    const extra = { shouldScroll: false, refusal: null, viewChanged: false, ignored: false, startedQueued: null }
+    const extra = { shouldScroll: false, refusal: null, viewChanged: false, ignored: false, startedQueued: null, promotedStyleChat: "", promotedStylePending: null }
 
     if (!firstReply && hasView && prev.viewNo > 0 && view < prev.viewNo) {
         extra.ignored = true
@@ -542,28 +864,64 @@ function resolveDraftReply(prev, reply, req, firstReply, composing) {
     }
     const assignedChat = turnBefore && turnBefore.chat === "" && turnBefore.to ? turnBefore.to : ""
     const assignedView = turnBefore ? turnBefore.view : 0
+    const ackedTurn = (turnBefore && !turnBefore.synthetic && turnBefore.state === "sent") ? turnBefore : null
     settle(next, composing, hasView ? chat : next.viewedChat)
+    if (ackedTurn) {
+        const promoteTo = (ackedTurn.chat === "" && assignedChat) ? assignedChat : ""
+        settleQuickActionAckOn(next, ackedTurn.qaKey || (promoteTo ? "new" : ""), ackedTurn.qaGen || 0, promoteTo)
+        if (promoteTo) {
+            const curNewGen = (next.replyStyleGens && next.replyStyleGens["new"]) || 0
+            const curNewStyle = cloneReplyStyleObj(next.replyStyles && next.replyStyles["new"])
+            const changedWhilePending = curNewGen !== (ackedTurn.replyStyleGen || 0)
+            const stillHere = hasView ? (chat === promoteTo) : (prev.viewedChat === "")
+            // Mirror what the broker persisted at promotion first; sync any newer selection via style-set:.
+            setReplyStyleOn(next, promoteTo, ackedTurn.replyStyle)
+            if (stillHere || !changedWhilePending)
+                clearReplyStyleOn(next, "new")
+            if (stillHere) {
+                extra.promotedStyleChat = promoteTo
+                if (changedWhilePending && !sameReplyStyleObj(ackedTurn.replyStyle, curNewStyle))
+                    extra.promotedStylePending = { chat: promoteTo, style: curNewStyle || { Kind: "default" } }
+            }
+        }
+    }
 
     if (req === "logout" || s.State === "disconnected") {
         next.queued = []
+        next.quickActions = Object.create(null)
+        next.pendingQueueQA = Object.create(null)
+        next.replyStyles = Object.create(null)
+        next.replyStyleGens = Object.create(null)
     } else {
         if (typeof s.Run === "string" && s.Run.length > 0)
             recoverQueuedInto(next, q => q.run && q.run !== s.Run, composing)
         if (hasView && prev.viewedChat === "" && chat !== "") {
             for (let i = 0; i < next.queued.length; ++i) {
-                if (next.queued[i].chat === "" && (!next.queued[i].view || next.queued[i].view === view))
+                if (next.queued[i].chat === "" && (!next.queued[i].view || next.queued[i].view === view)) {
                     next.queued[i].chat = chat
+                    if (next.pendingQueueQA && next.pendingQueueQA[next.queued[i].token]
+                            && next.pendingQueueQA[next.queued[i].token].key === "new")
+                        next.pendingQueueQA[next.queued[i].token].key = chat
+                }
             }
         } else if (assignedChat) {
             for (let i = 0; i < next.queued.length; ++i) {
-                if (next.queued[i].chat === "" && (!next.queued[i].view || !assignedView || next.queued[i].view === assignedView))
+                if (next.queued[i].chat === "" && (!next.queued[i].view || !assignedView || next.queued[i].view === assignedView)) {
                     next.queued[i].chat = assignedChat
+                    if (next.pendingQueueQA && next.pendingQueueQA[next.queued[i].token]
+                            && next.pendingQueueQA[next.queued[i].token].key === "new")
+                        next.pendingQueueQA[next.queued[i].token].key = assignedChat
+                }
             }
         } else if (s.Turn && s.Turn.State === "sent" && s.Live) {
             const turnTok = String(s.Turn.Token || "")
             for (let i = 0; i < next.queued.length; ++i) {
-                if (next.queued[i].chat === "" && turnTok && next.queued[i].after === turnTok)
+                if (next.queued[i].chat === "" && turnTok && next.queued[i].after === turnTok) {
                     next.queued[i].chat = String(s.Live)
+                    if (next.pendingQueueQA && next.pendingQueueQA[next.queued[i].token]
+                            && next.pendingQueueQA[next.queued[i].token].key === "new")
+                        next.pendingQueueQA[next.queued[i].token].key = String(s.Live)
+                }
             }
         }
         if (hasView && chat !== "" && Array.isArray(s.Queue)) {
@@ -578,6 +936,11 @@ function resolveDraftReply(prev, reply, req, firstReply, composing) {
         if (s.Turn && s.Turn.Token) {
             const tok = String(s.Turn.Token)
             const tState = String(s.Turn.State || "")
+            if ((tState === "sent" || tState === "opening") && next.pendingQueueQA && next.pendingQueueQA[tok]) {
+                const meta = next.pendingQueueQA[tok]
+                delete next.pendingQueueQA[tok]
+                settleQuickActionAckOn(next, meta.key, meta.gen, "")
+            }
             const idx = next.queued.findIndex(q => q.token === tok)
             if (idx >= 0) {
                 const q = next.queued[idx]
@@ -600,6 +963,8 @@ function resolveDraftReply(prev, reply, req, firstReply, composing) {
         }
         if (s.Dropped && typeof s.Dropped.Token === "string" && s.Dropped.Token.length > 0) {
             const dTok = String(s.Dropped.Token)
+            if (next.pendingQueueQA)
+                delete next.pendingQueueQA[dTok]
             const idx = next.queued.findIndex(q => q.token === dTok)
             const entry = idx >= 0 ? next.queued[idx] : null
             if (idx >= 0)
@@ -638,6 +1003,11 @@ function resolveDraftReply(prev, reply, req, firstReply, composing) {
                 const row = s.Queue[i]
                 const tok = String(row.Token)
                 seen[tok] = true
+                if (next.pendingQueueQA && next.pendingQueueQA[tok]) {
+                    const meta = next.pendingQueueQA[tok]
+                    delete next.pendingQueueQA[tok]
+                    settleQuickActionAckOn(next, meta.key, meta.gen, "")
+                }
                 const prevEntry = byToken[tok]
                 const text = (row.Text !== undefined && row.Text !== "") ? String(row.Text)
                     : (prevEntry ? prevEntry.text : (row.Text !== undefined ? String(row.Text) : ""))
@@ -661,6 +1031,8 @@ function resolveDraftReply(prev, reply, req, firstReply, composing) {
             }
             // Keep optimistic entries awaiting their queue: reply and orphaned entries
             // awaiting hydrated-page settlement.
+            if (reqQueueToken && !seen[reqQueueToken] && next.pendingQueueQA)
+                delete next.pendingQueueQA[reqQueueToken]
             for (let i = 0; i < next.queued.length; ++i) {
                 const q = next.queued[i]
                 if (sameQueueTarget(q, targetChat, targetView) && !q.confirmed && !seen[q.token]
@@ -688,6 +1060,8 @@ function resolveDraftReply(prev, reply, req, firstReply, composing) {
         else
             restoreAside(next, from, firstReply, false)
     }
+    if ((req === "chat-new" || req === "chat-carry") && hasView && chat === "")
+        clearReplyStyleOn(next, "new")
     if (req === "chat-carry" && s.Carried === true && from && chat === "") {
         if (composing)
             next.carryFrom = from
@@ -727,15 +1101,22 @@ function finishComposing(prev) {
     next.carryFrom = ""
     for (const key of Object.keys(next.queueReturns)) {
         const ret = next.queueReturns[key]
-        if (ret && ret.text)
+        if (ret && ret.text) {
             next.drafts[key] = mergeDrafts(ret, next.drafts[key])
+            delete next.histories[key]
+            delete next.editHistories[key]
+        }
     }
     next.queueReturns = Object.create(null)
     return result(prev, next, false)
 }
 
 function exportState() {
-    return { drafts: drafts, aside: aside, sent: sent, queued: queued, queueReturns: queueReturns, waiting: waiting,
+    return { drafts: drafts, aside: aside, histories: histories, asideHistories: asideHistories,
+             editHistories: editHistories, sent: sent, queued: queued,
+             quickActions: quickActions, pendingQueueQA: pendingQueueQA,
+             replyStyles: replyStyles, replyStyleGens: replyStyleGens,
+             queueReturns: queueReturns, waiting: waiting,
              shownKey: shownKey, composerKey: composerKey, viewedChat: viewedChat, viewNo: viewNo,
              carryFrom: carryFrom, endAside: endAside }
 }
@@ -745,8 +1126,15 @@ function apply(res) {
     const st = res.state
     drafts = st.drafts
     aside = st.aside
+    histories = st.histories || Object.create(null)
+    asideHistories = st.asideHistories || Object.create(null)
+    editHistories = st.editHistories || Object.create(null)
     sent = st.sent
     queued = st.queued || []
+    quickActions = st.quickActions || Object.create(null)
+    pendingQueueQA = st.pendingQueueQA || Object.create(null)
+    replyStyles = st.replyStyles || Object.create(null)
+    replyStyleGens = st.replyStyleGens || Object.create(null)
     queueReturns = st.queueReturns || Object.create(null)
     waiting = st.waiting
     shownKey = st.shownKey
@@ -831,8 +1219,12 @@ function get(chat) {
 function set(chat, text, cursor, cursorOnly = false) {
     const key = draftKey(chat)
     const s = typeof text === "string" ? text : ""
+    if (!cursorOnly) {
+        delete histories[key]
+        delete editHistories[key]
+    }
     if (s.length === 0) {
-        drop(key)
+        delete drafts[key]
         return
     }
     const raw = Number(cursor)
@@ -842,7 +1234,69 @@ function set(chat, text, cursor, cursorOnly = false) {
 }
 
 function drop(chat) {
-    delete drafts[draftKey(chat)]
+    const key = draftKey(chat)
+    delete drafts[key]
+    delete histories[key]
+}
+
+function getHistory(chat, editMsg = 0) {
+    const key = draftKey(chat)
+    const msg = Number(editMsg) || 0
+    const expected = drafts[key] ? drafts[key].text : ""
+    if (msg > 0) {
+        const wrap = editHistories[key]
+        if (!wrap || wrap.message !== msg || !wrap.history || wrap.history.text !== expected)
+            return null
+        return wrap.history
+    }
+    const h = histories[key]
+    if (!h || h.text !== expected)
+        return null
+    return h
+}
+
+function setHistory(chat, editMsg, history) {
+    const key = draftKey(chat)
+    const msg = Number(editMsg) || 0
+    if (!history || !Array.isArray(history.ops) || history.ops.length === 0
+            || typeof history.text !== "string"
+            || !Number.isInteger(history.index) || history.index < 0 || history.index > history.ops.length
+            || historyEntryChars(history) > maxHistoryChars) {
+        if (msg > 0) {
+            if (editHistories[key] && editHistories[key].message === msg)
+                delete editHistories[key]
+        } else {
+            delete histories[key]
+        }
+        return
+    }
+    const expected = drafts[key] ? drafts[key].text : ""
+    if (history.text !== expected) {
+        if (msg > 0) {
+            if (editHistories[key] && editHistories[key].message === msg)
+                delete editHistories[key]
+        } else {
+            delete histories[key]
+        }
+        return
+    }
+    const entry = {
+        ops: history.ops,
+        index: history.index,
+        text: history.text,
+        chars: historyEntryChars(history),
+        seq: ++historySerial
+    }
+    if (msg > 0) {
+        const a = aside[key]
+        if (!a || a.message !== msg)
+            return
+        editHistories[key] = { message: msg, history: entry }
+        pruneHistories("edit", key)
+        return
+    }
+    histories[key] = entry
+    pruneHistories("draft", key)
 }
 
 // A disconnect removes the files of every draft; the text stays.
@@ -882,8 +1336,15 @@ function takeRemovedFiles(chat) {
 function clearAll() {
     drafts = Object.create(null)
     aside = Object.create(null)
+    histories = Object.create(null)
+    asideHistories = Object.create(null)
+    editHistories = Object.create(null)
     sent = null
     queued = []
+    quickActions = Object.create(null)
+    pendingQueueQA = Object.create(null)
+    replyStyles = Object.create(null)
+    replyStyleGens = Object.create(null)
     queueReturns = Object.create(null)
     waiting = Object.create(null)
     shownKey = "new"
@@ -939,6 +1400,8 @@ function dropDeleted(req) {
             sent = null
         queued = queued.filter(q => !q.chat)
         aside = Object.create(null)
+        asideHistories = Object.create(null)
+        editHistories = Object.create(null)
         endAside = null
         for (const key of Object.keys(waiting)) {
             if (key)
@@ -948,9 +1411,25 @@ function dropDeleted(req) {
             if (/^[0-9a-f]{32}$/.test(key))
                 delete queueReturns[key]
         }
+        for (const key of Object.keys(histories)) {
+            if (/^[0-9a-f]{32}$/.test(key))
+                delete histories[key]
+        }
         for (const key of Object.keys(drafts)) {
             if (/^[0-9a-f]{32}$/.test(key))
                 drop(key)
+        }
+        for (const key of Object.keys(quickActions)) {
+            if (/^[0-9a-f]{32}$/.test(key))
+                delete quickActions[key]
+        }
+        for (const tok of Object.keys(pendingQueueQA)) {
+            if (/^[0-9a-f]{32}$/.test(pendingQueueQA[tok].key))
+                delete pendingQueueQA[tok]
+        }
+        for (const key of Object.keys(replyStyles)) {
+            if (/^[0-9a-f]{32}$/.test(key))
+                clearReplyStyleOn({ replyStyles: replyStyles, replyStyleGens: replyStyleGens }, key)
         }
         return
     }
@@ -962,12 +1441,147 @@ function dropDeleted(req) {
             if (endAside && endAside.chat === id)
                 endAside = null
             delete aside[id]
+            delete asideHistories[id]
+            delete editHistories[id]
             delete waiting[id]
             delete queueReturns[id]
+            delete quickActions[id]
+            clearReplyStyleOn({ replyStyles: replyStyles, replyStyleGens: replyStyleGens }, id)
+            for (const tok of Object.keys(pendingQueueQA)) {
+                if (pendingQueueQA[tok].key === id)
+                    delete pendingQueueQA[tok]
+            }
             drop(String(id))
         }
     } catch (e) {
     }
+}
+
+function getQuickAction(chat) {
+    const entry = quickActions[draftKey(chat)]
+    return entry ? Object.assign({}, entry) : null
+}
+
+function selectQuickAction(chat, entry) {
+    const key = draftKey(chat)
+    if (!entry || !entry.label || !entry.prompt) {
+        delete quickActions[key]
+        return null
+    }
+    const next = {
+        kind: entry.kind === "custom" ? "custom" : "preset",
+        label: String(entry.label),
+        prompt: String(entry.prompt),
+        pinned: false,
+        gen: ++quickActionSerial
+    }
+    quickActions[key] = next
+    return Object.assign({}, next)
+}
+
+function toggleQuickActionPin(chat) {
+    const key = draftKey(chat)
+    const cur = quickActions[key]
+    if (!cur)
+        return null
+    const next = Object.assign({}, cur, { pinned: !cur.pinned, gen: ++quickActionSerial })
+    quickActions[key] = next
+    return Object.assign({}, next)
+}
+
+function clearQuickAction(chat) {
+    delete quickActions[draftKey(chat)]
+}
+
+function getReplyStyle(chat) {
+    const entry = cloneReplyStyleObj(replyStyles[draftKey(chat)])
+    return entry ? entry : { Kind: "default" }
+}
+
+function getReplyStyleGen(chat) {
+    return replyStyleGens[draftKey(chat)] || 0
+}
+
+function setReplyStyle(chat, style) {
+    const key = draftKey(chat)
+    setReplyStyleOn({ replyStyles: replyStyles, replyStyleGens: replyStyleGens }, key, style)
+    return getReplyStyle(chat)
+}
+
+function applyLoadedReplyStyle(chat, expectedGen, style) {
+    const key = draftKey(chat)
+    if ((replyStyleGens[key] || 0) !== expectedGen)
+        return false
+    setReplyStyleOn({ replyStyles: replyStyles, replyStyleGens: replyStyleGens }, key, style)
+    return true
+}
+
+function clearReplyStyle(chat) {
+    setReplyStyle(chat, null)
+}
+
+function reconcileQuickActions(templates) {
+    if (!Array.isArray(templates))
+        return
+    const valid = Object.create(null)
+    for (let i = 0; i < templates.length; ++i) {
+        if (templates[i] && typeof templates[i].Name === "string")
+            valid[templates[i].Name] = templates[i].Prompt
+    }
+    for (const k of Object.keys(quickActions)) {
+        const entry = quickActions[k]
+        if (!entry || entry.kind !== "custom")
+            continue
+        if (!Object.prototype.hasOwnProperty.call(valid, entry.label)) {
+            delete quickActions[k]
+        } else if (entry.prompt !== valid[entry.label]) {
+            quickActions[k] = Object.assign({}, entry, { prompt: valid[entry.label], gen: ++quickActionSerial })
+        }
+    }
+}
+
+function applyQuickActionEdit(oldName, newName, newPrompt) {
+    for (const k of Object.keys(quickActions)) {
+        const entry = quickActions[k]
+        if (entry && entry.kind === "custom" && entry.label === oldName) {
+            quickActions[k] = Object.assign({}, entry, {
+                label: String(newName),
+                prompt: String(newPrompt),
+                gen: ++quickActionSerial
+            })
+        }
+    }
+}
+
+function applyQuickActionDelete(oldName) {
+    for (const k of Object.keys(quickActions)) {
+        const entry = quickActions[k]
+        if (entry && entry.kind === "custom" && entry.label === oldName)
+            delete quickActions[k]
+    }
+}
+
+function setPendingQueueQA(token, key, gen) {
+    const tok = String(token || "")
+    if (!tok || !key || !(gen > 0))
+        return
+    pendingQueueQA[tok] = { key: String(key), gen: Number(gen) }
+}
+
+function clearPendingQueueQA(token) {
+    const tok = String(token || "")
+    if (tok)
+        delete pendingQueueQA[tok]
+}
+
+function settlePendingQueueQA(token, stored) {
+    const tok = String(token || "")
+    if (!tok || !pendingQueueQA[tok])
+        return
+    const meta = pendingQueueQA[tok]
+    delete pendingQueueQA[tok]
+    if (stored)
+        settleQuickActionAckOn({ quickActions: quickActions }, meta.key, meta.gen, "")
 }
 
 // For a confirmed deletion sent past the queue, which may outlive its panel.
@@ -998,19 +1612,26 @@ function queueSent(chat, req, errorPrefix, received) {
         }
         if (tok) {
             const idx = queued.findIndex(q => q.token === tok)
-            if (idx >= 0) {
-                if (call && call.isError) {
+            if (call && call.isError) {
+                // Panel is disposed so no share/secret notice can retry this token.
+                delete pendingQueueQA[tok]
+                if (idx >= 0) {
                     const errName = call.error && call.error.name !== undefined ? String(call.error.name) : ""
                     // Defer to an already-mounted tab's hydrated settlement so its composer reloads cleanly.
                     if (errorPrefix && errName.indexOf(errorPrefix) === 0 && onScreen.length === 0)
                         applyAbortQueue(tok, false, true)
-                } else if (call) {
-                    try {
-                        const s = JSON.parse(String(call.value))
-                        if (s && s.Turn && String(s.Turn.Token) === tok && s.Turn.State === "sent") {
+                }
+            } else if (call) {
+                try {
+                    const s = JSON.parse(String(call.value))
+                    if (s && s.Turn && String(s.Turn.Token) === tok && s.Turn.State === "sent") {
+                        settlePendingQueueQA(tok, true)
+                        if (idx >= 0)
                             applyAbortQueue(tok, false, false)
-                        } else if (s && ((Array.isArray(s.Queue) && s.Queue.some(r => r && String(r.Token) === tok))
-                                || (s.Turn && String(s.Turn.Token) === tok && s.Turn.State === "opening"))) {
+                    } else if (s && ((Array.isArray(s.Queue) && s.Queue.some(r => r && String(r.Token) === tok))
+                            || (s.Turn && String(s.Turn.Token) === tok && s.Turn.State === "opening"))) {
+                        settlePendingQueueQA(tok, true)
+                        if (idx >= 0) {
                             const q = queued[idx]
                             queued[idx] = Object.assign({}, q, {
                                 confirmed: true,
@@ -1019,8 +1640,11 @@ function queueSent(chat, req, errorPrefix, received) {
                                 chat: (s.Chat && !q.chat) ? String(s.Chat) : q.chat
                             })
                         }
-                    } catch (e) {
+                    } else {
+                        delete pendingQueueQA[tok]
                     }
+                } catch (e) {
+                    delete pendingQueueQA[tok]
                 }
             }
         }

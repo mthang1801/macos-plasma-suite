@@ -10,10 +10,12 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/godbus/dbus/v5"
 	"golang.org/x/sys/unix"
@@ -106,6 +108,19 @@ func serve(errs io.Writer) int {
 	defer bus.Close()
 	ctx, stop := broker.SignalContext()
 	defer stop()
+	var checkUpdate func(context.Context) (string, string)
+	// Test helper processes set ISLAND_AI_TEST_MAIN and must never hit external hosts.
+	if os.Getenv("ISLAND_AI_TEST_MAIN") == "" {
+		updater := &cliUpdater{
+			state:  h.state,
+			goos:   runtime.GOOS,
+			goarch: runtime.GOARCH,
+			now:    time.Now,
+			log:    h.log,
+			passed: h.passed,
+		}
+		checkUpdate = updater.check
+	}
 	// Owner is left to the broker: only plasmashell may call.
 	return broker.New(bus, broker.Config{
 		BusName:      broker.Name,
@@ -114,7 +129,7 @@ func serve(errs io.Writer) int {
 		ReleaseAfter: broker.ReleaseAfter,
 		Log:          h.log,
 		Start:        h.start,
-		Desktop:      &broker.Desktop{Forget: h.forget, SignIn: h.signIn, Clean: h.clean},
+		Desktop:      &broker.Desktop{Forget: h.forget, SignIn: h.signIn, Clean: h.clean, CheckUpdate: checkUpdate},
 	}).Serve(ctx)
 }
 

@@ -511,6 +511,35 @@ Item {
             AiDraft.clear()
         }
 
+        // Wait for Qt Quick polish on child Layouts before geometry assertions
+        // (waitForPolish(chat) only inspects the outer Item, whose polishScheduled stays false).
+        function waitForLayout(chat) {
+            const findDirty = () => {
+                const stack = [chat]
+                const seen = new Set()
+                while (stack.length > 0) {
+                    const cur = stack.pop()
+                    if (!cur || seen.has(cur) || cur.visible === false)
+                        continue
+                    seen.add(cur)
+                    if (cur instanceof Item && isPolishScheduled(cur))
+                        return cur
+                    for (const list of [cur.children, cur.contentItem ? [cur.contentItem] : null]) {
+                        for (let i = 0; list && i < list.length; ++i)
+                            stack.push(list[i])
+                    }
+                }
+                return null
+            }
+            for (let pass = 0; pass < 4; ++pass) {
+                const dirty = findDirty()
+                if (!dirty)
+                    break
+                waitForPolish(dirty)
+            }
+            compare(findDirty(), null, "child items must finish polishing before layout assertions")
+        }
+
         function loadTab(width = 366, height = 350, dark = false) {
             tab.width = width
             tab.height = height
@@ -526,7 +555,7 @@ Item {
                 Window.window.requestActivate()
                 tryVerify(() => Window.window.active, 1000)
             }
-            waitForPolish(chat)
+            waitForLayout(chat)
             return chat
         }
 
@@ -1163,7 +1192,9 @@ Item {
             const modelChip = compBox ? find(compBox, "aiModelChip", true) : null
             if (!modelChip || !modelChip.parent)
                 return []
-            const known = ["aiAttach", "aiModelChip", "aiMic", "aiStopBeside", "aiSend"]
+            const known = chat.desktop
+                ? ["aiAttach", "aiModelChip", "aiQuickActionBtn", "aiMic", "aiStopBeside", "aiSend"]
+                : ["aiAttach", "aiModelChip", "aiMic", "aiStopBeside", "aiSend"]
             const out = []
             const kids = modelChip.parent.children
             for (let i = 0; i < kids.length; ++i) {
@@ -1175,60 +1206,75 @@ Item {
             return out
         }
 
-        function hasLockGlyph(node) {
-            const seen = new Set()
-            const stack = [node]
-            while (stack.length > 0) {
-                const cur = stack.pop()
-                if (!cur || seen.has(cur) || cur.visible === false)
-                    continue
-                seen.add(cur)
-                if (typeof cur.name === "string" && cur.name === "lock" && cur.width > 0 && cur.height > 0
-                        && (cur.objectName === "aiGlyph" || (cur.paths && typeof cur.paths === "object")))
-                    return true
-                if (cur.text !== undefined && typeof cur.text === "string"
-                        && /[\uD83D][\uDD12\uDD10\uDD0F]/.test(cur.text))
-                    return true
-                for (const list of [cur.children, cur.data, cur.contentItem ? [cur.contentItem] : null,
-                        ("indicator" in cur && cur.indicator) ? [cur.indicator] : null]) {
-                    for (let i = 0; list && i < list.length; ++i)
-                        stack.push(list[i])
-                }
-            }
-            return false
+        function verifyNoIdleBlankRow(chat, tag) {
+            compare(find(chat, "aiScopeBar", true), null, tag + ": idle desktop must not show aiScopeBar")
+            compare(findStopTextAction(chat), null, tag + ": idle desktop must not show Dừng text button")
+            const compBox = find(chat, "aiComposer", true)
+            verify(compBox !== null, tag + ": expected visible aiComposer")
+            const attachStrip = find(chat, "aiStrip", true)
+            const above = find(chat, "aiEditStrip", true)
+                || find(chat, "aiStatusStrip", true)
+                || find(chat, "aiDockNotice", true)
+                || (attachStrip && attachStrip.height > 0 ? attachStrip : null)
+                || panelOf(chat)
+            verify(above !== null, tag + ": expected layout item above aiComposer")
+            const ra = boxIn(above, chat), rc = boxIn(compBox, chat)
+            const gap = rc.y - (ra.y + ra.height)
+            verify(gap >= -0.5 && gap <= chat.theme.gap + 4,
+                tag + ": idle desktop must not leave a blank row above aiComposer (gap=" + gap.toFixed(1) + ")")
         }
 
-        function verifyDesktopReviewLocked(chat, tag) {
-            const extras = desktopReviewControls(chat)
-            compare(extras.length, 1, tag + ": desktop must show one locked Auto / Ask Review control beside aiModelChip")
-            const ctrl = extras[0]
-            compare(ctrl.enabled, false, tag + ": desktop review control must be disabled")
-            compare(ctrl.activeFocusOnTab, false, tag + ": desktop review control must not take Tab focus")
-            if ("focusPolicy" in ctrl)
-                compare(ctrl.focusPolicy, Qt.NoFocus, tag + ": desktop review control must have Qt.NoFocus")
+        function verifyDesktopPureChat(chat, tag, expectStreaming) {
+            compare(desktopReviewControls(chat).length, 0,
+                tag + ": desktop must not show any locked Auto / Ask Review control beside aiModelChip")
+            const compBox = find(chat, "aiComposer", true)
+            if (compBox) {
+                const quickBtn = find(compBox, "aiQuickActionBtn", true)
+                verify(quickBtn !== null && quickBtn.width > 0 && quickBtn.height > 0,
+                    tag + ": desktop must expose visible aiQuickActionBtn")
+                verify(String(quickBtn.Accessible.name || "").indexOf("Tác vụ") !== -1,
+                    tag + ": aiQuickActionBtn must expose accessible 'Tác vụ' name, got '" + quickBtn.Accessible.name + "'")
+                const modelChip = find(compBox, "aiModelChip", true)
+                const rightBtn = find(compBox, "aiStopBeside", true)
+                    || find(compBox, "aiMic", true)
+                    || find(compBox, "aiSend", true)
+                if (modelChip && rightBtn) {
+                    const rm = boxIn(modelChip, compBox)
+                    const rq = boxIn(quickBtn, compBox)
+                    const rr = boxIn(rightBtn, compBox)
+                    verify(rm.x + rm.width <= rq.x + 0.5 && rq.x + rq.width <= rr.x + 0.5,
+                        tag + ": aiQuickActionBtn must sit between aiModelChip and right buttons without overlap")
+                }
+            }
+            compare(find(chat, "aiDesktopReviewLock", true), null, tag + ": desktop must not show aiDesktopReviewLock")
             compare(chat.autoDemo, false, tag + ": desktop must never activate simulated Auto mode")
-            verify(hasLockGlyph(ctrl), tag + ": desktop review control must show a visible lock")
-            const label = textsIn(ctrl).map(s => s.trim()).filter(s => s.length > 0).join(" ")
-            verify(label.length > 0 && label !== "Auto" && label !== "Ask Review",
-                tag + ": desktop review control must not show a single active mode, got '" + label + "'")
-            if (chat.width >= 442)
-                verify(label.indexOf("Auto") !== -1 && label.indexOf("Ask Review") !== -1,
-                    tag + ": desktop (" + chat.width + "px) must show Auto and Ask Review, got '" + label + "'")
-            else
-                verify(label.indexOf("Auto") !== -1 && (label.indexOf("Ask") !== -1 || label.indexOf("Review") !== -1),
-                    tag + ": compact desktop label must indicate both choices, got '" + label + "'")
-            verify(ctrl.Accessible && ctrl.Accessible.ignored !== true, tag + ": locked control must remain accessible")
-            const a11y = ((ctrl.Accessible.name || "") + " " + (ctrl.Accessible.description || "")).trim()
-            verify(a11y.indexOf("Auto") !== -1 && a11y.indexOf("Ask Review") !== -1
-                    && /khóa|chưa hỗ trợ|không hỗ trợ|không khả dụng|cách ly|tắt/i.test(a11y),
-                tag + ": accessible text must explain Auto, Ask Review, and unavailable state, got '" + a11y + "'")
             const hiddenReview = find(chat, "aiReviewMode", false)
-            if (hiddenReview && hiddenReview !== ctrl) {
+            if (hiddenReview) {
                 compare(hiddenReview.visible, false, tag + ": simulated aiReviewMode stays hidden on desktop")
                 compare(hiddenReview.enabled, false, tag + ": simulated aiReviewMode stays disabled on desktop")
                 compare(hiddenReview.width, 0, tag + ": simulated aiReviewMode takes zero width on desktop")
+                compare(hiddenReview.activeFocusOnTab, false, tag + ": simulated aiReviewMode must not take Tab focus")
+                compare(hiddenReview.focusPolicy, Qt.NoFocus, tag + ": simulated aiReviewMode focusPolicy must be Qt.NoFocus")
+                verify(!hiddenReview.popup.opened && !hiddenReview.popup.visible, tag + ": simulated aiReviewMode popup stays closed")
             }
-            return ctrl
+            compare(find(chat, "aiScopeMachine", true), null, tag + ": Máy này control must be absent")
+            compare(find(chat, "aiScopeProject", true), null, tag + ": Project control must be absent")
+            compare(find(chat, "aiScopeRemote", true), null, tag + ": Remote control must be absent")
+            const scopePopup = find(chat, "aiScopePopup", false)
+            if (scopePopup)
+                verify(!scopePopup.opened && !scopePopup.visible, tag + ": scope popup must never open")
+            compare(find(chat, "aiScopeExplanation", true), null, tag + ": scope explanation must be absent")
+
+            const forbidden = ["Máy này", "Project", "Remote", "Chat cách ly", "Agent đang tắt", "Auto / Ask", "Ask Review"]
+            const shownTexts = textsIn(chat).map(s => s.trim())
+            for (const s of shownTexts) {
+                verify(s !== "·", tag + ": stray scope separator dot must not appear")
+                for (const word of forbidden)
+                    verify(s.indexOf(word) === -1, tag + ": removed text '" + word + "' must not appear, got '" + s + "'")
+                verify(!/\bAuto\b/.test(s), tag + ": removed Auto label must not appear on desktop, got '" + s + "'")
+            }
+            if (!expectStreaming)
+                verifyNoIdleBlankRow(chat, tag)
         }
 
         // 7. Stop stays in reach: round Stop when empty, aiStopBeside in mic's spot when text/files present.
@@ -1261,16 +1307,21 @@ Item {
             verify(attachBtn !== null && attachBtn.width > 0 && attachBtn.height > 0, "aiAttach visible")
             verify(modelChip !== null && modelChip.width > 0 && modelChip.height > 0, "aiModelChip visible")
             verify(sendBtn !== null && sendBtn.width > 0 && sendBtn.height > 0, "aiSend visible")
-            // Desktop shows a locked Auto / Ask Review control beside model; non-desktop keeps aiReviewMode.
-            const review = d.desktop ? verifyDesktopReviewLocked(chat, d.tag + "-empty") : find(chat, "aiReviewMode", true)
-            if (!d.desktop) {
+            // Desktop is pure chat (no review or scope controls); non-desktop keeps aiReviewMode.
+            let review = null
+            if (d.desktop) {
+                verifyDesktopPureChat(chat, d.tag + "-empty", true)
+            } else {
+                review = find(chat, "aiReviewMode", true)
                 verify(review !== null && review.width > 0 && review.height > 0, "review mode visible off desktop")
                 compare(desktopReviewControls(chat), [review], "non-desktop shows only aiReviewMode")
+                compare(find(chat, "aiScopeMachine", true), null, "scope controls stay absent off desktop")
             }
 
             // Empty composer: round Stop, no aiStopBeside.
             compare(sendBtn.showStopButton, true)
             compare(sendBtn.Accessible.name, "Dừng trả lời")
+            verify(find(sendBtn, "aiStopGlyph", true) !== null, "stop icon visible on aiSend")
             compare(find(chat, "aiStopBeside", true), null)
             const micBtn = d.mic ? find(chat, "aiMic", true) : null
             if (d.mic)
@@ -1280,10 +1331,14 @@ Item {
             const stopEdgeEmpty = d.mic ? micX : sendBoxEmpty.x
             const abEmpty = boxIn(attachBtn, chat)
             const mbEmpty = boxIn(modelChip, chat)
-            const rbEmpty = boxIn(review, chat)
             verify(abEmpty.x + abEmpty.width <= mbEmpty.x + 0.5, "aiAttach does not overlap aiModelChip")
-            verify(mbEmpty.x + mbEmpty.width <= rbEmpty.x + 0.5, "model chip does not overlap review control")
-            verify(rbEmpty.x + rbEmpty.width <= stopEdgeEmpty + 0.5, "review control does not overlap Stop/mic controls")
+            if (review) {
+                const rbEmpty = boxIn(review, chat)
+                verify(mbEmpty.x + mbEmpty.width <= rbEmpty.x + 0.5, "model chip does not overlap review control")
+                verify(rbEmpty.x + rbEmpty.width <= stopEdgeEmpty + 0.5, "review control does not overlap Stop/mic controls")
+            } else {
+                verify(mbEmpty.x + mbEmpty.width <= stopEdgeEmpty + 0.5, "model chip does not overlap Stop/mic controls")
+            }
             const modelNameEmpty = find(modelChip, "aiModelName", true)
             verify(modelNameEmpty !== null && modelNameEmpty.width >= 40,
                 d.tag + ": aiModelName must keep usable width (>=40px) when empty")
@@ -1291,7 +1346,7 @@ Item {
             // With text: round button is Send, aiStopBeside sits in mic's spot, mic hidden.
             c.forceActiveFocus()
             c.text = "Câu tiếp"
-            waitForPolish(chat)
+            waitForLayout(chat)
             compare(sendBtn.showStopButton, false)
             compare(sendBtn.Accessible.name, "Gửi")
             compare(sendBtn.enabled, true)
@@ -1309,33 +1364,32 @@ Item {
             const sb = boxIn(stopBeside, chat), sendBox = boxIn(sendBtn, chat)
             fuzzyCompare(sb.x, micX, 1)
             verify(ab.x + ab.width <= mb.x + 0.5, "aiAttach does not overlap aiModelChip")
-            const liveReview = d.desktop ? verifyDesktopReviewLocked(chat, d.tag + "-typing") : find(chat, "aiReviewMode", true)
-            if (!d.desktop)
+            if (d.desktop) {
+                verifyDesktopPureChat(chat, d.tag + "-typing", true)
+                verify(mb.x + mb.width <= sb.x + 0.5, "model chip does not overlap aiStopBeside")
+            } else {
+                const liveReview = find(chat, "aiReviewMode", true)
                 verify(liveReview !== null && liveReview.width > 0 && liveReview.height > 0,
                     "review mode remains visible off desktop")
-            const rb = boxIn(liveReview, chat)
-            verify(mb.x + mb.width <= rb.x + 0.5, "model chip does not overlap review control")
-            verify(rb.x + rb.width <= sb.x + 0.5, "review control does not overlap aiStopBeside")
+                const rb = boxIn(liveReview, chat)
+                verify(mb.x + mb.width <= rb.x + 0.5, "model chip does not overlap review control")
+                verify(rb.x + rb.width <= sb.x + 0.5, "review control does not overlap aiStopBeside")
+            }
             verify(sb.x + sb.width <= sendBox.x + 0.5, "aiStopBeside does not overlap aiSend")
             const modelNameLive = find(liveModelChip, "aiModelName", true)
             verify(modelNameLive !== null && modelNameLive.width >= 40,
                 d.tag + ": aiModelName must keep usable width (>=40px) beside aiStopBeside")
 
-            if (d.desktop) {
-                scene.sent = []
-                mouseClick(liveReview)
-                wait(20)
-                compare(scene.sent, [], "clicking locked review control while streaming must send nothing")
-                compare(chat.autoDemo, false)
-                compare(liveReview.activeFocus, false)
-            }
-
-            // Clicking aiStopBeside stops the answer.
+            // Clicking aiStopBeside stops the answer and returns desktop to idle pure chat without a blank row.
             scene.sent = []
             mouseClick(stopBeside)
             tryVerify(() => !chat.pending && requests("cancel").length === 1, 1000)
             compare(chat.phase, "ready")
             compare(find(chat, "aiStopBeside", true), null)
+            if (d.desktop) {
+                waitForLayout(chat)
+                verifyDesktopPureChat(chat, d.tag + "-after-stop", false)
+            }
         }
 
         // 8. Button swap never misfires: pressedOn + aiSwapGuard protect Stop -> Send, Stop -> Mic, Send -> Stop.
@@ -2504,34 +2558,35 @@ Item {
             keyClick(Qt.Key_Return)
             tryVerify(() => !chat.pending && findAll(chat, "queuedMessage", true).length === 1, 1500)
             compare(c.text, "")
-            waitForPolish(chat)
+            waitForLayout(chat)
 
-            // (1) Idle composer while thinking/streaming: round Stop AND visible text action "Dừng".
+            // (1) Idle composer while thinking/streaming: round Stop AND visible text action "Dừng", no scope/review UI.
             let sendBtn = find(chat, "aiSend", true)
             compare(sendBtn.showStopButton, true, d.tag + ": round Stop must stay available")
             compare(sendBtn.Accessible.name, "Dừng trả lời")
+            verify(find(sendBtn, "aiStopGlyph", true) !== null, d.tag + ": stop icon must stay visible on aiSend")
             let stopText = findStopTextAction(chat)
             verify(stopText !== null && stopText.enabled, d.tag + ": visible text action Dừng required on desktop")
             verify(stopText !== sendBtn, d.tag + ": text action Dừng must be distinct from round Stop")
+            compare(stopText.activeFocusOnTab, true, d.tag + ": Dừng text action must be Tab-focusable")
+            compare(stopText.Accessible.name, "Dừng trả lời")
             const statusStrip1 = find(chat, "aiStatusStrip", true)
-            const locked1 = verifyDesktopReviewLocked(chat, d.tag + "-idle-review")
+            verifyDesktopPureChat(chat, d.tag + "-idle", true)
+            compare(panel.notice, "Chạy trong môi trường cách ly, không dùng công cụ.")
             verify(find(chat, "aiModelName", true).width >= 40, d.tag + "-idle: aiModelName keeps usable width")
             verifyNoOverlap(chat, [
+                find(chat, "aiComposer", true),
                 find(chat, "aiAttach", true),
                 find(chat, "aiModelChip", true),
-                locked1,
                 find(chat, "aiMic", true),
                 sendBtn,
                 stopText,
-                statusStrip1 ? find(statusStrip1, "aiStripText", true) : null,
-                find(chat, "aiScopeMachine", true),
-                find(chat, "aiScopeProject", true),
-                find(chat, "aiScopeRemote", true)
+                statusStrip1 ? find(statusStrip1, "aiStripText", true) : null
             ], d.tag + "-idle")
             verify(find(chat, "aiComposer", true).height >= (d.w === 366 ? 76 : 80), d.tag + ": composer must stay whole")
             verify(panel.height > 0, d.tag + ": transcript panel must keep height")
 
-            // Click "Dừng" -> proves cancel, no turn, queue remains held, and "Dừng" disappears on ready.
+            // Click "Dừng" -> proves cancel, no turn, queue remains held, and "Dừng" disappears on ready with no blank row.
             waitSwapGuard(chat)
             scene.sent = []
             mouseClick(stopText)
@@ -2542,8 +2597,9 @@ Item {
             compare(chat.queueHeld, true, d.tag + ": clicking Dừng must leave queue held")
             compare(findAll(chat, "queuedMessage", true).length, 1)
             verify(textsIn(findAll(chat, "queuedMessage", true)[0]).indexOf("Chưa gửi") !== -1)
-            waitForPolish(chat)
+            waitForLayout(chat)
             compare(findStopTextAction(chat), null, d.tag + ": Dừng text action must hide when ready")
+            verifyDesktopPureChat(chat, d.tag + "-after-stop-1", false)
 
             // (2) While editing during thinking/streaming: "Hủy sửa" vs "Gửi lại" vs "Dừng" + round Stop.
             scene.queueHeld = false
@@ -2558,7 +2614,7 @@ Item {
             tryVerify(() => !chat.pending && chat.editSynced && find(chat, "aiEditStrip", true) !== null, 1500)
             c.forceActiveFocus()
             c.text = "Đang sửa tin"
-            waitForPolish(chat)
+            waitForLayout(chat)
 
             const editStrip = find(chat, "aiEditStrip", true)
             const cancelEditBtn = findEditAction(chat, "Hủy sửa")
@@ -2573,9 +2629,10 @@ Item {
             verify(stopText !== cancelEditBtn && stopText !== resendBtn && stopText !== sendBtn)
 
             const statusStrip2 = find(chat, "aiStatusStrip", true)
-            const locked2 = verifyDesktopReviewLocked(chat, d.tag + "-editing-review")
+            verifyDesktopPureChat(chat, d.tag + "-editing", true)
             verify(find(chat, "aiModelName", true).width >= 40, d.tag + "-editing: aiModelName keeps usable width")
             verifyNoOverlap(chat, [
+                find(chat, "aiComposer", true),
                 find(editStrip, "aiStripText", true),
                 cancelEditBtn,
                 resendBtn,
@@ -2583,12 +2640,8 @@ Item {
                 statusStrip2 ? find(statusStrip2, "aiStripText", true) : null,
                 find(chat, "aiAttach", true),
                 find(chat, "aiModelChip", true),
-                locked2,
                 find(chat, "aiMic", true),
-                sendBtn,
-                find(chat, "aiScopeMachine", true),
-                find(chat, "aiScopeProject", true),
-                find(chat, "aiScopeRemote", true)
+                sendBtn
             ], d.tag + "-editing")
             verify(find(chat, "aiComposer", true).height >= (d.w === 366 ? 76 : 80), d.tag + ": composer stays whole while editing")
             verify(panel.height > 0, d.tag + ": panel keeps height while editing")
@@ -2603,12 +2656,12 @@ Item {
             compare(chat.phase, "streaming")
             compare(c.text, "Nháp riêng")
 
-            // Reopen edit and click "Dừng" -> stops stream, keeps edit open & draft intact, holds queue.
+            // Reopen edit and click "Dừng" -> stops stream, keeps edit open & draft intact, holds queue, collapses stop row.
             clickPencil(chat, 0)
             tryVerify(() => !chat.pending && chat.editSynced && find(chat, "aiEditStrip", true) !== null, 1500)
             c.forceActiveFocus()
             c.text = "Giữ bản sửa khi dừng"
-            waitForPolish(chat)
+            waitForLayout(chat)
             waitSwapGuard(chat)
             scene.sent = []
             stopText = findStopTextAction(chat)
@@ -2622,6 +2675,8 @@ Item {
             compare(c.text, "Giữ bản sửa khi dừng")
             compare(chat.queueHeld, true)
             compare(findAll(chat, "queuedMessage", true).length, 1)
+            waitForLayout(chat)
+            verifyDesktopPureChat(chat, d.tag + "-editing-ready", false)
 
             // Leave edit for state (3).
             mouseClick(findEditAction(chat, "Hủy sửa"))
@@ -2637,7 +2692,7 @@ Item {
             tryVerify(() => !chat.pending && chat.phase === "streaming", 1500)
             c.forceActiveFocus()
             c.text = "Tin sắp xếp hàng"
-            waitForPolish(chat)
+            waitForLayout(chat)
 
             sendBtn = find(chat, "aiSend", true)
             const stopBeside = find(chat, "aiStopBeside", true)
@@ -2651,31 +2706,38 @@ Item {
             verify(stopText !== sendBtn && stopText !== stopBeside)
 
             const statusStrip3 = find(chat, "aiStatusStrip", true)
-            const locked3 = verifyDesktopReviewLocked(chat, d.tag + "-typing-queue-review")
+            verifyDesktopPureChat(chat, d.tag + "-typing-queue", true)
             verify(find(chat, "aiModelName", true).width >= 40, d.tag + "-typing-queue: aiModelName keeps usable width")
             verifyNoOverlap(chat, [
+                find(chat, "aiComposer", true),
                 find(chat, "aiAttach", true),
                 find(chat, "aiModelChip", true),
-                locked3,
                 stopBeside,
                 sendBtn,
                 stopText,
-                statusStrip3 ? find(statusStrip3, "aiStripText", true) : null,
-                find(chat, "aiScopeMachine", true),
-                find(chat, "aiScopeProject", true),
-                find(chat, "aiScopeRemote", true)
+                statusStrip3 ? find(statusStrip3, "aiStripText", true) : null
             ], d.tag + "-typing-queue")
 
             waitSwapGuard(chat)
             scene.sent = []
-            mouseClick(stopText)
+            if (d.mode === "thinking") {
+                stopText.forceActiveFocus(Qt.TabFocusReason)
+                compare(stopText.activeFocus, true)
+                keyClick(Qt.Key_Return)
+            } else {
+                mouseClick(stopText)
+            }
             tryVerify(() => !chat.pending && chat.phase === "ready" && requests("cancel").length === 1, 1500)
             compare(requests("turn:").length, 0)
             compare(requests("queue:").length, 0)
             compare(requests("queue-send").length, 0)
-            compare(c.text, "Tin sắp xếp hàng", d.tag + ": clicking Dừng must preserve typed queued draft")
+            compare(c.text, "Tin sắp xếp hàng", d.tag + ": stopping via Dừng must preserve typed queued draft")
             compare(chat.queueHeld, true)
             compare(findAll(chat, "queuedMessage", true).length, 1)
+            if (d.mode === "thinking")
+                tryCompare(c, "activeFocus", true, 500)
+            waitForLayout(chat)
+            verifyDesktopPureChat(chat, d.tag + "-after-stop-3", false)
         }
 
         // 21. Desktop 366px: old-file warning stays unclipped and keyboard Gửi lại keeps focus valid.
@@ -2689,7 +2751,7 @@ Item {
             const chat = loadTab(366, 350, false), c = composerOf(chat)
             clickPencil(chat, 1)
             tryVerify(() => !chat.pending && chat.editSynced && find(chat, "aiEditStrip", true) !== null, 1500)
-            waitForPolish(chat)
+            waitForLayout(chat)
             if (d.tag === "old-file-warning") {
                 const strip = find(chat, "aiEditStrip", true), stripText = find(strip, "aiStripText", true)
                 compare(strip.text, "Đang sửa tin đã gửi · tệp cũ không gửi kèm")

@@ -15,6 +15,9 @@ PlasmoidItem {
         || Plasmoid.formFactor === PlasmaCore.Types.Vertical
 
     property string activeTab: "media"
+    property string lastUsedTab: ""
+    property bool _openingExplicitTab: false
+    readonly property string rememberedTab: isTabEnabled(root.lastUsedTab) ? root.lastUsedTab : ""
     property bool sandboxMode: false
     property bool previewPopupOpen: true
     property Item compactInstance: null
@@ -54,16 +57,27 @@ PlasmoidItem {
 
     onExpandedChanged: {
         if (root.expanded && compactInstance) {
-            if (root.useMonolithicMorph) {
-                const targetTab = isTabEnabled(root.activeTab) ? root.activeTab : compactInstance.defaultTargetTab;
-                root.expanded = false;
-                openMonolithicMorph(targetTab);
+            if (root._openingExplicitTab) {
                 return;
             }
-            // If opened via global activation rather than pillClicked, snap to current top live activity
-            if (!isTabEnabled(root.activeTab)) {
-                root.activeTab = compactInstance.defaultTargetTab;
+            if (root.useMonolithicMorph) {
+                root.expanded = false;
+                if (morphOverlay.isExpanded || morphOverlay.pendingExpandOnFrame) {
+                    morphOverlay.collapse();
+                    return;
+                }
+                openMonolithicMorph(resolveTargetTab(""));
+                return;
             }
+            // Global activation reopens the remembered tab unless a priority activity overrides it.
+            selectTab(resolveTargetTab(""));
+        }
+    }
+
+    onPreviewPopupOpenChanged: {
+        // Preview starts open; remember the visible tab on first close rather than at startup.
+        if (!root.inPanel && !root.previewPopupOpen && root.lastUsedTab === "") {
+            selectTab(visibleTab());
         }
     }
 
@@ -139,9 +153,7 @@ PlasmoidItem {
     }
 
     function openMonolithicMorph(tabId) {
-        if (tabId && isTabEnabled(tabId)) {
-            root.activeTab = tabId;
-        }
+        selectTab(resolveTargetTab(tabId));
         const m = measureCompactAnchor();
 
         if (root.expanded) {
@@ -159,17 +171,56 @@ PlasmoidItem {
         return false;
     }
 
-    function openTab(tabId) {
+    function selectTab(tabId) {
         if (tabId && isTabEnabled(tabId)) {
             root.activeTab = tabId;
+            root.lastUsedTab = tabId;
         }
+    }
+
+    function visibleTab() {
+        const candidate = root.useMonolithicMorph
+            ? morphOverlay.resolvedTab
+            : (popupCardRef ? popupCardRef.resolvedTab : morphOverlay.resolvedTab);
+        if (isTabEnabled(candidate)) {
+            return candidate;
+        }
+        if (isTabEnabled(morphOverlay.resolvedTab)) {
+            return morphOverlay.resolvedTab;
+        }
+        return candidate || root.activeTab;
+    }
+
+    function resolveTargetTab(tabId) {
+        if (tabId && isTabEnabled(tabId)) {
+            return tabId;
+        }
+        if (compactInstance && isTabEnabled(compactInstance.primaryTargetTab)) {
+            return compactInstance.primaryTargetTab;
+        }
+        if (isTabEnabled(root.lastUsedTab)) {
+            return root.lastUsedTab;
+        }
+        if (compactInstance && isTabEnabled(compactInstance.defaultTargetTab)) {
+            return compactInstance.defaultTargetTab;
+        }
+        return visibleTab();
+    }
+
+    function openTab(tabId) {
         if (root.useMonolithicMorph) {
-            openMonolithicMorph(root.activeTab);
+            openMonolithicMorph(tabId);
             return;
         }
+        selectTab(resolveTargetTab(tabId));
         if (root.inPanel) {
             if (!root.expanded) {
-                root.expanded = true;
+                root._openingExplicitTab = true;
+                try {
+                    root.expanded = true;
+                } finally {
+                    root._openingExplicitTab = false;
+                }
             }
         } else {
             root.previewPopupOpen = true;
@@ -177,32 +228,38 @@ PlasmoidItem {
     }
 
     function toggleOrOpenTab(tabId) {
+        const currentTab = visibleTab();
+        const targetTab = resolveTargetTab(tabId);
+        const matchesVisible = !tabId || currentTab === targetTab;
         if (root.useMonolithicMorph) {
-            if (morphOverlay.isExpanded && (!tabId || root.activeTab === tabId)) {
+            if ((morphOverlay.isExpanded || morphOverlay.pendingExpandOnFrame) && matchesVisible) {
                 morphOverlay.collapse();
             } else {
-                openMonolithicMorph(tabId || root.activeTab);
+                openMonolithicMorph(targetTab);
             }
             return;
         }
         if (root.inPanel) {
-            if (root.expanded && (!tabId || root.activeTab === tabId)) {
+            if (root.expanded && matchesVisible) {
                 root.expanded = false;
             } else {
-                if (tabId && isTabEnabled(tabId)) {
-                    root.activeTab = tabId;
+                selectTab(targetTab);
+                if (!root.expanded) {
+                    root._openingExplicitTab = true;
+                    try {
+                        root.expanded = true;
+                    } finally {
+                        root._openingExplicitTab = false;
+                    }
                 }
-                root.expanded = true;
             }
             return;
         }
 
-        if (root.previewPopupOpen && (!tabId || root.activeTab === tabId)) {
+        if (root.previewPopupOpen && matchesVisible) {
             root.previewPopupOpen = false;
         } else {
-            if (tabId && isTabEnabled(tabId)) {
-                root.activeTab = tabId;
-            }
+            selectTab(targetTab);
             root.previewPopupOpen = true;
         }
     }
@@ -311,7 +368,13 @@ PlasmoidItem {
         keepOpen: root.keepPopupOpen
         availableScreenRect: root.availableScreenRect
 
-        onTabSelected: function(tabId) { root.activeTab = tabId; }
+        onTabSelected: function(tabId) { root.selectTab(tabId); }
+        onResolvedTabChanged: {
+            if (!root.isTabEnabled(root.activeTab) && root.isTabEnabled(resolvedTab)
+                    && (isExpanded || pendingExpandOnFrame || (root.inPanel ? root.expanded : root.previewPopupOpen))) {
+                root.activeTab = resolvedTab;
+            }
+        }
         onCollapseAnchorRequested: root.syncMorphAnchorMetrics()
         onBodySizeCommitted: function(nextWidth, nextHeight) {
             if (Plasmoid.configuration.expandedWidth !== nextWidth) {
@@ -342,6 +405,7 @@ PlasmoidItem {
         enablePrivacy: Plasmoid.configuration.enablePrivacyModule
         enableTimer: Plasmoid.configuration.enableTimerModule
         enableShelf: Plasmoid.configuration.enableShelfModule
+        rememberedTab: root.rememberedTab
         expanded: root.expanded || morphOverlay.morphActive
         morphedAway: morphOverlay.morphActive
         glassIntensity: Plasmoid.configuration.glassIntensity
@@ -526,6 +590,7 @@ PlasmoidItem {
                             enablePrivacy: Plasmoid.configuration.enablePrivacyModule
                             enableTimer: Plasmoid.configuration.enableTimerModule
                             enableShelf: Plasmoid.configuration.enableShelfModule
+                            rememberedTab: root.rememberedTab
                             expanded: root.previewPopupOpen
                             glassIntensity: Plasmoid.configuration.glassIntensity
                             tintMode: Plasmoid.configuration.glassTintMode
@@ -550,6 +615,10 @@ PlasmoidItem {
                 onItemChanged: {
                     root.popupCardRef = item;
                     fullRoot.syncLayoutBounds();
+                    if (item && !root.inPanel && root.previewPopupOpen && !root.isTabEnabled(root.activeTab)
+                            && root.isTabEnabled(item.resolvedTab)) {
+                        root.activeTab = item.resolvedTab;
+                    }
                 }
 
                 sourceComponent: Component {
@@ -575,7 +644,7 @@ PlasmoidItem {
                         enableTimer: Plasmoid.configuration.enableTimerModule
                         enableShelf: Plasmoid.configuration.enableShelfModule
 
-                        onTabSelected: function(tabId) { root.activeTab = tabId; }
+                        onTabSelected: function(tabId) { root.selectTab(tabId); }
                         onCloseRequested: {
                             if (root.inPanel) {
                                 root.expanded = false;

@@ -165,8 +165,15 @@ Item {
     component AssistantHeader: Item {
         id: hdr
         objectName: "assistantLabel"
+        property string modelId: ""
         property string statusText: ""
         property bool live: false
+        readonly property var modelInfo: panel.formatAnswerModel(modelId)
+        readonly property bool hasStatus: hdr.statusText.length > 0
+        readonly property real labelX: panel.theme.icon + 4
+        readonly property real statusGap: 12
+        readonly property real reservedStatusW: hasStatus ? Math.ceil(gStatus.implicitWidth) : 0
+        readonly property real maxLabelW: Math.max(0, hdr.width - labelX - (hasStatus ? (statusGap + reservedStatusW) : 0))
         implicitHeight: 20
         height: 20
 
@@ -175,18 +182,20 @@ Item {
             x: 0
             y: Math.round((hdr.height - height) / 2)
             width: panel.theme.icon
-            name: "spark"
+            name: hdr.modelInfo.glyph
             color: panel.theme.accent
         }
 
         Text {
             id: gName
             objectName: "assistantLabelText"
-            x: panel.theme.icon + 4
+            x: hdr.labelX
             y: 0
+            width: Math.min(Math.ceil(implicitWidth), hdr.maxLabelW)
             height: hdr.height
-            text: "Gemini"
+            text: hdr.modelInfo.label
             textFormat: Text.PlainText
+            elide: Text.ElideRight
             font.family: panel.theme.sansFamily
             font.pixelSize: panel.theme.bodySize
             font.weight: Font.DemiBold
@@ -196,10 +205,12 @@ Item {
         }
 
         Text {
+            id: gStatus
             objectName: "assistantStatus"
-            visible: hdr.statusText.length > 0
-            x: gName.x + gName.implicitWidth + 12
+            visible: hdr.hasStatus
+            x: gName.x + (gName.width < Math.ceil(gName.implicitWidth) ? gName.width : gName.implicitWidth) + hdr.statusGap
             y: Math.round((hdr.height - height) / 2)
+            width: hdr.reservedStatusW
             text: hdr.statusText
             textFormat: Text.PlainText
             font.family: panel.theme.sansFamily
@@ -277,6 +288,9 @@ Item {
     property int committedCount: 0
     property int tailCount: 0
     property int liveHeaderRow: -1
+    property string liveModel: ""
+    property string liveHeaderModel: ""
+    property string awaitedModel: ""
     property int previewOffset: 0
     property int lastMsgId: -1
     property int lastMsgFirstIndex: -1
@@ -538,10 +552,53 @@ Item {
             || status === "refused"
     }
 
-    function headerStatusText(status) {
+    function isClaudeAnswerModel(rawId) {
+        return formatAnswerModel(rawId).glyph === "modelClaude"
+    }
+
+    function headerStatusText(status, modelId) {
         if (status === "refused")
-            return "Gemini từ chối trả lời."
+            return isClaudeAnswerModel(modelId) ? "Claude từ chối trả lời." : "Gemini từ chối trả lời."
         return status === "stopped" ? "Đã dừng." : (status === "interrupted" ? "Lượt bị ngắt." : "")
+    }
+
+    function formatAnswerModel(rawId) {
+        const s = typeof rawId === "string" ? rawId : ""
+        const safeRe = /^(?:gemini-[a-zA-Z0-9._-]+|claude-(?:sonnet|opus)(?:-[a-zA-Z0-9._-]+)?|orchestrator(?:-[a-zA-Z0-9._-]+)?)$/
+        if (s.length === 0 || s.length > 128 || s[s.length - 1] === "-" || !safeRe.test(s))
+            return { label: "Gemini", glyph: "spark" }
+        const lower = s.toLowerCase()
+        let glyph = "spark"
+        if (lower.indexOf("orchestrator") !== -1)
+            glyph = "modelOrchestrator"
+        else if (lower.indexOf("claude") !== -1)
+            glyph = "modelClaude"
+        // Strip a combined effort suffix only when the prefix remains a valid model ID.
+        let base = s
+        const dash = s.lastIndexOf("-")
+        if (dash > 0) {
+            const suffix = s.slice(dash + 1).toLowerCase()
+            const prefix = s.slice(0, dash)
+            if ((suffix === "minimal" || suffix === "low" || suffix === "medium"
+                    || suffix === "high" || suffix === "xhigh" || suffix === "max")
+                    && prefix[prefix.length - 1] !== "-" && safeRe.test(prefix)) {
+                base = prefix
+            }
+        }
+        let parts = base.split(/[-_]+/).filter(p => p.length > 0)
+        if (glyph === "modelOrchestrator") {
+            let orchIdx = -1
+            for (let i = 0; i < parts.length; ++i) {
+                if (parts[i].toLowerCase() === "orchestrator") {
+                    orchIdx = i
+                    break
+                }
+            }
+            if (orchIdx > 0)
+                parts = parts.slice(orchIdx)
+        }
+        const label = parts.map(p => p.charAt(0).toUpperCase() + p.slice(1)).join(" ")
+        return label.length > 0 ? { label: label, glyph: glyph } : { label: "Gemini", glyph: "spark" }
     }
 
     function findAnswerRow(message) {
@@ -895,9 +952,13 @@ Item {
     onHeightChanged: updateTipGeometry()
     onTipOverhangChanged: updateTipGeometry()
 
-    function clearAll(keepAwaiting = false) {
+    function clearAll(keepAwaiting = false, keepLiveModel = false) {
         if (!keepAwaiting)
             awaitingWords = false
+        if (!keepLiveModel)
+            liveModel = ""
+        liveHeaderModel = ""
+        awaitedModel = ""
         incompletePage = false
         const wasAuto = autoScrolling
         autoScrolling = true
@@ -1445,6 +1506,51 @@ Item {
     }
 
     // Only the offline smoke fixture checks committed response markers.
+    // Lazily collect eligible confirmed user texts newest-to-oldest for arrow recall.
+    function recallableUserMessages() {
+        const out = []
+        const end = Math.max(0, blockModel.count - tailCount)
+        let i = end - 1
+        while (i >= 0) {
+            const last = blockModel.get(i)
+            if (lastConv >= 0 && last.conv !== lastConv)
+                break
+            if (last.role !== "user") {
+                --i
+                continue
+            }
+            let head = i
+            let edited = last.edited === true
+            let unsent = last.unsent === true
+            let validKind = last.kind === "text"
+            while (head > 0) {
+                const prev = blockModel.get(head - 1)
+                if (!sameFoldUserMsg(prev, last.conv, last.answerMsg, last.msgId))
+                    break
+                --head
+                if (prev.edited === true)
+                    edited = true
+                if (prev.unsent === true)
+                    unsent = true
+                if (prev.kind !== "text")
+                    validKind = false
+            }
+            if (!edited && !unsent && validKind) {
+                let full = ""
+                for (let k = head; k <= i; ++k)
+                    full += blockModel.get(k).body
+                const attChars = last.attachmentChars > 0 ? last.attachmentChars : 0
+                if (attChars <= full.length) {
+                    const own = attChars > 0 ? full.slice(0, full.length - attChars) : full
+                    if (own.trim().length > 0)
+                        out.push(own)
+                }
+            }
+            i = head - 1
+        }
+        return out
+    }
+
     function countText(needle) {
         if (!needle)
             return 0
@@ -1660,6 +1766,12 @@ Item {
                 awaitingWords = false
             applyRows(p, isReplay, keepThinking, liveMatch)
             incompletePage = more
+        } else if (p.State === "closed") {
+            liveModel = ""
+            liveHeaderModel = ""
+            awaitedModel = ""
+        } else if (p.Model !== undefined) {
+            liveModel = p.Model === null ? "" : String(p.Model)
         }
         awaitingWords = nextAwait
     }
@@ -1668,6 +1780,10 @@ Item {
         const next = parseNext(p.Next)
         if (!next.valid)
             return
+        const prevLiveRow = liveHeaderRow
+        const prevLiveModel = liveModel
+        const prevLiveHeaderModel = liveHeaderModel
+        const prevAwaitedModel = awaitedModel
         const replay = Boolean(isReplay) || p.Reset === true
         const resetHold = replay && p.Reset === true && holdingEdit && editedMessage > 0
             ? {
@@ -1679,7 +1795,14 @@ Item {
             }
             : null
         if (replay)
-            clearAll(keepThinking)
+            clearAll(keepThinking, true)
+        if (p.State === "closed") {
+            liveModel = ""
+            liveHeaderModel = ""
+            awaitedModel = ""
+        } else if (p.Model !== undefined) {
+            liveModel = p.Model === null ? "" : String(p.Model)
+        }
         if (resetHold) {
             holdingEdit = true
             editedMessage = resetHold.message
@@ -1696,8 +1819,11 @@ Item {
         const waiting = heldRows.length > 0 && p.More !== true
         const endLive = p.State !== "streaming" && (liveHeaderRow >= 0 || tailCount > 0)
         if (added < 0 || added > blocks.length || (!added && next.k <= previewOffset && !waiting && !endLive)) {
-            if (awaits)
+            if (awaits) {
                 awaitedAfter = lastUserId
+                if (desktop && liveModel.length > 0)
+                    awaitedModel = liveModel
+            }
             if (resetHold && p.More !== true && !editedRange()) {
                 endEditHold(false)
                 atTail = true
@@ -1722,6 +1848,8 @@ Item {
         }
         let answered = false
         let answeredWith = ""
+        let answeredRole = ""
+        let answeredFirstRow = -1
         const read = added && hasPreview && !atTail ? previewRead() : -1
         let writeIdx = Math.max(0, blockModel.count - tailCount)
         const firstNew = writeIdx
@@ -1743,6 +1871,7 @@ Item {
             const kind = b.Kind !== undefined ? String(b.Kind) : ""
             const body = b.Text !== undefined ? String(b.Text) : ""
             const lang = b.Language !== undefined ? String(b.Language) : ""
+            const rawModel = b.Model !== undefined && b.Model !== null ? String(b.Model) : ""
             const status = b.Status !== undefined ? String(b.Status) : ""
             const rawMsg = Number(b.Message)
             const answerMsg = rawMsg > 0 && Number.isFinite(rawMsg) ? Math.floor(rawMsg) : 0
@@ -1752,6 +1881,9 @@ Item {
             const millis = rawMillis > 0 && Number.isFinite(rawMillis) ? rawMillis : 0
             const rawRating = b.Rating !== undefined && b.Rating !== null ? String(b.Rating) : ""
             const rating = rawRating === "up" || rawRating === "down" ? rawRating : ""
+            const rawAttChars = Number(b.AttachmentChars)
+            const attachmentChars = role === "user" && rawAttChars > 0 && Number.isFinite(rawAttChars)
+                ? Math.floor(rawAttChars) : 0
             const styled = role === "assistant"
                 && (kind === "text" || kind === "heading" || kind === "list")
                 && isSafeStyledHtml(body)
@@ -1815,6 +1947,7 @@ Item {
                 prevKind: firstInMsg ? "" : lastKind,
                 body: body,
                 lang: lang,
+                answerModel: role === "assistant" && firstInMsg ? rawModel : "",
                 status: status,
                 styled: styled,
                 firstInMsg: firstInMsg,
@@ -1824,6 +1957,8 @@ Item {
                 viewType: viewType,
                 editable: b.Editable === true && answerMsg > 0,
                 edited: b.Edited === true,
+                unsent: role === "user" && b.Unsent === true,
+                attachmentChars: attachmentChars,
                 answerMsg: answerMsg,
                 ended: ended,
                 millis: millis,
@@ -1860,6 +1995,8 @@ Item {
                 awaitedAfter = -1
                 answered = true
                 answeredWith = status
+                answeredRole = role
+                answeredFirstRow = lastMsgFirstIndex
             }
             // Only the last answer: nothing said after it, in this conversation.
             if (newConv || role === "user" || role === "assistant")
@@ -1944,6 +2081,7 @@ Item {
                 const kind = tb.Kind !== undefined ? String(tb.Kind) : ""
                 const body = tb.Text !== undefined ? String(tb.Text) : ""
                 const lang = tb.Language !== undefined ? String(tb.Language) : ""
+                const rawModel = tb.Model !== undefined && tb.Model !== null ? String(tb.Model) : ""
                 const styled = role === "assistant"
                     && (kind === "text" || kind === "heading" || kind === "list")
                     && isSafeStyledHtml(body)
@@ -1965,6 +2103,7 @@ Item {
                     prevKind: firstInMsg ? "" : pKind,
                     body: body,
                     lang: lang,
+                    answerModel: role === "assistant" && firstInMsg ? rawModel : "",
                     status: "",
                     styled: styled,
                     firstInMsg: firstInMsg,
@@ -1974,6 +2113,8 @@ Item {
                     viewType: rowViewType(role, kind),
                     editable: false,
                     edited: false,
+                    unsent: false,
+                    attachmentChars: 0,
                     answerMsg: 0,
                     ended: 0,
                     millis: 0,
@@ -2037,8 +2178,24 @@ Item {
                 && committedEnd > 0
                 && blockModel.get(committedEnd - 1).msgId === blockModel.get(blockModel.count - 1).msgId
             liveHeaderRow = sameAsCommitted ? lastMsgFirstIndex : committedEnd
+            if (desktop) {
+                const liveRow = blockModel.get(liveHeaderRow)
+                liveHeaderModel = liveRow.answerModel.length > 0 ? liveRow.answerModel : liveModel
+            } else {
+                liveHeaderModel = ""
+            }
         } else {
             liveHeaderRow = -1
+            liveHeaderModel = ""
+        }
+        // Preserve the confirmed live model if the first committed row omitted Model.
+        const finishLiveModel = prevLiveHeaderModel.length > 0 ? prevLiveHeaderModel : prevLiveModel
+        if (!replay && desktop && prevLiveRow >= 0 && liveHeaderRow < 0
+                && prevLiveRow < firstNew && prevLiveRow < committedEnd
+                && prevLiveRow < blockModel.count && finishLiveModel.length > 0) {
+            const prevRow = blockModel.get(prevLiveRow)
+            if (prevRow.role === "assistant" && prevRow.firstInMsg && prevRow.answerModel.length === 0)
+                blockModel.setProperty(prevLiveRow, "answerModel", finishLiveModel)
         }
 
         if (added || tailUpdated)
@@ -2046,13 +2203,26 @@ Item {
         if (read >= 0)
             showRead(firstNew, read, blocks)
         // After the blocks: the answers of earlier turns are not the awaited one.
-        if (awaits)
+        if (awaits) {
             awaitedAfter = lastUserId
+            if (desktop && liveModel.length > 0)
+                awaitedModel = liveModel
+        } else if (p.More !== true) {
+            awaitedModel = ""
+        }
         if (p.More !== true)
             caughtUp = true
-        if (answered && isShown)
+        if (answered && isShown) {
+            let answeredModel = ""
+            if (answeredRole === "assistant" && answeredFirstRow >= 0 && answeredFirstRow < blockModel.count)
+                answeredModel = blockModel.get(answeredFirstRow).answerModel
+            else if (answeredRole === "notice" && desktop)
+                answeredModel = prevAwaitedModel || prevLiveHeaderModel || prevLiveModel || liveModel
             say(answeredWith === "limit" ? "Câu trả lời quá dài nên đã dừng."
-                : answeredWith === "refused" ? headerStatusText(answeredWith) : "Gemini đã trả lời xong", Accessible.Polite)
+                : answeredWith === "refused" ? headerStatusText(answeredWith, answeredModel)
+                : (isClaudeAnswerModel(answeredModel) ? "Claude đã trả lời xong" : "Gemini đã trả lời xong"),
+                Accessible.Polite)
+        }
         if (holdingEdit && p.More !== true && !editedRange()) {
             // Reset dropped the edited message from the page: end the hold cleanly.
             endEditHold(false)
@@ -2528,8 +2698,10 @@ Item {
                         width: ListView.view ? ListView.view.width : 0
                         readonly property real topGap: model.newConv ? 10 : (model.afterUser ? 12 : (index === 0 ? 0 : (model.firstInMsg ? 12 : 8)))
                         readonly property bool isAssistant: model.role === "assistant"
+                        readonly property string headerModelId: isAssistant && Boolean(model && model.firstInMsg)
+                            ? (model.answerModel || "") : ""
                         readonly property string headerStatus: isAssistant && Boolean(model && model.firstInMsg)
-                            ? panel.headerStatusText(model.status) : ""
+                            ? panel.headerStatusText(model.status, eRow.headerModelId) : ""
                         readonly property bool docked: index === panel.dockedNoticeRow
                         readonly property bool foldHidden: panel.desktop && Boolean(model && model.foldHidden && !model.foldExpanded)
                             && !(index === panel.errorNoticeRow && panel.noticeActions.length > 0)
@@ -2562,6 +2734,7 @@ Item {
                                 visible: active
                                 width: active ? parent.width : 0
                                 sourceComponent: AssistantHeader {
+                                    modelId: eRow.headerModelId
                                     statusText: eRow.headerStatus
                                 }
                             }
@@ -2603,8 +2776,12 @@ Item {
                         readonly property bool isList: isAssistant && model.kind === "list"
                         readonly property bool isHeading: isAssistant && model.kind === "heading"
                         readonly property bool isLiveHeader: isAssistant && Boolean(model && model.firstInMsg) && index === panel.liveHeaderRow
+                        readonly property string headerModelId: isAssistant && Boolean(model && model.firstInMsg)
+                            ? ((model.answerModel && model.answerModel.length > 0)
+                                ? model.answerModel : (isLiveHeader && panel.desktop ? (panel.liveHeaderModel || panel.liveModel) : ""))
+                            : ""
                         readonly property string headerStatus: isAssistant && Boolean(model && model.firstInMsg)
-                            ? (isLiveHeader ? "Đang trả lời…" : panel.headerStatusText(model.status)) : ""
+                            ? (isLiveHeader ? "Đang trả lời…" : panel.headerStatusText(model.status, pRow.headerModelId)) : ""
                         readonly property int rowModelIndex: index
                         readonly property Item copyCodeBtn: null
                         readonly property Item answerActionsItem: pActionsLoader.item
@@ -2641,6 +2818,7 @@ Item {
                             anchors.rightMargin: panel.theme.gutter
                             y: pRow.contentTop
                             sourceComponent: AssistantHeader {
+                                modelId: pRow.headerModelId
                                 statusText: pRow.headerStatus
                                 live: pRow.isLiveHeader
                             }
@@ -2759,8 +2937,12 @@ Item {
                         id: cRow
                         width: ListView.view ? ListView.view.width : 0
                         readonly property bool isLiveHeader: Boolean(model && model.firstInMsg) && index === panel.liveHeaderRow
+                        readonly property string headerModelId: Boolean(model && model.firstInMsg)
+                            ? ((model.answerModel && model.answerModel.length > 0)
+                                ? model.answerModel : (isLiveHeader && panel.desktop ? (panel.liveHeaderModel || panel.liveModel) : ""))
+                            : ""
                         readonly property string headerStatus: Boolean(model && model.firstInMsg)
-                            ? (isLiveHeader ? "Đang trả lời…" : panel.headerStatusText(model.status)) : ""
+                            ? (isLiveHeader ? "Đang trả lời…" : panel.headerStatusText(model.status, cRow.headerModelId)) : ""
                         readonly property int rowModelIndex: index
                         readonly property Item copyCodeBtn: copyBtnLoader.item
                         readonly property Item answerActionsItem: cActionsLoader.item
@@ -2790,6 +2972,7 @@ Item {
                             anchors.rightMargin: panel.theme.gutter
                             y: cRow.contentTop
                             sourceComponent: AssistantHeader {
+                                modelId: cRow.headerModelId
                                 statusText: cRow.headerStatus
                                 live: cRow.isLiveHeader
                             }
@@ -3023,8 +3206,12 @@ Item {
                         width: ListView.view ? ListView.view.width : 0
                         readonly property bool merged: model.tableMode === 1
                         readonly property bool isLiveHeader: !merged && Boolean(model && model.firstInMsg) && index === panel.liveHeaderRow
+                        readonly property string headerModelId: !merged && Boolean(model && model.firstInMsg)
+                            ? ((model.answerModel && model.answerModel.length > 0)
+                                ? model.answerModel : (isLiveHeader && panel.desktop ? (panel.liveHeaderModel || panel.liveModel) : ""))
+                            : ""
                         readonly property string headerStatus: !merged && Boolean(model && model.firstInMsg)
-                            ? (isLiveHeader ? "Đang trả lời…" : panel.headerStatusText(model.status)) : ""
+                            ? (isLiveHeader ? "Đang trả lời…" : panel.headerStatusText(model.status, tRow.headerModelId)) : ""
                         readonly property int rowModelIndex: index
                         readonly property Item copyCodeBtn: null
                         readonly property Item answerActionsItem: tActionsLoader.item
@@ -3056,6 +3243,7 @@ Item {
                             anchors.rightMargin: panel.theme.gutter
                             y: tRow.contentTop
                             sourceComponent: AssistantHeader {
+                                modelId: tRow.headerModelId
                                 statusText: tRow.headerStatus
                                 live: tRow.isLiveHeader
                             }
@@ -3225,6 +3413,7 @@ Item {
                         visible: active
                         width: active ? parent.width : 0
                         sourceComponent: AssistantHeader {
+                            modelId: panel.desktop ? panel.liveModel : ""
                             statusText: panel.thinking ? "Đang suy luận…" : "Đang trả lời…"
                             live: true
                         }

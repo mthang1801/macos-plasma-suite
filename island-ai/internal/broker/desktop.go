@@ -17,6 +17,9 @@ type Desktop struct {
 	// Clean removes the CLI's copies, while no CLI runs, and says which are gone
 	// for good. It returns soon after ctx ends.
 	Clean func(ctx context.Context, copies []Copy) (gone []bool)
+	// CheckUpdate returns the verified installed CLI version and latest available version.
+	// It returns soon after ctx ends.
+	CheckUpdate func(ctx context.Context) (installed, latest string)
 }
 
 // A tab that has not been heard from for this long is not seen.
@@ -32,12 +35,15 @@ type desk struct {
 	// the tab that show the owner had the conversation in front of them.
 	ended, looked int
 
-	switching  sync.Mutex // one disconnect or connect at a time
-	off        bool       // disconnected; under mu
-	unfinished bool       // the CLI's folder is still there
-	trouble    trouble    // of the last start; under mu
-	signing    bool       // the sign-in window is open; under mu
-	clean      cleaning   // the copies of deleted conversations (clean.go)
+	switching  sync.Mutex  // one disconnect or connect at a time
+	off        bool        // disconnected; under mu
+	unfinished bool        // the CLI's folder is still there
+	trouble    trouble     // of the last start; under mu
+	signing    bool        // the sign-in window is open; under mu
+	clean      cleaning    // the copies of deleted conversations (clean.go)
+	update     updateState // CLI update check state; under mu
+
+	compact compactState // CompactBusyChanged emitter state; under mu
 }
 
 // dispatchDesktop takes "seen:" and notes that a tab is there.
@@ -47,6 +53,25 @@ func (t *Broker) dispatchDesktop(request string) (handled bool, reply string, de
 		t.desk.heard = t.clock()
 		t.mu.Unlock()
 		return false, "", nil
+	}
+	if request == "quick-list" {
+		reply, derr = t.listQuickActions()
+		return true, reply, derr
+	}
+	if strings.HasPrefix(request, "quick-list:") {
+		return true, "", busError("InvalidAction")
+	}
+	if strings.HasPrefix(request, "quick-save:") {
+		reply, derr = t.saveQuickActions(strings.TrimPrefix(request, "quick-save:"))
+		return true, reply, derr
+	}
+	if strings.HasPrefix(request, "style-get:") {
+		reply, derr = t.getReplyStyle(strings.TrimPrefix(request, "style-get:"))
+		return true, reply, derr
+	}
+	if strings.HasPrefix(request, "style-set:") {
+		reply, derr = t.setReplyStyle(strings.TrimPrefix(request, "style-set:"))
+		return true, reply, derr
 	}
 	switch request {
 	case "seen:0", "seen:1":
@@ -78,10 +103,10 @@ func (t *Broker) dispatchDesktop(request string) (handled bool, reply string, de
 		return false, "", nil
 	}
 	t.mu.Lock()
-	defer t.mu.Unlock()
 	d := t.desk
 	was := d.seen
-	d.seen, d.heard = request == "seen:1", t.clock()
+	seen := request == "seen:1"
+	d.seen, d.heard = seen, t.clock()
 	// Leaving the tab counts too: they were on it until now.
 	if (was || d.seen) && !t.screenLocked {
 		d.looked++
@@ -89,7 +114,20 @@ func (t *Broker) dispatchDesktop(request string) (handled bool, reply string, de
 	if d.seen && !t.screenLocked {
 		t.closeNoteLocked()
 	}
+	var (
+		updateFn     func(context.Context) (string, string)
+		updateCtx    context.Context
+		updateCancel context.CancelFunc
+		updateDone   chan struct{}
+	)
+	if seen {
+		updateFn, updateCtx, updateCancel, updateDone = t.beginUpdateCheckLocked()
+	}
 	data, _ := json.Marshal(t.copyView())
+	t.mu.Unlock()
+	if updateFn != nil {
+		go t.runUpdateCheck(updateFn, updateCtx, updateCancel, updateDone)
+	}
 	return true, string(data), nil
 }
 

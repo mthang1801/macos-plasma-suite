@@ -11,6 +11,8 @@ import org.kde.plasma.workspace.dbus as DBus
 import "AiBus.js" as Bus
 import "AiDraft.js" as AiDraft
 import "AiExport.js" as AiExport
+import "AiQuickAction.js" as AiQuickAction
+import "AiReplyStyle.js" as AiReplyStyle
 
 Item {
     id: chat
@@ -29,6 +31,7 @@ Item {
     property int used: 0
     readonly property int trialLimit: 5
     property string modelName: "Gemini"
+    property string modelValue: ""
     // The broker starts the CLI when it is needed and counts no messages.
     property bool lazy: false
     // Whether anything answers to the broker's name on the bus.
@@ -42,9 +45,78 @@ Item {
     property bool desktop: false
     // Hide the simulated review selector on desktop and before a non-desktop reply arrives.
     readonly property bool hideReviewMode: desktop || (transportEnabled && phase === "offline")
+    property var quickTemplates: []
+    property bool quickListLoaded: false
+    property bool quickListLoading: false
+    property bool quickListFailed: false
+    property string quickListError: ""
+    property bool quickSaving: false
+    property var pendingQuickSaveMeta: null
+    property string quickSaveError: ""
+    property int quickCallToken: 0
+    property var currentQuickAction: null
+    property var currentReplyStyle: AiReplyStyle.defaultStyle()
+    property string replyStyleLoadedChat: ""
+    property string replyStylePromotedChat: ""
+    property bool replyStyleLoading: false
+    property bool replyStyleLoadFailed: false
+    property string replyStyleLoadError: ""
+    property bool replyStyleSaving: false
+    property string replyStyleSaveError: ""
+    property int replyStyleGetToken: 0
+    property int replyStyleSetToken: 0
+    readonly property bool quickLibraryAllowed: desktop && transportActive && brokerConnected
+        && phase !== "offline" && phase !== "closed" && phase !== "disconnected" && phase !== "login"
+    readonly property bool replyStyleAllowed: desktop && transportActive && brokerConnected
+        && phase !== "offline" && phase !== "closed" && phase !== "disconnected" && phase !== "login"
+    readonly property bool quickActionInteractive: desktop && dockActive && !chatReadOnly && !recordingActive
+        && !sessionStopped && !editingActive && !editQueued
+        && (phase === "ready" || phase === "streaming" || phase === "connecting")
+    readonly property bool quickActionChipVisible: desktop && currentQuickAction !== null && !shareNoticeOpen
+        && !editingActive && phase !== "offline" && phase !== "closed" && phase !== "disconnected" && phase !== "login"
+    onDesktopChanged: {
+        if (!desktop) {
+            resetQuickActionLibrary()
+            closeQuickActionMenu(false)
+            syncQuickAction()
+            resetReplyStyleState()
+            closeReplyStyleMenu(false)
+            syncReplyStyle()
+        } else {
+            if (quickLibraryAllowed && !quickListLoaded && !quickListLoading && !quickListFailed)
+                loadQuickActions()
+            ensureReplyStyleLoaded()
+        }
+    }
+    onReplyStyleAllowedChanged: {
+        if (replyStyleAllowed) {
+            ensureReplyStyleLoaded()
+        } else if (!disposed) {
+            resetReplyStyleState()
+            closeReplyStyleMenu(false)
+            syncReplyStyle()
+        }
+    }
+    onQuickLibraryAllowedChanged: {
+        if (quickLibraryAllowed && !quickListLoaded && !quickListLoading && !quickListFailed)
+            loadQuickActions()
+        else if (!quickLibraryAllowed && !disposed) {
+            quickCallToken += 1
+            quickListLoading = false
+            quickSaving = false
+            pendingQuickSaveMeta = null
+        }
+    }
+    onQuickActionInteractiveChanged: {
+        if (!quickActionInteractive)
+            closeQuickActionMenu(false)
+    }
     property string trouble: ""
     property string troubleSays: ""
     property string troubleVersion: ""
+    property string cliInstalled: ""
+    property string cliLatest: ""
+    readonly property bool hasCliUpdate: desktop && isNewerCLIVersion(cliInstalled, cliLatest)
     // The CLI still has something of a deleted conversation, or the helper is
     // removing it just now.
     property bool unclean: false
@@ -58,7 +130,9 @@ Item {
     property bool helperGone: false
     property real warmedAt: 0
     readonly property string offNotice: "Island AI đang tắt."
-    readonly property string noAudioText: "Gemini này không nhận ghi âm."
+    readonly property bool claudeActive: phase !== "closed" && panel !== null
+        && panel.isClaudeAnswerModel(modelValue.length > 0 ? modelValue : chipModelValue)
+    readonly property string noAudioText: claudeActive ? "Claude không nhận ghi âm." : "Gemini này không nhận ghi âm."
     // The next reply comes from another broker than the page does. It is taken as
     // a first one, and closes nothing the user has opened meanwhile.
     property bool anew: false
@@ -79,6 +153,19 @@ Item {
     property string viewedChat: ""
     property string shownDraftKey: "new"
     property string composerDraftKey: "new"
+    property string loadedDraftKey: ""
+    property int loadedEditMessage: 0
+    property string clearedEditTurnToken: ""
+    property bool resettingComposerHistory: false
+    property bool resetHadContent: false
+    property var composerRestoredHistory: null
+    property bool applyingRestoredHistory: false
+    // Temporary sent-message recall browse; never written to AiDraft until edited or sent.
+    property var recallItems: null
+    property int recallIndex: -1
+    property var recallSavedDraftHistory: null
+    property bool applyingRecall: false
+    readonly property bool recallBrowsing: recallIndex >= 0 && recallItems !== null
     property string pendingNewTurnKey: ""
     property bool turnUnsettled: false
     // The helper that had the unsettled turn is gone, and whether the
@@ -144,6 +231,7 @@ Item {
         && !switchQueued && !editQueued && hasComposerContent
         && (phase === "ready" || phase === "streaming")
     readonly property bool showDesktopStopText: desktop && aiComposer.visible && !narrow
+        && !(troubleOnPage && troubleLocks)
         && phase === "streaming" && !waitingElsewhere && !recordingActive
     // Escape held down to cancel an edit must not let key repeats close the Island.
     property bool editEscapeHeld: false
@@ -213,6 +301,8 @@ Item {
     readonly property bool sessionStopped: phase === "limit" || phase === "failed" || phase === "interrupted"
         || phase === "disconnected"
     onComposerReadOnlyChanged: {
+        if (composerReadOnly && recallBrowsing)
+            exitRecallToEmpty()
         const keepCursor = composer.cursorPosition
         const prevUpdating = updatingAccess
         updatingAccess = true
@@ -244,7 +334,7 @@ Item {
         if (liveChat.length > 0)
             acts.push({ text: "Quay lại", run: () => chat.openChat(chat.liveChat) })
         acts.push({ text: "Dừng", danger: true, run: () => chat.requestStop() })
-        return { kind: "info", text: "Gemini đang trả lời ở cuộc khác", actions: acts }
+        return { kind: "info", text: claudeActive ? "Claude đang trả lời ở cuộc khác" : "Gemini đang trả lời ở cuộc khác", actions: acts }
     }
     readonly property string limitText: "Đã dùng hết " + trialLimit + "/" + trialLimit + " lượt. Bạn vẫn đọc được lịch sử."
     readonly property string failedText: "Phiên Gemini đã dừng. Đóng và mở lại bản dùng thử để hỏi tiếp."
@@ -396,6 +486,8 @@ Item {
     property alias composerInput: composerWord.input
     property alias commitInput: composerWord.commitInput
     readonly property alias composing: composerWord.composing
+    // Defer async draft/edit overwrites until Qt.callLater(finishComposition) settles.
+    readonly property bool composingOrSettling: composing || composerWord.finishPending
     property alias preedit: composerWord.preedit
     // What Send was pressed on: a picture of the screen, or "stop".
     property string pressedOn: ""
@@ -406,7 +498,25 @@ Item {
         if (chatAccess !== "" && chatAccess !== "open")
             disarmEditResend()
     }
-    onViewedChatChanged: disarmEditResend()
+    onViewedChatChanged: {
+        disarmEditResend()
+        closeReplyStyleMenu(false)
+        if (replyStylePromotedChat.length > 0 && viewedChat === replyStylePromotedChat) {
+            replyStyleGetToken += 1
+            replyStyleSetToken += 1
+            replyStyleLoadedChat = viewedChat
+            replyStylePromotedChat = ""
+            replyStyleLoading = false
+            replyStyleLoadFailed = false
+            replyStyleLoadError = ""
+            replyStyleSaving = false
+            replyStyleSaveError = ""
+        } else if (viewedChat !== replyStyleLoadedChat) {
+            resetReplyStyleState()
+            ensureReplyStyleLoaded()
+        }
+        syncReplyStyle()
+    }
     onViewNoChanged: disarmEditResend()
     onEditingMessageChanged: if (pendingEditResend && editingMessage !== pendingEditResend.message) disarmEditResend()
     onEditLoadedMessageChanged: if (pendingEditResend && editLoadedMessage !== pendingEditResend.message) disarmEditResend()
@@ -417,7 +527,12 @@ Item {
     onQueueHeldChanged: if (queueHeld) disarmEditResend("Có tin đang chờ nên chưa tự gửi bản sửa.")
     onWaitingElsewhereChanged: if (waitingElsewhere) disarmEditResend()
     onTroubleLocksChanged: if (troubleLocks) disarmEditResend()
-    onRecordingActiveChanged: if (recordingActive) disarmEditResend()
+    onRecordingActiveChanged: {
+        if (recordingActive) {
+            disarmEditResend()
+            closeReplyStyleMenu(false)
+        }
+    }
     onTurnUnsettledChanged: if (turnUnsettled) disarmEditResend()
 
     AiWordCommit {
@@ -435,13 +550,26 @@ Item {
     }
 
     function finishComposition() {
-        const wasSent = AiDraft.sent !== null
+        const prevSent = AiDraft.sent
+        const prevAside = prevSent && prevSent.chat ? AiDraft.aside[prevSent.chat] : null
+        const prevComposerKey = AiDraft.composerKey
+        const wasSent = prevSent !== null
         if (staleEditPending)
             storeStaleEdit(currentDraftKey(), composer.text, composer.cursorPosition, currentDraftKey() === shownDraftKey)
         const res = AiDraft.applyFinishComposing()
         chat.syncDraftState()
+        const settledEmptyAsideEdit = chat.isSettledEmptyAsideEdit(prevSent, prevAside, prevComposerKey, res.composerKey, false)
         if (res.loadComposer)
-            chat.loadDraft(res.composerKey)
+            chat.loadDraft(res.composerKey, chat.isPromotedDraft(prevSent, prevComposerKey, res.composerKey, false) || settledEmptyAsideEdit)
+        else if (settledEmptyAsideEdit)
+            chat.loadDraft(res.composerKey, true)
+        else if (!chat.composing && prevSent && prevSent.edits > 0 && AiDraft.sent === null
+                && chat.loadedEditMessage > 0 && chat.draftEditMessage(res.composerKey) === 0)
+            chat.loadDraft(res.composerKey, false, true)
+        if (settledEmptyAsideEdit) {
+            delete AiDraft.histories[res.composerKey]
+            chat.clearedEditTurnToken = ""
+        }
         if (!helperGone && brokerConnected && hasHydrated && !morePending) {
             if (turnLost && lostHere)
                 settleLostTurn()
@@ -466,10 +594,10 @@ Item {
         }
     }
 
-    function showDraft(res) {
+    function showDraft(res, skipCapture = false) {
         chat.syncDraftState()
         if (res.loadComposer)
-            chat.loadDraft(res.composerKey)
+            chat.loadDraft(res.composerKey, false, skipCapture)
     }
     property bool updatingAccess: false
     property bool stopQueued: false
@@ -543,6 +671,7 @@ Item {
             return modelName
         return String(currentModelChoice.Name)
     }
+    readonly property string chipModelValue: currentModelChoice ? String(currentModelChoice.Value) : modelValue
     readonly property string chipModelText: {
         if (phase === "choose" || !hasModelList || !currentModelChoice)
             return chipFullModelText
@@ -555,10 +684,19 @@ Item {
             return "Medium"
         return currentEffortChoice ? String(currentEffortChoice.Name) : ""
     }
-    readonly property string chipTooltipText: chipFullModelText + (chipEffortText.length > 0 ? (" · " + chipEffortText) : "")
+    readonly property bool hasEffortCatalog: Array.isArray(effortList) && effortList.length >= 2
+    // Desktop gives usable effort catalogs their own selector instead of repeating effort on the model chip.
+    readonly property bool showEffortChip: desktop && hasModelList && currentModelChoice !== null
+        && phase !== "choose" && hasEffortCatalog
+    readonly property bool showModelChipEffort: !showEffortChip && chipEffortText.length > 0
+    readonly property string chipTooltipText: chipFullModelText
+        + (showModelChipEffort ? (" · " + chipEffortText) : "")
+    readonly property string effortTooltipText: currentEffortChoice
+        ? ("Mức suy luận: " + String(currentEffortChoice.Name))
+        : "Mức suy luận"
     readonly property string modelLockReason: {
         if (phase === "streaming")
-            return "Chờ Gemini trả lời xong để đổi mô hình."
+            return claudeActive ? "Chờ Claude trả lời xong để đổi mô hình." : "Chờ Gemini trả lời xong để đổi mô hình."
         if (phase === "connecting")
             return "Đang kết nối, chờ xong để đổi mô hình."
         if (phase === "limit")
@@ -566,9 +704,42 @@ Item {
         return ""
     }
     readonly property bool chipLocked: modelLocked || chatReadOnly || phase === "connecting" || sessionStopped
+    readonly property bool effortLocked: chipLocked || !modelCanOpen
+    readonly property bool effortInteractive: showEffortChip && !effortLocked && !recordingActive
+    onEffortInteractiveChanged: {
+        if (!effortInteractive)
+            closeEffortMenu(false)
+    }
     // The model stays in the name; why it cannot change is the description.
     readonly property string chipAccessibleName: phase === "choose" ? "Chọn mô hình"
         : chipLocked ? chipTooltipText + ", đã khóa" : chipTooltipText
+
+    function modelGlyphName(value, name) {
+        const n = String(name || "").toLowerCase()
+        const v = String(value || "").toLowerCase()
+        if (n.indexOf("orchestrator") !== -1 || v.indexOf("orchestrator") !== -1)
+            return "modelOrchestrator"
+        if (n.indexOf("claude") !== -1 || v.indexOf("claude") !== -1)
+            return "modelClaude"
+        if (n.indexOf("gemini") !== -1 || v.indexOf("gemini") !== -1)
+            return "spark"
+        return "modelDefault"
+    }
+
+    function effortGlyphName(value, name) {
+        const v = String(value || "").toLowerCase().trim()
+        const n = String(name || "").toLowerCase().trim()
+        if (v === "low" || n === "low" || n === "thấp")
+            return "effort1"
+        if (v === "medium" || v === "med" || n === "medium" || n === "trung bình")
+            return "effort2"
+        if (v === "high" || n === "high" || n === "cao")
+            return "effort3"
+        if (v === "xhigh" || v === "extra" || v === "extra-high" || v === "extra_high" || v === "max"
+                || n.indexOf("xhigh") !== -1 || n.indexOf("extra") !== -1 || n.indexOf("rất cao") !== -1)
+            return "effort4"
+        return "effortDefault"
+    }
     property bool dragActive: false
     property int pendingFocusIndex: -1
     property bool mentionOpen: false
@@ -659,17 +830,17 @@ Item {
         && liveHereForQueue && queueAfterToken.length > 0
     readonly property bool queueBlockedByPending: pending && inFlightRequest.indexOf("poll:") !== 0
         && inFlightRequest !== "rec-check" && !isTurnRequest(inFlightRequest) && !isQueueRequest(inFlightRequest)
-    readonly property bool hasComposerContent: composer.text.trim().length > 0
+    readonly property bool hasComposerContent: (resettingComposerHistory ? resetHadContent : composer.text.trim().length > 0)
         || preedit.trim().length > 0
         || (liveHereForQueue ? queueableStagedCount > 0 : stagedCount > 0)
     readonly property bool canAttach: dockActive && !chatReadOnly && !recordingActive && (phase === "ready" || phase === "streaming")
     readonly property bool folderDialogOpen: folderDialogLoader.item !== null && folderDialogLoader.item.visible === true
     readonly property bool fileDialogOpen: (fileDialogLoader.item !== null && fileDialogLoader.item.visible === true)
         || folderDialogOpen || exporter.dialogOpen
-    readonly property bool anyPopupOpen: mentionOpen || folderPopup.opened || modelMenu.opened
+    readonly property bool anyPopupOpen: mentionOpen || folderPopup.opened || modelMenu.opened || effortMenu.opened
+        || quickActionMenu.opened || replyStyleMenu.opened || replyStyleMenu.visible
         || attachMenu.opened || attachMenu.visible
         || reviewModeBox.popup.opened || reviewModeBox.popup.visible
-        || scopeBar.popupOpen
         || headerRow.settingsMenu.opened || headerRow.settingsMenu.visible
         || fileDialogOpen
     readonly property bool turnInFlight: isTurnRequest(inFlightRequest) || turnQueued
@@ -737,6 +908,28 @@ Item {
         enabled: !chat.pending
         onTriggered: chat.pollNow()
     }
+    property AiMenuEntry replyStyleEntry: AiMenuEntry {
+        objectName: "aiReplyStyleMenuItem"
+        text: "Phong cách trả lời"
+        icon: "wand"
+        enabled: chat.replyStyleAllowed && !chat.chatReadOnly && !chat.recordingActive
+        onTriggered: chat.openReplyStyleMenu(headerRow.settingsMenu.keyboard)
+    }
+    property AiMenuEntry cliUpdateInfoEntry: AiMenuEntry {
+        objectName: "aiCliUpdateInfo"
+        note: true
+        enabled: false
+        text: "Có bản agy mới: " + chat.cliInstalled + " → " + chat.cliLatest
+    }
+    property AiMenuEntry cliUpdateCopyEntry: AiMenuEntry {
+        objectName: "aiCliUpdateCopyMenuItem"
+        text: "Sao chép lệnh: agy update"
+        enabled: chat.hasCliUpdate
+        onTriggered: chat.writeClipboard("agy update")
+    }
+    property AiMenuEntry cliUpdateSeparator: AiMenuEntry {
+        separator: true
+    }
     // The menu's way back after a disconnect.
     readonly property bool offersConnect: phase === "disconnected" && trouble !== "unfinished"
     property AiMenuEntry sessionEntry: AiMenuEntry {
@@ -773,6 +966,33 @@ Item {
         return false
     }
 
+    function parseCLIVersion(raw) {
+        if (typeof raw !== "string" || raw.length === 0 || raw.length > 32)
+            return null
+        const parts = raw.split(".")
+        if (parts.length !== 3)
+            return null
+        const nums = []
+        for (let i = 0; i < 3; ++i) {
+            if (!/^(0|[1-9][0-9]{0,8})$/.test(parts[i]))
+                return null
+            nums.push(Number(parts[i]))
+        }
+        return nums
+    }
+
+    function isNewerCLIVersion(installed, latest) {
+        const a = parseCLIVersion(installed)
+        const b = parseCLIVersion(latest)
+        if (!a || !b)
+            return false
+        for (let i = 0; i < 3; ++i) {
+            if (b[i] !== a[i])
+                return b[i] > a[i]
+        }
+        return false
+    }
+
     function acceptPage(p, isReplay) {
         if (p.State !== undefined) {
             // Raw "idle" means no running worker (e.g. failure), never a finished cancel.
@@ -785,6 +1005,8 @@ Item {
             chat.trouble = p.Trouble || ""
             chat.troubleSays = p.Says || ""
             chat.troubleVersion = p.Version || ""
+            chat.cliInstalled = typeof p.CLIInstalled === "string" ? p.CLIInstalled : ""
+            chat.cliLatest = typeof p.CLILatest === "string" ? p.CLILatest : ""
             chat.unclean = p.Unclean === true
             chat.cleaning = p.Cleaning === true
             chat.loginHint = p.Hint || ""
@@ -804,8 +1026,10 @@ Item {
         }
         if (p.Used !== undefined)
             chat.used = Number(p.Used)
-        if (p.Model !== undefined)
-            chat.modelName = String(p.Model).replace("gemini-4-hydrogen", "Hydrogen").replace("-medium", "") || "Gemini"
+        if (p.Model !== undefined) {
+            chat.modelValue = p.Model === null ? "" : String(p.Model)
+            chat.modelName = chat.modelValue.replace("gemini-4-hydrogen", "Hydrogen").replace("-medium", "") || "Gemini"
+        }
         if (p.Models !== undefined)
             chat.modelList = cloneChoices(p.Models)
         if (p.Efforts !== undefined)
@@ -1008,8 +1232,12 @@ Item {
             closeFolderPopup(false)
         if (except !== modelMenu)
             closeModelMenu(false)
-        if (except !== scopeBar.popupItem)
-            scopeBar.closePopup()
+        if (except !== effortMenu)
+            closeEffortMenu(false)
+        if (except !== quickActionMenu)
+            closeQuickActionMenu(false)
+        if (except !== replyStyleMenu)
+            closeReplyStyleMenu(false)
         for (const menu of [headerRow.settingsMenu, attachMenu, reviewModeBox.popup]) {
             if (menu !== except && (menu.visible || menu.opened))
                 menu.close()
@@ -1222,6 +1450,320 @@ Item {
             modelChip.forceActiveFocus(modelMenu.keyboard ? Qt.ShortcutFocusReason : Qt.OtherFocusReason)
     }
 
+    function closeEffortMenu(restoreFocus) {
+        effortMenu.closeSilently()
+        if (restoreFocus && !disposed && dockActive && effortInteractive)
+            effortChip.forceActiveFocus(effortMenu.keyboard ? Qt.ShortcutFocusReason : Qt.OtherFocusReason)
+    }
+
+    function closeQuickActionMenu(restoreFocus) {
+        quickActionMenu.closeSilently()
+        if (restoreFocus && !disposed && dockActive && quickActionInteractive)
+            quickActionBtn.forceActiveFocus(quickActionMenu.keyboard ? Qt.ShortcutFocusReason : Qt.OtherFocusReason)
+    }
+
+    function closeReplyStyleMenu(restoreFocus) {
+        replyStyleMenu.closeSilently()
+        if (restoreFocus && !disposed && dockActive && headerRow.settingsButton.visible)
+            headerRow.settingsButton.forceActiveFocus(replyStyleMenu.keyboard ? Qt.ShortcutFocusReason : Qt.OtherFocusReason)
+    }
+
+    function openReplyStyleMenu(byKey) {
+        if (disposed || !dockActive || !desktop || !replyStyleAllowed || chatReadOnly || recordingActive)
+            return
+        closeMenus(replyStyleMenu)
+        replyStyleSaveError = ""
+        if (AiReplyStyle.isValidChatId(viewedChat) && !replyStyleLoading && !replyStyleSaving
+                && (replyStyleLoadedChat !== viewedChat || replyStyleLoadFailed))
+            loadReplyStyle(viewedChat)
+        syncReplyStyle()
+        replyStyleMenu.openByKeyboard = Boolean(byKey)
+        replyStyleMenu.open()
+    }
+
+    function syncReplyStyle() {
+        const next = desktop ? AiDraft.getReplyStyle(viewedChat) : AiReplyStyle.defaultStyle()
+        if (!AiReplyStyle.sameStyle(currentReplyStyle, next))
+            currentReplyStyle = next
+    }
+
+    function deleteAffectsReplyStyle(req, chatId) {
+        if (!AiReplyStyle.isValidChatId(chatId))
+            return false
+        if (req.indexOf("chat-delete-all") === 0)
+            return true
+        if (req.indexOf("chat-delete:") !== 0)
+            return false
+        try {
+            const ids = JSON.parse(req.slice("chat-delete:".length)).IDs
+            return Array.isArray(ids) && ids.indexOf(chatId) !== -1
+        } catch (e) {
+            return true
+        }
+    }
+
+    function resetReplyStyleState() {
+        replyStyleGetToken += 1
+        replyStyleSetToken += 1
+        replyStyleLoadedChat = ""
+        replyStylePromotedChat = ""
+        replyStyleLoading = false
+        replyStyleLoadFailed = false
+        replyStyleLoadError = ""
+        replyStyleSaving = false
+        replyStyleSaveError = ""
+    }
+
+    function ensureReplyStyleLoaded() {
+        if (!replyStyleAllowed || !AiReplyStyle.isValidChatId(viewedChat))
+            return
+        if (replyStyleLoading || replyStyleSaving || replyStyleLoadFailed || replyStyleLoadedChat === viewedChat)
+            return
+        loadReplyStyle(viewedChat)
+    }
+
+    function loadReplyStyle(chatId) {
+        const targetChat = String(chatId || "")
+        if (disposed || !replyStyleAllowed || replyStyleSaving || !AiReplyStyle.isValidChatId(targetChat))
+            return
+        const token = ++replyStyleGetToken
+        const expectedGen = AiDraft.getReplyStyleGen(targetChat)
+        replyStyleLoading = true
+        replyStyleLoadFailed = false
+        replyStyleLoadError = ""
+        let settled = false
+        function received(call) {
+            try {
+                if (settled || !chat || chat.disposed || token !== chat.replyStyleGetToken)
+                    return
+                settled = true
+                chat.replyStyleLoading = false
+                if (!chat.replyStyleAllowed || chat.viewedChat !== targetChat)
+                    return
+                if (!call || call.isError) {
+                    chat.replyStyleLoadFailed = true
+                    chat.replyStyleLoadError = "Không tải được phong cách trả lời."
+                    return
+                }
+                const parsed = AiReplyStyle.parseStyleReply(call.value, targetChat)
+                if (parsed === null) {
+                    chat.replyStyleLoadFailed = true
+                    chat.replyStyleLoadError = "Phản hồi phong cách trả lời không hợp lệ."
+                    return
+                }
+                AiDraft.applyLoadedReplyStyle(targetChat, expectedGen, parsed.Style)
+                chat.replyStyleLoadedChat = targetChat
+                chat.replyStyleLoadFailed = false
+                chat.replyStyleLoadError = ""
+                chat.syncReplyStyle()
+            } finally {
+                if (call)
+                    call.destroy()
+            }
+        }
+        sessionBus.asyncCall(serviceCall("style-get:" + JSON.stringify({ Chat: targetChat })), received, received)
+    }
+
+    function saveReplyStyle(style) {
+        if (disposed || !desktop || !replyStyleAllowed || chatReadOnly || recordingActive || replyStyleSaving)
+            return
+        replyStyleSaveError = ""
+        const norm = AiReplyStyle.normalizeStyle(style)
+        if (!norm) {
+            replyStyleSaveError = "Phong cách trả lời không hợp lệ."
+            return
+        }
+        const targetChat = viewedChat
+        if (targetChat === "") {
+            AiDraft.setReplyStyle("", norm)
+            replyStyleSaveError = ""
+            syncReplyStyle()
+            replyStyleMenu.onSaveSucceeded()
+            return
+        }
+        if (!AiReplyStyle.isValidChatId(targetChat)) {
+            replyStyleSaveError = "Không lưu được phong cách trả lời. Vui lòng thử lại."
+            return
+        }
+        // Keep any in-flight style-get alive until save succeeds so a save failure still receives the read.
+        const token = ++replyStyleSetToken
+        replyStyleSaving = true
+        let settled = false
+        function received(call) {
+            try {
+                if (settled || !chat || chat.disposed || token !== chat.replyStyleSetToken)
+                    return
+                settled = true
+                chat.replyStyleSaving = false
+                if (!chat.replyStyleAllowed || chat.viewedChat !== targetChat)
+                    return
+                if (!call || call.isError) {
+                    chat.replyStyleSaveError = "Không lưu được phong cách trả lời. Vui lòng thử lại."
+                    if (!replyStyleMenu.visible && !replyStyleMenu.opened)
+                        chat.note = chat.replyStyleSaveError
+                    return
+                }
+                const parsed = AiReplyStyle.parseStyleReply(call.value, targetChat)
+                if (parsed === null) {
+                    chat.replyStyleSaveError = "Phản hồi phong cách trả lời không hợp lệ."
+                    if (!replyStyleMenu.visible && !replyStyleMenu.opened)
+                        chat.note = chat.replyStyleSaveError
+                    return
+                }
+                AiDraft.setReplyStyle(targetChat, parsed.Style)
+                chat.replyStyleGetToken += 1
+                chat.replyStyleLoading = false
+                chat.replyStyleLoadedChat = targetChat
+                chat.replyStyleLoadFailed = false
+                chat.replyStyleLoadError = ""
+                chat.replyStyleSaveError = ""
+                chat.syncReplyStyle()
+                replyStyleMenu.onSaveSucceeded()
+            } finally {
+                if (call)
+                    call.destroy()
+            }
+        }
+        sessionBus.asyncCall(serviceCall("style-set:" + JSON.stringify({ Chat: targetChat, Style: norm })), received, received)
+    }
+
+    function activateQuickActionBtn() {
+        if (disposed || !dockActive)
+            return
+        closeMenus(quickActionMenu)
+        if (!quickActionInteractive) {
+            closeQuickActionMenu(false)
+            return
+        }
+        if (quickActionMenu.opened) {
+            quickActionMenu.close()
+            return
+        }
+        quickSaveError = ""
+        if (quickLibraryAllowed && !quickListLoading && (!quickListLoaded || quickListFailed))
+            loadQuickActions()
+        quickActionMenu.open()
+    }
+
+    function syncQuickAction() {
+        const next = desktop ? AiDraft.getQuickAction(viewedChat) : null
+        const prev = currentQuickAction
+        if (prev === next)
+            return
+        if (prev && next && prev.kind === next.kind && prev.label === next.label
+                && prev.prompt === next.prompt && prev.pinned === next.pinned && prev.gen === next.gen)
+            return
+        currentQuickAction = next
+    }
+
+    function selectQuickAction(entry) {
+        if (!desktop || !quickActionInteractive || !entry)
+            return
+        AiDraft.selectQuickAction(viewedChat, entry)
+        syncQuickAction()
+    }
+
+    function toggleQuickActionPin() {
+        if (!desktop || editingActive || !currentQuickAction)
+            return
+        AiDraft.toggleQuickActionPin(viewedChat)
+        syncQuickAction()
+    }
+
+    function clearCurrentQuickAction() {
+        if (editingActive)
+            return
+        AiDraft.clearQuickAction(viewedChat)
+        syncQuickAction()
+    }
+
+    function resetQuickActionLibrary() {
+        quickCallToken += 1
+        quickTemplates = []
+        quickListLoaded = false
+        quickListLoading = false
+        quickListFailed = false
+        quickListError = ""
+        quickSaving = false
+        pendingQuickSaveMeta = null
+        quickSaveError = ""
+    }
+
+    function loadQuickActions() {
+        if (disposed || !quickLibraryAllowed || quickListLoading)
+            return
+        const token = ++quickCallToken
+        quickListLoading = true
+        quickListFailed = false
+        quickListError = ""
+        let settled = false
+        function received(call) {
+            try {
+                if (settled || !chat || chat.disposed || token !== chat.quickCallToken)
+                    return
+                settled = true
+                chat.quickListLoading = false
+                if (!chat.quickLibraryAllowed)
+                    return
+                if (!call || call.isError) {
+                    chat.quickListLoaded = false
+                    chat.quickListFailed = true
+                    chat.quickListError = "Không tải được mẫu tác vụ. Hãy thử lại."
+                    return
+                }
+                const list = AiQuickAction.parseTemplatesReply(call.value)
+                if (list === null) {
+                    chat.quickListLoaded = false
+                    chat.quickListFailed = true
+                    chat.quickListError = "Danh sách mẫu tác vụ không hợp lệ."
+                    return
+                }
+                chat.quickTemplates = list
+                chat.quickListLoaded = true
+                chat.quickListFailed = false
+                chat.quickListError = ""
+                AiDraft.reconcileQuickActions(list)
+                chat.syncQuickAction()
+            } finally {
+                if (call)
+                    call.destroy()
+            }
+        }
+        sessionBus.asyncCall(serviceCall("quick-list"), received, received)
+    }
+
+    function saveQuickActionsList(nextList, meta) {
+        if (disposed || !quickLibraryAllowed || !quickListLoaded || quickSaving)
+            return
+        const norm = AiQuickAction.normalizeTemplates(nextList)
+        if (norm === null) {
+            quickSaveError = "Mẫu tác vụ không hợp lệ."
+            return
+        }
+        quickSaving = true
+        quickSaveError = ""
+        pendingQuickSaveMeta = meta || null
+        if (!enqueue("quick-save:" + JSON.stringify({ Templates: norm }))) {
+            quickSaving = false
+            pendingQuickSaveMeta = null
+            quickSaveError = "Không lưu được mẫu tác vụ. Danh sách hiện tại được giữ nguyên."
+        }
+    }
+
+    function activateEffortChip() {
+        if (disposed || !dockActive)
+            return
+        closeMenus(effortMenu)
+        if (!effortInteractive) {
+            closeEffortMenu(false)
+            return
+        }
+        if (effortMenu.opened)
+            effortMenu.close()
+        else
+            effortMenu.open()
+    }
+
     function activateModelChip() {
         if (disposed || !dockActive)
             return
@@ -1400,16 +1942,20 @@ Item {
             chat.disarmEditResend()
     }
 
+    function budgetErrorMessage(hasStyle, hasQA) {
+        return AiReplyStyle.budgetErrorText(maxTurnBytes, hasStyle, hasQA)
+    }
+
     // Empty, or over the broker's limit of bytes; anything else it refuses is not the words.
     function turnOutOfBounds(turn) {
         if (!turn)
             return false
         const text = String(turn.Text || "")
-        let bytes = 0
-        for (const c of text) {
-            const p = c.codePointAt(0)
-            bytes += p < 0x80 ? 1 : p < 0x800 ? 2 : p < 0x10000 ? 3 : 4
-        }
+        const qa = turn.QuickAction ? String(turn.QuickAction) : ""
+        const stylePrompt = turn.ReplyStyle ? AiReplyStyle.resolvePrompt(turn.ReplyStyle) : ""
+        const bytes = (qa.length > 0 || stylePrompt.length > 0)
+            ? AiReplyStyle.composedPromptBytes(stylePrompt, qa, text)
+            : AiQuickAction.utf8Bytes(text)
         return bytes > maxTurnBytes || (!(turn.Items && turn.Items.length) && text.trim() === "")
     }
 
@@ -1616,7 +2162,9 @@ Item {
         closeMention(false)
         closeFolderPopup(false)
         closeModelMenu(false)
-        scopeBar.closePopup()
+        closeEffortMenu(false)
+        closeQuickActionMenu(false)
+        closeReplyStyleMenu(false)
         if (attachMenu.visible || attachMenu.opened) {
             attachMenu.close()
         }
@@ -1648,6 +2196,8 @@ Item {
             Token: turnObj.Token !== undefined ? String(turnObj.Token) : "",
             Chat: turnObj.Chat !== undefined ? String(turnObj.Chat) : chat.viewedChat,
             Edits: turnObj.Edits > 0 ? Number(turnObj.Edits) : 0,
+            QuickAction: turnObj.QuickAction !== undefined ? String(turnObj.QuickAction) : "",
+            ReplyStyle: turnObj.ReplyStyle ? AiReplyStyle.wireStyle(turnObj.ReplyStyle) : null,
             Queue: Boolean(turnObj.Queue),
             After: turnObj.After !== undefined ? String(turnObj.After) : "",
             Names: Array.isArray(turnObj.Names) ? turnObj.Names.slice() : []
@@ -1697,6 +2247,8 @@ Item {
         const mode = shareNoticeMode
         if (pendingShareTurn && AiDraft.mayResend(pendingShareTurn.Token))
             showDraft(AiDraft.applyAbortTurn(composing))
+        if (pendingShareTurn && pendingShareTurn.Queue && pendingShareTurn.Token)
+            AiDraft.clearPendingQueueQA(pendingShareTurn.Token)
         shareNoticeMode = ""
         pendingShareTurn = null
         if (mode.length === 0 || !restoreFocus || disposed || !dockActive)
@@ -1725,8 +2277,11 @@ Item {
                 enqueue("logout")
             return
         }
-        if (!turn || !transportActive)
+        if (!turn || !transportActive) {
+            if (turn && turn.Queue && turn.Token)
+                AiDraft.clearPendingQueueQA(turn.Token)
             return
+        }
         if (turn.Queue) {
             const out = {
                 Text: turn.Text,
@@ -1736,17 +2291,24 @@ Item {
                 Chat: turn.Chat,
                 After: turn.After
             }
+            if (turn.QuickAction)
+                out.QuickAction = turn.QuickAction
+            if (turn.ReplyStyle && chat.desktop)
+                out.ReplyStyle = turn.ReplyStyle
             if (mode === "consent")
                 enqueue("share-accept")
             const show = mode === "consent" && hasSecretInIds(turn.Items)
             if (!show) {
                 const names = turn.Names && turn.Names.length > 0 ? turn.Names : namesForIds(turn.Items)
                 showDraft(AiDraft.applyBeginQueue(out.Token, out.Text, out.Chat, chat.chatRun, names,
-                    { view: chat.viewNo, after: out.After, afterMsg: panel.lastAsked(), composing: composing }))
+                    { view: chat.viewNo, after: out.After, afterMsg: panel.lastAsked(), composing: composing }), true)
                 panel.showQueued()
             }
-            if (!enqueue("queue:" + JSON.stringify(out)) && !show)
-                showDraft(AiDraft.applyAbortQueue(out.Token, composing, true))
+            if (!enqueue("queue:" + JSON.stringify(out))) {
+                AiDraft.clearPendingQueueQA(out.Token)
+                if (!show)
+                    showDraft(AiDraft.applyAbortQueue(out.Token, composing, true))
+            }
             return
         }
         const out = {
@@ -1760,6 +2322,10 @@ Item {
         }
         if (turn.Edits > 0)
             out.Edits = turn.Edits
+        if (turn.QuickAction)
+            out.QuickAction = turn.QuickAction
+        if (turn.ReplyStyle && chat.desktop)
+            out.ReplyStyle = turn.ReplyStyle
         if (mode === "consent")
             enqueue("share-accept")
         const show = mode === "consent" && hasSecretItem()
@@ -1930,7 +2496,12 @@ Item {
     function updateMention() {
         if (!draftReady || disposed || pickingMention)
             return
-        if (!canAttach || !transportActive || folderPopup.opened || attachMenu.opened || modelMenu.opened) {
+        if (recallBrowsing || applyingRecall) {
+            if (mentionOpen)
+                closeMention(false)
+            return
+        }
+        if (!canAttach || !transportActive || folderPopup.opened || attachMenu.opened || modelMenu.opened || effortMenu.opened || quickActionMenu.opened || replyStyleMenu.opened) {
             if (mentionOpen)
                 closeMention(false)
             return
@@ -2129,6 +2700,8 @@ Item {
         }
         if (!sameQueuedView(chat.queuedView, visibleQueued))
             chat.queuedView = visibleQueued
+        chat.syncQuickAction()
+        chat.syncReplyStyle()
     }
 
     // Drop the shared "Gemini" prefix (with optional version) before eliding the end.
@@ -2161,24 +2734,623 @@ Item {
         chat.chatAccess = String(next || "")
     }
 
-    function setComposerText(text, cursor) {
+    function draftEditMessage(key) {
+        return (key && key !== "new" && AiDraft.aside[key]) ? AiDraft.aside[key].message : 0
+    }
+
+    function hasAnyComposerHistory() {
+        return composer.canUndo || composer.canRedo || composerRestoredHistory !== null
+    }
+
+    // Clear Qt's native undo/redo stack without inserting dummy characters.
+    function clearNativeComposerHistory() {
+        if (chat.composing || (!composer.canUndo && !composer.canRedo))
+            return
+        const wasReady = draftReady
+        const prevResetting = resettingComposerHistory
+        const prevHadContent = resetHadContent
+        draftReady = false
+        if (!prevResetting)
+            resetHadContent = composer.text.trim().length > 0
+        resettingComposerHistory = true
+        try {
+            if (composer.text.length > 0) {
+                const keepText = composer.text
+                const keepCursor = composer.cursorPosition
+                composer.text = ""
+                composer.text = keepText
+                composer.cursorPosition = Math.min(keepCursor, keepText.length)
+                lastDraftText = composer.text
+            } else {
+                const prevFormat = composer.textFormat
+                composer.textFormat = TextEdit.RichText
+                composer.textFormat = prevFormat
+                composer.text = ""
+            }
+        } finally {
+            resettingComposerHistory = prevResetting
+            resetHadContent = prevHadContent
+            draftReady = wasReady
+        }
+    }
+
+    function clearComposerHistory() {
+        composerRestoredHistory = null
+        clearNativeComposerHistory()
+    }
+
+    function trimRestoredHistory(history) {
+        if (!history || !Array.isArray(history.ops) || history.ops.length === 0
+                || typeof history.text !== "string" || history.text.length > AiDraft.maxHistoryChars)
+            return null
+        let start = Math.max(0, history.index - AiDraft.maxHistoryUndo)
+        let end = Math.min(history.ops.length, history.index + AiDraft.maxHistoryRedo)
+        const text = history.text
+        const idx = history.index
+        let left = idx
+        let right = idx
+        let opChars = 0
+        while (left > start || right < end) {
+            let moved = false
+            if (left > start) {
+                const op = history.ops[left - 1]
+                const cost = op.del.length + op.ins.length
+                if (text.length + opChars + cost <= AiDraft.maxHistoryChars) {
+                    --left
+                    opChars += cost
+                    moved = true
+                } else {
+                    start = left
+                }
+            }
+            if (right < end) {
+                const op = history.ops[right]
+                const cost = op.del.length + op.ins.length
+                if (text.length + opChars + cost <= AiDraft.maxHistoryChars) {
+                    ++right
+                    opChars += cost
+                    moved = true
+                } else {
+                    end = right
+                }
+            }
+            if (!moved)
+                break
+        }
+        if (left === right)
+            return null
+        const ops = []
+        for (let i = left; i < right; ++i) {
+            const op = history.ops[i]
+            ops.push({
+                pos: op.pos,
+                del: op.del,
+                ins: op.ins,
+                beforeCursor: op.beforeCursor,
+                afterCursor: op.afterCursor
+            })
+        }
+        return {
+            ops: ops,
+            index: idx - left,
+            text: text,
+            opChars: opChars,
+            chars: text.length + opChars
+        }
+    }
+
+    function canRestoredUndo() {
+        const h = composerRestoredHistory
+        return h !== null && h.index > 0 && !composer.canUndo && composer.text === h.text
+    }
+
+    function canRestoredRedo() {
+        const h = composerRestoredHistory
+        return h !== null && h.index < h.ops.length && !composer.canRedo && !composer.canUndo && composer.text === h.text
+    }
+
+    // Absorb native redo steps before stepping into restored units wipes Qt's native redo stack.
+    function absorbNativeRedoIntoRestored() {
+        const h = composerRestoredHistory
+        if (!h || !composer.canRedo || composer.canUndo || composer.text !== h.text)
+            return
+        const prevReady = draftReady
+        const prevResetting = resettingComposerHistory
+        const prevHadContent = resetHadContent
+        const prevUpdating = updatingAccess
+        draftReady = false
+        if (!prevResetting)
+            resetHadContent = composer.text.trim().length > 0
+        resettingComposerHistory = true
+        updatingAccess = true
+        const redoOps = []
+        try {
+            let prev = composer.text
+            let prevCanRedo = composer.canRedo
+            let opChars = h.opChars
+            while (composer.canRedo && redoOps.length < AiDraft.maxHistoryRedo) {
+                composer.redo()
+                const nextText = composer.text
+                if (nextText === prev && composer.canRedo === prevCanRedo)
+                    break
+                const op = AiDraft.diffText(prev, nextText)
+                op.afterCursor = composer.cursorPosition
+                const opCost = op.del.length + op.ins.length
+                if (h.text.length + opChars + opCost > AiDraft.maxHistoryChars) {
+                    composer.undo()
+                    break
+                }
+                redoOps.push(op)
+                opChars += opCost
+                prev = nextText
+                prevCanRedo = composer.canRedo
+            }
+            for (let i = redoOps.length - 1; i >= 0; --i) {
+                composer.undo()
+                redoOps[i].beforeCursor = composer.cursorPosition
+            }
+            if (redoOps.length > 0) {
+                h.ops = h.ops.slice(0, h.index).concat(redoOps)
+                h.opChars = opChars
+                h.chars = h.text.length + opChars
+            }
+        } finally {
+            lastDraftText = composer.text
+            updatingAccess = prevUpdating
+            resettingComposerHistory = prevResetting
+            resetHadContent = prevHadContent
+            draftReady = prevReady
+        }
+    }
+
+    // Applies one restored undo (-1) or redo (+1) unit directly without replaying remove/insert.
+    function applyRestoredStep(delta) {
+        const h = composerRestoredHistory
+        if (!h || composer.canUndo || composer.text !== h.text)
+            return false
+        if (delta < 0) {
+            if (h.index <= 0)
+                return false
+            if (composer.canRedo)
+                absorbNativeRedoIntoRestored()
+        } else {
+            if (composer.canRedo || h.index >= h.ops.length)
+                return false
+        }
+        const op = delta < 0 ? h.ops[h.index - 1] : h.ops[h.index]
+        const cur = composer.text
+        let nextText = ""
+        let nextCursor = 0
+        if (delta < 0) {
+            if (op.pos < 0 || op.pos + op.ins.length > cur.length
+                    || cur.slice(op.pos, op.pos + op.ins.length) !== op.ins) {
+                composerRestoredHistory = null
+                return false
+            }
+            nextText = cur.slice(0, op.pos) + op.del + cur.slice(op.pos + op.ins.length)
+            nextCursor = typeof op.beforeCursor === "number" ? op.beforeCursor : (op.pos + op.del.length)
+        } else {
+            if (op.pos < 0 || op.pos + op.del.length > cur.length
+                    || cur.slice(op.pos, op.pos + op.del.length) !== op.del) {
+                composerRestoredHistory = null
+                return false
+            }
+            nextText = cur.slice(0, op.pos) + op.ins + cur.slice(op.pos + op.del.length)
+            nextCursor = typeof op.afterCursor === "number" ? op.afterCursor : (op.pos + op.ins.length)
+        }
+        nextCursor = Math.max(0, Math.min(nextCursor, nextText.length))
+        h.index += delta
+        h.text = nextText
+        h.chars = nextText.length + h.opChars
+        const prevApplying = applyingRestoredHistory
+        applyingRestoredHistory = true
+        try {
+            if (composer.text === nextText) {
+                if (composer.canUndo || composer.canRedo)
+                    clearNativeComposerHistory()
+            } else {
+                composer.text = nextText
+            }
+            composer.cursorPosition = nextCursor
+            if (cur === nextText)
+                chat.storeComposerDraft(composer.text, composer.cursorPosition, true)
+        } finally {
+            applyingRestoredHistory = prevApplying
+        }
+        return true
+    }
+
+    function restoredUndo() {
+        return applyRestoredStep(-1)
+    }
+
+    function restoredRedo() {
+        return applyRestoredStep(1)
+    }
+
+    // Truncates restored redo on new typing while preserving restored undo below Qt's native stack.
+    function onUserComposerTextChanged() {
+        const h = composerRestoredHistory
+        if (!h)
+            return
+        if (!composer.canUndo && !composer.canRedo) {
+            composerRestoredHistory = null
+            return
+        }
+        if (h.index <= 0) {
+            composerRestoredHistory = null
+            return
+        }
+        if (h.ops.length > h.index) {
+            h.ops = h.ops.slice(0, h.index)
+            let opChars = 0
+            for (let i = 0; i < h.ops.length; ++i)
+                opChars += h.ops[i].del.length + h.ops[i].ins.length
+            h.opChars = opChars
+            h.chars = h.text.length + opChars
+        }
+    }
+
+    // Walks Qt's native undo/redo stack only on draft switches, popup teardown, or send.
+    function captureComposerHistory() {
+        const curText = composer.text
+        const restored = composerRestoredHistory
+        const hasNative = composer.canUndo || composer.canRedo
+        if (chat.composing || curText.length > AiDraft.maxHistoryChars)
+            return null
+        if (!hasNative) {
+            if (!restored || restored.text !== curText || restored.ops.length === 0)
+                return null
+            return trimRestoredHistory(restored)
+        }
+        const curCursor = composer.cursorPosition
+        const selStart = composer.selectionStart
+        const selEnd = composer.selectionEnd
+        const prevReady = draftReady
+        const prevResetting = resettingComposerHistory
+        const prevHadContent = resetHadContent
+        const prevUpdating = updatingAccess
+        const prevReadOnly = composer.readOnly
+        draftReady = false
+        if (!prevResetting)
+            resetHadContent = curText.trim().length > 0
+        resettingComposerHistory = true
+        updatingAccess = true
+        let history = null
+        try {
+            if (prevReadOnly)
+                composer.readOnly = false
+            let opChars = 0
+            const undoOps = []
+            let prev = curText
+            let prevCanUndo = composer.canUndo
+            while (composer.canUndo && undoOps.length < AiDraft.maxHistoryUndo) {
+                composer.undo()
+                const nextText = composer.text
+                if (nextText === prev && composer.canUndo === prevCanUndo)
+                    break
+                const op = AiDraft.diffText(nextText, prev)
+                op.beforeCursor = composer.cursorPosition
+                const opCost = op.del.length + op.ins.length
+                if (curText.length + opChars + opCost > AiDraft.maxHistoryChars) {
+                    composer.redo()
+                    break
+                }
+                undoOps.push(op)
+                opChars += opCost
+                prev = nextText
+                prevCanUndo = composer.canUndo
+            }
+            const reachedNativeBottom = !composer.canUndo
+            const nativeBase = prev
+            for (let i = undoOps.length - 1; i >= 0; --i) {
+                composer.redo()
+                undoOps[i].afterCursor = composer.cursorPosition
+            }
+            const redoOps = []
+            prev = composer.text
+            let prevCanRedo = composer.canRedo
+            while (composer.canRedo && redoOps.length < AiDraft.maxHistoryRedo) {
+                composer.redo()
+                const nextText = composer.text
+                if (nextText === prev && composer.canRedo === prevCanRedo)
+                    break
+                const op = AiDraft.diffText(prev, nextText)
+                op.afterCursor = composer.cursorPosition
+                const opCost = op.del.length + op.ins.length
+                if (curText.length + opChars + opCost > AiDraft.maxHistoryChars) {
+                    composer.undo()
+                    break
+                }
+                redoOps.push(op)
+                opChars += opCost
+                prev = nextText
+                prevCanRedo = composer.canRedo
+            }
+            for (let i = redoOps.length - 1; i >= 0; --i) {
+                composer.undo()
+                redoOps[i].beforeCursor = composer.cursorPosition
+            }
+            const prefixOps = []
+            if (restored && reachedNativeBottom && nativeBase === restored.text && restored.index > 0) {
+                const maxPrefix = AiDraft.maxHistoryUndo - undoOps.length
+                for (let i = restored.index - 1; i >= 0 && prefixOps.length < maxPrefix; --i) {
+                    const rOp = restored.ops[i]
+                    const opCost = rOp.del.length + rOp.ins.length
+                    if (curText.length + opChars + opCost > AiDraft.maxHistoryChars)
+                        break
+                    prefixOps.push({
+                        pos: rOp.pos,
+                        del: rOp.del,
+                        ins: rOp.ins,
+                        beforeCursor: rOp.beforeCursor,
+                        afterCursor: rOp.afterCursor
+                    })
+                    opChars += opCost
+                }
+                prefixOps.reverse()
+            }
+            const ops = prefixOps.concat(undoOps.reverse(), redoOps)
+            if (ops.length > 0) {
+                history = {
+                    ops: ops,
+                    index: prefixOps.length + undoOps.length,
+                    text: curText,
+                    opChars: opChars,
+                    chars: curText.length + opChars
+                }
+            }
+        } finally {
+            if (prevReadOnly)
+                composer.readOnly = prevReadOnly
+            if (selEnd > selStart) {
+                if (curCursor === selStart)
+                    composer.select(selEnd, selStart)
+                else
+                    composer.select(selStart, selEnd)
+            } else {
+                composer.cursorPosition = Math.min(curCursor, composer.text.length)
+            }
+            lastDraftText = composer.text
+            updatingAccess = prevUpdating
+            resettingComposerHistory = prevResetting
+            resetHadContent = prevHadContent
+            draftReady = prevReady
+        }
+        return history
+    }
+
+    function canEnterRecall() {
+        if (recallBrowsing || composer.text.length !== 0)
+            return false
+        if (editingActive || editUnsynced || editEndReloadPending || staleEditPending || editSyncPending
+                || editQueued || isEditRequest(inFlightRequest))
+            return false
+        if (!hasHydrated || morePending || pageOwed || turnLost
+                || panel.incompletePage || panel.heldRows.length > 0
+                || (sendingTurn !== null && sendingTurn.taken)
+                || switchQueued || isHistoryNav(inFlightRequest))
+            return false
+        const expectedKey = viewedChat.length > 0 ? viewedChat : "new"
+        return shownDraftKey === expectedKey && composerDraftKey === expectedKey
+    }
+
+    function clearRecall() {
+        recallItems = null
+        recallIndex = -1
+        recallSavedDraftHistory = null
+    }
+
+    function applyRecallText(text, preferFirstLine) {
+        const wasReady = draftReady
+        const prevApplying = applyingRecall
+        draftReady = false
+        applyingRecall = true
+        try {
+            suppressedMentionPos = -1
+            closeMention(false)
+            composerRestoredHistory = null
+            composer.text = text
+            clearNativeComposerHistory()
+            // On Up prefer first visual line (end of single line); on Down land on last visual line.
+            let pos = composer.length
+            if (preferFirstLine && text.length > 0) {
+                if (text.indexOf("\n") !== -1) {
+                    pos = 0
+                } else if (composer.width > 0) {
+                    const y0 = composer.positionToRectangle(0).y
+                    const yEnd = composer.positionToRectangle(composer.length).y
+                    if (Math.abs(yEnd - y0) >= 1)
+                        pos = 0
+                }
+            }
+            composer.cursorPosition = pos
+            lastDraftText = composer.text
+        } finally {
+            applyingRecall = prevApplying
+            draftReady = wasReady
+        }
+    }
+
+    function enterRecall() {
+        if (!canEnterRecall())
+            return false
+        const items = panel.recallableUserMessages()
+        if (items.length === 0)
+            return false
+        recallSavedDraftHistory = captureComposerHistory()
+        recallItems = items
+        recallIndex = 0
+        applyRecallText(items[0], true)
+        return true
+    }
+
+    function stepRecall(delta) {
+        if (!recallBrowsing)
+            return false
+        if (delta > 0) {
+            if (recallIndex + 1 < recallItems.length) {
+                recallIndex += 1
+                applyRecallText(recallItems[recallIndex], true)
+            }
+            return true
+        }
+        if (recallIndex > 0) {
+            recallIndex -= 1
+            applyRecallText(recallItems[recallIndex], false)
+        } else {
+            exitRecallToEmpty()
+        }
+        return true
+    }
+
+    function exitRecallToEmpty() {
+        const savedHistory = trimRestoredHistory(recallSavedDraftHistory)
+        clearRecall()
+        const wasReady = draftReady
+        const prevApplying = applyingRecall
+        draftReady = false
+        applyingRecall = true
+        try {
+            suppressedMentionPos = -1
+            closeMention(false)
+            composerRestoredHistory = savedHistory
+            composer.text = ""
+            clearNativeComposerHistory()
+            composer.cursorPosition = 0
+            lastDraftText = ""
+        } finally {
+            applyingRecall = prevApplying
+            draftReady = wasReady
+        }
+    }
+
+    function commitRecallToDraft(text) {
+        if (!recallBrowsing)
+            return
+        clearRecall()
+        AiDraft.set(currentDraftKey(), text, text.length)
+    }
+
+    function captureComposerDraftHistory() {
+        if (chat.composing || chat.disposed || chat.loadedDraftKey === "")
+            return
+        if (chat.recallBrowsing) {
+            // Preserve the ordinary empty draft's redo stack without recording recalled text.
+            if (chat.loadedEditMessage === 0 && AiDraft.get(chat.loadedDraftKey).text === "") {
+                const saved = trimRestoredHistory(chat.recallSavedDraftHistory)
+                if (saved)
+                    AiDraft.setHistory(chat.loadedDraftKey, 0, saved)
+            }
+            return
+        }
+        if (!hasAnyComposerHistory())
+            return
+        if (!chat.isShown && chat.hiddenEcho && composer.text === chat.hiddenEcho)
+            return
+        const key = chat.loadedDraftKey
+        const editMsg = chat.loadedEditMessage
+        if (editMsg > 0) {
+            const aside = AiDraft.aside[key]
+            if (!aside || aside.message !== editMsg)
+                return
+        } else if (key.indexOf("turn:") === 0) {
+            if (!AiDraft.sent || AiDraft.sent.key !== key)
+                return
+        }
+        AiDraft.setHistory(key, editMsg, captureComposerHistory())
+    }
+
+    function setComposerText(text, cursor, forceResetHistory = false, history = null) {
+        if (!applyingRecall && recallBrowsing)
+            clearRecall()
         const targetCursor = Math.min(cursor, text.length)
+        const hasHistory = forceResetHistory && !chat.composing && history !== null && history.text === text
+        const needReset = forceResetHistory && !chat.composing && hasAnyComposerHistory()
         // Setting the same again would drop the selection and the scroll position.
-        if (composer.text === text && composer.cursorPosition === targetCursor)
+        if (!hasHistory && !needReset && composer.text === text && composer.cursorPosition === targetCursor)
             return
         const wasReady = draftReady
         draftReady = false
         suppressedMentionPos = -1
         closeMention(false)
-        composer.text = text
+        if (hasHistory) {
+            composerRestoredHistory = trimRestoredHistory(history)
+            if (composer.text === text)
+                clearNativeComposerHistory()
+            else
+                composer.text = text
+        } else {
+            if (forceResetHistory || composer.text !== text)
+                composerRestoredHistory = null
+            if (composer.text === text) {
+                if (needReset)
+                    clearNativeComposerHistory()
+            } else {
+                composer.text = text
+            }
+        }
         composer.cursorPosition = targetCursor
         lastDraftText = composer.text
         draftReady = wasReady
     }
 
-    function loadDraft(key) {
+    // Same-draft identity promotion: temporary "turn:<tok>" settles into this view's
+    // permanent key without switching chats or exposing returned sent text.
+    function isPromotedDraft(prevSent, prevComposerKey, nextKey, immediateSameView) {
+        if (chat.composing || !prevSent || prevSent.chat !== "" || prevSent.given)
+            return false
+        if (prevComposerKey !== prevSent.key || loadedDraftKey !== prevSent.key || loadedEditMessage !== 0)
+            return false
+        if (AiDraft.sent !== null)
+            return false
+        if (immediateSameView)
+            return true
+        if (prevSent.state !== "sent")
+            return false
+        const dest = prevSent.to || "new"
+        return nextKey === dest && (dest !== "new" || !prevSent.view || AiDraft.viewNo === prevSent.view)
+    }
+
+    // An edited turn with no saved aside cleared history on submit; settling it on the
+    // same chat keeps newly typed B and its undo/redo while dropping the edit boundary.
+    function isSettledEmptyAsideEdit(prevSent, prevAside, prevComposerKey, nextKey, settledOnView) {
+        if (chat.composing || !prevSent || !prevAside || prevSent.given || prevSent.synthetic)
+            return false
+        if (!(prevSent.edits > 0) || prevSent.chat === "" || prevAside.message !== prevSent.edits || prevAside.text !== "")
+            return false
+        if (clearedEditTurnToken !== prevSent.token)
+            return false
+        if (prevComposerKey !== prevSent.chat || nextKey !== prevSent.chat
+                || loadedDraftKey !== prevSent.chat || loadedEditMessage !== prevSent.edits)
+            return false
+        if (AiDraft.sent !== null || draftEditMessage(nextKey) !== 0)
+            return false
+        if (!settledOnView && prevSent.state !== "sent")
+            return false
+        if (composer.text.length === 0 && !hasAnyComposerHistory())
+            return false
+        return composer.text === AiDraft.get(nextKey).text
+    }
+
+    function loadDraft(key, preserveHistory = false, skipCapture = false) {
         const d = AiDraft.get(key)
-        setComposerText(d.text, d.cursor)
+        const editMsg = draftEditMessage(key)
+        const identityChanged = !preserveHistory && (key !== loadedDraftKey || editMsg !== loadedEditMessage)
+        if (identityChanged && !skipCapture && !chat.composing)
+            captureComposerDraftHistory()
+        if (!chat.composing) {
+            loadedDraftKey = key
+            loadedEditMessage = editMsg
+            if (identityChanged)
+                clearedEditTurnToken = ""
+        }
+        const history = (!preserveHistory && !chat.composing && (identityChanged || composer.text !== d.text))
+            ? AiDraft.getHistory(key, editMsg) : null
+        const forceReset = identityChanged || (!preserveHistory && !chat.composing && history !== null)
+        if (!chat.composing && history !== null)
+            clearedEditTurnToken = ""
+        setComposerText(d.text, d.cursor, forceReset, history)
     }
 
     // Reconciles typed text when another copy ended or replaced this tab's loaded edit.
@@ -2196,6 +3368,10 @@ Item {
             const nextText = merged ? merged.text : ""
             const nextCursor = merged ? merged.cursor : 0
             AiDraft.aside[key] = { message: otherAside.message, text: nextText, cursor: nextCursor }
+            if (typed !== null) {
+                delete AiDraft.asideHistories[key]
+                delete AiDraft.editHistories[key]
+            }
             if (editingMessage !== otherAside.message) {
                 editingMessage = 0
                 editingFiles = false
@@ -2203,15 +3379,21 @@ Item {
                 if (panel.holdingEdit)
                     panel.endEditHold(true)
             }
-            if (reloadComposer && editingMessage !== otherAside.message)
-                setComposerText(nextText, nextCursor)
+            if (reloadComposer && editingMessage !== otherAside.message) {
+                loadedDraftKey = key
+                loadedEditMessage = 0
+                setComposerText(nextText, nextCursor, true)
+            }
             return
         }
         const merged = AiDraft.mergeDrafts(AiDraft.drafts[key], typed)
-        if (merged)
+        if (merged) {
             AiDraft.set(key, merged.text, merged.cursor)
-        else
+            if (typed !== null)
+                delete AiDraft.histories[key]
+        } else {
             AiDraft.drop(key)
+        }
         editingMessage = 0
         editingFiles = false
         editSyncFailed = null
@@ -2234,7 +3416,7 @@ Item {
         if (staleEdit) {
             if (cursorOnly)
                 return
-            if (composing || composerWord.finishPending) {
+            if (composingOrSettling) {
                 staleEditPending = true
                 return
             }
@@ -2249,6 +3431,8 @@ Item {
                     return
                 const cPos = Math.max(0, Math.min(Math.floor(Number(cursor) || 0), text.length))
                 AiDraft.aside[key] = { message: otherAside.message, text: text, cursor: cPos }
+                if (!cursorOnly)
+                    delete AiDraft.asideHistories[key]
                 return
             }
         }
@@ -2257,6 +3441,8 @@ Item {
 
     function clearDraft(key) {
         const target = key !== undefined ? AiDraft.draftKey(key) : currentDraftKey()
+        if (target === currentDraftKey())
+            clearRecall()
         AiDraft.drop(target)
         if (target === currentDraftKey()) {
             const wasReady = draftReady
@@ -2265,6 +3451,7 @@ Item {
             lastDraftText = ""
             closeMention(false)
             composer.clear()
+            clearComposerHistory()
             draftReady = wasReady
         }
     }
@@ -2283,6 +3470,7 @@ Item {
         editingFiles = false
         editLoadedMessage = 0
         editLoadedChat = ""
+        clearedEditTurnToken = ""
         editSyncFailed = null
         editEndReloadPending = false
         editFocusPending = false
@@ -2291,6 +3479,7 @@ Item {
     }
 
     function clearAllDrafts() {
+        clearRecall()
         clearSendingTurn()
         clearEditView()
         staleEditPending = false
@@ -2300,6 +3489,9 @@ Item {
         queueHeld = false
         inFlightQueue = null
         AiDraft.clearAll()
+        resetQuickActionLibrary()
+        closeReplyStyleMenu(false)
+        resetReplyStyleState()
         syncDraftState()
         refreshQueueBusy()
         chat.chatTitle = ""
@@ -2314,6 +3506,10 @@ Item {
         lastDraftText = ""
         closeMention(false)
         composer.clear()
+        clearComposerHistory()
+        loadedDraftKey = currentDraftKey()
+        loadedEditMessage = 0
+        clearedEditTurnToken = ""
         draftReady = wasReady
     }
 
@@ -2377,11 +3573,11 @@ Item {
             && !editSyncRefusedFor(message)
             && !isEditRequest(inFlightRequest) && !editQueued
             && !turnUnsettled && !turnInFlight && !opening
-            && !(composing && composerDraftKey === viewedChat)
+            && !(composingOrSettling && composerDraftKey === viewedChat)
     }
 
     function adoptSyncedEdit(message) {
-        if (disposed || composing || viewedChat.length === 0 || message <= 0)
+        if (disposed || composingOrSettling || staleEditPending || viewedChat.length === 0 || message <= 0)
             return
         panel.beginEditHold(message)
         loadDraft(currentDraftKey())
@@ -2522,6 +3718,8 @@ Item {
 
     // One place handles non-draft resets when moving to another broker view.
     function handleViewChanged(s, keepHistory) {
+        if (recallBrowsing)
+            exitRecallToEmpty()
         if (!keepHistory)
             closeHistory(false)
         dropCopy()
@@ -2595,12 +3793,19 @@ Item {
             }
             // Restore in reverse so prepended texts keep their original send order.
             for (let i = droppedTokens.length - 1; i >= 0; --i) {
+                AiDraft.clearPendingQueueQA(droppedTokens[i])
                 const res = AiDraft.applyAbortQueue(droppedTokens[i], disposed ? false : composing, true)
                 if (!disposed)
                     showDraft(res)
             }
         }
         const nextEditQueued = list.some(isEditRequest)
+        if (quickSaving && inFlightRequest.indexOf("quick-save:") !== 0
+                && dispatching.indexOf("quick-save:") !== 0
+                && !list.some(r => typeof r === "string" && r.indexOf("quick-save:") === 0)) {
+            quickSaving = false
+            pendingQuickSaveMeta = null
+        }
         if (editQueued && !nextEditQueued && !isEditRequest(dispatching) && !isEditRequest(inFlightRequest)) {
             editFocusPending = false
             editCancelFocus = false
@@ -2671,7 +3876,7 @@ Item {
 
     // These read files, search or change history, for seconds at worst. Stop and sign-out do not wait for them.
     function isSlow(req) {
-        return /^(attach:|mention:|find:|folder-add:|paste$|chat-rename:|chat-pin:|chat-archive:|chat-delete:|chat-delete-all(:|$)|rate:|export:)/.test(req)
+        return /^(attach:|mention:|find:|folder-add:|paste$|chat-rename:|chat-pin:|chat-archive:|chat-delete:|chat-delete-all(:|$)|rate:|export:|quick-save:)/.test(req)
     }
 
     // A poll changes nothing, so what was confirmed need not wait for its answer,
@@ -2719,6 +3924,10 @@ Item {
                 showDraft(AiDraft.applyClearQueued(composing))
             exporter.forget()
             if (!pending || isSlow(inFlightRequest) || onlyPollOut()) {
+                if (inFlightRequest.indexOf("quick-save:") === 0) {
+                    quickSaving = false
+                    pendingQuickSaveMeta = null
+                }
                 pending = false
                 clearQueue()
                 dispatch("logout")
@@ -2799,9 +4008,19 @@ Item {
             if (requestQueue.length >= maxQueueSize)
                 return false
             // Reserve the text before the queue can be interrupted by a disconnect.
+            if (!options.synthetic && !composing)
+                captureComposerDraftHistory()
             showDraft(AiDraft.applyBeginTurn(turn.Token, turn.Text, turn.Chat, 0,
                 { queued: true, show: options.show, synthetic: options.synthetic, composing: composing,
-                  edits: turn.Edits || 0, itemIds: turn.Items || [] }))
+                  edits: turn.Edits || 0, itemIds: turn.Items || [],
+                  qaKey: options.qaKey || "", qaGen: options.qaGen || 0,
+                  replyStyle: (!options.synthetic && turn.ReplyStyle) ? turn.ReplyStyle : null }), !options.synthetic)
+            if (AiDraft.sent && AiDraft.sent.token === turn.Token && !AiDraft.sent.given
+                    && !AiDraft.sent.synthetic && composer.text.length === 0) {
+                clearComposerHistory()
+                if (!composing && AiDraft.sent.edits > 0)
+                    clearedEditTurnToken = String(turn.Token)
+            }
         }
         const waitPage = Boolean(turn && turn.Token && viewedChat && (!hasHydrated || morePending))
         if (!pending && requestQueue.length === 0 && !waitPage) {
@@ -2869,10 +4088,18 @@ Item {
 
     // What a broker that is gone, or about to be asked anew, still answers means nothing.
     function abandonCall() {
+        const wasQuickSave = inFlightRequest.indexOf("quick-save:") === 0
+        const abandonedQueueToken = inFlightQueue && inFlightQueue.Token ? String(inFlightQueue.Token) : ""
         callSerial += 1
         catalogSerial = callSerial
         pending = false
         inFlightRequest = ""
+        if (wasQuickSave) {
+            quickSaving = false
+            pendingQuickSaveMeta = null
+        }
+        if (abandonedQueueToken)
+            AiDraft.clearPendingQueueQA(abandonedQueueToken)
         inFlightTurn = null
         inFlightQueue = null
         refreshQueueBusy()
@@ -2898,6 +4125,8 @@ Item {
         legacyPoll = false
         hydratedByLegacy = false
         showDraft(AiDraft.applyEndOrphanEdits(true, composing))
+        if (recallBrowsing)
+            exitRecallToEmpty()
         panel.clearAll()
         panel.awaitedNotice = ""
         AiDraft.unsaidView = 0
@@ -2924,7 +4153,10 @@ Item {
         closeMention(false)
         closeFolderPopup(false)
         closeModelMenu(false)
-        scopeBar.closePopup()
+        closeEffortMenu(false)
+        closeQuickActionMenu(false)
+        closeReplyStyleMenu(false)
+        resetReplyStyleState()
         clearModelCatalog()
         if (attachMenu.visible || attachMenu.opened) {
             attachMenu.close()
@@ -2993,7 +4225,10 @@ Item {
         closeMention(false)
         closeFolderPopup(false)
         closeModelMenu(false)
-        scopeBar.closePopup()
+        closeEffortMenu(false)
+        closeQuickActionMenu(false)
+        closeReplyStyleMenu(false)
+        resetReplyStyleState()
         folderDialogLoader.active = false
         mentionAwaitsFolder = false
         AiDraft.forgetFiles()
@@ -3006,9 +4241,9 @@ Item {
     function settleLostTurn() {
         const turn = AiDraft.lostTurn()
         if (turn && turn.chat === viewedChat) {
-            showDraft(AiDraft.applySettleLost(panel.holdsAsked(turn.after, turn.text), composing))
+            showDraft(AiDraft.applySettleLost(panel.holdsAsked(turn.after, turn.text), composingOrSettling))
             if (!AiDraft.sent && editingMessage === 0 && viewedChat && AiDraft.aside[viewedChat])
-                showDraft(AiDraft.applyEndEdit(viewedChat, true, composing))
+                showDraft(AiDraft.applyEndEdit(viewedChat, true, composingOrSettling))
         }
     }
 
@@ -3031,7 +4266,8 @@ Item {
         for (let i = orphaned.length - 1; i >= 0; --i) {
             const q = orphaned[i]
             const stored = panel.holdsAsked(q.afterMsg || 0, q.text)
-            showDraft(AiDraft.applyAbortQueue(q.token, composing, !stored))
+            AiDraft.settlePendingQueueQA(q.token, stored)
+            showDraft(AiDraft.applyAbortQueue(q.token, composingOrSettling, !stored))
         }
     }
 
@@ -3105,7 +4341,10 @@ Item {
         closeMention(false)
         closeFolderPopup(false)
         closeModelMenu(false)
-        scopeBar.closePopup()
+        closeEffortMenu(false)
+        closeQuickActionMenu(false)
+        closeReplyStyleMenu(false)
+        resetReplyStyleState()
         folderDialogLoader.active = false
         mentionAwaitsFolder = false
         forgetVoice()
@@ -3520,7 +4759,7 @@ Item {
         }
         // Consume before sendTurn so no follow-up poll or signal can fire twice.
         pendingEditResend = null
-        sendTurn(composer.text, stagedIds())
+        sendTurn(composer.text, stagedIds(), false, intent.replyStyle)
     }
 
     function dispatch(request, replay = false) {
@@ -3597,11 +4836,16 @@ Item {
                         chat.clearSendingTurn()
                     }
                     if (chat.isQueueRequest(req) && errName.indexOf(Bus.errorPrefix) === 0) {
+                        if (!question && sentQueue && sentQueue.Token)
+                            AiDraft.clearPendingQueueQA(sentQueue.Token)
                         if (sentQueue && sentQueue.Token)
                             chat.showDraft(AiDraft.applyAbortQueue(sentQueue.Token, chat.composing, true))
                         if (question) {
                             chat.openShareNotice(errName === Bus.errorPrefix + "ConsentRequired" ? "consent" : "secret",
                                 Object.assign({ Queue: true, Names: chat.namesForIds(sentQueue ? sentQueue.Items : []) }, sentQueue))
+                            if (sentQueue && sentQueue.Token
+                                    && (!chat.pendingShareTurn || chat.pendingShareTurn.Token !== String(sentQueue.Token)))
+                                AiDraft.clearPendingQueueQA(sentQueue.Token)
                             if (chat.drainQueue())
                                 return
                             chat.schedulePoll()
@@ -3624,11 +4868,22 @@ Item {
                         if (errName === Bus.errorPrefix + "InvalidTurn") {
                             chat.clearDockNotice()
                             chat.note = chat.turnOutOfBounds(sentQueue)
-                                ? "Chưa gửi được. Tin nhắn trống hoặc quá dài, hãy sửa rồi gửi lại."
+                                ? chat.budgetErrorMessage(Boolean(sentQueue && sentQueue.ReplyStyle), Boolean(sentQueue && sentQueue.QuickAction))
                                 : "Chưa thực hiện được. Hãy thử lại."
                             if (chat.drainQueue())
                                 return
                             chat.schedulePoll(true)
+                            return
+                        }
+                    }
+                    if (req.indexOf("quick-save:") === 0) {
+                        chat.quickSaving = false
+                        chat.pendingQuickSaveMeta = null
+                        if (errName.indexOf(Bus.errorPrefix) === 0) {
+                            chat.quickSaveError = "Không lưu được mẫu tác vụ. Danh sách hiện tại được giữ nguyên."
+                            if (chat.drainQueue())
+                                return
+                            chat.schedulePoll()
                             return
                         }
                     }
@@ -3812,7 +5067,7 @@ Item {
                     if (errName === Bus.errorPrefix + "InvalidTurn") {
                         chat.clearDockNotice()
                         chat.note = chat.turnOutOfBounds(sentTurn)
-                            ? "Chưa gửi được. Tin nhắn trống hoặc quá dài, hãy sửa rồi gửi lại."
+                            ? chat.budgetErrorMessage(Boolean(sentTurn && sentTurn.ReplyStyle), Boolean(sentTurn && sentTurn.QuickAction))
                             : "Chưa thực hiện được. Hãy thử lại."
                         if (chat.drainQueue())
                             return
@@ -3827,6 +5082,31 @@ Item {
                         chat.serviceOff()
                     else
                         chat.disconnected()
+                    return
+                }
+                if (req.indexOf("quick-save:") === 0) {
+                    chat.quickSaving = false
+                    const meta = chat.pendingQuickSaveMeta
+                    chat.pendingQuickSaveMeta = null
+                    if (chat.quickLibraryAllowed) {
+                        const saved = AiQuickAction.parseTemplatesReply(call.value)
+                        if (saved === null) {
+                            chat.quickSaveError = "Phản hồi lưu mẫu không hợp lệ. Danh sách hiện tại được giữ nguyên."
+                        } else {
+                            chat.quickSaveError = ""
+                            chat.quickTemplates = saved
+                            if (meta && meta.kind === "edit")
+                                AiDraft.applyQuickActionEdit(meta.oldName, meta.newName, meta.newPrompt)
+                            else if (meta && meta.kind === "delete")
+                                AiDraft.applyQuickActionDelete(meta.oldName)
+                            AiDraft.reconcileQuickActions(saved)
+                            chat.syncQuickAction()
+                            quickActionMenu.onSaveSucceeded()
+                        }
+                    }
+                    if (chat.drainQueue())
+                        return
+                    chat.schedulePoll()
                     return
                 }
                 const s = chat.parseReply(call.value, isPoll)
@@ -3856,8 +5136,26 @@ Item {
                 const hasView = s.View !== undefined
                 const isFirstReply = !chat.brokerConnected || chat.anew
                 const hadBubble = chat.showingSendingTurn
-                const hadSent = AiDraft.sent !== null
-                const draftRes = AiDraft.applyReply(s, req, isFirstReply, chat.composing)
+                const prevSent = AiDraft.sent
+                const prevAside = prevSent && prevSent.chat ? AiDraft.aside[prevSent.chat] : null
+                const prevComposerKey = AiDraft.composerKey
+                const hadSent = prevSent !== null
+                const isDeleteChat = req.indexOf("chat-delete:") === 0 || req.indexOf("chat-delete-all") === 0
+                const isLogoutOrClosed = req === "logout" || s.State === "closed"
+                const isSignOut = (req === "logout" && s.State !== "disconnected") || s.State === "closed"
+                const willIgnore = !isFirstReply && hasView && chat.viewNo > 0 && Number(s.View) < chat.viewNo
+                const nextReplyChat = s.Chat ? String(s.Chat) : (hasView ? "" : chat.viewedChat)
+                const isTurnPromotion = !chat.isHistoryNav(req) && hasView && chat.viewedChat === "" && nextReplyChat !== ""
+                    && prevSent !== null && prevSent.chat === "" && !prevSent.given
+                    && Boolean(s.Turn) && String(s.Turn.Token) === prevSent.token && s.Turn.State === "sent"
+                    && (!prevSent.view || s.View === prevSent.view)
+                const capturedBeforeReply = !willIgnore && !isDeleteChat && !isSignOut && !chat.composingOrSettling && !isTurnPromotion
+                    && (chat.isHistoryNav(req) || (hasView && nextReplyChat !== chat.viewedChat))
+                if (capturedBeforeReply)
+                    chat.captureComposerDraftHistory()
+                const draftRes = AiDraft.applyReply(s, req, isFirstReply, chat.composingOrSettling)
+                if (draftRes.promotedStyleChat)
+                    chat.replyStylePromotedChat = draftRes.promotedStyleChat
                 if (draftRes.ignored) {
                     chat.finishSkippedEdit(req)
                     chat.finishRate(req, false)
@@ -3870,15 +5168,34 @@ Item {
                 if (chat.note === chat.protocolErrorNote)
                     chat.note = ""
                 AiDraft.noteFiles(s)
-                const isDeleteChat = req.indexOf("chat-delete:") === 0 || req.indexOf("chat-delete-all") === 0
-                if (isDeleteChat)
+                if (isDeleteChat) {
                     AiDraft.dropDeleted(req)
+                    if (chat.deleteAffectsReplyStyle(req, chat.viewedChat)) {
+                        chat.resetReplyStyleState()
+                        chat.closeReplyStyleMenu(false)
+                    } else {
+                        if (chat.deleteAffectsReplyStyle(req, chat.replyStyleLoadedChat))
+                            chat.replyStyleLoadedChat = ""
+                        if (chat.deleteAffectsReplyStyle(req, chat.replyStylePromotedChat))
+                            chat.replyStylePromotedChat = ""
+                    }
+                    chat.syncQuickAction()
+                    chat.syncReplyStyle()
+                }
                 const prevRev = chat.chatRev
                 const prevPhase = chat.phase
                 let pageReplay = replay
                 let closedHistory = false
-                const isLogoutOrClosed = req === "logout" || s.State === "closed"
                 if (isLogoutOrClosed) {
+                    chat.resetQuickActionLibrary()
+                    chat.closeQuickActionMenu(false)
+                    chat.resetReplyStyleState()
+                    chat.closeReplyStyleMenu(false)
+                    const wasRecalling = chat.recallBrowsing
+                    if (wasRecalling && s.State === "disconnected")
+                        chat.exitRecallToEmpty()
+                    else
+                        chat.clearRecall()
                     chat.clearSendingTurn()
                     chat.clearEditView()
                     chat.serverCanEdit = false
@@ -3888,7 +5205,15 @@ Item {
                     AiDraft.voiceNotice = ""
                     chat.syncDraftState()
                     if (draftRes.loadComposer)
-                        chat.loadDraft(draftRes.composerKey)
+                        chat.loadDraft(draftRes.composerKey, false, true)
+                    else if (s.State !== "disconnected") {
+                        if (wasRecalling)
+                            chat.setComposerText("", 0, true)
+                        chat.clearComposerHistory()
+                        chat.loadedDraftKey = draftRes.composerKey
+                        chat.loadedEditMessage = 0
+                        chat.clearedEditTurnToken = ""
+                    }
                 } else {
                     const keepHistory = (isDeleteChat || chat.anew) && chat.historyOpen && hasView
                     if (draftRes.viewChanged) {
@@ -3925,6 +5250,12 @@ Item {
                     chat.syncDraftState()
                     if (hasView)
                         chat.setChatAccess(s.Access !== undefined ? String(s.Access) : "")
+                    if (chat.replyStylePromotedChat.length > 0 && chat.viewedChat !== chat.replyStylePromotedChat)
+                        chat.replyStylePromotedChat = ""
+                    if (draftRes.promotedStylePending && chat.viewedChat === draftRes.promotedStylePending.chat)
+                        chat.saveReplyStyle(draftRes.promotedStylePending.style)
+                    else if (isFirstReply && chat.replyStyleAllowed)
+                        chat.ensureReplyStyleLoaded()
                     if (draftRes.refusal !== null)
                         chat.refusedReason = draftRes.refusal
                     const st = chat.sendingTurn
@@ -3982,8 +5313,25 @@ Item {
                             chat.clearSendingTurn()
                         }
                     }
-                    if (draftRes.loadComposer)
-                        chat.loadDraft(draftRes.composerKey)
+                    const settledEmptyAsideEdit = chat.isSettledEmptyAsideEdit(prevSent, prevAside, prevComposerKey,
+                        draftRes.composerKey, draftRes.shouldScroll && !draftRes.viewChanged && !s.Editing)
+                    const skipReplyCapture = isDeleteChat || capturedBeforeReply
+                    if (draftRes.loadComposer) {
+                        const promotedDraft = chat.isPromotedDraft(prevSent, prevComposerKey, draftRes.composerKey,
+                            draftRes.shouldScroll && (hasView || !s.Live))
+                        chat.loadDraft(draftRes.composerKey, promotedDraft || settledEmptyAsideEdit, skipReplyCapture)
+                    } else if (settledEmptyAsideEdit) {
+                        chat.loadDraft(draftRes.composerKey, true, skipReplyCapture)
+                    } else if (!chat.composingOrSettling && prevSent && prevSent.edits > 0 && AiDraft.sent === null
+                            && chat.loadedEditMessage > 0 && chat.draftEditMessage(draftRes.composerKey) === 0) {
+                        chat.loadDraft(draftRes.composerKey, false, true)
+                    } else if (draftRes.shouldScroll && prevSent && prevSent.given && composer.text.length === 0) {
+                        chat.clearComposerHistory()
+                    }
+                    if (settledEmptyAsideEdit) {
+                        delete AiDraft.histories[draftRes.composerKey]
+                        chat.clearedEditTurnToken = ""
+                    }
                     if (chat.isQueueDrop(req) && s.Dropped)
                         chat.focusComposer()
                     if (req === "queue-send")
@@ -4004,7 +5352,9 @@ Item {
                         chat.editSyncFailed = null
                         chat.editEndReloadPending = false
                         chat.staleEditPending = false
-                        chat.showDraft(AiDraft.applyEndEdit(chat.viewedChat, false, chat.composing))
+                        chat.showDraft(AiDraft.applyEndEdit(chat.viewedChat, false, chat.composing), true)
+                        if (!chat.composing && chat.loadedEditMessage > 0)
+                            chat.loadDraft(chat.currentDraftKey(), false, true)
                         panel.endEditHold(true)
                         if (focusAfter)
                             chat.focusComposer()
@@ -4019,13 +5369,16 @@ Item {
                             chat.editingFiles = s.Editing.Files === true
                             chat.editSyncFailed = null
                             chat.editEndReloadPending = false
-                            chat.staleEditPending = false
+                            if (!chat.composingOrSettling) {
+                                chat.staleEditPending = false
+                                chat.captureComposerDraftHistory()
+                            }
                             const edit = AiDraft.applyBeginEdit(chat.viewedChat, chat.editingMessage, s.Editing.Text)
-                            if (chat.composing) {
+                            if (chat.composingOrSettling) {
                                 // A new word started during the request. Keep typing into the aside.
                                 chat.syncDraftState()
                             } else {
-                                chat.showDraft(edit)
+                                chat.showDraft(edit, true)
                                 chat.editLoadedMessage = chat.editingMessage
                                 chat.editLoadedChat = chat.viewedChat
                                 composer.deselect()
@@ -4043,6 +5396,8 @@ Item {
                         }
                     } else if (hasView) {
                         if (s.Editing) {
+                            if (chat.recallBrowsing)
+                                chat.exitRecallToEmpty()
                             const nextMsg = Number(s.Editing.Message)
                             if (chat.editSyncFailed && (chat.editSyncFailed.view !== chat.viewNo
                                     || chat.editSyncFailed.chat !== chat.viewedChat
@@ -4062,7 +5417,7 @@ Item {
                             chat.editingFiles = s.Editing.Files === true
                             chat.editEndReloadPending = false
                             if (saved && saved.message === nextMsg) {
-                                if (!chat.editSynced && !chat.composing)
+                                if (!chat.editSynced && !chat.composingOrSettling)
                                     chat.adoptSyncedEdit(nextMsg)
                             } else if (chat.editLoadedMessage > 0 && chat.editLoadedChat === chat.viewedChat) {
                                 chat.editLoadedMessage = 0
@@ -4081,12 +5436,14 @@ Item {
                                     && !(AiDraft.sent && AiDraft.sent.chat === chat.viewedChat)
                                     && !AiDraft.waiting[chat.viewedChat]
                                     && !chat.editQueued) {
-                                chat.showDraft(AiDraft.applyEndEdit(chat.viewedChat, true, chat.composing))
+                                chat.showDraft(AiDraft.applyEndEdit(chat.viewedChat, true, chat.composingOrSettling), true)
+                                if (!chat.composingOrSettling && chat.loadedEditMessage > 0)
+                                    chat.loadDraft(chat.currentDraftKey(), false, true)
                             } else if (wasLoaded && !endedBySend) {
-                                if (chat.composing)
+                                if (chat.composingOrSettling)
                                     chat.editEndReloadPending = true
                                 else
-                                    chat.loadDraft(chat.currentDraftKey())
+                                    chat.loadDraft(chat.currentDraftKey(), false, true)
                             }
                             if (panel.holdingEdit)
                                 panel.endEditHold(!endedBySend)
@@ -4138,6 +5495,10 @@ Item {
                         panel.awaitedNotice = ""
                     }
                 }
+                const editedBlock = isPoll && Array.isArray(s.Blocks)
+                    && s.Blocks.some(b => b && b.Role === "user" && Number(b.Edits) > 0)
+                if (isPoll && (s.Reset === true || editedBlock) && chat.recallBrowsing)
+                    chat.exitRecallToEmpty()
                 chat.acceptPage(s, pageReplay)
                 if (isPoll && hadLegacyPage && !draftRes.viewChanged && s.Reset !== true && !chat.morePending && panel.blockCount > 0) {
                     // Blocks fetched via legacy poll: lack Editable; reload once now that poll:edit: works.
@@ -4158,7 +5519,10 @@ Item {
                 if (isPoll && chat.keptPlace && chat.hasHydrated && !chat.morePending) {
                     const place = chat.keptPlace
                     chat.keptPlace = null
-                    Qt.callLater(() => panel.readFrom(place))
+                    Qt.callLater(() => {
+                        if (chat && chat.disposed === false && panel && typeof panel.readFrom === "function")
+                            panel.readFrom(place)
+                    })
                 }
                 if (s.Models !== undefined)
                     chat.catalogSerial = serial
@@ -4397,7 +5761,7 @@ Item {
                     || recordingActive || (chatAccess !== "" && chatAccess !== "open")
                     || shareNoticeOpen || composing || turnInFlight || turnHolds
                     || switchQueued || editQueued || sendBlockedByPending || !hasComposerContent) {
-                showDockNotice(["Chờ Gemini trả lời xong để gửi bản sửa."], false)
+                showDockNotice([claudeActive ? "Chờ Claude trả lời xong để gửi bản sửa." : "Chờ Gemini trả lời xong để gửi bản sửa."], false)
                 return
             }
             if (itemsModel.count === 0 && composer.text.trim().length === 0)
@@ -4411,7 +5775,8 @@ Item {
                 text: composer.text,
                 itemIdsKey: JSON.stringify(stagedIds()),
                 turnToken: turnTokenId,
-                stopId: reuseStop ? activeStopId : (stopSeq + 1)
+                stopId: reuseStop ? activeStopId : (stopSeq + 1),
+                replyStyle: chat.desktop ? AiReplyStyle.wireStyle(AiDraft.getReplyStyle(chat.viewedChat)) : null
             }
             // Arm before enqueue so a synchronous cancel failure disarms cleanly.
             pendingEditResend = intent
@@ -4451,6 +5816,16 @@ Item {
             showDockNotice(["Hàng đợi đã đủ 5 tin."], false)
             return
         }
+        const qa = chat.desktop ? AiDraft.getQuickAction(chat.viewedChat) : null
+        const qaPrompt = (qa && qa.prompt && AiQuickAction.validPrompt(qa.prompt)) ? String(qa.prompt) : ""
+        const replyStyle = chat.desktop ? AiReplyStyle.wireStyle(AiDraft.getReplyStyle(chat.viewedChat)) : null
+        const stylePrompt = replyStyle ? AiReplyStyle.resolvePrompt(replyStyle) : ""
+        if ((qaPrompt.length > 0 || stylePrompt.length > 0)
+                && AiReplyStyle.composedPromptBytes(stylePrompt, qaPrompt, clean) > maxTurnBytes) {
+            clearDockNotice()
+            chat.note = budgetErrorMessage(stylePrompt.length > 0, qaPrompt.length > 0)
+            return
+        }
         if (clean !== text && composer.text === text) {
             const pos = Math.min(rawCursor, clean.length)
             const wasReady = draftReady
@@ -4461,6 +5836,8 @@ Item {
             draftReady = wasReady
             storeComposerDraft(clean, pos)
         }
+        if (recallBrowsing)
+            commitRecallToDraft(clean)
         const needsConfirm = items.length > 0 && (!shareAccepted || hasSecretInIds(items))
         const payload = {
             Text: clean,
@@ -4470,16 +5847,27 @@ Item {
             Chat: chat.viewedChat,
             After: chat.queueAfterToken
         }
+        if (qaPrompt.length > 0) {
+            payload.QuickAction = qaPrompt
+            AiDraft.setPendingQueueQA(payload.Token, AiDraft.draftKey(chat.viewedChat), qa.gen)
+        }
+        if (replyStyle)
+            payload.ReplyStyle = replyStyle
         chat.refusedReason = ""
         clearDockNotice()
         if (!needsConfirm) {
             showDraft(AiDraft.applyBeginQueue(payload.Token, clean, chat.viewedChat, chat.chatRun, names,
-                { view: chat.viewNo, after: payload.After, afterMsg: panel.lastAsked(), composing: composing }))
+                { view: chat.viewNo, after: payload.After, afterMsg: panel.lastAsked(), composing: composing }), true)
             panel.showQueued()
         }
         const ok = enqueue("queue:" + JSON.stringify(payload))
-        if (!ok && !needsConfirm)
-            showDraft(AiDraft.applyAbortQueue(payload.Token, composing, true))
+        if (ok && !needsConfirm && composer.text.length === 0)
+            clearComposerHistory()
+        if (!ok) {
+            AiDraft.clearPendingQueueQA(payload.Token)
+            if (!needsConfirm)
+                showDraft(AiDraft.applyAbortQueue(payload.Token, composing, true))
+        }
     }
 
     function sendQueued() {
@@ -4524,7 +5912,7 @@ Item {
         return lines.slice(first, end).join("\n")
     }
 
-    function sendTurn(text, items, synthetic = false) {
+    function sendTurn(text, items, synthetic = false, snapReplyStyle = undefined) {
         // The page read decides whether the lost message was stored, so that it
         // does not go twice.
         if (helperGone && turnLost && lostHere) {
@@ -4533,6 +5921,19 @@ Item {
         }
         const rawCursor = composer.cursorPosition
         const clean = trimBlankLines(text)
+        const edits = !synthetic && chat.editSynced ? chat.editingMessage : 0
+        const qa = (!synthetic && !chat.editingActive && edits === 0 && chat.desktop) ? AiDraft.getQuickAction(chat.viewedChat) : null
+        const qaPrompt = (qa && qa.prompt && AiQuickAction.validPrompt(qa.prompt)) ? String(qa.prompt) : ""
+        const replyStyle = (!synthetic && chat.desktop)
+            ? AiReplyStyle.wireStyle(snapReplyStyle !== undefined ? snapReplyStyle : AiDraft.getReplyStyle(chat.viewedChat))
+            : null
+        const stylePrompt = replyStyle ? AiReplyStyle.resolvePrompt(replyStyle) : ""
+        if ((qaPrompt.length > 0 || stylePrompt.length > 0)
+                && AiReplyStyle.composedPromptBytes(stylePrompt, qaPrompt, clean) > maxTurnBytes) {
+            clearDockNotice()
+            chat.note = budgetErrorMessage(stylePrompt.length > 0, qaPrompt.length > 0)
+            return
+        }
         if (clean !== text && composer.text === text) {
             const pos = Math.min(rawCursor, clean.length)
             const wasReady = draftReady
@@ -4543,10 +5944,11 @@ Item {
             draftReady = wasReady
             storeComposerDraft(clean, pos)
         }
+        if (!synthetic && recallBrowsing)
+            commitRecallToDraft(clean)
         const names = stagedNames()
         // Files that still need a share or secret confirmation stay in the composer until confirmed.
         const needsConfirm = items.length > 0 && (!shareAccepted || hasSecretItem())
-        const edits = !synthetic && chat.editSynced ? chat.editingMessage : 0
         const payload = {
             Text: clean,
             Items: items,
@@ -4556,9 +5958,18 @@ Item {
         }
         if (edits > 0)
             payload.Edits = edits
+        if (qaPrompt.length > 0)
+            payload.QuickAction = qaPrompt
+        if (replyStyle)
+            payload.ReplyStyle = replyStyle
         chat.refusedReason = ""
         clearDockNotice()
-        const ok = enqueue("turn:" + JSON.stringify(payload), { show: needsConfirm, synthetic: synthetic })
+        const ok = enqueue("turn:" + JSON.stringify(payload), {
+            show: needsConfirm,
+            synthetic: synthetic,
+            qaKey: (!synthetic && edits === 0 && qaPrompt.length > 0) ? AiDraft.draftKey(chat.viewedChat) : "",
+            qaGen: (!synthetic && edits === 0 && qaPrompt.length > 0) ? qa.gen : 0
+        })
         if (ok && !needsConfirm)
             beginOptimisticSend(payload.Token, formatQuestion(clean, names), items)
     }
@@ -4586,10 +5997,13 @@ Item {
 
     Component.onDestruction: {
         disarmEditResend()
+        const wasComposing = composing
         if (composing)
             composerWord.commitWord(null)
         if (staleEditPending)
             storeStaleEdit(currentDraftKey(), composer.text, composer.cursorPosition, false)
+        else if (!wasComposing && !composing)
+            captureComposerDraftHistory()
         tellSeen(false)
         const owed = transportActive ? owedRecordingEnd() : ""
         if (owed)
@@ -4609,7 +6023,11 @@ Item {
         closeMention(false)
         closeFolderPopup(false)
         closeModelMenu(false)
-        scopeBar.closePopup()
+        closeEffortMenu(false)
+        closeQuickActionMenu(false)
+        closeReplyStyleMenu(false)
+        quickCallToken += 1
+        resetReplyStyleState()
         fileDialogLoader.active = false
         folderDialogLoader.active = false
         pollTimer.stop()
@@ -4661,19 +6079,25 @@ Item {
         }
         if (!modelCanOpen)
             closeModelMenu(false)
+        if (!effortInteractive)
+            closeEffortMenu(false)
+        if (!quickActionInteractive)
+            closeQuickActionMenu(false)
+        if (!replyStyleAllowed)
+            closeReplyStyleMenu(false)
         // Signing out can still be asked for while the session has stopped.
-        if (phase === "offline" || phase === "login" || phase === "closed" || phase === "disconnected") {
+        if (phase === "offline" || phase === "login" || phase === "closed" || phase === "disconnected")
             closeShareNotice(false)
-            scopeBar.closePopup()
-        }
         else if (phase === "failed" || phase === "limit" || phase === "choose" || phase === "interrupted")
             dropFileQuestion()
     }
 
     onRecordingChanged: {
         // The rows swap under the pointer.
-        if (isShown)
+        if (isShown) {
+            swapGuardFullRow = true
             swapGuardTimer.restart()
+        }
         if (recording) {
             closeRecordingRivals()
             dropFileQuestion()
@@ -4704,7 +6128,9 @@ Item {
             closeMention(false)
             closeFolderPopup(false)
             closeModelMenu(false)
-            scopeBar.closePopup()
+            closeEffortMenu(false)
+            closeQuickActionMenu(false)
+            closeReplyStyleMenu(false)
         }
         if (narrow && (headerRow.settingsMenu.visible || headerRow.settingsMenu.opened))
             headerRow.settingsMenu.close()
@@ -4744,18 +6170,10 @@ Item {
         }
     }
 
-    onDesktopChanged: {
-        // Desktop shows fixed scope explanations instead of the simulated review selector.
-        if (!desktop)
-            scopeBar.closePopup()
-    }
-
     onIsShownChanged: {
         tellSeen(isShown)
-        if (!isShown) {
+        if (!isShown)
             disarmEditResend()
-            scopeBar.closePopup()
-        }
         if (!isShown && (headerRow.settingsMenu.visible || headerRow.settingsMenu.opened))
             headerRow.settingsMenu.close()
         if (!isShown && (attachMenu.visible || attachMenu.opened))
@@ -4763,11 +6181,16 @@ Item {
         if (!isShown && (reviewModeBox.popup.visible || reviewModeBox.popup.opened))
             reviewModeBox.popup.close()
         if (!isShown) {
+            const wasComposing = composing
             if (composing)
                 composerWord.commitWord(null)
+            if (recallBrowsing)
+                exitRecallToEmpty()
             sendWanted = ""
             if (staleEditPending)
                 storeStaleEdit(currentDraftKey(), composer.text, composer.cursorPosition, false)
+            else if (!wasComposing && !composing)
+                captureComposerDraftHistory()
             editEscapeHeld = false
             dropCopy()
             historyCallToken += 1
@@ -4778,6 +6201,9 @@ Item {
             closeMention(false)
             closeFolderPopup(false)
             closeModelMenu(false)
+            closeEffortMenu(false)
+            closeQuickActionMenu(false)
+            closeReplyStyleMenu(false)
             // Leaving keeps the clip.
             endRecording("rec-stop")
         }
@@ -5190,14 +6616,24 @@ Item {
             }
 
             historyEnabled: chat.historyAllowed && chat.dockActive
+            cliUpdateAvailable: chat.hasCliUpdate
             settingsMenu.objectName: "aiSettingsMenu"
             settingsMenu.panel: chat
             // While recording Esc belongs to the recording.
             settingsMenu.closePolicy: chat.recordingActive ? C.Popup.CloseOnPressOutsideParent
                 : (C.Popup.CloseOnEscape | C.Popup.CloseOnPressOutsideParent)
             settingsMenu.onAboutToShow: chat.closeMenus(headerRow.settingsMenu)
-            settingsMenu.entries: chat.asksAgain
-                ? [statusEntry, askAgainEntry, sessionEntry] : [statusEntry, sessionEntry]
+            settingsMenu.entries: chat.desktop
+                ? (chat.asksAgain
+                    ? (chat.hasCliUpdate
+                        ? [statusEntry, askAgainEntry, replyStyleEntry, cliUpdateInfoEntry, cliUpdateCopyEntry, cliUpdateSeparator, sessionEntry]
+                        : [statusEntry, askAgainEntry, replyStyleEntry, sessionEntry])
+                    : (chat.hasCliUpdate
+                        ? [statusEntry, replyStyleEntry, cliUpdateInfoEntry, cliUpdateCopyEntry, cliUpdateSeparator, sessionEntry]
+                        : [statusEntry, replyStyleEntry, sessionEntry]))
+                : (chat.asksAgain
+                    ? [statusEntry, askAgainEntry, sessionEntry]
+                    : [statusEntry, sessionEntry])
         }
 
         Item {
@@ -5246,6 +6682,7 @@ Item {
             // The dock comes after the panel, and a tip goes over it, short of the composer.
             z: tipShown ? 1 : 0
             tipOverhang: Math.max(0, (scopeBar.visible ? dockLayout.y + composerGroup.y + scopeBar.y
+                : quickActionChip.visible ? dockLayout.y + composerGroup.y + quickActionChip.y
                 : aiComposer.visible ? dockLayout.y + composerGroup.y + aiComposer.y : mainLayout.height) - y - height)
             onCopyRequested: message => chat.copyAnswer(message)
             onRateRequested: (message, value) => chat.rateAnswer(message, value)
@@ -5290,8 +6727,9 @@ Item {
             readonly property real composerMax: composerScroll.composerChromeHeight + 64
             readonly property real editStripTaken: editStrip.visible ? editStrip.implicitHeight + dockLayout.spacing : 0
             readonly property real scopeBarTaken: scopeBar.visible ? scopeBar.implicitHeight + composerGroup.spacing : 0
+            readonly property real quickChipTaken: quickActionChip.visible ? quickActionChip.implicitHeight + composerGroup.spacing : 0
             readonly property real statusStripTaken: (statusStrip.visible ? statusStrip.implicitHeight + dockLayout.spacing : 0)
-                + editStripTaken + scopeBarTaken
+                + editStripTaken + scopeBarTaken + quickChipTaken
 
             AiAttachmentStrip {
                 id: attachStrip
@@ -5539,7 +6977,7 @@ Item {
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
                 Layout.minimumHeight: 0
-                // Keep the scope bar tightly paired with the composer to preserve short-height room.
+                // Keep the stop row tightly paired with the composer to preserve short-height room.
                 spacing: aiTheme.wide ? 4 : 2
 
                 AiScopeBar {
@@ -5548,15 +6986,9 @@ Item {
                     Layout.minimumWidth: 0
                     Layout.preferredHeight: implicitHeight
                     theme: aiTheme
-                    panel: chat
-                    canOpen: chat.dockActive
-                    allowEscapeClose: !(chat.recordingActive || chat.recEndRequested)
                     showStopAction: chat.showDesktopStopText
                     stopEnabled: !chat.stopQueued
-                    visible: chat.desktop && aiComposer.visible && !chat.narrow
-                        && !(chat.troubleOnPage && chat.troubleLocks)
-                        && (!(editStrip.visible && dockLayout.room < 320) || chat.showDesktopStopText)
-                    onMenuRequested: menu => chat.closeMenus(menu)
+                    visible: chat.showDesktopStopText
                     onStopRequested: chat.requestStop()
                     onStopHiddenWithFocus: Qt.callLater(chat.restoreFocusFromStrip)
                     onVisibleChanged: {
@@ -5565,6 +6997,19 @@ Item {
                             Qt.callLater(chat.restoreFocusFromStrip)
                         }
                     }
+                }
+
+                AiQuickActionChip {
+                    id: quickActionChip
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    Layout.preferredHeight: implicitHeight
+                    theme: aiTheme
+                    action: chat.currentQuickAction
+                    visible: chat.quickActionChipVisible
+                    onTogglePinRequested: chat.toggleQuickActionPin()
+                    onRemoveRequested: chat.clearCurrentQuickAction()
+                    onHiddenWithFocus: Qt.callLater(chat.restoreFocusFromStrip)
                 }
 
                 Rectangle {
@@ -5643,6 +7088,9 @@ Item {
                     theme: aiTheme
                     panel: chat
                     anchorItem: modelChip
+                    desktop: chat.desktop
+                    modelGlyphFor: chat.modelGlyphName
+                    effortGlyphFor: chat.effortGlyphName
                     modelList: chat.modelList
                     effortList: chat.effortList
                     missingNotice: chat.phase === "choose" && chat.modelNotice === "missing"
@@ -5650,6 +7098,18 @@ Item {
                     onModelChosen: (value, name, isCurrent) => chat.chooseModel(value, name, isCurrent)
                     onEffortChosen: (value, name, isCurrent) => chat.chooseEffort(value, name, isCurrent)
                     onDefaultChosen: chat.chooseDefaultModel()
+                    onPointerChosen: chat.focusComposer()
+                }
+
+                AiEffortMenu {
+                    id: effortMenu
+                    onAboutToShow: chat.closeMenus(effortMenu)
+                    theme: aiTheme
+                    panel: chat
+                    anchorItem: effortChip
+                    effortList: chat.effortList
+                    effortGlyphFor: chat.effortGlyphName
+                    onEffortChosen: (value, name, isCurrent) => chat.chooseEffort(value, name, isCurrent)
                     onPointerChosen: chat.focusComposer()
                 }
 
@@ -5719,7 +7179,9 @@ Item {
                             onActiveFocusChanged: {
                                 if (activeFocus) {
                                     chat.closeModelMenu(false)
-                                    scopeBar.closePopup()
+                                    chat.closeEffortMenu(false)
+                                    chat.closeQuickActionMenu(false)
+                                    chat.closeReplyStyleMenu(false)
                                 }
                             }
                             function handleMentionKey(event) {
@@ -5753,6 +7215,87 @@ Item {
                                     return true
                                 }
                                 event.accepted = false
+                                return false
+                            }
+                            function handleArrowUndoRedo(event) {
+                                if ((event.key !== Qt.Key_Up && event.key !== Qt.Key_Down)
+                                        || event.modifiers !== Qt.NoModifier
+                                        || event.isAutoRepeat
+                                        || !chat.dockActive || chat.mentionOpen || chat.composing
+                                        || composer.readOnly || chat.composerReadOnly || !composer.enabled) {
+                                    return false
+                                }
+                                const curY = composer.cursorRectangle.y
+                                if (event.key === Qt.Key_Up) {
+                                    if (Math.abs(curY - composer.positionToRectangle(0).y) >= 1)
+                                        return false
+                                    if (chat.recallBrowsing) {
+                                        chat.stepRecall(1)
+                                        event.accepted = true
+                                        return true
+                                    }
+                                    if (composer.canUndo) {
+                                        composer.undo()
+                                        event.accepted = true
+                                        return true
+                                    }
+                                    if (chat.canRestoredUndo()) {
+                                        chat.restoredUndo()
+                                        event.accepted = true
+                                        return true
+                                    }
+                                    if (chat.enterRecall()) {
+                                        event.accepted = true
+                                        return true
+                                    }
+                                    return false
+                                }
+                                if (Math.abs(curY - composer.positionToRectangle(composer.length).y) >= 1)
+                                    return false
+                                if (chat.recallBrowsing) {
+                                    chat.stepRecall(-1)
+                                    event.accepted = true
+                                    return true
+                                }
+                                if (composer.canRedo) {
+                                    composer.redo()
+                                    event.accepted = true
+                                    return true
+                                }
+                                if (chat.canRestoredRedo()) {
+                                    chat.restoredRedo()
+                                    event.accepted = true
+                                    return true
+                                }
+                                return false
+                            }
+                            function handleShortcutUndoRedo(event) {
+                                if (!chat.dockActive || chat.composing
+                                        || composer.readOnly || chat.composerReadOnly || !composer.enabled) {
+                                    return false
+                                }
+                                const ctrlOnly = (event.modifiers & Qt.ControlModifier) !== 0
+                                    && (event.modifiers & Qt.AltModifier) === 0
+                                    && (event.modifiers & Qt.MetaModifier) === 0
+                                const isUndo = event.matches(StandardKey.Undo)
+                                    || (ctrlOnly && (event.modifiers & Qt.ShiftModifier) === 0 && event.key === Qt.Key_Z)
+                                const isRedo = !isUndo && (event.matches(StandardKey.Redo)
+                                    || (ctrlOnly && ((event.key === Qt.Key_Z && (event.modifiers & Qt.ShiftModifier) !== 0)
+                                        || (event.key === Qt.Key_Y && (event.modifiers & Qt.ShiftModifier) === 0))))
+                                if (isUndo) {
+                                    if (composer.canUndo || !chat.canRestoredUndo())
+                                        return false
+                                    chat.restoredUndo()
+                                    event.accepted = true
+                                    return true
+                                }
+                                if (isRedo) {
+                                    if (composer.canRedo || !chat.canRestoredRedo())
+                                        return false
+                                    chat.restoredRedo()
+                                    event.accepted = true
+                                    return true
+                                }
                                 return false
                             }
                             property var handleEnter: function (event) {
@@ -5808,8 +7351,16 @@ Item {
                                 }
                             }
                             onTextChanged: {
-                                if (!chat.draftReady || chat.disposed)
+                                if (!chat.draftReady || chat.disposed || chat.applyingRecall)
                                     return
+                                if (chat.recallBrowsing) {
+                                    // Starting or cancelling an IME preedit can fire textChanged with unchanged text.
+                                    if (text === chat.lastDraftText)
+                                        return
+                                    chat.clearRecall()
+                                }
+                                if (!chat.applyingRestoredHistory && !chat.resettingComposerHistory)
+                                    chat.onUserComposerTextChanged()
                                 if (chat.pendingEditResend && text !== chat.pendingEditResend.text)
                                     chat.disarmEditResend()
                                 chat.note = ""
@@ -5823,7 +7374,7 @@ Item {
                                 chat.updateMention()
                             }
                             onCursorPositionChanged: {
-                                if (!chat.draftReady || chat.disposed || chat.updatingAccess)
+                                if (!chat.draftReady || chat.disposed || chat.updatingAccess || chat.applyingRecall || chat.recallBrowsing)
                                     return
                                 chat.storeComposerDraft(composer.text, cursorPosition, true)
                                 chat.updateMention()
@@ -5857,6 +7408,10 @@ Item {
                             }
                             Keys.onPressed: event => {
                                 if (handleMentionKey(event))
+                                    return
+                                if (handleArrowUndoRedo(event))
+                                    return
+                                if (handleShortcutUndoRedo(event))
                                     return
                                 if (event.matches(StandardKey.Paste)
                                     || ((event.modifiers & Qt.ControlModifier)
@@ -5894,10 +7449,13 @@ Item {
                             && chat.canQueueMode && chat.hasComposerContent
                         readonly property bool hasBesideBtn: chat.canRecord || showStopBeside
                         readonly property real micRoom: hasBesideBtn ? aiTheme.control + toolGap : 0
-                        readonly property real availModelAndReview: Math.max(0, width - attachBtn.width
-                            - sendBtn.width - micRoom - 3 * toolGap)
-                        readonly property real reviewTakenW: desktopReviewLock.visible ? desktopReviewLock.width : reviewModeBox.width
-                        readonly property real maxModelW: Math.max(0, availModelAndReview - reviewTakenW)
+                        readonly property real reviewTakenW: reviewModeBox.visible ? reviewModeBox.width + toolGap : 0
+                        readonly property real effortTakenW: effortChip.visible ? effortChip.width + toolGap : 0
+                        readonly property real quickTakenW: quickActionBtn.visible ? quickActionBtn.width + toolGap : 0
+                        readonly property real desiredModelW: aiTheme.modelWidth + (hasBesideBtn ? 0 : aiTheme.control + toolGap)
+                        // Leaves room between attach, model, optional effort/quick/review, and right-side buttons.
+                        readonly property real maxModelW: Math.max(0, width - attachBtn.width
+                            - sendBtn.width - micRoom - 2 * toolGap - reviewTakenW - effortTakenW - quickTakenW)
                         onShowStopBesideChanged: {
                             if (!showStopBeside && chat.isShown
                                     && (chat.phase !== "streaming" || stopBesideBtn.hovered || sendBtn.hovered))
@@ -6041,9 +7599,13 @@ Item {
                                     verticalAlignment: Text.AlignVCenter
                                 }
                             }
-                            readonly property real effortW: chat.chipEffortText.length > 0 ? Math.ceil(modelEffortLabel.implicitWidth) : 0
+                            readonly property bool showModelIcon: chat.desktop && chat.phase !== "choose"
+                                && chat.chipFullModelText.length > 0
+                            readonly property int modelIconSize: aiTheme.small + 2
+                            readonly property real iconLeadW: showModelIcon ? (modelIconSize + 4) : 0
+                            readonly property real effortW: chat.showModelChipEffort ? Math.ceil(modelEffortLabel.implicitWidth) : 0
                             // The icon after the name, and at each side 3 px that the ring leaves free.
-                            readonly property real chrome: 2 * 3 + 4 + aiTheme.small
+                            readonly property real chrome: 2 * 3 + iconLeadW + 4 + aiTheme.small
                             // 40 px of the name shows about four letters, enough to tell the model.
                             readonly property real nameMinW: Math.min(Math.ceil(modelNameLabel.implicitWidth), 40)
                             // The effort goes first when the chip cannot keep that much of the name.
@@ -6052,8 +7614,7 @@ Item {
                             readonly property real nameMaxW: Math.max(0, width - chrome - shownEffortW)
                             x: attachBtn.x + attachBtn.width + toolsRow.toolGap
                             // Without a button beside Send its place goes to the name.
-                            width: Math.min(aiTheme.modelWidth + (toolsRow.hasBesideBtn ? 0 : aiTheme.control + toolsRow.toolGap),
-                                toolsRow.maxModelW)
+                            width: Math.min(toolsRow.desiredModelW, toolsRow.maxModelW)
                             height: aiTheme.control
                             implicitWidth: width
                             implicitHeight: height
@@ -6094,14 +7655,26 @@ Item {
                             }
                             contentItem: Item {
                                 id: modelChipContent
-                                readonly property real wordsW: modelNameLabel.width
+                                readonly property real wordsW: modelChip.iconLeadW + modelNameLabel.width
                                     + (modelChip.shownEffortW > 0 ? modelChip.shownEffortW : 0)
                                 readonly property real start: Math.max(3, (width - wordsW - 4 - aiTheme.small) / 2)
+
+                                AiGlyph {
+                                    objectName: "aiModelIcon"
+                                    visible: modelChip.showModelIcon
+                                    x: modelChipContent.start
+                                    y: Math.round((parent.height - height) / 2)
+                                    width: modelChip.modelIconSize
+                                    name: modelChip.showModelIcon
+                                        ? chat.modelGlyphName(chat.chipModelValue, chat.chipFullModelText)
+                                        : "modelDefault"
+                                    color: modelChip.chipColor
+                                }
 
                                 Text {
                                     id: modelNameLabel
                                     objectName: "aiModelName"
-                                    x: modelChipContent.start
+                                    x: modelChipContent.start + modelChip.iconLeadW
                                     width: Math.min(Math.ceil(implicitWidth), modelChip.nameMaxW)
                                     // Centred as the review mode is, so both round to the same pixel.
                                     height: parent.height
@@ -6119,7 +7692,7 @@ Item {
                                 Text {
                                     id: modelEffortLabel
                                     objectName: "aiModelEffort"
-                                    visible: chat.chipEffortText.length > 0 && modelChip.effortFits
+                                    visible: chat.showModelChipEffort && modelChip.effortFits
                                     x: modelNameLabel.x + Math.min(modelNameLabel.width, Math.ceil(modelNameLabel.contentWidth))
                                     height: parent.height
                                     verticalAlignment: Text.AlignVCenter
@@ -6172,6 +7745,387 @@ Item {
                                     openByKey(event)
                             }
                             onClicked: chat.activateModelChip()
+                        }
+
+                        C.ToolButton {
+                            id: effortChip
+                            objectName: "aiEffortChip"
+                            readonly property alias tip: effortTip
+                            property bool tipAway: false
+                            readonly property bool keyTip: visible && enabled && !showFull && visualFocus
+                                && (focusReason === Qt.TabFocusReason || focusReason === Qt.BacktabFocusReason)
+                            onKeyTipChanged: {
+                                effortTip.delay = keyTip ? 0 : 400
+                                effortTip.byKey = keyTip
+                            }
+                            onActiveFocusChanged: {
+                                if (activeFocus && (focusReason === Qt.TabFocusReason || focusReason === Qt.BacktabFocusReason))
+                                    tipAway = false
+                            }
+                            Connections {
+                                target: chat.pointerWatch
+                                function onHoveredChanged() {
+                                    if (!chat.pointerWatch.hovered)
+                                        effortChip.tipAway = false
+                                }
+                                function onMovedTo(where) {
+                                    if (!effortChip.contains(effortChip.mapFromItem(null, where.x, where.y)))
+                                        effortChip.tipAway = false
+                                }
+                            }
+                            hoverEnabled: true
+                            readonly property int effortIconSize: aiTheme.small + 2
+                            readonly property bool showEffortLock: chat.effortLocked
+                            readonly property color chipColor: showEffortLock ? aiTheme.disabled
+                                : effortMenu.opened ? aiTheme.accent : aiTheme.text
+                            // Reserve what the current model label actually needs so wide desktop keeps effort text beside quick actions.
+                            readonly property real reservedModelW: Math.min(toolsRow.desiredModelW,
+                                Math.max(aiTheme.wide ? 140 : 110, modelChip.chrome + modelChip.fullNameW))
+                            readonly property real freeForEffort: Math.max(0, toolsRow.width - attachBtn.width
+                                - sendBtn.width - toolsRow.micRoom - 3 * toolsRow.toolGap
+                                - toolsRow.reviewTakenW - toolsRow.quickTakenW - reservedModelW)
+                            FontMetrics {
+                                id: effortChipMetrics
+                                font: effortChip.font
+                            }
+                            T.ToolTip {
+                                id: effortTip
+                                objectName: "aiEffortTip"
+                                property bool byKey: false
+                                text: chat.effortTooltipText
+                                delay: 400
+                                closePolicy: T.Popup.NoAutoClose
+                                visible: effortChip.visible && effortChip.enabled && !chat.disposed && chat.isShown
+                                    && !chat.anyPopupOpen && !effortMenu.opened && !effortMenu.visible
+                                    && text.length > 0 && ((effortChip.hovered && !effortChip.tipAway) || byKey)
+                                x: {
+                                    if (!visible || !parent)
+                                        return 0
+                                    let at = 0
+                                    for (let item = parent; item && item !== chat; item = item.parent)
+                                        at += item.x
+                                    const centred = Math.round((parent.width - width) / 2)
+                                    return Math.max(Math.ceil(aiTheme.unit - at),
+                                        Math.min(centred, Math.floor(chat.width - aiTheme.unit - width - at)))
+                                }
+                                y: -height - aiTheme.unit
+                                width: Math.min(Math.ceil(effortTipText.implicitWidth) + leftPadding + rightPadding,
+                                    Math.max(0, chat.width - 2 * aiTheme.unit))
+                                height: Math.max(aiTheme.tip, effortTipText.implicitHeight + topPadding + bottomPadding)
+                                margins: 4
+                                topPadding: 5
+                                bottomPadding: 5
+                                leftPadding: 8
+                                rightPadding: 8
+                                background: Rectangle {
+                                    radius: aiTheme.button
+                                    color: aiTheme.text
+                                }
+                                contentItem: Text {
+                                    id: effortTipText
+                                    text: effortTip.text
+                                    textFormat: Text.PlainText
+                                    wrapMode: Text.Wrap
+                                    font.family: aiTheme.sansFamily
+                                    font.pixelSize: aiTheme.metaSize
+                                    font.weight: Font.Normal
+                                    color: aiTheme.panel
+                                    verticalAlignment: Text.AlignVCenter
+                                }
+                            }
+                            readonly property real effortFullW: 2 * 6 + effortIconSize + 4
+                                + Math.ceil(effortChipMetrics.advanceWidth(chat.chipEffortText)) + 4 + aiTheme.small
+                            readonly property bool showFull: !chat.narrow && chat.chipEffortText.length > 0
+                                && effortFullW <= freeForEffort
+                            visible: chat.showEffortChip
+                            enabled: chat.effortInteractive
+                            focusPolicy: chat.effortInteractive ? Qt.StrongFocus : Qt.NoFocus
+                            activeFocusOnTab: chat.effortInteractive
+                            x: modelChip.x + modelChip.width + toolsRow.toolGap
+                            width: !visible ? 0 : (showFull ? effortFullW : aiTheme.control)
+                            height: aiTheme.control
+                            implicitWidth: width
+                            implicitHeight: height
+                            padding: 0
+                            topPadding: 0
+                            bottomPadding: 0
+                            leftPadding: 0
+                            rightPadding: 0
+                            topInset: 0
+                            bottomInset: 0
+                            leftInset: 0
+                            rightInset: 0
+                            opacity: 1
+                            font.family: aiTheme.sansFamily
+                            font.pixelSize: aiTheme.metaSize
+                            font.weight: Font.Medium
+                            baselineOffset: effortChipLabel.visible ? effortChipLabel.y + effortChipLabel.baselineOffset : height / 2
+                            Accessible.name: chat.currentEffortChoice
+                                ? ("Mức suy luận: " + String(chat.currentEffortChoice.Name) + (chat.effortLocked ? ", đã khóa" : ""))
+                                : ("Mức suy luận" + (chat.effortLocked ? ", đã khóa" : ""))
+                            Accessible.description: chat.effortLocked ? chat.modelLockReason : ""
+                            Accessible.role: chat.effortLocked ? Accessible.Button : Accessible.ButtonMenu
+                            PointHandler {
+                                onActiveChanged: {
+                                    if (active) {
+                                        effortChip.tipAway = true
+                                        effortChip.focusReason = Qt.MouseFocusReason
+                                    }
+                                }
+                            }
+                            background: Rectangle {
+                                radius: aiTheme.button
+                                color: effortMenu.opened ? aiTheme.bubble
+                                    : effortChip.hovered && chat.effortInteractive ? aiTheme.hover : aiTheme.panel
+                                border.width: effortChip.visualFocus ? aiTheme.focus : 0
+                                border.color: aiTheme.accent
+                            }
+                            contentItem: Item {
+                                id: effortChipContent
+                                readonly property real innerW: effortChip.showFull
+                                    ? (effortChip.effortIconSize + 4 + Math.ceil(effortChipLabel.implicitWidth) + 4 + aiTheme.small)
+                                    : effortChip.effortIconSize
+                                readonly property real start: Math.max(effortChip.showFull ? 6 : 0, (width - innerW) / 2)
+
+                                AiGlyph {
+                                    objectName: "aiEffortIcon"
+                                    x: effortChipContent.start
+                                    y: Math.round((parent.height - height) / 2)
+                                    width: effortChip.effortIconSize
+                                    weight: 2.2
+                                    name: chat.currentEffortChoice
+                                        ? chat.effortGlyphName(chat.currentEffortChoice.Value, chat.currentEffortChoice.Name)
+                                        : "effortDefault"
+                                    color: effortChip.chipColor
+                                }
+
+                                Text {
+                                    id: effortChipLabel
+                                    visible: effortChip.showFull
+                                    x: effortChipContent.start + effortChip.effortIconSize + 4
+                                    width: Math.ceil(implicitWidth)
+                                    height: parent.height
+                                    verticalAlignment: Text.AlignVCenter
+                                    text: chat.chipEffortText
+                                    textFormat: Text.PlainText
+                                    maximumLineCount: 1
+                                    font: effortChip.font
+                                    lineHeightMode: Text.FixedHeight
+                                    lineHeight: aiTheme.metaLine
+                                    color: effortChip.chipColor
+                                }
+
+                                AiGlyph {
+                                    objectName: "aiEffortCaret"
+                                    visible: effortChip.showFull && !effortChip.showEffortLock
+                                    x: effortChipLabel.x + effortChipLabel.width + 4
+                                    y: Math.round((parent.height - height) / 2)
+                                    width: aiTheme.small
+                                    weight: 2.2
+                                    name: "caret"
+                                    color: effortChip.chipColor
+                                }
+
+                                AiGlyph {
+                                    objectName: "aiEffortLock"
+                                    visible: effortChip.showFull && effortChip.showEffortLock
+                                    x: effortChipLabel.x + effortChipLabel.width + 4
+                                    y: Math.round((parent.height - height) / 2)
+                                    width: aiTheme.small
+                                    weight: 2.2
+                                    name: "lock"
+                                    color: effortChip.chipColor
+                                }
+                            }
+                            function openByKey(event) {
+                                event.accepted = true
+                                if (hovered)
+                                    tipAway = true
+                                focusReason = Qt.ShortcutFocusReason
+                                chat.activateEffortChip()
+                            }
+                            Keys.onReturnPressed: event => openByKey(event)
+                            Keys.onEnterPressed: event => openByKey(event)
+                            Keys.onSpacePressed: event => openByKey(event)
+                            Keys.onDownPressed: event => {
+                                if (event.modifiers & Qt.AltModifier)
+                                    openByKey(event)
+                            }
+                            onClicked: chat.activateEffortChip()
+                        }
+
+                        C.ToolButton {
+                            id: quickActionBtn
+                            objectName: "aiQuickActionBtn"
+                            hoverEnabled: true
+                            property bool disabledHovered: false
+                            Connections {
+                                target: chat.pointerWatch
+                                enabled: quickActionBtn.visible && chat.editingActive && !chat.disposed && chat.isShown
+                                function onHoveredChanged() {
+                                    if (!chat.pointerWatch.hovered)
+                                        quickActionBtn.disabledHovered = false
+                                }
+                                function onMovedTo(where) {
+                                    quickActionBtn.disabledHovered = quickActionBtn.contains(
+                                        quickActionBtn.mapFromItem(null, where.x, where.y))
+                                }
+                            }
+                            onEnabledChanged: if (enabled) disabledHovered = false
+                            onVisibleChanged: if (!visible) disabledHovered = false
+                            T.ToolTip {
+                                id: quickActionBtnTip
+                                objectName: "aiQuickActionBtnTip"
+                                text: "Không áp dụng tác vụ nhanh khi đang sửa tin nhắn."
+                                delay: 300
+                                closePolicy: T.Popup.NoAutoClose
+                                visible: quickActionBtn.visible && chat.editingActive && !chat.disposed
+                                    && chat.isShown && !chat.anyPopupOpen && quickActionBtn.disabledHovered
+                                x: {
+                                    if (!visible || !parent)
+                                        return 0
+                                    let at = 0
+                                    for (let item = parent; item && item !== chat; item = item.parent)
+                                        at += item.x
+                                    const centred = Math.round((parent.width - width) / 2)
+                                    return Math.max(Math.ceil(aiTheme.unit - at),
+                                        Math.min(centred, Math.floor(chat.width - aiTheme.unit - width - at)))
+                                }
+                                y: -height - aiTheme.unit
+                                width: Math.min(Math.ceil(quickBtnTipText.implicitWidth) + leftPadding + rightPadding,
+                                    Math.max(0, chat.width - 2 * aiTheme.unit))
+                                height: Math.max(aiTheme.tip, quickBtnTipText.implicitHeight + topPadding + bottomPadding)
+                                margins: 4
+                                topPadding: 5
+                                bottomPadding: 5
+                                leftPadding: 8
+                                rightPadding: 8
+                                background: Rectangle {
+                                    radius: aiTheme.button
+                                    color: aiTheme.text
+                                }
+                                contentItem: Text {
+                                    id: quickBtnTipText
+                                    text: quickActionBtnTip.text
+                                    textFormat: Text.PlainText
+                                    wrapMode: Text.Wrap
+                                    font.family: aiTheme.sansFamily
+                                    font.pixelSize: aiTheme.metaSize
+                                    font.weight: Font.Normal
+                                    color: aiTheme.panel
+                                    verticalAlignment: Text.AlignVCenter
+                                }
+                            }
+                            readonly property int quickIconSize: aiTheme.small + 2
+                            readonly property color ink: !enabled ? aiTheme.disabled
+                                : quickActionMenu.opened || chat.currentQuickAction !== null ? aiTheme.accent : aiTheme.text
+                            FontMetrics {
+                                id: quickActionMetrics
+                                font: quickActionBtn.font
+                            }
+                            readonly property real quickFullW: 2 * 6 + quickIconSize + 4
+                                + Math.ceil(quickActionMetrics.advanceWidth("Tác vụ"))
+                            readonly property real freeForQuick: Math.max(0, toolsRow.width - attachBtn.width
+                                - sendBtn.width - toolsRow.micRoom
+                                - (effortChip.visible ? aiTheme.control + 4 * toolsRow.toolGap : 3 * toolsRow.toolGap)
+                                - toolsRow.reviewTakenW - 120)
+                            readonly property bool showFull: !chat.compact && !chat.narrow && aiTheme.wide
+                                && quickFullW <= freeForQuick
+                            visible: chat.desktop
+                            enabled: chat.quickActionInteractive
+                            focusPolicy: enabled ? Qt.StrongFocus : Qt.NoFocus
+                            activeFocusOnTab: enabled
+                            x: effortChip.visible
+                                ? (effortChip.x + effortChip.width + toolsRow.toolGap)
+                                : (modelChip.x + modelChip.width + toolsRow.toolGap)
+                            width: !visible ? 0 : (showFull ? quickFullW : aiTheme.control)
+                            height: aiTheme.control
+                            implicitWidth: width
+                            implicitHeight: height
+                            padding: 0
+                            topPadding: 0
+                            bottomPadding: 0
+                            leftPadding: 0
+                            rightPadding: 0
+                            topInset: 0
+                            bottomInset: 0
+                            leftInset: 0
+                            rightInset: 0
+                            opacity: 1
+                            font.family: aiTheme.sansFamily
+                            font.pixelSize: aiTheme.metaSize
+                            font.weight: Font.Medium
+                            Accessible.name: chat.editingActive
+                                ? "Tác vụ (không khả dụng khi đang sửa tin)"
+                                : chat.currentQuickAction
+                                    ? ("Tác vụ: " + String(chat.currentQuickAction.label))
+                                    : "Tác vụ"
+                            Accessible.description: chat.editingActive
+                                ? "Không áp dụng tác vụ nhanh khi đang sửa tin nhắn."
+                                : (chat.currentQuickAction ? String(chat.currentQuickAction.prompt) : "")
+                            Accessible.role: Accessible.ButtonMenu
+                            PointHandler {
+                                onActiveChanged: {
+                                    if (active) {
+                                        quickActionBtn.focusReason = Qt.MouseFocusReason
+                                        if (!chat.swapGuardFullRow)
+                                            swapGuardTimer.stop()
+                                    }
+                                }
+                            }
+                            background: Rectangle {
+                                radius: aiTheme.button
+                                color: !quickActionBtn.enabled ? aiTheme.panel
+                                    : quickActionMenu.opened || chat.currentQuickAction !== null ? aiTheme.bubble
+                                    : quickActionBtn.hovered ? aiTheme.hover : aiTheme.panel
+                                border.width: quickActionBtn.visualFocus ? aiTheme.focus : 0
+                                border.color: aiTheme.accent
+                            }
+                            contentItem: Item {
+                                readonly property real innerW: quickActionBtn.showFull
+                                    ? (quickActionBtn.quickIconSize + 4 + Math.ceil(quickActionLabel.implicitWidth))
+                                    : quickActionBtn.quickIconSize
+                                readonly property real start: Math.max(quickActionBtn.showFull ? 6 : 0, (width - innerW) / 2)
+
+                                AiGlyph {
+                                    objectName: "aiQuickActionIcon"
+                                    x: parent.start
+                                    y: Math.round((parent.height - height) / 2)
+                                    width: quickActionBtn.quickIconSize
+                                    weight: 2.0
+                                    name: "bolt"
+                                    color: quickActionBtn.ink
+                                }
+
+                                Text {
+                                    id: quickActionLabel
+                                    visible: quickActionBtn.showFull
+                                    x: parent.start + quickActionBtn.quickIconSize + 4
+                                    width: Math.ceil(implicitWidth)
+                                    height: parent.height
+                                    verticalAlignment: Text.AlignVCenter
+                                    text: "Tác vụ"
+                                    textFormat: Text.PlainText
+                                    maximumLineCount: 1
+                                    font: quickActionBtn.font
+                                    lineHeightMode: Text.FixedHeight
+                                    lineHeight: aiTheme.metaLine
+                                    color: quickActionBtn.ink
+                                }
+                            }
+                            function openByKey(event) {
+                                event.accepted = true
+                                focusReason = Qt.ShortcutFocusReason
+                                chat.activateQuickActionBtn()
+                            }
+                            Keys.onReturnPressed: event => openByKey(event)
+                            Keys.onEnterPressed: event => openByKey(event)
+                            Keys.onSpacePressed: event => openByKey(event)
+                            Keys.onDownPressed: event => {
+                                if (event.modifiers & Qt.AltModifier)
+                                    openByKey(event)
+                            }
+                            onClicked: chat.activateQuickActionBtn()
                         }
 
                         C.ComboBox {
@@ -6319,89 +8273,6 @@ Item {
                                     return
                                 }
                                 chat.autoDemo = index === 1
-                            }
-                        }
-
-                        T.Control {
-                            id: desktopReviewLock
-                            objectName: "aiDesktopReviewLock"
-                            readonly property string fullLabel: "Auto / Ask Review"
-                            readonly property string compactLabel: "Auto / Ask"
-                            readonly property int padX: 6
-                            readonly property int innerGap: 4
-                            readonly property real chromeW: 2 * padX + aiTheme.small + innerGap + 2
-                            readonly property real fullW: chromeW + Math.ceil(desktopReviewMetrics.advanceWidth(fullLabel))
-                            readonly property real compactW: chromeW + Math.ceil(desktopReviewMetrics.advanceWidth(compactLabel))
-                            // Keep the full dual-choice label whenever the model chip still gets comfortable width.
-                            readonly property bool useFull: toolsRow.availModelAndReview >= fullW + 110
-                            readonly property string labelText: useFull ? fullLabel : compactLabel
-                            visible: chat.desktop && !(chat.transportEnabled && chat.phase === "offline")
-                                && !chat.narrow && toolsRow.availModelAndReview >= compactW
-                            enabled: false
-                            hoverEnabled: false
-                            focus: false
-                            focusPolicy: Qt.NoFocus
-                            activeFocusOnTab: false
-                            opacity: 1
-                            Accessible.ignored: !visible
-                            Accessible.role: Accessible.StaticText
-                            Accessible.name: "Auto / Ask Review, đã khóa"
-                            Accessible.description: "Auto và Ask Review chưa khả dụng trên desktop. Chat đang cách ly và Agent đang tắt nên không thể chọn hoặc bật chế độ duyệt."
-                            font.family: aiTheme.sansFamily
-                            font.pixelSize: aiTheme.metaSize
-                            font.weight: Font.Medium
-                            x: modelChip.x + modelChip.width + toolsRow.toolGap
-                            width: visible ? (useFull ? fullW : compactW) : 0
-                            height: aiTheme.control
-                            implicitWidth: width
-                            implicitHeight: height
-                            padding: 0
-                            topPadding: 0
-                            bottomPadding: 0
-                            leftPadding: 0
-                            rightPadding: 0
-                            topInset: 0
-                            bottomInset: 0
-                            leftInset: 0
-                            rightInset: 0
-
-                            FontMetrics {
-                                id: desktopReviewMetrics
-                                font: desktopReviewLock.font
-                            }
-
-                            background: Rectangle {
-                                radius: aiTheme.button
-                                color: aiTheme.panel
-                                border.width: aiTheme.line
-                                border.color: aiTheme.hairline
-                            }
-
-                            contentItem: Item {
-                                Row {
-                                    anchors.centerIn: parent
-                                    spacing: desktopReviewLock.innerGap
-
-                                    AiGlyph {
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        width: aiTheme.small
-                                        height: aiTheme.small
-                                        weight: 2.2
-                                        name: "lock"
-                                        color: aiTheme.disabled
-                                    }
-
-                                    Text {
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        text: desktopReviewLock.labelText
-                                        textFormat: Text.PlainText
-                                        maximumLineCount: 1
-                                        font: desktopReviewLock.font
-                                        lineHeightMode: Text.FixedHeight
-                                        lineHeight: aiTheme.metaLine
-                                        color: aiTheme.disabled
-                                    }
-                                }
                             }
                         }
 
@@ -6597,25 +8468,82 @@ Item {
                 }
 
                 // The second click of a double click must not land on the other row.
-                // It only swallows: keys pass, and nothing looks disabled.
+                // Guard the whole row on recording swaps, and only the right-side action buttons on Send/Stop/Mic swaps.
                 MouseArea {
+                    id: aiSwapGuard
                     objectName: "aiSwapGuard"
-                    anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.bottom: composerInner.bottom
+                    width: chat.swapGuardFullRow
+                        ? parent.width
+                        : Math.min(parent.width, 2 * aiTheme.control + toolsRow.toolGap + aiTheme.inset)
                     height: toolsRow.implicitHeight
                     z: 1
                     enabled: swapGuardTimer.running
                     acceptedButtons: Qt.AllButtons
 
+                    // Disarm only once the pointer moves clearly away from the swapped action buttons.
+                    Connections {
+                        target: chat.pointerWatch
+                        function onMovedTo(where) {
+                            if (swapGuardTimer.running && !chat.swapGuardFullRow) {
+                                const local = aiSwapGuard.mapFromItem(null, where.x, where.y)
+                                const pad = 12
+                                if (local.x < -pad || local.y < -pad
+                                        || local.x > aiSwapGuard.width + pad || local.y > aiSwapGuard.height + pad)
+                                    swapGuardTimer.stop()
+                            }
+                        }
+                    }
+
                     Timer {
                         id: swapGuardTimer
                         interval: Qt.styleHints.mouseDoubleClickInterval
+                        onTriggered: chat.swapGuardFullRow = false
                     }
                 }
                 }
             }
         }
+    }
+
+    property bool swapGuardFullRow: false
+
+    // Keep outside aiComposer so tests/walkers searching aiComposer for the composer TextArea never hit promptInput.
+    AiQuickActionMenu {
+        id: quickActionMenu
+        onAboutToShow: chat.closeMenus(quickActionMenu)
+        theme: aiTheme
+        panel: chat
+        anchorItem: quickActionBtn
+        customTemplates: chat.quickTemplates
+        selectedAction: chat.currentQuickAction
+        listLoaded: chat.quickListLoaded
+        listLoading: chat.quickListLoading
+        listError: chat.quickListError
+        saving: chat.quickSaving
+        saveError: chat.quickSaveError
+        onActionChosen: entry => chat.selectQuickAction(entry)
+        onSaveListRequested: (templates, meta) => chat.saveQuickActionsList(templates, meta)
+        onRetryListRequested: chat.loadQuickActions()
+        onPointerChosen: chat.focusComposer()
+    }
+
+    AiReplyStyleMenu {
+        id: replyStyleMenu
+        onAboutToShow: chat.closeMenus(replyStyleMenu)
+        theme: aiTheme
+        panel: chat
+        anchorItem: headerRow.settingsButton
+        above: false
+        currentStyle: chat.currentReplyStyle
+        loading: chat.replyStyleLoading
+        loadError: chat.replyStyleLoadError
+        saving: chat.replyStyleSaving
+        saveError: chat.replyStyleSaveError
+        onStyleChosen: style => chat.saveReplyStyle(style)
+        onRetryLoadRequested: chat.loadReplyStyle(chat.viewedChat)
+        onFormCancelled: chat.replyStyleSaveError = ""
     }
 
     Loader {

@@ -42,11 +42,23 @@ sed -i '/function isTabEnabled(tabId) {/a\        if (tabId === "ai") return tru
 need main.qml "$enabled" isTabEnabled
 
 # "Mở" of the helper's notification opens the Island at the AI tab.
-opener='    AiOpener { shown: root.activeTab === "ai" && (morphOverlay.isExpanded || (root.inPanel ? root.expanded : root.previewPopupOpen)); onOpenRequested: root.openTab("ai") }'
+opener='    AiOpener { id: aiOpener; shown: root.activeTab === "ai" && (morphOverlay.isExpanded || (root.inPanel ? root.expanded : root.previewPopupOpen)); onOpenRequested: root.openTab("ai") }'
 absent main.qml 'AiOpener {' AiOpener
 once main.qml '^    IslandMorphWindow {$' AiOpener
 sed -i "/^    IslandMorphWindow {$/i\\$opener" "$work/main.qml"
 need main.qml "$opener" AiOpener
+
+# Wire AI busy state into both panel and preview compact pills.
+panel_busy='        aiBusy: aiOpener.busy'
+preview_busy='                            aiBusy: aiOpener.busy'
+! grep -Fxq -- "$panel_busy" "$work/main.qml" || fail "failed to patch compact aiBusy in $ui/main.qml: already patched"
+! grep -Fxq -- "$preview_busy" "$work/main.qml" || fail "failed to patch preview aiBusy in $ui/main.qml: already patched"
+once main.qml '^    compactRepresentation: IslandCompact {$' 'compact aiBusy'
+once main.qml '^                        IslandCompact {$' 'preview aiBusy'
+sed -i '/^    compactRepresentation: IslandCompact {$/a\        aiBusy: aiOpener.busy' "$work/main.qml"
+sed -i '/^                        IslandCompact {$/a\                            aiBusy: aiOpener.busy' "$work/main.qml"
+grep -Fxq -- "$panel_busy" "$work/main.qml" || fail "failed to patch compact aiBusy in $ui/main.qml"
+grep -Fxq -- "$preview_busy" "$work/main.qml" || fail "failed to patch preview aiBusy in $ui/main.qml"
 
 for item in IslandPopup IslandMorphWindow; do
     scope=popupRoot

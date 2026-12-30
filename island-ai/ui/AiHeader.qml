@@ -17,6 +17,7 @@ Item {
     property bool historyMenuOpen: false
     property bool newEnabled: false
     property bool settingsVisible: true
+    property bool cliUpdateAvailable: false
     property bool historyEnabled: true
     property bool scrolled: false
     property alias settingsMenu: settings
@@ -411,6 +412,20 @@ Item {
         Accessible.role: Accessible.ButtonMenu
         Keys.onDownPressed: if (!settings.opened) { byKey(); settings.openAt(gear) }
         onClicked: settings.opened ? settings.close() : settings.openAt(gear)
+
+            Rectangle {
+                objectName: "aiCliUpdateDot"
+                visible: header.cliUpdateAvailable && gear.visible
+                width: 7
+                height: 7
+                radius: width / 2
+                anchors.top: parent.top
+                anchors.right: parent.right
+                anchors.topMargin: 4
+                anchors.rightMargin: 4
+                color: header.theme.accent
+                z: 2
+            }
 
             AiMenu {
                 id: settings

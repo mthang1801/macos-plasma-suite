@@ -88,6 +88,7 @@ func (t *Broker) disconnect() (string, *dbus.Error) {
 		return "", busError("Ended")
 	}
 	d.off = true // from here on nothing starts and nothing is read
+	t.syncCompactBusyLocked()
 	s := t.sup
 	s.wanted = false
 	if lt := t.live; lt != nil {

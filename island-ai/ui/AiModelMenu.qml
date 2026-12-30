@@ -7,6 +7,10 @@ AiPopup {
 
     property var modelList: []
     property var effortList: []
+    property bool desktop: false
+    property var modelGlyphFor: null
+    property var effortGlyphFor: null
+    readonly property int effortIconSize: 14
     property bool missingNotice: false
     // Said here too: the menu lies over the dock's notice.
     property string failedNotice: ""
@@ -32,7 +36,7 @@ AiPopup {
     readonly property real statusHeight: warningText.length === 0 ? 0 : Math.max(30, warning.implicitHeight + 8)
     readonly property real effortGap: 4
     readonly property real resetGap: 8
-    readonly property var effortLayout: computeEffortRows(effortList, innerWidth)
+    readonly property var effortLayout: computeEffortRows(effortList, innerWidth, desktop)
     readonly property var effortRows: effortLayout.rows
     readonly property var flatEfforts: effortLayout.flat
     readonly property real effortsHeight: effortRows.length === 0
@@ -58,7 +62,7 @@ AiPopup {
     }
 
     // Four equal columns, as drawn; a longer name takes more than one.
-    function computeEffortRows(list, rowWidth) {
+    function computeEffortRows(list, rowWidth, showIcons) {
         if (!Array.isArray(list) || list.length === 0 || rowWidth <= 0)
             return { rows: [], flat: [] }
         const gap = popup.effortGap
@@ -70,7 +74,7 @@ AiPopup {
             const raw = list[i] || {}
             const name = String(raw.Name !== undefined ? raw.Name : "")
             // Room for the check mark in every cell, so that choosing one moves nothing.
-            const natural = Math.ceil(effortMetrics.advanceWidth(name)) + 20
+            const natural = Math.ceil(effortMetrics.advanceWidth(name)) + 20 + (showIcons ? (popup.effortIconSize + 4) : 0)
             const span = Math.max(1, Math.min(4, Math.ceil((natural + gap) / (column + gap))))
             if (used + span > 4) {
                 rows.push([])
@@ -461,6 +465,18 @@ AiPopup {
                     anchors.rightMargin: 8
                     spacing: 8
 
+                    AiGlyph {
+                        objectName: "aiModelIcon"
+                        visible: popup.desktop
+                        Layout.preferredWidth: popup.theme.icon
+                        Layout.preferredHeight: popup.theme.icon
+                        Layout.alignment: Qt.AlignVCenter
+                        width: popup.theme.icon
+                        name: rowRect.modelData && popup.modelGlyphFor
+                            ? popup.modelGlyphFor(rowRect.modelData.Value, rowRect.modelData.Name) : "modelDefault"
+                        color: rowRect.isCurrent ? popup.theme.accent : popup.theme.text
+                    }
+
                     Text {
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
@@ -586,9 +602,21 @@ AiPopup {
                         width: popup.theme.icon
                         color: popup.theme.accent
                     }
+                    AiGlyph {
+                        objectName: "aiEffortIcon"
+                        anchors.verticalCenter: parent.verticalCenter
+                        visible: popup.desktop
+                        width: popup.effortIconSize
+                        weight: 2.2
+                        name: popup.effortGlyphFor
+                            ? popup.effortGlyphFor(cellRect.modelData.value, cellRect.modelData.name) : "effortDefault"
+                        color: cellRect.isCurrent ? popup.theme.accent : popup.theme.text
+                    }
                     Text {
                         objectName: "aiEffortName"
-                        width: Math.min(implicitWidth, cellRect.width - (cellRect.isCurrent ? popup.theme.icon + 4 : 0))
+                        width: Math.min(implicitWidth, Math.max(0, cellRect.width
+                            - (cellRect.isCurrent ? popup.theme.icon + 4 : 0)
+                            - (popup.desktop ? popup.effortIconSize + 4 : 0)))
                         text: cellRect.modelData.name
                         textFormat: Text.PlainText
                         elide: Text.ElideRight

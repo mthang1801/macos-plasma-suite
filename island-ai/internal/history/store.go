@@ -75,6 +75,7 @@ type Message struct {
 	At     time.Time // UTC. For an answer: when it ended
 	Millis int64     // answers: how long it took
 	Status string    // answers: done, empty, stopped, interrupted, limit (too long)
+	Model  string    // answers: safe confirmed model ID from the turn
 	Rating string    // answers: "", up, down
 	Edited bool      // questions replaced by a later one
 	Unsent bool      // closing record of an edit the worker never received
@@ -152,7 +153,8 @@ type Store struct {
 	dirty   bool            // the index on disk is out of date
 	closed  bool
 	locked  bool
-	saved   bool // the lock is on disk
+	saved   bool     // the lock is on disk
+	deleted []string // active-profile IDs removed by the latest Delete, DeleteAll, or Purge
 }
 
 // Open takes the unlocked profile below dir, or creates one.
@@ -415,6 +417,7 @@ func (s *Store) Close() error {
 		s.saveIndex(false) // only a cache
 	}
 	s.closed = true
+	s.deleted = nil
 	s.release()
 	return nil
 }
@@ -760,6 +763,7 @@ func (s *Store) Rate(chat string, msg int, value string) error {
 func (s *Store) Delete(chats []string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.deleted = nil
 	if err := s.ready(); err != nil {
 		return err
 	}
@@ -770,6 +774,7 @@ func (s *Store) Delete(chats []string) error {
 func (s *Store) DeleteAll() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.deleted = nil
 	if err := s.ready(); err != nil {
 		return err
 	}
@@ -781,6 +786,7 @@ func (s *Store) DeleteAll() error {
 func (s *Store) Purge(chats []string, all bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.deleted = nil
 	if s.closed {
 		return ErrInvalid
 	}
@@ -788,6 +794,16 @@ func (s *Store) Purge(chats []string, all bool) error {
 		return s.removeAll()
 	}
 	return s.remove(chats)
+}
+
+// TakeDeleted returns and clears the active-profile conversation IDs removed by
+// the latest Delete, DeleteAll, or Purge call.
+func (s *Store) TakeDeleted() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ids := s.deleted
+	s.deleted = nil
+	return ids
 }
 
 func (s *Store) removeAll() error {
@@ -809,21 +825,28 @@ func (s *Store) removeAll() error {
 
 func (s *Store) remove(chats []string) error {
 	var errs []error
+	var removed []string
 	for _, id := range chats {
 		if !validID(id) {
 			errs = append(errs, ErrInvalid)
 			continue
 		}
-		if err := unix.Unlinkat(int(s.chats.Fd()), id+chatSuffix, 0); err != nil && !errors.Is(err, unix.ENOENT) {
+		err := unix.Unlinkat(int(s.chats.Fd()), id+chatSuffix, 0)
+		if err != nil && !errors.Is(err, unix.ENOENT) {
 			errs = append(errs, wrap(err))
 			continue
 		}
-		if e := s.entries[id]; e != nil {
+		e := s.entries[id]
+		if e != nil {
 			s.used -= e.Size
 			delete(s.entries, id)
 		}
 		delete(s.running, id)
+		if err == nil || (e != nil && !e.unsafe) {
+			removed = append(removed, id)
+		}
 	}
+	s.deleted = removed
 	if err := s.io.sync(s.chats); err != nil {
 		errs = append(errs, wrap(err))
 	}
@@ -1100,11 +1123,13 @@ func parse(src io.Reader, messages bool) (*conversation, error) {
 	r := bufio.NewReaderSize(src, 32<<10)
 	var buf []byte
 	var asked time.Time
+	var openModel string
 	newMark := -1
 	interrupted := func() {
 		if messages && c.question != 0 {
-			c.msgs = append(c.msgs, Message{ID: c.question + 1, Role: "assistant", Status: "interrupted", At: asked})
+			c.msgs = append(c.msgs, Message{ID: c.question + 1, Role: "assistant", Status: "interrupted", At: asked, Model: openModel})
 		}
+		openModel = ""
 	}
 	// The date of a conversation never goes back, whatever the clock did.
 	touch := func(at time.Time) {
@@ -1149,6 +1174,7 @@ func parse(src io.Reader, messages bool) (*conversation, error) {
 			c.question, asked = v.Seq, v.At.UTC()
 			c.seq = max(c.seq, v.Seq+1)
 			c.model, c.effort = v.Model, v.Effort
+			openModel = safeModelID(v.Model)
 			touch(asked)
 			newMark = -1
 			if messages && v.Edits > 0 {
@@ -1168,11 +1194,12 @@ func parse(src io.Reader, messages bool) (*conversation, error) {
 			if v.Unsent && newMark >= 0 && reserved {
 				c.msgs[newMark].Edited = false
 			}
-			c.question = 0
+			model := openModel
+			c.question, openModel = 0, ""
 			touch(v.At.UTC())
 			if messages {
 				c.answers[v.Seq] = len(c.msgs)
-				c.msgs = append(c.msgs, Message{ID: v.Seq, Role: "assistant", Text: v.Text, Items: v.Items, At: v.At.UTC(), Millis: v.Millis, Status: v.Status, Unsent: v.Unsent})
+				c.msgs = append(c.msgs, Message{ID: v.Seq, Role: "assistant", Text: v.Text, Items: v.Items, At: v.At.UTC(), Millis: v.Millis, Status: v.Status, Model: model, Unsent: v.Unsent})
 			}
 		case "rate":
 			if i, ok := c.answers[v.Msg]; ok {
@@ -1369,4 +1396,27 @@ func validItems(items []Item) bool {
 		}
 	}
 	return true
+}
+
+// safeModelID echoes only bounded ASCII IDs from supported model families.
+func safeModelID(s string) string {
+	if len(s) == 0 || len(s) > 128 || !utf8.ValidString(s) || strings.HasSuffix(s, "-") {
+		return ""
+	}
+	for _, r := range s {
+		ok := (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') ||
+			(r >= '0' && r <= '9') || r == '.' || r == '_' || r == '-'
+		if !ok {
+			return ""
+		}
+	}
+	if strings.HasPrefix(s, "gemini-") && len(s) > len("gemini-") {
+		return s
+	}
+	for _, family := range []string{"claude-sonnet", "claude-opus"} {
+		if s == family || (strings.HasPrefix(s, family+"-") && len(s) > len(family)+1) {
+			return s
+		}
+	}
+	return ""
 }

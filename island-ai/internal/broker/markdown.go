@@ -21,7 +21,11 @@ const (
 func (t *Broker) finishReply() {
 	text := t.panel.previewText()
 	if text != "" {
+		from := len(t.panel.blocks)
 		t.panel.appendAssistantMarkdown(text)
+		if model := safeAnswerModel(t.view.Model); model != "" && len(t.panel.blocks) > from && t.panel.blocks[from].Role == "assistant" {
+			t.panel.blocks[from].Model = model
+		}
 		t.noteLocked(text)
 	}
 	t.panel.takePreview()

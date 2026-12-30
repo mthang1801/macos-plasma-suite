@@ -61,10 +61,10 @@ type ModelState struct {
 	ended         <-chan struct{} // closed once the CLI in use has ended; nil: unknown
 }
 
-// Preferred is the state for a remembered choice. What is not a safe Gemini
+// Preferred is the state for a remembered choice. What is not a supported model
 // value is left out.
 func Preferred(model, effort string) ModelState {
-	if !strings.HasPrefix(model, "gemini-") || !SafeModelValue(model) {
+	if !acp.IsSupportedModel(model) {
 		return ModelState{}
 	}
 	if !SafeModelValue(effort) {
@@ -610,7 +610,7 @@ func handleModelSwitch(ctx context.Context, out *json.Encoder, client Prompter, 
 		return err
 	}
 	cm := CurrentChoice(ms.Models())
-	if cm == "" || !strings.HasPrefix(cm, "gemini-") {
+	if !acp.IsSupportedModel(cm) {
 		state.NeedModel = true
 		if cerr := emitCatalog(out, ms); cerr != nil {
 			return cerr
@@ -655,7 +655,7 @@ func applyModel(ctx context.Context, c modelApplier, state *ModelState) (chooseR
 		}
 	}
 	cm := CurrentChoice(c.Models())
-	if chooseReason == "" && (cm == "" || !strings.HasPrefix(cm, "gemini-")) {
+	if chooseReason == "" && !acp.IsSupportedModel(cm) {
 		chooseReason = "missing"
 	}
 	return chooseReason, nil

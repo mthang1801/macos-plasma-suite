@@ -7,6 +7,7 @@ AiChatLoader.qml
 AiConfirmAction.qml
 AiDeleteAll.qml
 AiDraft.js
+AiEffortMenu.qml
 AiExport.js
 AiExportStrip.qml
 AiExporter.qml
@@ -26,7 +27,12 @@ AiOpen.js
 AiOpener.qml
 AiPointer.qml
 AiPopup.qml
+AiQuickAction.js
+AiQuickActionChip.qml
+AiQuickActionMenu.qml
 AiRecorder.qml
+AiReplyStyle.js
+AiReplyStyleMenu.qml
 AiScopeBar.qml
 AiScrollBody.qml
 AiScrollThumb.qml

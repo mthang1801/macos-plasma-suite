@@ -333,6 +333,10 @@ Item {
                 Model: opts.model !== undefined ? opts.model : "gemini-4-hydrogen",
                 Used: opts.used !== undefined ? opts.used : 0
             }
+            if (opts.desktop !== undefined)
+                o.Desktop = Boolean(opts.desktop)
+            if (opts.lazy !== undefined)
+                o.Lazy = Boolean(opts.lazy)
             if (opts.items !== undefined)
                 o.Items = opts.items
             if (opts.models !== undefined)
@@ -1379,6 +1383,282 @@ Item {
             wait(50)
             if (overlay)
                 compare(overlay.children.filter(c => c.visible).length, 0, "no visible overlay child may leak on destroy")
+        }
+
+        function familyModels(cur) {
+            return [["gemini-4-hydrogen", "Gemini 4 Hydrogen"], ["claude-sonnet-4-6", "Claude Sonnet 4.6"],
+                ["orchestrator-neon", "Orchestrator (Neon)"], ["custom-local-model", "Custom Model"]]
+                .map(m => ({ Value: m[0], Name: m[1], Current: cur === m[0] }))
+        }
+        function fourEfforts(cur) {
+            return [["low", "Low"], ["medium", "Medium"], ["high", "High"], ["xhigh", "Extra"]]
+                .map(e => ({ Value: e[0], Name: e[1], Current: cur === e[0] }))
+        }
+        function loadDesktopChat(models, efforts) {
+            failOnWarning(/TypeError|ReferenceError|Binding loop|Cannot read|Cannot assign/)
+            scene.holdReplies = true; host.width = 600
+            const chat = loadChat(472, false)
+            chat.transportEnabled = true; activateWindow()
+            const cur = models.find(m => m.Current)
+            applyReply(chat, { desktop: true, state: "ready", model: cur ? cur.Value : "", models: models, efforts: efforts })
+            return chat
+        }
+        function glyphPathOf(icon, label) {
+            verify(icon !== null && icon.visible && icon.width > 0 && icon.height > 0, label + " must be visible")
+            const p = icon.paths && icon.paths[icon.name]
+            verify(typeof p === "string" && p.length > 0 && !/[mlhvcsqtaz]/.test(p), label + " must use absolute AiGlyph path")
+            return p
+        }
+        function verifyAscendingBarPaths(paths, label) {
+            compare(new Set(paths).size, 4, label + ": 4 distinct bar paths")
+            const b = paths.map(p => (p.match(/M/g) || []).length)
+            verify(b[0] >= 1 && b[0] < b[1] && b[1] < b[2] && b[2] < b[3] && b[3] >= 4, label + ": 1-4 ascending bars " + JSON.stringify(b))
+        }
+        function test_desktop_model_family_icons_and_check() {
+            const list = familyModels("gemini-4-hydrogen"), chat = loadDesktopChat(list, fourEfforts("medium"))
+            const chip = findByName(chat, "aiModelChip", [], false), menu = findByName(chat, "aiModelMenu", [], true)
+            mouseClick(chip); tryCompare(menu, "opened", true, 500); waitForPolish(popupLayout)
+            const rows = findAll(menu.contentItem, n => n.objectName === "aiModelRow", [], [], false).sort((a, b) => a.index - b.index)
+            compare(rows.length, 4)
+            const rowPaths = rows.map((row, i) => {
+                const icon = findByName(row, "aiModelIcon", [], false), p = glyphPathOf(icon, "row aiModelIcon #" + i)
+                const lbl = findAll(row, n => n instanceof Text && String(n.text).length > 0, [], [], false)[0]
+                verify(lbl !== undefined && icon.mapToItem(row, icon.width, 0).x <= lbl.mapToItem(row, 0, 0).x + 1)
+                compare(findAll(row, n => n.paths !== undefined && n.name === "check", [], [], false).length, i === 0 ? 1 : 0)
+                return p
+            })
+            compare(new Set(rowPaths).size, 4, "Gemini, Claude, Orchestrator and fallback need distinct AiGlyphs")
+            keyClick(Qt.Key_Escape); tryCompare(menu, "opened", false, 500)
+            for (let i = 0; i < list.length; ++i) {
+                applyReply(chat, { desktop: true, state: "ready", model: list[i].Value, models: familyModels(list[i].Value), efforts: fourEfforts("medium") })
+                const ci = findByName(chip, "aiModelIcon", [], false), lbl = findByName(chip, "aiModelName", [], false)
+                compare(glyphPathOf(ci, "chip aiModelIcon " + list[i].Name), rowPaths[i])
+                verify(ci.mapToItem(chip, ci.width, 0).x <= lbl.mapToItem(chip, 0, 0).x + 1)
+            }
+        }
+        function test_desktop_effort_bar_glyphs_and_menu_compat() {
+            const chat = loadDesktopChat(twoModels(), fourEfforts("medium"))
+            const chip = findByName(chat, "aiModelChip", [], false), menu = findByName(chat, "aiModelMenu", [], true)
+            chip.forceActiveFocus(Qt.TabFocusReason); keyClick(Qt.Key_Space)
+            tryCompare(menu, "opened", true, 500); waitForPolish(popupLayout)
+            verify(allTexts(menu).indexOf("Mức suy luận") !== -1, "model menu must keep effort section")
+            const cells = findAll(menu.contentItem, n => n.objectName === "aiEffortCell", [], [], false).sort((a, b) => a.modelData.index - b.modelData.index)
+            compare(cells.length, 4)
+            verifyAscendingBarPaths(cells.map(cell => {
+                const icon = findByName(cell, "aiEffortIcon", [], false), p = glyphPathOf(icon, "cell aiEffortIcon " + cell.modelData.name)
+                const lbl = findByName(cell, "aiEffortName", [], false)
+                const ri = icon.mapToItem(cell, 0, 0), rl = lbl.mapToItem(cell, 0, 0)
+                verify(ri.x + icon.width <= rl.x + 1 || rl.x + lbl.width <= ri.x + 1)
+                compare(findAll(cell, n => n.paths !== undefined && n.name === "check", [], [], false).length, cell.modelData.current ? 1 : 0)
+                return p
+            }), "model menu effort cells")
+            scene.sentRequests = []
+            scene.queuedReplies = [{ isError: false, value: JSON.stringify(replyObjJson({ desktop: true, state: "connecting", model: "gemini-4-hydrogen" })) }]
+            keyClick(Qt.Key_Down); keyClick(Qt.Key_Down); keyClick(Qt.Key_Right); keyClick(Qt.Key_Right)
+            compare(menu.focusZone, "effort"); compare(menu.focusedEffortIndex, 2)
+            keyClick(Qt.Key_Return); tryCompare(menu, "opened", false, 500)
+            tryVerify(() => scene.sentRequests.length === 1, 500); compare(scene.sentRequests, ["effort:high"])
+            finishVerb({ desktop: true, state: "ready", model: "gemini-4-hydrogen", models: twoModels(), efforts: fourEfforts("high") })
+        }
+        function test_desktop_separate_effort_dropdown_actions_and_locks() {
+            const chat = loadDesktopChat(twoModels(), fourEfforts("medium"))
+            const modelChip = findByName(chat, "aiModelChip", [], false), effortChip = findByName(chat, "aiEffortChip", [], false)
+            verify(effortChip !== null, "desktop with usable efforts must show aiEffortChip")
+            const effortMenu = findByName(chat, "aiEffortMenu", [], true)
+                || (effortChip.popup && effortChip.popup.objectName === "aiEffortMenu" ? effortChip.popup : null)
+                || (T.Overlay.overlay ? findByName(T.Overlay.overlay, "aiEffortMenu", [], true) : null)
+            verify(effortMenu !== null, "desktop effort selector must provide aiEffortMenu")
+            compare(findByName(modelChip, "aiModelEffort", [], false), null, "desktop model chip must not duplicate effort")
+            verify(allTexts(modelChip).every(t => t.indexOf(" · ") === -1 && t.indexOf("Medium") === -1))
+            const chipIcon0 = glyphPathOf(findByName(effortChip, "aiEffortIcon", [], false), "aiEffortChip icon")
+            verify(allTexts(effortChip).indexOf("Medium") !== -1 && String(effortChip.Accessible.name || "").indexOf("Medium") !== -1)
+
+            const openMenu = () => { mouseClick(effortChip); tryCompare(effortMenu, "opened", true, 500); waitForPolish(popupLayout); waitForRendering(effortMenu.background) }
+            const opt = name => findAll(effortMenu.contentItem, n => n instanceof Text && String(n.text).trim() === name, [], [], false)[0]
+            openMenu(); inside(chat, effortMenu, "aiEffortMenu")
+            const mIcons = findAll(effortMenu.contentItem, n => n.objectName === "aiEffortIcon", [], [], false)
+                .sort((a, b) => a.mapToItem(effortMenu.contentItem, 0, 0).y - b.mapToItem(effortMenu.contentItem, 0, 0).y)
+            compare(mIcons.length, 4)
+            const mPaths = mIcons.map((ic, i) => glyphPathOf(ic, "aiEffortMenu icon #" + i))
+            verifyAscendingBarPaths(mPaths, "aiEffortMenu"); compare(chipIcon0, mPaths[1])
+            const chks = findAll(effortMenu.contentItem, n => n.paths !== undefined && n.name === "check", [], [], false), med = opt("Medium")
+            verify(med !== undefined && chks.length === 1 && Math.abs(chks[0].mapToItem(effortMenu.contentItem, 0, chks[0].height / 2).y - med.mapToItem(effortMenu.contentItem, 0, med.height / 2).y) < 16)
+
+            scene.sentRequests = []; mouseClick(med, med.width / 2, med.height / 2)
+            tryCompare(effortMenu, "opened", false, 500); wait(20); compare(scene.sentRequests.length, 0)
+
+            openMenu(); const extra = opt("Extra"); verify(extra !== undefined)
+            scene.queuedReplies = [{ isError: false, value: JSON.stringify(replyObjJson({ desktop: true, state: "connecting", model: "gemini-4-hydrogen" })) }]
+            mouseClick(extra, extra.width / 2, extra.height / 2)
+            tryCompare(effortMenu, "opened", false, 500); tryVerify(() => scene.sentRequests.length === 1, 500)
+            compare(scene.sentRequests, ["effort:xhigh"])
+            finishVerb({ desktop: true, state: "ready", model: "gemini-4-hydrogen", models: twoModels(), efforts: fourEfforts("xhigh") })
+            compare(scene.sentRequests.filter(r => r.indexOf("effort:") === 0), ["effort:xhigh"])
+            verify(allTexts(effortChip).indexOf("Extra") !== -1)
+            compare(glyphPathOf(findByName(effortChip, "aiEffortIcon", [], false), "updated aiEffortChip icon"), mPaths[3])
+
+            effortChip.forceActiveFocus(Qt.TabFocusReason); keyClick(Qt.Key_Space); tryCompare(effortMenu, "opened", true, 500)
+            for (const st of [{ state: "streaming", used: 1 }, { state: "connecting", used: 1 }, { state: "limit", used: 5 }]) {
+                applyReply(chat, { desktop: true, state: st.state, used: st.used, model: "gemini-4-hydrogen", models: twoModels(), efforts: fourEfforts("xhigh") })
+                compare(effortMenu.opened, false, "aiEffortMenu must close in " + st.state); scene.sentRequests = []
+                if (effortChip.visible) {
+                    mouseClick(effortChip)
+                    if (effortChip.enabled) { effortChip.forceActiveFocus(Qt.TabFocusReason); keyClick(Qt.Key_Space) }
+                    wait(20)
+                }
+                compare(effortMenu.opened, false, "locked aiEffortChip must not open in " + st.state)
+                compare(scene.sentRequests.filter(r => r.indexOf("effort:") === 0).length, 0)
+            }
+        }
+
+        function test_desktop_model_icon_before_list_and_unknown_effort() {
+            failOnWarning(/TypeError|ReferenceError|Binding loop|Cannot read|Cannot assign/)
+            scene.holdReplies = true; host.width = 366
+            const chat = loadChat(350, false)
+            chat.transportEnabled = true; activateWindow()
+            const chip = findByName(chat, "aiModelChip", [], false)
+
+            // Real desktop lazy idle and known model before Models list arrives: show family icon, no fake effort chip.
+            applyReply(chat, { desktop: true, lazy: true, state: "idle", model: "" })
+            compare(findByName(chat, "aiEffortChip", [], false), null, "lazy desktop without Efforts must not fake effort chip")
+            const lazyIcon = findByName(chip, "aiModelIcon", [], false)
+            const lazyPath = glyphPathOf(lazyIcon, "lazy desktop Gemini aiModelIcon")
+            const nameLbl = findByName(chip, "aiModelName", [], false)
+            verify(lazyIcon.mapToItem(chip, lazyIcon.width, 0).x <= nameLbl.mapToItem(chip, 0, 0).x + 1)
+
+            applyReply(chat, { desktop: true, lazy: true, state: "ready", model: "gemini-4-hydrogen" })
+            compare(nameLbl.text, "Hydrogen")
+            compare(glyphPathOf(findByName(chip, "aiModelIcon", [], false), "known gemini before list"), lazyPath)
+
+            applyReply(chat, { desktop: true, state: "ready", model: "claude-sonnet-4-6" })
+            const preClaudePath = glyphPathOf(findByName(chip, "aiModelIcon", [], false), "known claude before list")
+            verify(preClaudePath !== lazyPath, "known claude before list must not use Gemini icon")
+
+            // Match populated catalog family icons, and hide model icon in choose phase.
+            applyReply(chat, { desktop: true, state: "ready", model: "gemini-4-hydrogen", models: familyModels("gemini-4-hydrogen"), efforts: fourEfforts("medium") })
+            compare(glyphPathOf(findByName(chip, "aiModelIcon", [], false), "populated Gemini"), lazyPath)
+            applyReply(chat, { desktop: true, state: "ready", model: "claude-sonnet-4-6", models: familyModels("claude-sonnet-4-6"), efforts: fourEfforts("medium") })
+            compare(glyphPathOf(findByName(chip, "aiModelIcon", [], false), "populated Claude"), preClaudePath)
+            applyReply(chat, { desktop: true, state: "choose", model: "", models: familyModels("none"), efforts: [], notice: "missing" })
+            compare(findByName(chip, "aiModelIcon", [], false), null, "choose phase must not show model family icon")
+        }
+
+        function test_desktop_unknown_and_unselected_effort_icons() {
+            // Capture standard 1-4 ascending effort bar paths, then verify unselected and unknown efforts never imply Medium.
+            const chat = loadDesktopChat(twoModels(), fourEfforts("medium"))
+            const chip = findByName(chat, "aiModelChip", [], false)
+            const effortChip = findByName(chat, "aiEffortChip", [], false)
+            const effortMenu = findByName(chat, "aiEffortMenu", [], true)
+            const modelMenu = findByName(chat, "aiModelMenu", [], true)
+            mouseClick(effortChip); tryCompare(effortMenu, "opened", true, 500); waitForPolish(popupLayout)
+            const stdPaths = findAll(effortMenu.contentItem, n => n.objectName === "aiEffortIcon", [], [], false)
+                .sort((a, b) => a.mapToItem(effortMenu.contentItem, 0, 0).y - b.mapToItem(effortMenu.contentItem, 0, 0).y)
+                .map((ic, i) => glyphPathOf(ic, "std effort #" + i))
+            keyClick(Qt.Key_Escape); tryCompare(effortMenu, "opened", false, 500)
+
+            const unselected = [{ Value: "low", Name: "Low", Current: false }, { Value: "high", Name: "High", Current: false }]
+            applyReply(chat, { desktop: true, state: "ready", model: "gemini-4-hydrogen", models: twoModels(), efforts: unselected })
+            verify(effortChip.visible, "unselected 2+ effort catalog must still show aiEffortChip")
+            const nonePath = glyphPathOf(findByName(effortChip, "aiEffortIcon", [], false), "unselected aiEffortIcon")
+            verify(stdPaths.indexOf(nonePath) === -1, "unselected effort icon must not imply Medium or any 1-4 level bar")
+            verify(String(effortChip.Accessible.name || "").indexOf("Medium") === -1)
+
+            const unknownEfforts = [{ Value: "low", Name: "Low", Current: false }, { Value: "turbo", Name: "Turbo", Current: true }]
+            applyReply(chat, { desktop: true, state: "ready", model: "gemini-4-hydrogen", models: twoModels(), efforts: unknownEfforts })
+            const unkPath = glyphPathOf(findByName(effortChip, "aiEffortIcon", [], false), "unknown effort chip icon")
+            verify(stdPaths.indexOf(unkPath) === -1, "unknown effort icon must not imply Medium or any 1-4 level bar")
+
+            mouseClick(effortChip); tryCompare(effortMenu, "opened", true, 500); waitForPolish(popupLayout)
+            const turboRow = findAll(effortMenu.contentItem, n => n.objectName === "aiEffortRow" && n.name === "Turbo", [], [], false)[0]
+            verify(turboRow !== undefined)
+            compare(glyphPathOf(findByName(turboRow, "aiEffortIcon", [], false), "unknown effort menu icon"), unkPath)
+            keyClick(Qt.Key_Escape); tryCompare(effortMenu, "opened", false, 500)
+
+            mouseClick(chip); tryCompare(modelMenu, "opened", true, 500); waitForPolish(popupLayout)
+            const turboCell = findAll(modelMenu.contentItem, n => n.objectName === "aiEffortCell" && n.modelData.name === "Turbo", [], [], false)[0]
+            verify(turboCell !== undefined)
+            compare(glyphPathOf(findByName(turboCell, "aiEffortIcon", [], false), "unknown model-menu effort icon"), unkPath)
+            keyClick(Qt.Key_Escape); tryCompare(modelMenu, "opened", false, 500)
+        }
+
+        function test_desktop_effort_tooltip_keyboard_and_model_switch() {
+            failOnWarning(/TypeError|ReferenceError|Binding loop|Cannot read|Cannot assign/)
+            scene.holdReplies = true; host.width = 260
+            const chat = loadChat(300, false)
+            chat.transportEnabled = true; activateWindow()
+            applyReply(chat, { desktop: true, state: "ready", model: "gemini-4-hydrogen", models: familyModels("gemini-4-hydrogen"), efforts: fourEfforts("medium") })
+            const modelChip = findByName(chat, "aiModelChip", [], false)
+            const effortChip = findByName(chat, "aiEffortChip", [], false)
+            const effortMenu = findByName(chat, "aiEffortMenu", [], true)
+            verify(effortChip !== null && effortChip.visible)
+            compare(allTexts(effortChip).length, 0, "narrow aiEffortChip must collapse to icon-only")
+            verify(effortChip.tip !== undefined && effortChip.tip !== null, "collapsed aiEffortChip must expose an accessible tooltip")
+            effortChip.hoverEnabled = true
+            const rest = () => mouseMove(effortChip, effortChip.width / 2, effortChip.height / 2)
+            const leave = () => { mouseMove(chat, 8, 20); wait(20) }
+
+            // Hover shows level inside panel without covering chip, hides when menu opens, and never sticks.
+            leave(); rest()
+            tryCompare(effortChip.tip, "visible", true, 700, "hovering collapsed effort chip must show tooltip")
+            verify(String(effortChip.tip.text).indexOf("Medium") !== -1, "effort tooltip must name current level: " + effortChip.tip.text)
+            const tipAt = effortChip.tip.background.mapToItem(chat, 0, 0)
+            const chipAt = effortChip.mapToItem(chat, 0, 0)
+            verify(tipAt.x >= -0.5 && tipAt.x + effortChip.tip.width <= chat.width + 0.5 && tipAt.y >= -0.5, "effort tooltip must fit inside chat")
+            verify(tipAt.y + effortChip.tip.height <= chipAt.y + 0.5, "effort tooltip must sit above effort chip without overlap")
+
+            mouseClick(effortChip); tryCompare(effortMenu, "opened", true, 500)
+            compare(effortChip.tip.visible, false, "effort tooltip must hide when effort menu opens")
+            keyClick(Qt.Key_Escape); tryCompare(effortMenu, "opened", false, 500)
+            wait(600); compare(effortChip.tip.visible, false, "effort tooltip must not stick after closing menu")
+            mouseMove(effortChip, effortChip.width / 2 + 2, effortChip.height / 2)
+            wait(600); compare(effortChip.tip.visible, false, "moving inside effort chip must not revive suppressed tooltip")
+            leave(); rest()
+            tryCompare(effortChip.tip, "visible", true, 700, "leaving and returning must show effort tooltip again")
+            applyReply(chat, { desktop: true, state: "streaming", used: 1, model: "gemini-4-hydrogen", models: familyModels("gemini-4-hydrogen"), efforts: fourEfforts("medium") })
+            compare(effortChip.tip.visible, false, "locking effort chip must clear tooltip")
+
+            // Keyboard Tab onto collapsed effort chip shows tooltip immediately, Space opens & hides it, keys pick exact effort.
+            applyReply(chat, { desktop: true, state: "ready", model: "gemini-4-hydrogen", models: familyModels("gemini-4-hydrogen"), efforts: fourEfforts("medium") })
+            leave(); findComposer(chat, []).forceActiveFocus()
+            effortChip.forceActiveFocus(Qt.TabFocusReason)
+            tryCompare(effortChip.tip, "visible", true, 200, "Tab focus on collapsed effort chip must show tooltip")
+            keyClick(Qt.Key_Space); tryCompare(effortMenu, "opened", true, 500)
+            compare(effortChip.tip.visible, false, "opening effort menu by key must hide tooltip")
+            compare(effortMenu.current, 1)
+            keyClick(Qt.Key_Down); compare(effortMenu.current, 2)
+            keyClick(Qt.Key_Up); compare(effortMenu.current, 1)
+            keyClick(Qt.Key_Tab); compare(effortMenu.current, 2)
+            keyClick(Qt.Key_Backtab); compare(effortMenu.current, 1)
+            keyClick(Qt.Key_Down); compare(effortMenu.current, 2)
+            scene.sentRequests = []
+            scene.queuedReplies = [{ isError: false, value: JSON.stringify(replyObjJson({ desktop: true, state: "connecting", model: "gemini-4-hydrogen" })) }]
+            keyClick(Qt.Key_Return); tryCompare(effortMenu, "opened", false, 500)
+            tryVerify(() => scene.sentRequests.length === 1, 500)
+            compare(scene.sentRequests, ["effort:high"])
+            finishVerb({ desktop: true, state: "ready", model: "gemini-4-hydrogen", models: familyModels("gemini-4-hydrogen"), efforts: fourEfforts("high") })
+            verify(String(effortChip.tip.text).indexOf("High") !== -1)
+
+            // Keyboard-open then pointer-click a row must return focus to composer.
+            effortChip.forceActiveFocus(Qt.TabFocusReason); keyClick(Qt.Key_Space)
+            tryCompare(effortMenu, "opened", true, 500); waitForPolish(popupLayout)
+            const lowRow = findAll(effortMenu.contentItem, n => n.objectName === "aiEffortRow" && n.name === "Low", [], [], false)[0]
+            verify(lowRow !== undefined)
+            scene.sentRequests = []
+            scene.queuedReplies = [{ isError: false, value: JSON.stringify(replyObjJson({ desktop: true, state: "connecting", model: "gemini-4-hydrogen" })) }]
+            verify(effortMenu.height >= 4 * 28, "re-opened effort menu after list refresh must keep full height, got " + effortMenu.height)
+            mouseClick(lowRow); tryCompare(effortMenu, "opened", false, 500)
+            tryVerify(() => scene.sentRequests.length === 1, 500); compare(scene.sentRequests, ["effort:low"])
+            tryCompare(findComposer(chat, []), "activeFocus", true, 500, "clicking effort row after key-open must focus composer")
+            finishVerb({ desktop: true, state: "ready", model: "gemini-4-hydrogen", models: familyModels("gemini-4-hydrogen"), efforts: fourEfforts("low") })
+
+            // Switching to a model with 1 effort closes open effort menu, hides chip, and updates model icon.
+            const geminiPath = glyphPathOf(findByName(modelChip, "aiModelIcon", [], false), "before model switch")
+            effortChip.forceActiveFocus(Qt.TabFocusReason); keyClick(Qt.Key_Space); tryCompare(effortMenu, "opened", true, 500)
+            applyReply(chat, { desktop: true, state: "ready", model: "claude-sonnet-4-6", models: familyModels("claude-sonnet-4-6"),
+                efforts: [{ Value: "medium", Name: "Medium", Current: true }] })
+            compare(effortMenu.opened, false, "switching to single-effort model must close effort menu")
+            compare(effortChip.visible, false, "single-effort model must hide effort chip")
+            verify(glyphPathOf(findByName(modelChip, "aiModelIcon", [], false), "after model switch") !== geminiPath)
         }
     }
 }

@@ -1514,3 +1514,79 @@ func TestUnsentRepeatKeepsTheFirstMark(t *testing.T) {
 		t.Fatalf("repeat: %+v", ms)
 	}
 }
+
+func TestDeleteAllAndPurgeTakeDeleted(t *testing.T) {
+	dir, c := t.TempDir(), newClock()
+	s1 := open(t, dir, c)
+	otherProfileChat, _ := ask(t, s1, "", "profile 1")
+	if err := s1.LockProfile(); err != nil {
+		t.Fatal(err)
+	}
+	closeStore(t, s1)
+
+	s2 := open(t, dir, c)
+	a, _ := ask(t, s2, "", "a")
+	b, _ := ask(t, s2, "", "b")
+	ext, _ := ask(t, s2, "", "ext")
+	never := strings.Repeat("e", 32)
+
+	// Missing, other-profile, duplicate, and invalid IDs are excluded; TakeDeleted drains.
+	if err := s2.Delete([]string{otherProfileChat, never, a, a, "bad"}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("Delete = %v, want ErrInvalid", err)
+	}
+	if got := s2.TakeDeleted(); !slices.Equal(got, []string{a}) {
+		t.Fatalf("TakeDeleted after mixed Delete = %q, want [%s]", got, a)
+	}
+	if got := s2.TakeDeleted(); len(got) != 0 {
+		t.Fatalf("second TakeDeleted = %q, want empty", got)
+	}
+	if err := s2.Delete([]string{otherProfileChat, never}); err != nil {
+		t.Fatalf("Delete missing = %v", err)
+	}
+	if got := s2.TakeDeleted(); len(got) != 0 {
+		t.Fatalf("TakeDeleted after missing Delete = %q, want empty", got)
+	}
+
+	// Partial DeleteAll tracks externally unlinked active entry and skips blocked dir.
+	if err := os.Remove(chatPath(t, dir, ext)); err != nil {
+		t.Fatal(err)
+	}
+	blockB := chatPath(t, dir, b)
+	if err := os.Remove(blockB); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(blockB, "keep"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := s2.DeleteAll(); err == nil {
+		t.Fatal("partial DeleteAll succeeded")
+	}
+	if got := s2.TakeDeleted(); !slices.Equal(got, []string{ext}) {
+		t.Fatalf("TakeDeleted after partial DeleteAll = %q, want [%s]", got, ext)
+	}
+
+	// Locked profile: Delete/DeleteAll yield nothing; Purge tracks only actually removed active IDs.
+	d1, _ := ask(t, s2, "", "d1")
+	d2, _ := ask(t, s2, "", "d2")
+	if err := s2.LockProfile(); err != nil {
+		t.Fatal(err)
+	}
+	if err := s2.Delete([]string{d1}); !errors.Is(err, ErrLocked) {
+		t.Fatalf("locked Delete = %v", err)
+	}
+	if got := s2.TakeDeleted(); len(got) != 0 {
+		t.Fatalf("TakeDeleted after locked Delete = %q, want empty", got)
+	}
+	if err := s2.Purge([]string{otherProfileChat, never, d1, b}, false); err == nil {
+		t.Fatal("locked partial Purge succeeded")
+	}
+	if got := s2.TakeDeleted(); !slices.Equal(got, []string{d1}) {
+		t.Fatalf("TakeDeleted after locked targeted Purge = %q, want [%s]", got, d1)
+	}
+	if err := s2.Purge(nil, true); err == nil {
+		t.Fatal("locked partial Purge all succeeded")
+	}
+	if got := s2.TakeDeleted(); !slices.Equal(got, []string{d2}) {
+		t.Fatalf("TakeDeleted after locked Purge all = %q, want [%s]", got, d2)
+	}
+}

@@ -13,6 +13,7 @@ Item {
     property bool editing: false
     property bool answering: false
     property var queueRows: []
+    property var blocks: null
     readonly property string chatId: "a".repeat(32)
     readonly property string original: "Câu cũ đầu"
 
@@ -40,12 +41,13 @@ Item {
                 v.Total = 1
                 v.Archived = 0
             } else if (req.startsWith("poll:")) {
-                v.CanEdit = true
-                v.Next = "1:0"
-                v.More = false
-                v.Blocks = req.endsWith(":0:0") ? [
+                const pageBlocks = scene.blocks !== null ? scene.blocks : [
                     { ID: 2, Conversation: 1, Role: "user", Kind: "text", Text: scene.original, Message: 2, Editable: true }
-                ] : []
+                ]
+                v.CanEdit = true
+                v.Next = pageBlocks.length + ":0"
+                v.More = false
+                v.Blocks = req.endsWith(":0:0") ? pageBlocks : []
             } else if (req.startsWith("edit:")) {
                 scene.editing = true
             } else if (req === "edit-end") {
@@ -106,6 +108,7 @@ Item {
             scene.answering = false
             scene.editing = false
             scene.queueRows = []
+            scene.blocks = null
             commits = 0
             tab.setSource("TrialChat.qml", { sessionBus: scene.fakeBus })
             chat = tab.item
@@ -548,6 +551,144 @@ Item {
             compare(commits, 1)
             compare(c.preeditText, "")
             compare(turns(), [])
+        }
+
+        function test_arrow_undo_redo_respects_real_preedit_data() {
+            return [{ tag: "up-undo" }, { tag: "down-redo" }]
+        }
+
+        function test_arrow_undo_redo_respects_real_preedit(d) {
+            mode = "never"
+            // Commit a real IME word so Qt undo history exists and inputMethodComposing stays sticky.
+            ime("một")
+            ime("", "một ")
+            compare(c.text, "một ")
+            compare(c.preeditText, "")
+            compare(c.inputMethodComposing, true)
+            verify(c.canUndo, "committed IME word must create a Qt undo unit")
+
+            if (d.tag === "up-undo") {
+                // While a real underlined preedit word is active, plain Up must not undo.
+                ime("hai")
+                compare(c.preeditText, "hai")
+                keyClick(Qt.Key_Up)
+                compare(c.text, "một ", "Up during active preedit must not undo committed text")
+                compare(c.canRedo, false, "Up during active preedit must not create redo")
+                compare(turns(), [])
+                compare(requests("queue:"), [])
+                compare(requests("edit:"), [])
+
+                // Commit the word: preeditText is empty while inputMethodComposing stays sticky true.
+                ime("", "hai")
+                compare(c.text, "một hai")
+                compare(c.preeditText, "")
+                compare(c.inputMethodComposing, true)
+
+                // Plain Up after commit must undo even though inputMethodComposing is still true.
+                keyClick(Qt.Key_Up)
+                verify(c.text !== "một hai", "Up after IME commit must undo even with sticky inputMethodComposing")
+                compare(c.canRedo, true)
+            } else {
+                // Stage redo availability from a real IME commit.
+                c.undo()
+                compare(c.text, "")
+                compare(c.canRedo, true)
+
+                // While a real underlined preedit word is active with redo available, plain Down must not redo.
+                ime("ba")
+                compare(c.preeditText, "ba")
+                keyClick(Qt.Key_Down)
+                compare(c.text, "", "Down during active preedit must not redo")
+                compare(turns(), [])
+                compare(requests("queue:"), [])
+                compare(requests("edit:"), [])
+
+                // Cancel preedit and verify plain Down redoes once preeditText is empty.
+                ime("", "")
+                compare(c.preeditText, "")
+                compare(c.inputMethodComposing, true)
+                verify(c.canRedo, "cancelling empty preedit must preserve redo availability")
+                keyClick(Qt.Key_Down)
+                compare(c.text, "một ", "Down after preedit ends must redo")
+            }
+            compare(turns(), [])
+            compare(requests("queue:"), [])
+            compare(requests("edit:"), [])
+        }
+
+        function test_arrow_recall_respects_real_preedit() {
+            mode = "never"
+            scene.blocks = [
+                { ID: 2, Conversation: 1, Role: "user", Kind: "text", Text: "Câu cũ đầu", Message: 2, Editable: true },
+                { ID: 3, Conversation: 1, Role: "assistant", Kind: "text", Text: "Đáp 1", Message: 3, Status: "done" },
+                { ID: 4, Conversation: 1, Role: "user", Kind: "text", Text: "Câu cũ hai", Message: 4, Editable: true },
+                { ID: 5, Conversation: 1, Role: "assistant", Kind: "text", Text: "Đáp 2", Message: 5, Status: "done" }
+            ]
+            tab.source = ""
+            wait(0)
+            AiDraft.clear()
+            scene.sent = []
+            tab.setSource("TrialChat.qml", { sessionBus: scene.fakeBus })
+            chat = tab.item
+            chat.availableHeight = tab.height
+            chat.serviceOwned = true
+            chat.warmedAt = Date.now()
+            tryVerify(() => Window.window.active && chat.hasHydrated && !chat.pending, 1000)
+            waitForPolish(chat)
+            c = composerOf(chat)
+            c.forceActiveFocus()
+            compare(c.text, "")
+
+            // 1. Active real IME preedit on empty composer must block entering recall.
+            ime("xin")
+            compare(c.preeditText, "xin")
+            compare(chat.composing, true)
+            keyClick(Qt.Key_Up)
+            compare(c.text, "", "Up during active real preedit must not enter recall")
+            compare(c.preeditText, "xin", "real preedit must stay intact")
+
+            // 2. Cancelling preedit leaves sticky inputMethodComposing === true, but plain Up must enter recall.
+            ime("", "")
+            compare(c.preeditText, "")
+            compare(c.inputMethodComposing, true)
+            compare(chat.composing, false)
+            keyClick(Qt.Key_Up)
+            compare(c.text, "Câu cũ hai", "Up after real preedit ends must recall latest confirmed message")
+
+            // 3. Active real preedit while browsing recall must block both Up (older) and Down (exit).
+            ime("gõ")
+            compare(c.preeditText, "gõ")
+            compare(chat.composing, true)
+            keyClick(Qt.Key_Up)
+            compare(c.text, "Câu cũ hai", "Up during real preedit while browsing must not step older")
+            keyClick(Qt.Key_Down)
+            compare(c.text, "Câu cũ hai", "Down during real preedit while browsing must not exit recall")
+
+            // 4. Cancelling real preedit resumes recall stepping even with sticky inputMethodComposing.
+            ime("", "")
+            compare(c.preeditText, "")
+            compare(c.inputMethodComposing, true)
+            compare(AiDraft.get(scene.chatId).text, "", "cancelled real preedit during recall must not leak text into AiDraft")
+            keyClick(Qt.Key_Up)
+            compare(c.text, "Câu cũ đầu", "Up after preedit ends must step to older message")
+            keyClick(Qt.Key_Down)
+            compare(c.text, "Câu cũ hai")
+            keyClick(Qt.Key_Down)
+            compare(c.text, "", "Down past newest recalled message must unwind to empty")
+
+            // 5. Committing a real IME word into recalled text exits browse without auto-send.
+            keyClick(Qt.Key_Up)
+            compare(c.text, "Câu cũ hai")
+            ime(" mới")
+            ime("", " mới")
+            compare(c.preeditText, "")
+            compare(c.text, "Câu cũ hai mới", "committing real IME word into recalled text must keep combined text")
+            compare(chat.recallBrowsing, false, "committing real IME word must exit recall browse")
+            keyClick(Qt.Key_Down)
+            compare(c.text, "Câu cũ hai mới", "Down after IME commit must not resume recall browse")
+            compare(turns(), [])
+            compare(requests("queue:"), [])
+            compare(requests("edit:"), [])
         }
     }
 }

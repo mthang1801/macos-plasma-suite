@@ -8,6 +8,8 @@ The clip uses a scripted stand-in for the service. Files and answers are invente
 
 ## Write and send
 
+To undo the last change to your draft, press `↑` on the first line. To redo it, press `↓` on the last line. Both work anywhere in a single line. Wrapped lines count, so you can still move between lines with the arrow keys. The `@` menu and the input method take priority. These shortcuts only affect the text in the box.
+
 1. Type in the box **Nhập câu hỏi…** (type a question). In a conversation it reads **Nhập câu hỏi tiếp theo…** (next question).
 2. Press `Enter` (also on the number pad) or **Gửi** (send). `Shift+Enter` starts a new line. If you are composing a Vietnamese word, Island finishes the word and sends on the same press. If the input method takes that key itself and the text stays in the box, press `Enter` again.
 

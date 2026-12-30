@@ -152,6 +152,8 @@ queue_flow() {
     close_tab || { fail not-closed; return 1; }
     state_is '.expanded == false' && queue_prompts "$dir" "$before" "$id" "$msg_a" ||
         { fail sent-before-close; return 1; }
+    nap 0.5
+    picture "$T/pictures/queue-compact.png" || { fail no-compact-picture; return 1; }
 
     # Prove B reaches fake-agy exactly once while the Island stays closed.
     wait_for 45 closed_delivered "$dir" "$before" || { fail not-sent-while-closed; return 1; }
@@ -548,6 +550,15 @@ resize_classic_at() { # tab, width, height, [need_ai], [tol]
     resize_is --arg tab "$tab" --argjson w "$w" --argjson h "$h" --argjson need_ai "$need_ai" --argjson tol "$tol" "$filter"
 }
 
+resize_pill_reopen() { # fail_prefix
+    close_tab && wait_for 10 resize_is '.expanded == false and .visible == false and .compactReady' ||
+        { fail "$1-close"; return 1; }
+    nap 0.5
+    wait_for 10 resize_is '.expanded == false and .visible == false and .compactReady' ||
+        { fail "$1-compact"; return 1; }
+    ui_quiet pill-click || { fail "$1-click"; return 1; }
+}
+
 resize_flow() {
     local cw ch
     N=0
@@ -570,6 +581,9 @@ resize_flow() {
     N=$((N + 1))
     ui_soon tab tab=timer && resize_morph_at timer 500 600 || { fail morph-tab-timer; return 1; }
     N=$((N + 1))
+    resize_pill_reopen morph-pill-timer || return 1
+    resize_morph_at timer 500 600 || { fail morph-pill-timer; return 1; }
+    N=$((N + 1))
     ui_soon tab tab=privacy && resize_morph_at privacy 500 600 || { fail morph-tab-privacy; return 1; }
     N=$((N + 1))
     ui_soon tab tab=shelf && resize_morph_at shelf 500 600 || { fail morph-tab-shelf; return 1; }
@@ -577,6 +591,9 @@ resize_flow() {
     ui_soon tab tab=ai && resize_morph_at ai 500 600 1 || { fail morph-tab-ai; return 1; }
     N=$((N + 1))
     picture "$T/pictures/resize-morph-ai.png" || { fail no-morph-ai-picture; return 1; }
+    resize_pill_reopen morph-pill-ai || return 1
+    resize_morph_at ai 500 600 1 || { fail morph-pill-ai; return 1; }
+    N=$((N + 1))
     ui_soon tab tab=media && resize_morph_at media 500 600 || { fail morph-tab-play-back; return 1; }
     N=$((N + 1))
 
@@ -611,7 +628,13 @@ resize_flow() {
     ui_soon tab tab=ai && resize_classic_at ai "$cw" "$ch" 1 || { fail classic-tab-ai; return 1; }
     N=$((N + 1))
     picture "$T/pictures/resize-classic-ai.png" || { fail no-classic-ai-picture; return 1; }
+    resize_pill_reopen classic-pill-ai || return 1
+    resize_classic_at ai "$cw" "$ch" 1 || { fail classic-pill-ai; return 1; }
+    N=$((N + 1))
     ui_soon tab tab=timer && resize_classic_at timer "$cw" "$ch" || { fail classic-tab-timer; return 1; }
+    N=$((N + 1))
+    resize_pill_reopen classic-pill-timer || return 1
+    resize_classic_at timer "$cw" "$ch" || { fail classic-pill-timer; return 1; }
     N=$((N + 1))
     close_tab && wait_for 10 resize_is '.expanded == false and .visible == false' || { fail classic-not-closed; return 1; }
     ui_soon open tab=media && resize_classic_at media "$cw" "$ch" || { fail classic-reopen-media; return 1; }
