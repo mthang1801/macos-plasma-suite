@@ -75,7 +75,9 @@ Các trang chi tiết bên dưới viết bằng tiếng Anh, có giữ nguyên 
 * **[Lịch sử](docs/island-ai/history.md).** Cuộc trò chuyện được lưu lại, có tìm kiếm, đổi tên, ghim, lưu trữ, xóa và tải xuống. Hỏi tiếp được trong cuộc cũ.
 * **[Mô hình và giọng nói](docs/island-ai/models-voice.md).** Chọn mô hình Gemini và mức suy luận. Ghi âm rồi gửi đi.
 * **[Quyền riêng tư](docs/island-ai/privacy.md).** Gửi gì tới Google và vào lúc nào, lưu gì trên đĩa (không mã hóa), môi trường cách ly.
-* **[Công cụ](docs/island-ai/tools.md).** Chọn **Máy này** phía trên ô nhập để xem giới hạn của chat cách ly. **Project** và **Remote** đang khóa.
+* **[Giới hạn của chat](docs/island-ai/tools.md).** Island AI chạy cách ly. Bạn chọn tệp gửi kèm. Gemini không thể sửa tệp hay chạy lệnh trên máy.
+
+Trong ô nhập, nhấn `↑` ở dòng đầu để hoàn tác và `↓` ở dòng cuối để làm lại. Dòng tự xuống do ô nhập hẹp cũng được tính. Bộ gõ và menu `@` được ưu tiên.
 
 Đã thử bằng tài khoản thật trong máy ảo: chữ, ảnh, ghi chú, PDF, hai đoạn ghi âm giọng máy, đổi mô hình, dừng và quay lại một cuộc trò chuyện cũ. Micro thật chưa được thử.
 

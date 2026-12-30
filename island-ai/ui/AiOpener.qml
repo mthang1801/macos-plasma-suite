@@ -11,6 +11,8 @@ QtObject {
 
     // The Island shows the AI tab.
     property bool shown: false
+    // Whether the helper reports an active turn delivered to the worker.
+    property bool busy: false
     signal openRequested()
 
     onShownChanged: if (shown) AiOpen.used(opener)
@@ -21,6 +23,15 @@ QtObject {
     }
     Component.onDestruction: AiOpen.remove(opener)
 
+    // Clear busy when the service leaves the bus without activating it.
+    property DBus.DBusServiceWatcher serviceWatcher: DBus.DBusServiceWatcher {
+        watchedService: Bus.name
+        onRegisteredChanged: {
+            if (!registered)
+                opener.busy = false
+        }
+    }
+
     property DBus.SignalWatcher watcher: DBus.SignalWatcher {
         busType: DBus.BusType.Session
         service: Bus.name
@@ -29,6 +40,10 @@ QtObject {
         function dbusOpenRequested() {
             if (AiOpen.chosen(opener))
                 opener.openRequested()
+        }
+        function dbusCompactBusyChanged(value) {
+            if (arguments.length === 1 && typeof value === "boolean")
+                opener.busy = value
         }
     }
 }

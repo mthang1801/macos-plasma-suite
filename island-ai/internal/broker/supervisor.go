@@ -4,10 +4,10 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
+	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/acp"
 	"github.com/mthang1801/macos-plasma-suite/island-ai/internal/worker"
 )
 
@@ -266,6 +266,7 @@ func (t *Broker) endingLocked() {
 	if s.idle != nil {
 		s.idle()
 	}
+	t.syncCompactBusyLocked()
 }
 
 // loseLocked ends run n because it can no longer be used. It counts as a death
@@ -346,6 +347,7 @@ func (t *Broker) settle(failure string, refused *Refused) {
 			answering = true
 		}
 	}
+	t.syncCompactBusyLocked()
 	// The tab's words for this run's end come before the next run, which clears
 	// them: they are not true of it.
 	named := failed && said && t.troubledLocked(failure, refused)
@@ -425,7 +427,7 @@ func (t *Broker) startEventLocked(e worker.Event) bool {
 		t.hearsLocked()
 		t.readyLocked(e.Value)
 	case "ready":
-		if !t.hasCatalog || !safeGemini(e.Value) || worker.CurrentChoice(v.Models) != e.Value {
+		if !t.hasCatalog || !acp.IsSupportedModel(e.Value) || worker.CurrentChoice(v.Models) != e.Value {
 			return false
 		}
 		t.hearsLocked()
@@ -581,8 +583,4 @@ func (t *Broker) runEvent(e worker.Event) (handled, ok bool) {
 		t.post(n, *ask)
 	}
 	return true, ok
-}
-
-func safeGemini(model string) bool {
-	return strings.HasPrefix(model, "gemini-") && worker.SafeModelValue(model)
 }

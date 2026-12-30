@@ -1,11 +1,14 @@
 import QtQuick
 import QtQuick.Controls as C
 import QtQuick.Templates as T
+import QtQuick.Window
 import QtTest
 import "AiDraft.js" as AiDraft
 
-// Desktop scope bar ("Máy này · Project · Remote"): read-only capability explanations,
-// inert desktop review mode, and safe fallback on legacy or unknown helper metadata.
+// Pure-chat desktop contract: retired Agent/scope controls ("Máy này · Project · Remote",
+// scope popup, locked Auto/Ask Review, and idle blank row) stay absent across sizes,
+// payloads, transitions, streaming, and editing, while non-desktop simulated review,
+// safety notice, streaming "Dừng" text button, stop icon/focus, keyboard, menus, and draft stay intact.
 Item {
     id: scene
     width: 640
@@ -27,8 +30,13 @@ Item {
     }
 
     function reply(req) {
-        if (turns[req])
+        if (turns[req]) {
             world = Object.assign({}, world, turns[req])
+            for (const k in turns[req]) {
+                if (turns[req][k] === undefined)
+                    delete world[k]
+            }
+        }
         const state = Object.assign({
             State: "idle",
             Used: 0,
@@ -69,10 +77,8 @@ Item {
         name: "Scope"
         when: windowShown
 
-        readonly property string machineTitle: "Chat cách ly"
-        readonly property string machineBody: "AI chỉ đọc nội dung bạn gửi và tệp đính kèm. Agent đang tắt nên không thể sửa tệp hoặc chạy lệnh."
-        readonly property string projectBody: "Chưa hỗ trợ chọn Project cho cuộc chat này."
-        readonly property string remoteBody: "Chưa hỗ trợ kết nối riêng cho cuộc chat này."
+        readonly property string safetyNotice: "Chạy trong môi trường cách ly, không dùng công cụ."
+        readonly property string autoDemoNotice: "Auto chỉ minh họa · Công cụ bị khóa"
 
         readonly property var defaultLocks: ({
             Agent: "unverified",
@@ -142,6 +148,10 @@ Item {
             tryVerify(() => chat.phase !== "offline" && !chat.pending, 2000)
             chat.serviceOwned = true
             chat.warmedAt = Date.now()
+            if (Window.window) {
+                Window.window.requestActivate()
+                tryVerify(() => Window.window.active, 1000)
+            }
             waitLayout(chat)
             return chat
         }
@@ -158,24 +168,21 @@ Item {
             ]
         }
 
-        function findInTree(node, name, includeHidden, seen) {
+        function findAllInTree(node, name, includeHidden, out, seen) {
             if (!node || seen.indexOf(node) !== -1)
-                return null
+                return out
             seen.push(node)
             if (!includeHidden && node.visible === false)
-                return null
+                return out
             if (node.objectName === name)
-                return node
+                out.push(node)
             const lists = childLists(node)
             for (let l = 0; l < lists.length; ++l) {
                 const list = lists[l]
-                for (let i = 0; list && i < list.length; ++i) {
-                    const hit = findInTree(list[i], name, includeHidden, seen)
-                    if (hit)
-                        return hit
-                }
+                for (let i = 0; list && i < list.length; ++i)
+                    findAllInTree(list[i], name, includeHidden, out, seen)
             }
-            return null
+            return out
         }
 
         function isShownIn(item, ancestor) {
@@ -194,19 +201,24 @@ Item {
             const direct = findChild(root, name)
             if (direct)
                 return direct
-            return findInTree(root, name, true, [])
+            const hits = findAllInTree(root, name, true, [], [])
+            return hits.length > 0 ? hits[0] : null
         }
 
         function findVisible(root, name) {
             if (!root)
                 return null
-            const hit = findInTree(root, name, false, [])
-            if (hit)
-                return hit
+            const hits = findAllInTree(root, name, false, [], [])
+            if (hits.length > 0)
+                return hits[0]
             const direct = findChild(root, name)
             if (direct && isShownIn(direct, root))
                 return direct
             return null
+        }
+
+        function findAllVisible(root, name) {
+            return root ? findAllInTree(root, name, false, [], []) : []
         }
 
         function findScopePopup(chat) {
@@ -218,6 +230,14 @@ Item {
             return (popup ? findVisible(popup, "aiScopeExplanation") : null)
                 || findVisible(chat, "aiScopeExplanation")
                 || (T.Overlay.overlay ? findVisible(T.Overlay.overlay, "aiScopeExplanation") : null)
+        }
+
+        function panelOf(chat) {
+            const list = findObj(chat, "transcript")
+            let p = list ? list.parent : null
+            while (p && p.blockCount === undefined)
+                p = p.parent
+            return p
         }
 
         function findComposer(node, seen) {
@@ -253,27 +273,13 @@ Item {
             return out
         }
 
-        function collectVisibleGlyphs(node, out, seen) {
-            if (!node || seen.indexOf(node) !== -1 || node.visible === false)
-                return out
-            seen.push(node)
-            if (typeof node.name === "string" && (node.objectName === "aiGlyph" || (node.paths && typeof node.paths === "object")))
-                out.push(node)
-            const lists = childLists(node)
-            for (let l = 0; l < lists.length; ++l) {
-                const list = lists[l]
-                for (let i = 0; list && i < list.length; ++i)
-                    collectVisibleGlyphs(list[i], out, seen)
-            }
-            return out
-        }
-
         function collectControls(node, out, seen) {
             if (!node || seen.indexOf(node) !== -1 || node.visible === false)
                 return out
             seen.push(node)
             if (node instanceof T.ComboBox || node instanceof T.Switch || node instanceof T.CheckBox
-                    || node instanceof T.TextField || node instanceof T.TextArea || node instanceof T.AbstractButton)
+                    || node instanceof T.TextField || node instanceof T.TextArea
+                    || node instanceof T.AbstractButton || node instanceof T.Control)
                 out.push(node)
             const lists = childLists(node)
             for (let l = 0; l < lists.length; ++l) {
@@ -284,6 +290,50 @@ Item {
             return out
         }
 
+        function findActionButtons(root, label, excludeItems) {
+            const out = []
+            const seen = []
+            const excluded = excludeItems || []
+            function walk(n) {
+                if (!n || seen.indexOf(n) !== -1 || n.visible === false
+                        || (n.opacity !== undefined && n.opacity <= 0))
+                    return
+                seen.push(n)
+                const isButton = n.down !== undefined && typeof n.clicked === "function"
+                if (isButton && excluded.indexOf(n) === -1 && n.width > 0 && n.height > 0) {
+                    const labels = collectVisibleTexts(n, [], []).map(t => String(t.text).trim()).filter(s => s.length > 0)
+                    const matched = labels.length > 0
+                        ? labels.indexOf(label) !== -1
+                        : String(n.text || "").trim() === label
+                    if (matched)
+                        out.push(n)
+                }
+                const lists = childLists(n)
+                for (let l = 0; l < lists.length; ++l) {
+                    const list = lists[l]
+                    for (let i = 0; list && i < list.length; ++i)
+                        walk(list[i])
+                }
+            }
+            walk(root)
+            return out
+        }
+
+        function findStopTextAction(chat) {
+            const sendBtn = findObj(chat, "aiSend")
+            const stopBeside = findObj(chat, "aiStopBeside")
+            const list = findActionButtons(chat, "Dừng", [sendBtn, stopBeside])
+            return list.length > 0 ? list[0] : null
+        }
+
+        function findEditAction(chat, label) {
+            const strip = findVisible(chat, "aiEditStrip")
+            if (!strip)
+                return null
+            const list = findActionButtons(strip, label, [])
+            return list.length > 0 ? list[0] : null
+        }
+
         function isPopupOpen(popup) {
             if (!popup)
                 return false
@@ -292,27 +342,13 @@ Item {
             return Boolean(popup.visible)
         }
 
-        function popupVisual(popup) {
-            if (!popup)
-                return null
-            if ("background" in popup && popup.background)
-                return popup.background
-            if ("contentItem" in popup && popup.contentItem)
-                return popup.contentItem
-            return popup
-        }
-
         function rectIn(item, ref) {
             const p = item.mapToItem(ref, 0, 0)
             return { x: p.x, y: p.y, w: item.width, h: item.height, r: p.x + item.width, b: p.y + item.height }
         }
 
-        function colorHex(c) {
-            function h2(v) {
-                const n = Math.max(0, Math.min(255, Math.round(v * 255)))
-                return (n < 16 ? "0" : "") + n.toString(16)
-            }
-            return "#" + h2(c.r) + h2(c.g) + h2(c.b)
+        function rectsOverlap(a, b) {
+            return a.x < b.r - 0.5 && b.x < a.r - 0.5 && a.y < b.b - 0.5 && b.y < a.b - 0.5
         }
 
         function lin(c) {
@@ -349,81 +385,24 @@ Item {
             return fallback
         }
 
-        function labelNodeFor(btn, expected) {
-            const texts = collectVisibleTexts(btn, [], [])
-            return texts.find(t => String(t.text).trim() === expected)
-                || texts.find(t => String(t.text).indexOf(expected) !== -1)
-                || null
-        }
-
-        function hasLockIndicator(btn) {
-            const glyphs = collectVisibleGlyphs(btn, [], [])
-            if (glyphs.some(g => g.name === "lock" && g.width > 0 && g.height > 0))
-                return true
-            const texts = collectVisibleTexts(btn, [], [])
-            return texts.some(t => {
-                const s = String(t.text)
-                return s.indexOf("\uD83D\uDD12") !== -1
-                    || s.indexOf("\uD83D\uDD10") !== -1
-                    || s.indexOf("\uD83D\uDD0F") !== -1
-            })
-        }
-
-        function hasIsolationIndicator(btn) {
-            if (hasLockIndicator(btn))
-                return true
-            const glyphs = collectVisibleGlyphs(btn, [], [])
-            return glyphs.some(g => (g.name === "shield" || g.name === "device") && g.width > 0 && g.height > 0)
-        }
-
-        function requireScopeItems(chat) {
-            const bar = findVisible(chat, "aiScopeBar")
-            verify(bar !== null, "Expected visible aiScopeBar on desktop")
-            const machine = findVisible(bar, "aiScopeMachine")
-            const project = findVisible(bar, "aiScopeProject")
-            const remote = findVisible(bar, "aiScopeRemote")
-            verify(machine !== null, "Expected visible aiScopeMachine inside aiScopeBar")
-            verify(project !== null, "Expected visible aiScopeProject inside aiScopeBar")
-            verify(remote !== null, "Expected visible aiScopeRemote inside aiScopeBar")
-            return { bar: bar, machine: machine, project: project, remote: remote }
-        }
-
-        function verifyPopupFits(chat, popup, expl, tag) {
-            const frame = popupVisual(popup)
-            verify(frame !== null && frame.width > 0 && frame.height > 0, tag + ": popup must have visible geometry")
-            const rp = rectIn(frame, chat)
-            verify(rp.x >= -0.5 && rp.y >= -0.5 && rp.r <= chat.width + 0.5 && rp.b <= chat.height + 0.5,
-                tag + ": aiScopePopup must fit inside chat (" + chat.width + "x" + chat.height + "), got x="
-                + rp.x + " y=" + rp.y + " r=" + rp.r + " b=" + rp.b)
-            verify(!expl.truncated, tag + ": aiScopeExplanation must not truncate")
-            verify(expl.paintedWidth <= expl.width + 1, tag + ": aiScopeExplanation must fit horizontally")
-            for (let p = expl.parent; p && p !== chat; p = p.parent) {
-                if (!p.clip)
-                    continue
-                const rc = rectIn(expl, p)
-                verify(rc.x >= -0.5 && rc.y >= -0.5 && rc.r <= p.width + 0.5 && rc.b <= p.height + 0.5,
-                    tag + ": aiScopeExplanation must not be clipped by ancestor")
+        function desktopReviewControls(chat) {
+            const compBox = findVisible(chat, "aiComposer")
+            const modelChip = compBox ? findVisible(compBox, "aiModelChip") : null
+            if (!modelChip || !modelChip.parent)
+                return []
+            // Desktop adds aiEffortChip and aiQuickActionBtn beside aiModelChip; non-desktop keeps only aiReviewMode.
+            const known = chat.desktop
+                ? ["aiAttach", "aiModelChip", "aiEffortChip", "aiQuickActionBtn", "aiMic", "aiStopBeside", "aiSend"]
+                : ["aiAttach", "aiModelChip", "aiMic", "aiStopBeside", "aiSend"]
+            const out = []
+            const kids = modelChip.parent.children
+            for (let i = 0; i < kids.length; ++i) {
+                const c = kids[i]
+                if (c && c.visible === true && c.width > 0 && c.height > 0
+                        && known.indexOf(c.objectName) === -1)
+                    out.push(c)
             }
-            const rf = rectIn(expl, frame)
-            verify(rf.x >= -0.5 && rf.y >= -0.5 && rf.r <= frame.width + 0.5 && rf.b <= frame.height + 0.5,
-                tag + ": aiScopeExplanation must fit inside popup frame")
-            const re = rectIn(expl, chat)
-            verify(re.x >= -0.5 && re.y >= -0.5 && re.r <= chat.width + 0.5 && re.b <= chat.height + 0.5,
-                tag + ": aiScopeExplanation must stay within chat bounds")
-        }
-
-        function verifyExactCopy(kind, popup, expl) {
-            if (kind === "machine") {
-                const all = collectVisibleTexts(popup, [], []).map(t => String(t.text)).join("\n")
-                verify(all.indexOf(machineTitle) !== -1,
-                    "Machine popup must show '" + machineTitle + "', got: " + all)
-                verify(String(expl.text).indexOf(machineBody) !== -1,
-                    "aiScopeExplanation must contain exact machine copy, got: " + expl.text)
-            } else if (kind === "project") {
-                compare(String(expl.text).trim(), projectBody, "Project explanation copy must match spec")
-            } else {
-                compare(String(expl.text).trim(), remoteBody, "Remote explanation copy must match spec")
-            }
+            return out
         }
 
         function verifyNoRawMetadata(nodes, forbidden, tag) {
@@ -439,133 +418,171 @@ Item {
             }
         }
 
-        function verifyNoUnlockAffordance(popup, tag) {
-            const controls = collectControls(popup, [], [])
-            for (let i = 0; i < controls.length; ++i) {
-                const ctrl = controls[i]
-                verify(!(ctrl instanceof T.ComboBox || ctrl instanceof T.Switch || ctrl instanceof T.CheckBox
-                    || ctrl instanceof T.TextField || ctrl instanceof T.TextArea),
-                    tag + ": explanation popup must not contain picker or toggle controls")
-                const label = (ctrl.text ? String(ctrl.text) : "") + " "
-                    + (ctrl.Accessible && ctrl.Accessible.name ? String(ctrl.Accessible.name) : "")
-                verify(!/mở khóa|unlock|bật|enable|chọn|pick|kết nối|connect|remote|project|agent|auto/i.test(label),
-                    tag + ": explanation popup must not offer unlock affordance: " + label)
-            }
-            const allText = collectVisibleTexts(popup, [], []).map(t => String(t.text)).join(" ")
-            verify(!/mở khóa|unlock|bấm để bật/i.test(allText),
-                tag + ": explanation copy must not imply an unlock affordance")
-        }
+        function verifyNoRemovedScopeUi(chat, tag, allowNonDesktopReview) {
+            compare(findVisible(chat, "aiScopeMachine"), null, tag + ": Máy này control must be absent")
+            compare(findVisible(chat, "aiScopeProject"), null, tag + ": Project control must be absent")
+            compare(findVisible(chat, "aiScopeRemote"), null, tag + ": Remote control must be absent")
+            compare(findVisible(chat, "aiDesktopReviewLock"), null, tag + ": locked Auto / Ask Review control must be absent")
 
-        function desktopReviewControls(chat) {
-            const compBox = findVisible(chat, "aiComposer")
-            const modelChip = compBox ? findVisible(compBox, "aiModelChip") : null
-            if (!modelChip || !modelChip.parent)
-                return []
-            const known = ["aiAttach", "aiModelChip", "aiMic", "aiStopBeside", "aiSend"]
-            const out = []
-            const kids = modelChip.parent.children
-            for (let i = 0; i < kids.length; ++i) {
-                const c = kids[i]
-                if (c && c.visible === true && c.width > 0 && c.height > 0
-                        && known.indexOf(c.objectName) === -1)
-                    out.push(c)
-            }
-            return out
-        }
+            const popup = findScopePopup(chat)
+            verify(!isPopupOpen(popup), tag + ": scope popup must never open")
+            compare(findScopeExplanation(chat, popup), null, tag + ": scope explanation must be absent")
 
-        function verifyDesktopReviewLocked(chat, tag, checkContrast) {
-            const compBox = findVisible(chat, "aiComposer")
-            const attach = compBox ? findVisible(compBox, "aiAttach") : null
-            const modelChip = compBox ? findVisible(compBox, "aiModelChip") : null
-            const sendBtn = compBox ? findVisible(compBox, "aiSend") : null
-            verify(compBox && attach && modelChip && sendBtn, tag + ": composer tools must be visible")
+            const forbiddenSubs = [
+                "Máy này", "Project", "Remote", "Chat cách ly", "Agent đang tắt",
+                "Chưa hỗ trợ chọn Project", "Chưa hỗ trợ kết nối riêng", "Auto / Ask"
+            ]
+            if (!allowNonDesktopReview)
+                forbiddenSubs.push("Ask Review")
 
-            const extras = desktopReviewControls(chat)
-            compare(extras.length, 1, tag + ": desktop must show one locked Auto / Ask Review control beside aiModelChip")
-            const ctrl = extras[0]
-
-            compare(ctrl.enabled, false, tag + ": desktop review control must be disabled")
-            compare(ctrl.activeFocusOnTab, false, tag + ": desktop review control must not take Tab focus")
-            if ("focusPolicy" in ctrl)
-                compare(ctrl.focusPolicy, Qt.NoFocus, tag + ": desktop review control must have Qt.NoFocus")
-            if ("popup" in ctrl && ctrl.popup)
-                verify(!ctrl.popup.opened && !ctrl.popup.visible, tag + ": desktop review control must keep menu closed")
-            compare(chat.autoDemo, false, tag + ": desktop must never activate simulated Auto mode")
-
-            verify(hasLockIndicator(ctrl), tag + ": desktop review control must show a visible lock indicator")
-            const texts = collectVisibleTexts(ctrl, [], [])
-            verify(texts.length > 0, tag + ": desktop review control must show a visible label")
-            const combined = texts.map(t => String(t.text).trim()).filter(s => s.length > 0).join(" ")
-            verify(combined !== "Auto" && combined !== "Ask Review",
-                tag + ": desktop review control must not present a single active mode, got '" + combined + "'")
-            if (chat.width >= 442) {
-                verify(combined.indexOf("Auto") !== -1 && combined.indexOf("Ask Review") !== -1,
-                    tag + ": desktop (" + chat.width + "px) must label both Auto and Ask Review, got '" + combined + "'")
-            } else {
-                verify(combined.indexOf("Auto") !== -1 && (combined.indexOf("Ask") !== -1 || combined.indexOf("Review") !== -1),
-                    tag + ": compact desktop label must indicate both choices, got '" + combined + "'")
-            }
+            const texts = collectVisibleTexts(chat, [], []).map(t => String(t.text).trim())
             for (let i = 0; i < texts.length; ++i) {
-                verify(!texts[i].truncated && texts[i].paintedWidth <= texts[i].width + 1,
-                    tag + ": desktop review label must not truncate, got '" + texts[i].text + "'")
-                if (checkContrast) {
-                    const bg = effectiveBg(ctrl, chat.theme.panel)
-                    const c = texts[i].color
-                    const fg = Qt.rgba(c.r, c.g, c.b, (c.a !== undefined ? c.a : 1) * ctrl.opacity)
-                    const ratio = contrast(fg, bg)
-                    verify(ratio >= 4.5, tag + ": desktop review label contrast must be >= 4.5, got " + ratio.toFixed(2))
+                const s = texts[i]
+                verify(s !== "·", tag + ": stray scope separator dot must not remain visible")
+                for (let j = 0; j < forbiddenSubs.length; ++j) {
+                    verify(s.indexOf(forbiddenSubs[j]) === -1,
+                        tag + ": removed UI text '" + forbiddenSubs[j] + "' must not appear, got '" + s + "'")
+                }
+                if (!allowNonDesktopReview) {
+                    verify(!/\bAuto\b/.test(s),
+                        tag + ": removed Auto mode text must not appear on desktop, got '" + s + "'")
                 }
             }
 
-            verify(ctrl.Accessible && ctrl.Accessible.ignored !== true,
-                tag + ": locked desktop review control must remain exposed to assistive tech")
-            const a11yName = ctrl.Accessible && ctrl.Accessible.name ? String(ctrl.Accessible.name) : ""
-            const a11yDesc = ctrl.Accessible && ctrl.Accessible.description ? String(ctrl.Accessible.description) : ""
-            const a11yFull = (a11yName + " " + a11yDesc).trim()
-            verify(a11yName.length > 0, tag + ": locked desktop review control needs non-empty Accessible.name")
-            verify(a11yFull.indexOf("Auto") !== -1 && a11yFull.indexOf("Ask Review") !== -1
-                    && /khóa|chưa hỗ trợ|không hỗ trợ|không khả dụng|cách ly|tắt/i.test(a11yFull),
-                tag + ": accessible text must explain Auto, Ask Review, and unavailable state, got '" + a11yFull + "'")
+            const controls = collectControls(chat, [], [])
+            for (let i = 0; i < controls.length; ++i) {
+                const ctrl = controls[i]
+                const a11y = ((ctrl.Accessible && ctrl.Accessible.name ? String(ctrl.Accessible.name) : "") + " "
+                    + (ctrl.Accessible && ctrl.Accessible.description ? String(ctrl.Accessible.description) : "")).trim()
+                if (a11y.length === 0)
+                    continue
+                for (let j = 0; j < forbiddenSubs.length; ++j) {
+                    verify(a11y.indexOf(forbiddenSubs[j]) === -1,
+                        tag + ": removed accessible label '" + forbiddenSubs[j] + "' must not appear, got '" + a11y + "'")
+                }
+                if (!allowNonDesktopReview) {
+                    verify(!/\bAuto\b|Chế độ duyệt/.test(a11y),
+                        tag + ": review mode accessible text must not appear on desktop, got '" + a11y + "'")
+                }
+            }
+        }
 
-            const rA = rectIn(attach, compBox)
-            const rMo = rectIn(modelChip, compBox)
-            const rRev = rectIn(ctrl, compBox)
-            const rS = rectIn(sendBtn, compBox)
-            const micBtn = findVisible(compBox, "aiMic")
-            const stopBeside = findVisible(compBox, "aiStopBeside")
-            const rRight = rectIn(stopBeside || micBtn || sendBtn, compBox)
-            verify(rA.r <= rMo.x + 0.5 && rMo.r <= rRev.x + 0.5 && rRev.r <= rRight.x + 0.5 && rS.r <= compBox.width + 0.5,
-                tag + ": attach, model chip, locked review and right buttons must stay ordered without overlap")
-            verify(Math.abs((rRev.y + rRev.h / 2) - (rMo.y + rMo.h / 2)) <= 2 && rRev.y >= -0.5 && rRev.b <= compBox.height + 0.5,
-                tag + ": locked review control must stay aligned inside composer tool row")
-
-            const minModelW = chat.width >= 520 ? 140 : (chat.width >= 442 ? 110 : 76)
-            verify(modelChip.width >= minModelW,
-                tag + ": aiModelChip lost usable width at " + chat.width + "px (got " + modelChip.width + ")")
-            const modelNameLbl = findVisible(modelChip, "aiModelName")
-            verify(modelNameLbl !== null && modelNameLbl.width >= 40 && String(modelNameLbl.text).trim().length > 0,
-                tag + ": aiModelName must keep usable text (>=40px), got w=" + (modelNameLbl ? modelNameLbl.width : -1))
-            if (chat.width >= 544)
-                verify(!modelNameLbl.truncated && modelNameLbl.paintedWidth <= modelNameLbl.width + 1,
-                    tag + ": aiModelName must not truncate at " + chat.width + "px")
-
+        function verifyNoReviewControlOnDesktop(chat, tag, checkTools) {
+            compare(chat.autoDemo, false, tag + ": desktop must never activate simulated Auto mode")
+            compare(findVisible(chat, "aiDesktopReviewLock"), null, tag + ": aiDesktopReviewLock must be absent")
             const review = findObj(chat, "aiReviewMode")
-            verify(review !== null, tag + ": expected aiReviewMode object")
-            if (review !== ctrl) {
-                compare(review.visible, false, tag + ": simulated aiReviewMode must stay hidden on desktop")
-                compare(review.enabled, false, tag + ": simulated aiReviewMode must stay disabled on desktop")
-                compare(review.width, 0, tag + ": simulated aiReviewMode must take zero width on desktop")
+            if (review !== null) {
+                compare(review.visible, false, tag + ": simulated aiReviewMode must stay hidden")
+                compare(review.enabled, false, tag + ": simulated aiReviewMode must stay disabled")
+                compare(review.width, 0, tag + ": simulated aiReviewMode must take zero width")
                 compare(review.activeFocusOnTab, false, tag + ": simulated aiReviewMode must not take Tab focus")
                 compare(review.focusPolicy, Qt.NoFocus, tag + ": simulated aiReviewMode focusPolicy must be Qt.NoFocus")
                 verify(review.Accessible.ignored === true || review.Accessible.role === Accessible.NoRole,
-                    tag + ": hidden aiReviewMode must have no interactive accessible role on desktop")
+                    tag + ": hidden aiReviewMode must have no interactive accessible role")
                 verify(!review.popup.opened && !review.popup.visible, tag + ": simulated aiReviewMode popup must stay closed")
             }
-            return { ctrl: ctrl, review: review }
+
+            const compBox = findVisible(chat, "aiComposer")
+            if (!compBox)
+                return review
+            compare(desktopReviewControls(chat).length, 0,
+                tag + ": desktop must show no review-mode control beside aiModelChip")
+
+            if (checkTools) {
+                const attach = findVisible(compBox, "aiAttach")
+                const modelChip = findVisible(compBox, "aiModelChip")
+                const sendBtn = findVisible(compBox, "aiSend")
+                verify(attach && modelChip && sendBtn, tag + ": composer tools must be visible")
+                const micBtn = findVisible(compBox, "aiMic")
+                const stopBeside = findVisible(compBox, "aiStopBeside")
+                const rA = rectIn(attach, compBox)
+                const rMo = rectIn(modelChip, compBox)
+                const rS = rectIn(sendBtn, compBox)
+                const rRight = rectIn(stopBeside || micBtn || sendBtn, compBox)
+                const effortChip = findVisible(compBox, "aiEffortChip")
+                const quickBtn = findVisible(compBox, "aiQuickActionBtn")
+                verify(quickBtn !== null && quickBtn.width > 0 && quickBtn.height > 0,
+                    tag + ": desktop must expose visible aiQuickActionBtn")
+                verify(String(quickBtn.Accessible.name || "").indexOf("Tác vụ") !== -1,
+                    tag + ": aiQuickActionBtn must expose accessible 'Tác vụ' name, got '" + quickBtn.Accessible.name + "'")
+                const rQuick = rectIn(quickBtn, compBox)
+                if (effortChip) {
+                    const rEff = rectIn(effortChip, compBox)
+                    verify(rMo.r <= rEff.x + 0.5 && rEff.r <= rQuick.x + 0.5 && rQuick.r <= rRight.x + 0.5,
+                        tag + ": aiEffortChip and aiQuickActionBtn must sit between aiModelChip and right buttons without overlap")
+                } else {
+                    verify(rMo.r <= rQuick.x + 0.5 && rQuick.r <= rRight.x + 0.5,
+                        tag + ": aiQuickActionBtn must sit between aiModelChip and right buttons without overlap")
+                }
+                verify(rA.r <= rMo.x + 0.5 && rMo.r <= rRight.x + 0.5 && rS.r <= compBox.width + 0.5,
+                    tag + ": attach, model chip and right buttons must stay ordered without overlap")
+
+                const minModelW = chat.width >= 520 ? 140 : (chat.width >= 366 ? 110 : 76)
+                verify(modelChip.width >= minModelW,
+                    tag + ": aiModelChip must keep usable width at " + chat.width + "px (got " + modelChip.width + ")")
+                const modelNameLbl = findVisible(modelChip, "aiModelName")
+                verify(modelNameLbl !== null && modelNameLbl.width >= 40 && String(modelNameLbl.text).trim().length > 0,
+                    tag + ": aiModelName must keep usable text (>=40px), got w=" + (modelNameLbl ? modelNameLbl.width : -1))
+                if (chat.width >= 544) {
+                    verify(!modelNameLbl.truncated && modelNameLbl.paintedWidth <= modelNameLbl.width + 1,
+                        tag + ": aiModelName must not truncate at " + chat.width + "px")
+                }
+            }
+            return review
         }
 
-        function test_desktop_layout_labels_and_accessibility_data() {
+        function verifyNoIdleBlankRow(chat, tag) {
+            compare(findVisible(chat, "aiScopeBar"), null, tag + ": idle view must not show aiScopeBar")
+            compare(findStopTextAction(chat), null, tag + ": idle view must not show Dừng text button")
+            const compBox = findVisible(chat, "aiComposer")
+            verify(compBox !== null, tag + ": expected visible aiComposer")
+            const attachStrip = findVisible(chat, "aiStrip")
+            const above = findVisible(chat, "aiEditStrip")
+                || findVisible(chat, "aiStatusStrip")
+                || findVisible(chat, "aiDockNotice")
+                || (attachStrip && attachStrip.height > 0 ? attachStrip : null)
+                || panelOf(chat)
+            verify(above !== null, tag + ": expected layout item above aiComposer")
+            const rAbove = rectIn(above, chat)
+            const rComp = rectIn(compBox, chat)
+            const gap = rComp.y - rAbove.b
+            verify(gap >= -0.5 && gap <= chat.theme.gap + 4,
+                tag + ": idle view must not leave a blank row above aiComposer (gap="
+                + gap.toFixed(1) + ", max=" + (chat.theme.gap + 4) + ")")
+        }
+
+        function verifySafetyNotice(chat, tag, checkContrast) {
+            const topNotice = findVisible(chat, "aiTopNoticeText")
+            verify(topNotice !== null, tag + ": desktop safety notice must remain visible")
+            compare(String(topNotice.text), safetyNotice, tag + ": safety notice copy must stay intact")
+            verify(!topNotice.truncated, tag + ": safety notice must not truncate")
+            const rn = rectIn(topNotice, chat)
+            verify(rn.x >= -0.5 && rn.r <= chat.width + 0.5, tag + ": safety notice must fit inside chat width")
+            if (checkContrast) {
+                const bg = effectiveBg(topNotice, chat.theme.panel)
+                const ratio = contrast(topNotice.color, bg)
+                verify(ratio >= 4.5, tag + ": safety notice contrast must be >= 4.5, got " + ratio.toFixed(2))
+            }
+        }
+
+        function clickPencil(chat, index) {
+            const bubbles = findAllVisible(chat, "userBubble")
+            verify(index < bubbles.length, "userBubble index out of range")
+            const bubble = bubbles[index]
+            panelOf(chat).ensureItemVisible(bubble)
+            mouseMove(scene, 0, 0)
+            waitForPolish(chat)
+            mouseMove(bubble, Math.floor(bubble.width / 2), Math.floor(bubble.height / 2))
+            const row = bubble.parent ? bubble.parent.parent : chat
+            tryVerify(() => findAllVisible(row, "editMessage").length === 1, 500)
+            mouseClick(findAllVisible(row, "editMessage")[0])
+        }
+
+        function test_desktop_pure_chat_layout_and_absence_data() {
             return [
+                { tag: "260x300-dark-narrow", w: 260, h: 300, dark: true, mic: false },
+                { tag: "300x320-light-small", w: 300, h: 320, dark: false, mic: true },
+                { tag: "300x320-dark-small", w: 300, h: 320, dark: true, mic: false },
                 { tag: "366x350-light", w: 366, h: 350, dark: false, mic: false },
                 { tag: "366x350-dark", w: 366, h: 350, dark: true, mic: true },
                 { tag: "442x350-light", w: 442, h: 350, dark: false, mic: true },
@@ -575,7 +592,7 @@ Item {
             ]
         }
 
-        function test_desktop_layout_labels_and_accessibility(data) {
+        function test_desktop_pure_chat_layout_and_absence(data) {
             failOnWarning(/Binding loop|TypeError|ReferenceError/)
             const chat = loadChat(data.w, data.h, data.dark, {
                 CanRecord: data.mic,
@@ -587,7 +604,6 @@ Item {
             compare(chat.note, "")
             compare(chat.theme.dark, data.dark)
 
-            const scope = requireScopeItems(chat)
             const header = findVisible(chat, "aiHeader")
             const compBox = findVisible(chat, "aiComposer")
             const composer = findComposer(chat, [])
@@ -597,147 +613,23 @@ Item {
             verify(header && compBox && composer && attach && modelChip && sendBtn,
                 data.tag + ": header and composer controls must remain visible")
 
-            // Compact bar immediately above aiComposer inside chat bounds.
-            const rHead = rectIn(header, chat)
-            const rBar = rectIn(scope.bar, chat)
-            const rComp = rectIn(compBox, chat)
-            verify(rBar.w > 0 && rBar.h > 0 && rBar.h <= 40,
-                data.tag + ": aiScopeBar must be a single compact row, got h=" + rBar.h)
-            verify(rBar.x >= -0.5 && rBar.r <= chat.width + 0.5 && rBar.y >= rHead.b - 0.5,
-                data.tag + ": aiScopeBar must stay inside chat below header")
-            verify(rBar.b <= rComp.y + 1 && rComp.y - rBar.b <= 16,
-                data.tag + ": aiScopeBar must sit immediately above aiComposer (bar.b=" + rBar.b + ", comp.y=" + rComp.y + ")")
+            verifyNoRemovedScopeUi(chat, data.tag, false)
+            verifyNoReviewControlOnDesktop(chat, data.tag, true)
+            verifyNoIdleBlankRow(chat, data.tag)
+            verifySafetyNotice(chat, data.tag, true)
 
-            // Composer usable area, model chip, locked review control, mic and send stay intact.
+            const rComp = rectIn(compBox, chat)
             verify(rComp.b <= chat.height + 0.5, data.tag + ": aiComposer must stay inside chat")
             verify(composer.width >= 200 && composer.height >= 20,
                 data.tag + ": composer must keep usable area, got " + composer.width + "x" + composer.height)
-            verifyDesktopReviewLocked(chat, data.tag + "/review", true)
-
-            // Three enabled, keyboard-focusable controls on one horizontal row, left-to-right.
-            const items = [
-                { btn: scope.machine, label: "Máy này", kind: "machine", a11yRe: /cách ly|khóa|tắt/i },
-                { btn: scope.project, label: "Project", kind: "project", a11yRe: /khóa|chưa hỗ trợ/i },
-                { btn: scope.remote, label: "Remote", kind: "remote", a11yRe: /khóa|chưa hỗ trợ/i }
-            ]
-            const rects = items.map(it => rectIn(it.btn, chat))
-            const labels = []
-            for (let i = 0; i < items.length; ++i) {
-                const it = items[i]
-                const r = rects[i]
-                verify(it.btn.enabled === true, data.tag + ": " + it.label + " must be enabled (no disabled dummy)")
-                verify(it.btn.activeFocusOnTab === true, data.tag + ": " + it.label + " must be reachable by Tab")
-                verify(r.w > 0 && r.h > 0 && r.x >= rBar.x - 0.5 && r.r <= rBar.r + 0.5
-                    && r.x >= -0.5 && r.r <= chat.width + 0.5,
-                    data.tag + ": " + it.label + " must fit inside aiScopeBar and chat")
-                const lbl = labelNodeFor(it.btn, it.label)
-                verify(lbl !== null, data.tag + ": visible label '" + it.label + "' required")
-                verify(!lbl.truncated && lbl.paintedWidth <= lbl.width + 1,
-                    data.tag + ": label '" + it.label + "' must remain legible without truncation")
-                const bg = effectiveBg(it.btn, chat.theme.panel)
-                const ratio = contrast(lbl.color, bg)
-                verify(ratio >= 4.5, data.tag + ": '" + it.label + "' contrast must be >= 4.5, got " + ratio.toFixed(2))
-                labels.push(lbl)
-
-                const a11y = it.btn.Accessible && it.btn.Accessible.name ? String(it.btn.Accessible.name) : ""
-                verify(a11y.indexOf(it.label) !== -1 && it.a11yRe.test(a11y),
-                    data.tag + ": explicit Accessible.name required for " + it.label + ", got '" + a11y + "'")
-            }
-
-            verify(rects[0].r <= rects[1].x + 0.5 && rects[1].r <= rects[2].x + 0.5,
-                data.tag + ": items must appear left-to-right without overlap")
-            const cy0 = rects[0].y + rects[0].h / 2
-            const cy1 = rects[1].y + rects[1].h / 2
-            const cy2 = rects[2].y + rects[2].h / 2
-            verify(Math.abs(cy1 - cy0) <= 2 && Math.abs(cy2 - cy0) <= 2,
-                data.tag + ": scope items must stay on one horizontal row")
-
-            // Isolation icon on first item; explicit lock glyphs and muted treatment on Project & Remote.
-            verify(hasIsolationIndicator(scope.machine), data.tag + ": Máy này must show an isolation indicator")
-            verify(hasLockIndicator(scope.project), data.tag + ": Project must show a visible lock")
-            verify(hasLockIndicator(scope.remote), data.tag + ": Remote must show a visible lock")
-            verify(colorHex(labels[1].color) !== colorHex(labels[0].color) || scope.project.opacity < scope.machine.opacity,
-                data.tag + ": Project must be visually muted relative to Máy này")
-            verify(colorHex(labels[2].color) !== colorHex(labels[0].color) || scope.remote.opacity < scope.machine.opacity,
-                data.tag + ": Remote must be visually muted relative to Máy này")
-
-            // Explanation popup fits inside chat bounds without clipping for every item at this size.
-            for (let i = 0; i < items.length; ++i) {
-                mouseClick(items[i].btn)
-                const popup = findScopePopup(chat)
-                verify(popup !== null, data.tag + ": expected aiScopePopup for " + items[i].label)
-                tryVerify(() => isPopupOpen(popup), 1000, data.tag + ": aiScopePopup must open for " + items[i].label)
-                waitLayout(chat)
-                const expl = findScopeExplanation(chat, popup)
-                verify(expl !== null, data.tag + ": expected visible aiScopeExplanation")
-                verifyPopupFits(chat, popup, expl, data.tag + "/" + items[i].label)
-                keyClick(Qt.Key_Escape)
-                tryVerify(() => !isPopupOpen(popup), 1000)
+            if (data.mic) {
+                const micBtn = findVisible(compBox, "aiMic")
+                verify(micBtn !== null && micBtn.width > 0 && micBtn.height > 0,
+                    data.tag + ": aiMic must stay visible when mic is available")
             }
         }
 
-        function test_explanations_keyboard_and_no_unlock_actions() {
-            failOnWarning(/Binding loop|TypeError|ReferenceError/)
-            const chat = loadChat(520, 500, true)
-            const scope = requireScopeItems(chat)
-            scene.sent = []
-
-            const rawTokens = ["isolated", "unverified", "project-id-unsupported", "per-chat-unsupported", "CLIHistory", "ForkProject"]
-            verifyNoRawMetadata([scope.bar], rawTokens, "bar")
-
-            // 1. Click opens Máy này explanation.
-            mouseClick(scope.machine)
-            const popup = findScopePopup(chat)
-            verify(popup !== null, "Expected aiScopePopup")
-            tryVerify(() => isPopupOpen(popup), 1000)
-            waitLayout(chat)
-            let expl = findScopeExplanation(chat, popup)
-            verify(expl !== null, "Expected visible aiScopeExplanation for Máy này")
-            verifyExactCopy("machine", popup, expl)
-            verifyNoRawMetadata([scope.bar, popup], rawTokens, "machine-click")
-            verifyNoUnlockAffordance(popup, "machine")
-            keyClick(Qt.Key_Escape)
-            tryVerify(() => !isPopupOpen(popup), 1000)
-
-            // 2. Space opens Project explanation.
-            scope.project.forceActiveFocus(Qt.TabFocusReason)
-            compare(scope.project.activeFocus, true)
-            keyClick(Qt.Key_Space)
-            tryVerify(() => isPopupOpen(popup), 1000, "Space must open Project explanation")
-            waitLayout(chat)
-            expl = findScopeExplanation(chat, popup)
-            verify(expl !== null, "Expected visible aiScopeExplanation for Project")
-            verifyExactCopy("project", popup, expl)
-            verifyNoRawMetadata([scope.bar, popup], rawTokens, "project-space")
-            verifyNoUnlockAffordance(popup, "project")
-            keyClick(Qt.Key_Escape)
-            tryVerify(() => !isPopupOpen(popup), 1000)
-
-            // 3. Return opens Remote explanation.
-            scope.remote.forceActiveFocus(Qt.TabFocusReason)
-            compare(scope.remote.activeFocus, true)
-            keyClick(Qt.Key_Return)
-            tryVerify(() => isPopupOpen(popup), 1000, "Return must open Remote explanation")
-            waitLayout(chat)
-            expl = findScopeExplanation(chat, popup)
-            verify(expl !== null, "Expected visible aiScopeExplanation for Remote")
-            verifyExactCopy("remote", popup, expl)
-            verifyNoRawMetadata([scope.bar, popup], rawTokens, "remote-return")
-            verifyNoUnlockAffordance(popup, "remote")
-            keyClick(Qt.Key_Escape)
-            tryVerify(() => !isPopupOpen(popup), 1000)
-
-            // 4. Keypad Enter also opens explanation without sending any D-Bus action.
-            scope.machine.forceActiveFocus(Qt.TabFocusReason)
-            keyClick(Qt.Key_Enter)
-            tryVerify(() => isPopupOpen(popup), 1000, "Keypad Enter must open explanation")
-            keyClick(Qt.Key_Escape)
-            tryVerify(() => !isPopupOpen(popup), 1000)
-
-            compare(scene.sent, [], "Scope bar buttons must only open local explanations and send no D-Bus actions")
-        }
-
-        function test_legacy_and_unknown_locks_stay_safely_locked_data() {
+        function test_legacy_and_unknown_payloads_stay_pure_chat_data() {
             return [
                 {
                     tag: "legacy-missing-keys",
@@ -777,14 +669,20 @@ Item {
             ]
         }
 
-        function test_legacy_and_unknown_locks_stay_safely_locked(data) {
+        function test_legacy_and_unknown_payloads_stay_pure_chat(data) {
             failOnWarning(/Binding loop|TypeError|ReferenceError/)
             const extra = Object.assign({}, data.world)
             if (extra.Source === undefined)
                 delete extra.Source
             if (extra.Locks === undefined)
                 delete extra.Locks
-            scene.world = Object.assign({ State: "ready", Lazy: true, Unlimited: true }, extra)
+            scene.world = Object.assign({
+                State: "ready",
+                Lazy: true,
+                Unlimited: true,
+                Models: sampleModels,
+                Efforts: sampleEfforts
+            }, extra)
             loader.width = 480
             loader.height = 420
             loader.setSource("TrialChat.qml", { sessionBus: scene.fakeBus, availableHeight: 420 })
@@ -793,97 +691,223 @@ Item {
             tryVerify(() => chat.phase !== "offline" && !chat.pending, 2000)
             chat.serviceOwned = true
             chat.warmedAt = Date.now()
+            if (Window.window) {
+                Window.window.requestActivate()
+                tryVerify(() => Window.window.active, 1000)
+            }
             waitLayout(chat)
 
             compare(chat.phase, "ready", data.tag + ": helper metadata must not trigger protocol error")
             compare(chat.note, "", data.tag + ": no error note expected")
             compare(chat.desktop, true)
 
-            const scope = requireScopeItems(chat)
-            const lockedReview = verifyDesktopReviewLocked(chat, data.tag + "/review", false)
+            verifyNoRemovedScopeUi(chat, data.tag, false)
+            verifyNoReviewControlOnDesktop(chat, data.tag, true)
+            verifyNoIdleBlankRow(chat, data.tag)
+            verifyNoRawMetadata([chat], data.forbidden, data.tag)
+            verifySafetyNotice(chat, data.tag, false)
+
+            // Pure chat send works regardless of legacy, unknown, or permissive payload fields.
+            const composer = findComposer(chat, [])
+            verify(composer !== null)
             scene.sent = []
-            mouseClick(lockedReview.ctrl)
-            wait(20)
-            compare(chat.autoDemo, false, data.tag + ": clicking locked review control must stay inert")
-            compare(chat.anyPopupOpen, false, data.tag + ": clicking locked review control must not open a menu")
-            verifyNoRawMetadata([scope.bar, lockedReview.ctrl], data.forbidden, data.tag + "/review")
-
-            const checks = [
-                { btn: scope.machine, kind: "machine" },
-                { btn: scope.project, kind: "project" },
-                { btn: scope.remote, kind: "remote" }
-            ]
-            for (let i = 0; i < checks.length; ++i) {
-                mouseClick(checks[i].btn)
-                const popup = findScopePopup(chat)
-                verify(popup !== null, data.tag + ": expected aiScopePopup")
-                tryVerify(() => isPopupOpen(popup), 1000)
-                waitLayout(chat)
-                const expl = findScopeExplanation(chat, popup)
-                verify(expl !== null, data.tag + ": expected visible aiScopeExplanation")
-                verifyExactCopy(checks[i].kind, popup, expl)
-                verifyNoRawMetadata([scope.bar, popup], data.forbidden, data.tag + "/" + checks[i].kind)
-                verifyNoUnlockAffordance(popup, data.tag + "/" + checks[i].kind)
-                keyClick(Qt.Key_Escape)
-                tryVerify(() => !isPopupOpen(popup), 1000)
-            }
-
-            compare(scene.sent, [], data.tag + ": unknown or permissive flags must never unlock actions")
+            composer.forceActiveFocus()
+            composer.text = "Tin nhắn thuần chat"
+            keyClick(Qt.Key_Return)
+            tryVerify(() => scene.sent.some(r => r.indexOf("turn:") === 0), 2000)
+            const turnReq = scene.sent.find(r => r.indexOf("turn:") === 0)
+            compare(JSON.parse(turnReq.slice(5)).Text, "Tin nhắn thuần chat")
         }
 
-        function test_desktop_review_mode_inert() {
+        function test_desktop_streaming_and_editing_pure_chat_stop_and_focus_data() {
+            return [
+                { tag: "300x320-dark-small", w: 300, h: 320, dark: true, mic: false },
+                { tag: "366x350-light", w: 366, h: 350, dark: false, mic: true },
+                { tag: "544x472-dark", w: 544, h: 472, dark: true, mic: true }
+            ]
+        }
+
+        function test_desktop_streaming_and_editing_pure_chat_stop_and_focus(data) {
+            failOnWarning(/Binding loop|TypeError|ReferenceError/)
+            const chatId = "b".repeat(32)
+            const blocks = [
+                { ID: 2, Conversation: 1, Role: "user", Kind: "text", Text: "Câu đầu", Message: 2, Editable: true }
+            ]
+            scene.turns["cancel"] = { State: "ready", Live: "" }
+            scene.turns['edit:{"Chat":"' + chatId + '","Message":2}'] = {
+                Editing: { Message: 2, Text: "Câu đầu", Files: false }
+            }
+            scene.turns["edit-end"] = { Editing: undefined }
+
+            const chat = loadChat(data.w, data.h, data.dark, {
+                State: "streaming",
+                Chat: chatId,
+                Live: chatId,
+                Access: "open",
+                CanEdit: true,
+                CanQueue: true,
+                CanRecord: data.mic,
+                Turn: { Token: "t1", State: "sent" },
+                Models: sampleModels,
+                Efforts: sampleEfforts,
+                Blocks: blocks
+            })
+            const composer = findComposer(chat, [])
+            const header = findVisible(chat, "aiHeader")
+            const compBox = findVisible(chat, "aiComposer")
+            verify(composer && header && compBox)
+            compare(chat.phase, "streaming")
+
+            // 1. Streaming (idle composer): no scope/review controls, round Stop + visible "Dừng" text button.
+            verifyNoRemovedScopeUi(chat, data.tag + "/streaming-idle", false)
+            verifyNoReviewControlOnDesktop(chat, data.tag + "/streaming-idle", true)
+            const sendBtn = findVisible(compBox, "aiSend")
+            compare(sendBtn.showStopButton, true, data.tag + ": round Stop stays available while streaming")
+            compare(sendBtn.Accessible.name, "Dừng trả lời")
+            verify(findVisible(sendBtn, "aiStopGlyph") !== null, data.tag + ": stop icon must stay visible on aiSend")
+
+            let stopText = findStopTextAction(chat)
+            verify(stopText !== null && stopText.enabled && stopText !== sendBtn,
+                data.tag + ": visible text action Dừng must remain while streaming")
+            compare(stopText.activeFocusOnTab, true, data.tag + ": Dừng text button must be reachable by Tab")
+            verify(String(stopText.Accessible.name || "").indexOf("Dừng") !== -1,
+                data.tag + ": Dừng text button must expose accessible name")
+            const rStop = rectIn(stopText, chat)
+            const rHead = rectIn(header, chat)
+            const rComp = rectIn(compBox, chat)
+            verify(rStop.x >= -0.5 && rStop.y >= rHead.b - 0.5 && rStop.r <= chat.width + 0.5 && rStop.b <= chat.height + 0.5,
+                data.tag + ": Dừng text button must fit inside chat below header")
+            verify(!rectsOverlap(rStop, rComp), data.tag + ": Dừng text button must not overlap aiComposer")
+
+            // Keyboard activation of "Dừng" cancels stream, collapses the row, and restores focus to composer.
+            stopText.forceActiveFocus(Qt.TabFocusReason)
+            compare(stopText.activeFocus, true)
+            scene.sent = []
+            keyClick(Qt.Key_Return)
+            tryVerify(() => !chat.pending && chat.phase === "ready" && scene.sent.indexOf("cancel") !== -1, 1500)
+            waitLayout(chat)
+            compare(scene.sent.filter(r => r.indexOf("turn:") === 0).length, 0)
+            verifyNoRemovedScopeUi(chat, data.tag + "/after-keyboard-stop", false)
+            verifyNoReviewControlOnDesktop(chat, data.tag + "/after-keyboard-stop", true)
+            verifyNoIdleBlankRow(chat, data.tag + "/after-keyboard-stop")
+            tryCompare(composer, "activeFocus", true, 500)
+
+            // 2. Streaming + editing: no scope/review controls, edit strip + "Dừng" + round Stop stay clean.
+            scene.world = Object.assign({}, scene.world, {
+                State: "streaming",
+                Live: chatId,
+                Turn: { Token: "t2", State: "sent" }
+            })
+            chat.pollNow()
+            tryVerify(() => !chat.pending && chat.phase === "streaming", 1500)
+            waitLayout(chat)
+
+            clickPencil(chat, 0)
+            tryVerify(() => !chat.pending && chat.editSynced && findVisible(chat, "aiEditStrip") !== null, 1500)
+            waitLayout(chat)
+            verifyNoRemovedScopeUi(chat, data.tag + "/streaming-edit", false)
+            verifyNoReviewControlOnDesktop(chat, data.tag + "/streaming-edit", true)
+            const editStrip = findVisible(chat, "aiEditStrip")
+            const cancelEditBtn = findEditAction(chat, "Hủy sửa")
+            const resendBtn = findEditAction(chat, "Gửi lại")
+            stopText = findStopTextAction(chat)
+            verify(cancelEditBtn && cancelEditBtn.enabled && resendBtn && resendBtn.enabled,
+                data.tag + ": edit strip actions must remain usable")
+            verify(stopText !== null && stopText.enabled && stopText !== sendBtn,
+                data.tag + ": Dừng text button must remain while streaming + editing")
+            compare(sendBtn.showStopButton, true)
+
+            const rEdit = rectIn(editStrip, chat)
+            const rStopEdit = rectIn(stopText, chat)
+            const rCompEdit = rectIn(compBox, chat)
+            verify(!rectsOverlap(rEdit, rStopEdit) && !rectsOverlap(rStopEdit, rCompEdit) && !rectsOverlap(rEdit, rCompEdit),
+                data.tag + ": edit strip, Dừng button, and composer must not overlap")
+
+            // 3. Stopping stream while editing leaves ready + editing with NO blank row between edit strip and composer.
+            mouseClick(stopText)
+            tryVerify(() => !chat.pending && chat.phase === "ready", 1500)
+            waitLayout(chat)
+            compare(chat.editSynced, true)
+            verify(findVisible(chat, "aiEditStrip") !== null)
+            verifyNoRemovedScopeUi(chat, data.tag + "/ready-edit", false)
+            verifyNoReviewControlOnDesktop(chat, data.tag + "/ready-edit", true)
+            verifyNoIdleBlankRow(chat, data.tag + "/ready-edit")
+
+            // Leaving edit returns cleanly to idle pure chat with no blank row.
+            mouseClick(findEditAction(chat, "Hủy sửa"))
+            tryVerify(() => !chat.pending && findVisible(chat, "aiEditStrip") === null, 1500)
+            waitLayout(chat)
+            verifyNoRemovedScopeUi(chat, data.tag + "/after-edit-end", false)
+            verifyNoIdleBlankRow(chat, data.tag + "/after-edit-end")
+        }
+
+        function test_desktop_review_mode_inert_and_tab_order() {
             failOnWarning(/Binding loop|TypeError|ReferenceError/)
             const chat = loadChat(544, 472, true, { Models: sampleModels, Efforts: sampleEfforts })
-            const res = verifyDesktopReviewLocked(chat, "desktop-544", true)
-            const ctrl = res.ctrl
-            const review = res.review
+            verifyNoRemovedScopeUi(chat, "desktop-544", false)
+            const review = verifyNoReviewControlOnDesktop(chat, "desktop-544", true)
+            verifyNoIdleBlankRow(chat, "desktop-544")
+            verifySafetyNotice(chat, "desktop-544", true)
+
             const compBox = findVisible(chat, "aiComposer")
+            const attach = findVisible(compBox, "aiAttach")
             const modelChip = findVisible(compBox, "aiModelChip")
+            const effortChip = findVisible(compBox, "aiEffortChip")
+            const quickBtn = findVisible(compBox, "aiQuickActionBtn")
             const composer = findComposer(chat, [])
             const sendBtn = findVisible(compBox, "aiSend")
-            verify(compBox && modelChip && composer && sendBtn)
+            verify(compBox && attach && modelChip && quickBtn && composer && sendBtn)
+            verify(effortChip !== null && effortChip.activeFocusOnTab,
+                "desktop with usable effort catalog must expose keyboard-accessible aiEffortChip")
+            verify(quickBtn.activeFocusOnTab && String(quickBtn.Accessible.name || "").indexOf("Tác vụ") !== -1,
+                "desktop must expose keyboard-accessible Tác vụ aiQuickActionBtn")
 
-            // Pointer click on locked review control never focuses, opens a menu, toggles Auto, or sends.
-            scene.sent = []
-            mouseClick(ctrl)
-            wait(20)
-            compare(ctrl.activeFocus, false, "clicking locked review control must not give focus")
-            compare(chat.anyPopupOpen, false, "clicking locked review control must not open any menu")
-            compare(chat.autoDemo, false, "clicking locked review control must not activate Auto")
-            compare(scene.sent, [], "clicking locked review control must not send D-Bus actions")
-
-            // Tabbing past modelChip skips locked review control and hidden aiReviewMode to aiSend (and Backtab returns).
+            // Tabbing across composer tools goes attach -> modelChip -> effortChip -> quickBtn -> aiSend (and Backtab returns)
+            // with no locked review control, hidden aiReviewMode, or removed scope stops.
             composer.text = "Kiểm tra Tab"
             waitLayout(chat)
-            modelChip.forceActiveFocus(Qt.TabFocusReason)
-            compare(modelChip.activeFocus, true)
+            attach.forceActiveFocus(Qt.TabFocusReason)
+            compare(attach.activeFocus, true)
+            keyClick(Qt.Key_Tab)
+            tryCompare(Window.window, "activeFocusItem", modelChip, 500)
+            keyClick(Qt.Key_Tab)
+            tryCompare(Window.window, "activeFocusItem", effortChip, 500)
+            keyClick(Qt.Key_Tab)
+            tryCompare(Window.window, "activeFocusItem", quickBtn, 500)
             keyClick(Qt.Key_Tab)
             tryCompare(Window.window, "activeFocusItem", sendBtn, 500)
-            verify(!ctrl.activeFocus && !review.activeFocus)
+            if (review)
+                verify(!review.activeFocus)
+            keyClick(Qt.Key_Backtab)
+            tryCompare(Window.window, "activeFocusItem", quickBtn, 500)
+            keyClick(Qt.Key_Backtab)
+            tryCompare(Window.window, "activeFocusItem", effortChip, 500)
             keyClick(Qt.Key_Backtab)
             tryCompare(Window.window, "activeFocusItem", modelChip, 500)
-            verify(!ctrl.activeFocus && !review.activeFocus)
+            keyClick(Qt.Key_Backtab)
+            tryCompare(Window.window, "activeFocusItem", attach, 500)
+            if (review)
+                verify(!review.activeFocus)
 
-            // Programmatic focus, popup open, click, and activation attempts stay inert on desktop.
-            ctrl.forceActiveFocus(Qt.TabFocusReason)
-            compare(ctrl.activeFocus, false, "disabled locked review control must refuse programmatic focus")
-            review.popup.open()
-            review.activated(1)
-            if (ctrl !== review && "popup" in ctrl && ctrl.popup)
-                ctrl.popup.open()
-            if (ctrl !== review && typeof ctrl.clicked === "function")
-                ctrl.clicked()
-            wait(20)
-            compare(chat.autoDemo, false, "Desktop review control and hidden selector must ignore Auto activation")
-            compare(review.currentIndex, 0, "Hidden review selector index must remain reset on desktop")
-            verify(!review.popup.opened && !review.popup.visible, "Review popup must stay closed on desktop")
-            compare(chat.anyPopupOpen, false, "No popup may open from desktop review control")
-            compare(scene.sent, [], "No D-Bus action may be sent from desktop review control")
+            // Programmatic focus, popup open, and activation attempts on hidden aiReviewMode stay inert.
+            scene.sent = []
+            if (review) {
+                review.forceActiveFocus(Qt.TabFocusReason)
+                compare(review.activeFocus, false, "hidden review selector must refuse programmatic focus")
+                review.popup.open()
+                review.activated(1)
+                wait(20)
+                compare(review.currentIndex, 0, "Hidden review selector index must remain reset on desktop")
+                verify(!review.popup.opened && !review.popup.visible, "Review popup must stay closed on desktop")
+            }
+            compare(chat.autoDemo, false, "Desktop must ignore Auto activation")
+            compare(chat.anyPopupOpen, false, "No popup may open from hidden review control")
+            compare(scene.sent, [], "No D-Bus action may be sent from hidden review control")
         }
 
-        function test_desktop_switch_resets_auto_and_toggles_scope_bar() {
+        function test_desktop_switch_resets_auto_and_hides_review_selector() {
             failOnWarning(/Binding loop|TypeError|ReferenceError/)
-            // Start in non-desktop mode: old review selector works and scope bar stays hidden.
+            // Start in non-desktop mode: simulated review selector works and scope controls stay absent.
             const chat = loadChat(544, 472, true, {
                 Desktop: false,
                 Lazy: false,
@@ -894,7 +918,8 @@ Item {
                 Efforts: sampleEfforts
             })
             compare(chat.desktop, false)
-            compare(findVisible(chat, "aiScopeBar"), null, "Non-desktop mode must not show aiScopeBar")
+            verifyNoRemovedScopeUi(chat, "non-desktop-start", true)
+            verifyNoIdleBlankRow(chat, "non-desktop-start")
 
             const review = findVisible(chat, "aiReviewMode")
             verify(review !== null, "Non-desktop harness must keep visible aiReviewMode")
@@ -905,11 +930,14 @@ Item {
             wait(20)
             compare(review.currentIndex, 1)
             compare(chat.autoDemo, true)
+            const autoNotice = findVisible(chat, "aiTopNoticeText")
+            verify(autoNotice !== null && String(autoNotice.text) === autoDemoNotice,
+                "Non-desktop Auto selection must keep simulated Auto safety notice")
             keyClick(Qt.Key_Space)
             tryCompare(review.popup, "opened", true, 1000)
 
-            // Switch to desktop on the same View: resets pending Auto mode, closes review popup,
-            // shows scope bar and clearly locked Auto / Ask Review control without stale Auto state.
+            // Switch to desktop on the same View: resets Auto, closes review popup, hides review selector
+            // completely (no locked replacement), shows no scope controls or idle blank row, restores safety notice.
             scene.world = {
                 State: "ready",
                 Desktop: true,
@@ -927,23 +955,17 @@ Item {
             compare(chat.autoDemo, false, "Switching to desktop must safely reset pending simulated Auto mode")
             compare(review.currentIndex, 0, "Review ComboBox index must reset on desktop")
             verify(!review.popup.opened && !review.popup.visible, "Review popup must close when switching to desktop")
-            const switched = verifyDesktopReviewLocked(chat, "switch-to-desktop", true)
-            mouseClick(switched.ctrl)
+            verifyNoRemovedScopeUi(chat, "switch-to-desktop", false)
+            verifyNoReviewControlOnDesktop(chat, "switch-to-desktop", true)
+            verifyNoIdleBlankRow(chat, "switch-to-desktop")
+            verifySafetyNotice(chat, "switch-to-desktop", true)
             review.activated(1)
+            review.popup.open()
             wait(20)
             compare(chat.autoDemo, false, "Stale non-desktop mode must not re-enable Auto on desktop")
             compare(chat.anyPopupOpen, false)
-            const topNotice = findVisible(chat, "aiTopNoticeText")
-            if (topNotice)
-                verify(String(topNotice.text).indexOf("Auto") === -1, "Auto demo hint must clear on desktop")
 
-            const scope = requireScopeItems(chat)
-            mouseClick(scope.machine)
-            const popup = findScopePopup(chat)
-            verify(popup !== null)
-            tryVerify(() => isPopupOpen(popup), 1000)
-
-            // Switch back to non-desktop: closes scope popup, hides scope bar and locked control, restores selector.
+            // Switch back to non-desktop: restores simulated review selector while keeping scope controls absent.
             scene.world = {
                 State: "ready",
                 Desktop: false,
@@ -956,60 +978,24 @@ Item {
             tryVerify(() => chat.desktop === false && !chat.pending, 2000)
             waitLayout(chat)
 
-            tryVerify(() => !isPopupOpen(popup), 1000, "aiScopePopup must close when desktop becomes false")
-            compare(findVisible(chat, "aiScopeBar"), null, "aiScopeBar must hide when desktop becomes false")
+            verifyNoRemovedScopeUi(chat, "switch-back-non-desktop", true)
+            verifyNoIdleBlankRow(chat, "switch-back-non-desktop")
             compare(review.visible, true, "Non-desktop review selector must return when desktop becomes false")
             compare(review.enabled, true)
             verify(review.width > 0)
             compare(review.displayText, "Ask Review")
-            compare(desktopReviewControls(chat), [review], "Switching off desktop must hide locked review control")
+            compare(desktopReviewControls(chat), [review], "Switching off desktop must restore aiReviewMode cleanly")
         }
 
-        function test_popup_close_triggers_and_menu_coordination() {
+        function test_desktop_menus_signout_and_tab_visibility() {
             failOnWarning(/Binding loop|TypeError|ReferenceError/)
             const chat = loadChat(366, 350, false, { Models: sampleModels, Efforts: sampleEfforts })
-            const scope = requireScopeItems(chat)
+            verifyNoRemovedScopeUi(chat, "menus-init", false)
+            verifyNoReviewControlOnDesktop(chat, "menus-init", true)
+            verifyNoIdleBlankRow(chat, "menus-init")
+            verifySafetyNotice(chat, "menus-init", false)
 
-            // 1. Esc closes popup and returns keyboard focus to opener button.
-            scope.machine.forceActiveFocus(Qt.TabFocusReason)
-            keyClick(Qt.Key_Space)
-            const popup = findScopePopup(chat)
-            verify(popup !== null, "Expected aiScopePopup")
-            tryVerify(() => isPopupOpen(popup), 1000)
-            keyClick(Qt.Key_Escape)
-            tryVerify(() => !isPopupOpen(popup), 1000, "Esc must close aiScopePopup")
-            tryCompare(scope.machine, "activeFocus", true, 500)
-
-            // 2. Outside click closes popup.
-            mouseClick(scope.project)
-            tryVerify(() => isPopupOpen(popup), 1000)
-            waitLayout(chat)
-            const frame = popupVisual(popup)
-            const rp = rectIn(frame, chat)
-            const rb = rectIn(scope.bar, chat)
-            const candidates = [
-                { x: 24, y: 72 },
-                { x: chat.width - 24, y: 72 },
-                { x: Math.round(chat.width / 2), y: 72 },
-                { x: 24, y: 120 }
-            ]
-            const pt = candidates.find(p =>
-                !(p.x >= rp.x && p.x <= rp.r && p.y >= rp.y && p.y <= rp.b)
-                && !(p.x >= rb.x && p.x <= rb.r && p.y >= rb.y && p.y <= rb.b))
-            verify(pt !== undefined, "Need an empty outside point inside chat")
-            mouseClick(chat, pt.x, pt.y)
-            tryVerify(() => !isPopupOpen(popup), 1000, "Outside click must close aiScopePopup")
-
-            // 3. Tab hide closes popup and keeps it closed on re-show.
-            mouseClick(scope.remote)
-            tryVerify(() => isPopupOpen(popup), 1000)
-            loader.visible = false
-            tryVerify(() => !isPopupOpen(popup), 1000, "Tab hide must close aiScopePopup")
-            loader.visible = true
-            waitLayout(chat)
-            verify(!isPopupOpen(popup), "aiScopePopup must stay closed after tab re-show")
-
-            // 4. Coordinates with settings, attach, and model menus in both directions.
+            // 1. Settings, attach, and model menus open/close cleanly and coordinate without any scope popup.
             const settingsBtn = findVisible(chat, "aiHeaderSettings")
             const settingsMenu = findObj(chat, "aiSettingsMenu")
             const attachBtn = findVisible(chat, "aiAttach")
@@ -1017,93 +1003,97 @@ Item {
             const modelChip = findVisible(chat, "aiModelChip")
             verify(settingsBtn && settingsMenu && attachBtn && attachMenu && modelChip)
 
-            mouseClick(scope.machine)
-            tryVerify(() => isPopupOpen(popup), 1000)
             settingsBtn.clicked()
             tryCompare(settingsMenu, "opened", true, 1000)
-            tryVerify(() => !isPopupOpen(popup), 1000, "Opening settings menu must close aiScopePopup")
-
-            scope.project.clicked()
-            tryVerify(() => isPopupOpen(popup), 1000)
-            tryCompare(settingsMenu, "opened", false, 1000)
+            verify(chat.anyPopupOpen)
+            verifyNoRemovedScopeUi(chat, "settings-open", false)
 
             attachBtn.clicked()
             tryCompare(attachMenu, "opened", true, 1000)
-            tryVerify(() => !isPopupOpen(popup), 1000, "Opening attach menu must close aiScopePopup")
+            tryCompare(settingsMenu, "opened", false, 1000)
             attachMenu.close()
             tryCompare(attachMenu, "opened", false, 1000)
 
-            mouseClick(scope.remote)
-            tryVerify(() => isPopupOpen(popup), 1000)
             modelChip.clicked()
-            tryVerify(() => !isPopupOpen(popup), 1000, "Opening model menu must close aiScopePopup")
+            tryCompare(chat, "anyPopupOpen", true, 1000)
             keyClick(Qt.Key_Escape)
-            wait(20)
+            tryCompare(chat, "anyPopupOpen", false, 1000)
 
-            // 5. Hiding composer (sign-out confirmation) closes popup and hides scope bar.
-            mouseClick(scope.machine)
-            tryVerify(() => isPopupOpen(popup), 1000)
+            // 2. Tab hide closes open menu and re-show stays pure chat with no blank row.
+            settingsBtn.clicked()
+            tryCompare(settingsMenu, "opened", true, 1000)
+            loader.visible = false
+            tryCompare(settingsMenu, "opened", false, 1000)
+            loader.visible = true
+            waitLayout(chat)
+            verify(!settingsMenu.opened)
+            verifyNoRemovedScopeUi(chat, "after-reshow", false)
+            verifyNoReviewControlOnDesktop(chat, "after-reshow", true)
+            verifyNoIdleBlankRow(chat, "after-reshow")
+
+            // 3. Sign-out notice hides composer cleanly; dismissing restores composer without any scope bar.
             chat.sessionEntry.triggered()
             tryCompare(chat, "shareNoticeOpen", true, 1000)
             tryVerify(() => findVisible(chat, "aiSignOutConfirm") !== null, 1000)
-            tryVerify(() => !isPopupOpen(popup), 1000, "Opening share/sign-out notice must close aiScopePopup")
-            compare(findVisible(chat, "aiScopeBar"), null, "aiScopeBar must hide when composer is hidden")
+            compare(findVisible(chat, "aiComposer"), null)
+            verifyNoRemovedScopeUi(chat, "signout-notice", false)
+            compare(findVisible(chat, "aiScopeBar"), null)
             keyClick(Qt.Key_Escape)
             tryCompare(chat, "shareNoticeOpen", false, 1000)
-            verify(findVisible(chat, "aiScopeBar") !== null, "aiScopeBar must return with composer")
+            waitLayout(chat)
+            verify(findVisible(chat, "aiComposer") !== null)
+            verifyNoRemovedScopeUi(chat, "after-signout-dismiss", false)
+            verifyNoReviewControlOnDesktop(chat, "after-signout-dismiss", true)
+            verifyNoIdleBlankRow(chat, "after-signout-dismiss")
         }
 
         function test_draft_preservation_and_composer_enter_unaffected() {
             failOnWarning(/Binding loop|TypeError|ReferenceError/)
-            const chat = loadChat(520, 500, true)
+            const chat = loadChat(520, 500, true, { Models: sampleModels, Efforts: sampleEfforts })
+            verifyNoRemovedScopeUi(chat, "draft-init", false)
+            verifyNoReviewControlOnDesktop(chat, "draft-init", true)
+            verifyNoIdleBlankRow(chat, "draft-init")
+            verifySafetyNotice(chat, "draft-init", false)
+
             const composer = findComposer(chat, [])
-            verify(composer !== null)
+            const settingsBtn = findVisible(chat, "aiHeaderSettings")
+            const settingsMenu = findObj(chat, "aiSettingsMenu")
+            const modelChip = findVisible(chat, "aiModelChip")
+            verify(composer && settingsBtn && settingsMenu && modelChip)
             const draft = "Bản nháp giữ nguyên 123"
             composer.text = draft
             composer.cursorPosition = 8
             waitLayout(chat)
 
-            const scope = requireScopeItems(chat)
+            // Opening and dismissing menus preserves draft and sends no D-Bus actions.
             scene.sent = []
-
-            // Open and dismiss all three scope explanations via click, Space and Return.
-            mouseClick(scope.machine)
-            const popup = findScopePopup(chat)
-            verify(popup !== null)
-            tryVerify(() => isPopupOpen(popup), 1000)
+            settingsBtn.clicked()
+            tryCompare(settingsMenu, "opened", true, 1000)
             keyClick(Qt.Key_Escape)
-            tryVerify(() => !isPopupOpen(popup), 1000)
+            tryCompare(settingsMenu, "opened", false, 1000)
 
-            scope.project.forceActiveFocus(Qt.TabFocusReason)
-            keyClick(Qt.Key_Space)
-            tryVerify(() => isPopupOpen(popup), 1000)
+            modelChip.clicked()
+            tryCompare(chat, "anyPopupOpen", true, 1000)
             keyClick(Qt.Key_Escape)
-            tryVerify(() => !isPopupOpen(popup), 1000)
+            tryCompare(chat, "anyPopupOpen", false, 1000)
 
-            scope.remote.forceActiveFocus(Qt.TabFocusReason)
-            keyClick(Qt.Key_Return)
-            tryVerify(() => isPopupOpen(popup), 1000)
-            keyClick(Qt.Key_Escape)
-            tryVerify(() => !isPopupOpen(popup), 1000)
-
-            compare(composer.text, draft, "Interacting with scope bar must preserve composer draft")
+            compare(composer.text, draft, "Opening menus must preserve composer draft")
             compare(AiDraft.get(chat.currentDraftKey()).text, draft, "Persisted draft must remain intact")
-            compare(scene.sent, [], "No D-Bus action may be sent by scope bar interactions")
+            compare(scene.sent, [], "Opening and dismissing menus must send no D-Bus actions")
 
-            // Composer retains Shift+Enter newline and Enter send without triggering scope popup.
+            // Composer retains Shift+Enter newline and Enter send cleanly.
             composer.forceActiveFocus()
             composer.cursorPosition = composer.text.length
             keyClick(Qt.Key_Return, Qt.ShiftModifier)
             wait(20)
             compare(composer.text, draft + "\n", "Shift+Enter must still insert newline")
-            verify(!isPopupOpen(popup), "Shift+Enter in composer must not open aiScopePopup")
             compare(scene.sent, [], "Shift+Enter must not send")
 
             keyClick(Qt.Key_Return)
             tryVerify(() => scene.sent.some(r => r.indexOf("turn:") === 0), 2000)
             const turnReq = scene.sent.find(r => r.indexOf("turn:") === 0)
             compare(JSON.parse(turnReq.slice(5)).Text, draft, "Enter must still send the draft")
-            verify(!isPopupOpen(popup), "Enter in composer must not open aiScopePopup")
+            verifyNoRemovedScopeUi(chat, "after-draft-send", false)
         }
 
         function test_initial_pending_and_offline_hide_review_mode() {
@@ -1111,17 +1101,10 @@ Item {
             const held = []
             const localBus = ({ asyncCall: (msg, resolve, reject) => { held.push({ resolve: resolve, reject: reject }) } })
             function verifyInert(chat, tag) {
-                const review = findObj(chat, "aiReviewMode")
+                verifyNoRemovedScopeUi(chat, tag, false)
+                const review = verifyNoReviewControlOnDesktop(chat, tag, false)
+                verifyNoIdleBlankRow(chat, tag)
                 verify(review !== null, tag + ": expected aiReviewMode")
-                compare(review.visible, false, tag + ": aiReviewMode must stay hidden")
-                compare(review.enabled, false, tag + ": aiReviewMode must stay disabled")
-                compare(review.width, 0, tag + ": aiReviewMode must take zero width")
-                compare(review.activeFocusOnTab, false, tag + ": aiReviewMode must not take Tab focus")
-                compare(review.focusPolicy, Qt.NoFocus, tag + ": aiReviewMode must have Qt.NoFocus")
-                verify(review.Accessible.ignored === true || review.Accessible.role === Accessible.NoRole,
-                    tag + ": aiReviewMode must have no accessible role")
-                compare(desktopReviewControls(chat).length, 0,
-                    tag + ": offline/initial unknown page must hide desktop review control too")
                 review.popup.open()
                 review.activated(1)
                 wait(20)
@@ -1136,6 +1119,7 @@ Item {
             const chat = loader.item
             compare(chat.transportEnabled, true)
             tryVerify(() => held.length > 0 && chat.pending, 2000)
+            waitLayout(chat)
             compare(chat.phase, "offline")
             verifyInert(chat, "initial-pending")
 
@@ -1144,17 +1128,109 @@ Item {
                 isError: true, error: { name: "org.freedesktop.DBus.Error.ServiceUnknown" }
             }))
             tryVerify(() => !chat.pending && chat.phase === "offline", 2000)
+            waitLayout(chat)
             verifyInert(chat, "initial-offline-error")
 
-            // Keep transportEnabled=false harness intact without sending bus calls.
+            // Keep transportEnabled=false offline simulated selector harness intact without sending bus calls.
             loader.setSource("")
             wait(0)
             loader.setSource("TrialChat.qml", { transportEnabled: false, sessionBus: localBus, availableHeight: 350 })
             tryVerify(() => loader.status === Loader.Ready, 2000)
+            waitLayout(loader.item)
+            verifyNoRemovedScopeUi(loader.item, "transport-disabled", true)
+            verifyNoIdleBlankRow(loader.item, "transport-disabled")
             const hr = findVisible(loader.item, "aiReviewMode")
             verify(hr !== null && hr.enabled && hr.width > 0, "transportEnabled=false must keep aiReviewMode available")
             compare(desktopReviewControls(loader.item), [hr], "transportEnabled=false must show only aiReviewMode")
             compare(held.length, 0, "transportEnabled=false must not send bus calls")
+        }
+
+        function test_desktop_effort_chip_gating_geometry_and_non_desktop() {
+            failOnWarning(/Binding loop|TypeError|ReferenceError/)
+            let chat = loadChat(544, 472, true, { CanRecord: true, Models: sampleModels, Efforts: sampleEfforts })
+            let compBox = findVisible(chat, "aiComposer"), modelChip = findVisible(compBox, "aiModelChip")
+            let effortChip = findVisible(compBox, "aiEffortChip")
+            verify(effortChip !== null, "wide desktop with 2+ efforts must show aiEffortChip")
+            verifyNoReviewControlOnDesktop(chat, "effort-wide-544", true)
+            compare(findVisible(modelChip, "aiModelEffort"), null, "desktop model chip must not duplicate effort text")
+            const wideLbl = collectVisibleTexts(effortChip, [], []).find(t => String(t.text).trim() === "Medium")
+            verify(wideLbl && !wideLbl.truncated && String(effortChip.Accessible.name || "").indexOf("Medium") !== -1)
+            verify(findVisible(effortChip, "aiEffortIcon") !== null, "wide aiEffortChip must show aiEffortIcon")
+
+            // Hidden for 1 effort, choose/missing model, and 0 efforts; Tab skips hidden selector.
+            for (const c of [
+                { tag: "single-effort", world: { State: "ready", Models: sampleModels, Efforts: [{ Value: "medium", Name: "Medium", Current: true }] } },
+                { tag: "choose-missing", world: { State: "choose", Model: "", ModelNotice: "missing",
+                    Models: [{ Value: "gemini-4-hydrogen", Name: "Gemini 4 Hydrogen", Current: false }], Efforts: sampleEfforts } },
+                { tag: "empty-efforts", world: { State: "ready", Models: sampleModels, Efforts: [] } }
+            ]) {
+                scene.world = Object.assign({ Desktop: true, Lazy: true, Unlimited: true, Source: "isolated", Locks: defaultLocks }, c.world)
+                chat.pollNow(); tryVerify(() => !chat.pending, 1500); waitLayout(chat)
+                compare(findVisible(chat, "aiEffortChip"), null, c.tag + ": aiEffortChip must hide")
+            }
+            findComposer(chat, []).text = "tab"; waitLayout(chat)
+            findVisible(compBox, "aiAttach").forceActiveFocus(Qt.TabFocusReason)
+            keyClick(Qt.Key_Tab); tryCompare(Window.window, "activeFocusItem", modelChip, 500)
+            keyClick(Qt.Key_Tab); tryCompare(Window.window, "activeFocusItem", findVisible(compBox, "aiQuickActionBtn"), 500)
+            keyClick(Qt.Key_Tab); tryCompare(Window.window, "activeFocusItem", findVisible(compBox, "aiSend"), 500)
+
+            // Normal (366+mic) and narrow (260+mic): icon-only when tight, mic & send stay ordered.
+            chat = loadChat(366, 350, true, { CanRecord: true, Models: sampleModels, Efforts: sampleEfforts })
+            verifyNoReviewControlOnDesktop(chat, "effort-normal-366-mic", true)
+            effortChip = findVisible(chat, "aiEffortChip")
+            verify(effortChip !== null && findVisible(effortChip, "aiEffortIcon") !== null)
+
+            chat = loadChat(260, 300, true, { CanRecord: true, Models: sampleModels, Efforts: sampleEfforts })
+            compBox = findVisible(chat, "aiComposer"); verifyNoRemovedScopeUi(chat, "effort-narrow-260-mic", false)
+            compare(desktopReviewControls(chat).length, 0)
+            effortChip = findVisible(compBox, "aiEffortChip")
+            verify(effortChip !== null && effortChip.width > 0 && findVisible(effortChip, "aiEffortIcon") !== null)
+            compare(collectVisibleTexts(effortChip, [], []).length, 0, "narrow aiEffortChip must collapse to icon-only")
+            verify(String(effortChip.Accessible.name || "").indexOf("Medium") !== -1)
+            const [rA, rMo, rEff, rQuick, rMic, rS] = ["aiAttach", "aiModelChip", "aiEffortChip", "aiQuickActionBtn", "aiMic", "aiSend"].map(n => rectIn(findVisible(compBox, n), compBox))
+            verify(rA.r <= rMo.x + 0.5 && rMo.r <= rEff.x + 0.5 && rEff.r <= rQuick.x + 0.5 && rQuick.r <= rMic.x + 0.5 && rMic.r <= rS.x + 0.5 && rS.r <= compBox.width + 0.5)
+
+            // Non-desktop demo preserved: no aiEffortChip, aiReviewMode intact, model chip keeps effort text.
+            chat = loadChat(544, 472, true, { Desktop: false, Lazy: false, Unlimited: false, Source: undefined, Locks: undefined, Models: sampleModels, Efforts: sampleEfforts })
+            compare(findVisible(chat, "aiEffortChip"), null)
+            verify(findVisible(chat, "aiReviewMode") !== null && findVisible(findVisible(chat, "aiModelChip"), "aiModelEffort") !== null)
+        }
+
+        function test_desktop_lazy_model_icon_and_streaming_stop_beside_no_overlap() {
+            failOnWarning(/Binding loop|TypeError|ReferenceError/)
+            // Real desktop lazy idle and known model before Models list arrives: Gemini icon visible, no fake effort chip, no overlap.
+            for (const cfg of [
+                { tag: "lazy-260-mic", w: 260, h: 300, state: "idle", model: "" },
+                { tag: "known-366-mic", w: 366, h: 350, state: "ready", model: "gemini-4-hydrogen" }
+            ]) {
+                const chat = loadChat(cfg.w, cfg.h, true, { State: cfg.state, Model: cfg.model, CanRecord: true })
+                const compBox = findVisible(chat, "aiComposer")
+                const modelChip = findVisible(compBox, "aiModelChip")
+                const icon = findVisible(modelChip, "aiModelIcon")
+                const lbl = findVisible(modelChip, "aiModelName")
+                verify(icon !== null && icon.width > 0 && icon.height > 0, cfg.tag + ": desktop chip must show aiModelIcon before Models populated")
+                verify(lbl !== null && rectIn(icon, modelChip).r <= rectIn(lbl, modelChip).x + 0.5, cfg.tag + ": aiModelIcon must not overlap model name")
+                compare(findVisible(compBox, "aiEffortChip"), null, cfg.tag + ": no fake effort chip before Efforts populated")
+                const [rA, rMo, rMic, rS] = ["aiAttach", "aiModelChip", "aiMic", "aiSend"].map(n => rectIn(findVisible(compBox, n), compBox))
+                verify(rA.r <= rMo.x + 0.5 && rMo.r <= rMic.x + 0.5 && rMic.r <= rS.x + 0.5 && rS.r <= compBox.width + 0.5, cfg.tag + ": controls must not overlap")
+            }
+
+            // Streaming with queued draft (Dừng beside Send) at 260px and 366px: model, effort, stop-beside, and send stay ordered without overlap.
+            for (const w of [260, 366]) {
+                const chat = loadChat(w, 320, true, {
+                    State: "streaming", Chat: "c".repeat(32), Live: "c".repeat(32), Access: "open",
+                    CanQueue: true, CanRecord: true, Turn: { Token: "t1", State: "sent" },
+                    Models: sampleModels, Efforts: sampleEfforts
+                })
+                findComposer(chat, []).text = "Hàng đợi"
+                waitLayout(chat)
+                const compBox = findVisible(chat, "aiComposer")
+                const [rA, rMo, rEff, rQuick, rStop, rS] = ["aiAttach", "aiModelChip", "aiEffortChip", "aiQuickActionBtn", "aiStopBeside", "aiSend"]
+                    .map(n => rectIn(findVisible(compBox, n), compBox))
+                verify(rA.r <= rMo.x + 0.5 && rMo.r <= rEff.x + 0.5 && rEff.r <= rQuick.x + 0.5
+                    && rQuick.r <= rStop.x + 0.5 && rStop.r <= rS.x + 0.5 && rS.r <= compBox.width + 0.5,
+                    "streaming stop-beside at " + w + "px must not overlap aiEffortChip or aiQuickActionBtn")
+            }
         }
     }
 }

@@ -1135,15 +1135,79 @@ func (t *Broker) rejectTurnLocked(name string) (string, *dbus.Error) {
 type turnRequest struct {
 	After       string
 	Text        string
+	QuickAction string
+	ReplyStyle  json.RawMessage
 	Items       []string
 	Confirm     bool
 	Token, Chat string
 	Edits       int
 }
 
+func decodeTurnRequest(raw string) (req turnRequest, hasReplyStyle bool, ok bool) {
+	fields, ok := decodeExactObject(raw, 0, "After", "Text", "QuickAction", "ReplyStyle", "Items", "Confirm", "Token", "Chat", "Edits")
+	if !ok {
+		return turnRequest{}, false, false
+	}
+	for key, val := range fields {
+		switch key {
+		case "After":
+			if json.Unmarshal(val, &req.After) != nil {
+				return turnRequest{}, false, false
+			}
+		case "Text":
+			if json.Unmarshal(val, &req.Text) != nil {
+				return turnRequest{}, false, false
+			}
+		case "QuickAction":
+			if json.Unmarshal(val, &req.QuickAction) != nil {
+				return turnRequest{}, false, false
+			}
+		case "ReplyStyle":
+			req.ReplyStyle = val
+			hasReplyStyle = true
+		case "Items":
+			if json.Unmarshal(val, &req.Items) != nil {
+				return turnRequest{}, false, false
+			}
+		case "Confirm":
+			if json.Unmarshal(val, &req.Confirm) != nil {
+				return turnRequest{}, false, false
+			}
+		case "Token":
+			if json.Unmarshal(val, &req.Token) != nil {
+				return turnRequest{}, false, false
+			}
+		case "Chat":
+			if json.Unmarshal(val, &req.Chat) != nil {
+				return turnRequest{}, false, false
+			}
+		case "Edits":
+			if json.Unmarshal(val, &req.Edits) != nil {
+				return turnRequest{}, false, false
+			}
+		}
+	}
+	return req, hasReplyStyle, true
+}
+
 func (t *Broker) handleTurn(raw string, queue bool) (string, *dbus.Error) {
-	var req turnRequest
-	valid := json.Unmarshal([]byte(raw), &req) == nil && validToken(req.Token)
+	req, hasReplyStyle, valid := decodeTurnRequest(raw)
+	var style pref.ReplyStyle
+	valid = valid && validToken(req.Token)
+	if valid && hasReplyStyle {
+		if t.desk == nil {
+			valid = false
+		} else if s, err := pref.DecodeReplyStyle(req.ReplyStyle); err != nil {
+			valid = false
+		} else {
+			style = s
+		}
+	}
+	if valid {
+		stylePrompt := resolveReplyStyle(style)
+		valid = (req.QuickAction == "" || (t.desk != nil && pref.ValidQuickActionPrompt(req.QuickAction))) &&
+			composedPromptLen(stylePrompt, req.QuickAction, req.Text) <= worker.InputLimit
+	}
 	t.mu.Lock()
 	target := 0
 	if t.editing != nil {
@@ -1198,10 +1262,10 @@ func (t *Broker) handleTurn(raw string, queue bool) (string, *dbus.Error) {
 	}
 
 	if queue {
-		return t.enqueueLocked(req, items)
+		return t.enqueueLocked(req, style, items)
 	}
 	// Accepted. The items stay staged until the message goes out.
-	return t.startTurnLocked(req.Token, req.Text)
+	return t.beginTurnLocked(req.Token, req.Text, req.QuickAction, style, false)
 }
 
 func validToken(token string) bool {
@@ -1501,6 +1565,7 @@ func (t *Broker) handleScreenLock(active bool) {
 	defer t.voiceMu.Unlock()
 	t.mu.Lock()
 	t.screenLocked = active
+	t.syncCompactBusyLocked()
 	if active && len(t.queue.messages) > 0 {
 		t.queue.held = true
 		if o := t.opening; o != nil && t.sup != nil && o.run == 0 && o.turn != nil && o.turn.queued {

@@ -158,6 +158,45 @@ Item {
         return found.popupCardRef || found.fullRepresentationItem || null
     }
 
+    function isCompact(item) {
+        return !!item
+            && item.mainPillItem !== undefined
+            && item.morphedAway !== undefined
+            && typeof item.pillClicked === "function"
+            && (item.primaryTargetTab !== undefined || item.defaultTargetTab !== undefined)
+    }
+
+    function compactOf(found) {
+        if (!found)
+            return null
+        if (isCompact(found.compactInstance))
+            return found.compactInstance
+        if (isCompact(found.compactRepresentationItem))
+            return found.compactRepresentationItem
+        return walk(found, item => isCompact(item) && shown(item, found), true)[0] || null
+    }
+
+    function compactTarget(found) {
+        const window = morph(found)
+        if (isMorph(found, window) && (window.morphActive === true || window.pendingExpandOnFrame === true))
+            return null
+        const compact = compactOf(found)
+        if (!compact || compact.visible === false || compact.morphedAway === true || compact.autoHidden === true)
+            return null
+        const pill = compact.mainPillItem
+        const panelWin = pill ? pill.Window.window : null
+        if (!pill || !panelWin || panelWin.visible !== true || !shown(pill, panelWin.contentItem))
+            return null
+        if (pill.opacity < 0.99 || (pill.parent && pill.parent.opacity < 0.99) || compact.opacity < 0.99)
+            return null
+        if (pill.width < 20 || pill.height < 16)
+            return null
+        const desiredW = Number(compact.desiredMainWidth || 0)
+        if (desiredW > 0 && Math.abs(pill.width - desiredW) > 2)
+            return null
+        return { compact: compact, pill: pill }
+    }
+
     function handlesReady(window) {
         if (!window || !window.contentItem)
             return false
@@ -353,6 +392,7 @@ Item {
                 dragging: !!m && m.dragging === true,
                 handlesActive: handlesReady(window),
                 aiLoaded: aiLoaderReady(surface),
+                compactReady: compactTarget(found) !== null,
                 fits: window.visible === true && !!window.screen && window.screen.name === driver.Screen.name
                     && window.anchorTopY >= 0 && window.anchorLeftX >= 0
                     && window.anchorTopY + window.height <= driver.Screen.height
@@ -387,6 +427,7 @@ Item {
             dragging: false,
             handlesActive: false,
             aiLoaded: aiLoaderReady(card),
+            compactReady: compactTarget(found) !== null,
             fits: visible && (!win.screen || win.screen.name === driver.Screen.name)
         }
     }
@@ -403,6 +444,24 @@ Item {
         if (!btn)
             return { error: "no-tab-button" }
         return press(btn)
+    }
+
+    function clickPrimaryPill(found) {
+        const target = compactTarget(found)
+        if (!target)
+            return { error: "compact-not-ready" }
+        let clicked = false
+        const onClicked = () => { clicked = true }
+        target.compact.pillClicked.connect(onClicked)
+        let ok = false
+        try {
+            ok = pointer.mouseClick(target.pill, target.pill.width / 2, target.pill.height / 2, Qt.LeftButton, Qt.NoModifier, 0)
+        } finally {
+            target.compact.pillClicked.disconnect(onClicked)
+        }
+        if (!ok || !clicked)
+            return { error: ok ? "pill-click-missed" : "pill-click-failed" }
+        return {}
     }
 
     function resizeIsland(found, rawW, rawH) {
@@ -517,6 +576,8 @@ Item {
                 found.expanded = false
             return {}
         }
+        if (c.op === "pill-click")
+            return clickPrimaryPill(found)
         if (c.op === "tab")
             return switchTab(found, c.tab)
         if (c.op === "resize-state")

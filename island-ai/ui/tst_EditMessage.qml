@@ -1607,6 +1607,10 @@ Item {
             }
 
             // While editing, a poll that brings nothing new moves nothing.
+            // Wait for the scheduled post-edit poll to settle before requesting an explicit empty poll.
+            const pollTimer = find(chat, "aiPollTimer", false)
+            verify(pollTimer !== null, d.tag + ": pollTimer must exist")
+            tryVerify(() => !pollTimer.running && !chat.pending && chat.queuedCount === 0, 2000)
             scene.sent = []
             chat.pollNow()
             tryVerify(() => !chat.pending && requests("poll:").length === 1, 2000)
@@ -3056,6 +3060,10 @@ Item {
 
             clickPencil(a, 0)
             tryVerify(() => !a.pending && find(a, "aiEditStrip", true) !== null, 2000)
+            // Drain A's 40ms post-edit poll while edit 2 is active so timing cannot pre-sync A before typing.
+            a.pollNow()
+            tryVerify(() => !a.pending, 2000)
+            compare(find(a, "aiPollTimer", false).running, false)
             ca.text = "câu sửa"
             b.pollNow()
             tryVerify(() => !b.pending && b.editSynced, 2000)
@@ -3138,6 +3146,10 @@ Item {
 
             clickPencil(a, 0)
             tryVerify(() => !a.pending && find(a, "aiEditStrip", true) !== null, 2000)
+            // Drain A's 40ms post-edit poll while edit 2 is active so timing cannot turn no-poll cases into poll cases.
+            a.pollNow()
+            tryVerify(() => !a.pending, 2000)
+            compare(find(a, "aiPollTimer", false).running, false)
             ca.text = "câu sửa"
             b.pollNow()
             tryVerify(() => !b.pending && b.editSynced, 2000)
@@ -3232,6 +3244,103 @@ Item {
                 a.cancelEdit(true)
                 tryVerify(() => !a.pending && find(a, "aiEditStrip", true) === null, 2000)
                 compare(ca.text, "nháp\n\ncâu sửa VIET THEM!")
+            }
+        }
+
+        function test_stale_tab_ime_poll_before_finish_composition_data() {
+            return [
+                { tag: "pencil-held-poll", action: "pencil", delivery: "held", clearFirst: false },
+                { tag: "pencil-async-poll", action: "pencil", delivery: "async", clearFirst: false },
+                { tag: "pencil-clear-first-held-poll", action: "pencil", delivery: "held", clearFirst: true },
+                { tag: "cancel-held-poll", action: "cancel", delivery: "held", clearFirst: false },
+                { tag: "cancel-async-poll", action: "cancel", delivery: "async", clearFirst: false },
+                { tag: "cancel-clear-first-held-poll", action: "cancel", delivery: "held", clearFirst: true },
+                { tag: "send-held-poll", action: "send", delivery: "held", clearFirst: false }
+            ]
+        }
+
+        function test_stale_tab_ime_poll_before_finish_composition(d) {
+            failOnWarning(/Binding loop|TypeError|ReferenceError/)
+            const a = loadTab(366, 350, false)
+            const ca = composerOf(a)
+            ca.text = "nháp"
+            const b = loadSecondTab(366, 350)
+
+            clickPencil(a, 0)
+            tryVerify(() => !a.pending && find(a, "aiEditStrip", true) !== null, 2000)
+            // Drain A's 40ms post-edit poll while edit 2 is still active so only the targeted poll races IME finish.
+            a.pollNow()
+            tryVerify(() => !a.pending, 2000)
+            compare(find(a, "aiPollTimer", false).running, false)
+
+            ca.text = "câu sửa"
+            b.pollNow()
+            tryVerify(() => !b.pending && b.editSynced, 2000)
+
+            if (d.action === "send") {
+                b.submit()
+                tryVerify(() => !b.pending && !b.turnUnsettled && find(b, "aiEditStrip", true) === null, 2000)
+            } else if (d.action === "cancel") {
+                b.cancelEdit(true)
+                tryVerify(() => !b.pending && find(b, "aiEditStrip", true) === null, 2000)
+            } else {
+                b.requestEdit(4)
+                tryVerify(() => !b.pending && b.editingMessage === 4 && composerOf(b).text === "Câu cũ hai", 2000)
+            }
+            tabB.visible = false
+
+            a.preedit = " VIET THEM"
+            if (d.delivery === "held") {
+                scene.holdWhen = r => r.indexOf("poll:") === 0
+                a.pollNow()
+                tryVerify(() => scene.held.length === 1, 2000)
+            }
+            if (d.clearFirst)
+                a.preedit = ""
+            ca.insert(ca.text.length, " VIET THEM")
+            compare(ca.text, "câu sửa VIET THEM", d.tag + ": must not join or reload before finishComposition")
+            compare(a.staleEditPending, true, d.tag + ": stale typing under IME must stay queued")
+            if (d.action === "pencil") {
+                compare(AiDraft.aside[scene.chatId].text, "nháp", d.tag + ": aside must stay untouched before finishComposition")
+                compare(AiDraft.drafts[scene.chatId].text, "Câu cũ hai")
+            } else {
+                compare(AiDraft.drafts[scene.chatId].text, "nháp", d.tag + ": restored draft must stay untouched before finishComposition")
+            }
+
+            // Deliver A's poll after preedit clears (composing=false) but before deferred finishComposition runs.
+            if (d.delivery === "async") {
+                a.pollNow()
+                a.preedit = ""
+            } else {
+                if (!d.clearFirst)
+                    a.preedit = ""
+                scene.holdWhen = null
+                scene.flushOne()
+            }
+            wait(0)
+            tryVerify(() => !a.pending, 2000)
+
+            compare(a.staleEditPending, false, d.tag + ": finishComposition must settle staleEditPending")
+            if (d.action === "pencil") {
+                verify(AiDraft.aside[scene.chatId] !== undefined, d.tag + ": B's edit aside must stay alive")
+                compare(AiDraft.aside[scene.chatId].message, 4)
+                compare(AiDraft.aside[scene.chatId].text, "nháp\n\ncâu sửa VIET THEM",
+                    d.tag + ": poll before finishComposition must not drop typed edit text")
+                compare(AiDraft.drafts[scene.chatId].text, "Câu cũ hai")
+                compare(a.editingMessage, 4)
+                compare(a.editSynced, true)
+                compare(ca.text, "Câu cũ hai")
+                a.cancelEdit(true)
+                tryVerify(() => !a.pending && find(a, "aiEditStrip", true) === null, 2000)
+                compare(ca.text, "nháp\n\ncâu sửa VIET THEM")
+            } else {
+                compare(a.editingMessage, 0)
+                compare(ca.text, "nháp\n\ncâu sửa VIET THEM",
+                    d.tag + ": poll before finishComposition must not drop typed text or duplicate draft")
+                compare(AiDraft.drafts[scene.chatId].text, "nháp\n\ncâu sửa VIET THEM")
+                a.pollNow()
+                tryVerify(() => !a.pending, 2000)
+                compare(ca.text, "nháp\n\ncâu sửa VIET THEM")
             }
         }
 
@@ -4373,6 +4482,377 @@ Item {
             verifyRowsFolded(list, [1], 0, 2, "keyboard-space-recollapsed")
             const reExpand = findToggle(find(list.itemAtIndex(0), "userBubble", true), "Xem bản cũ")
             verify(reExpand !== null && reExpand.activeFocus, "Xem bản cũ must return and keep focus after Space")
+        }
+
+        function typeKeys(text) {
+            for (let i = 0; i < text.length; ++i)
+                keyClick(text.charAt(i))
+        }
+
+        function findStripAction(chat, label) {
+            const strip = find(chat, "aiEditStrip", true)
+            if (!strip)
+                return null
+            const actions = findAll(strip, "aiStripAction", true)
+            for (let i = 0; i < actions.length; ++i) {
+                if (actions[i].text === label)
+                    return actions[i]
+            }
+            return null
+        }
+
+        function test_edit_resubmit_delayed_ack_undo_redo_data() {
+            return [
+                { tag: "turn-held-nonempty", mode: "turn-held", undoBeforeAck: false },
+                { tag: "opening-then-poll-nonempty", mode: "opening-poll", undoBeforeAck: false },
+                { tag: "turn-held-undone-before-ack", mode: "turn-held", undoBeforeAck: true },
+                { tag: "streaming-resend-held", mode: "streaming-resend", undoBeforeAck: false }
+            ]
+        }
+
+        function test_edit_resubmit_delayed_ack_undo_redo(d) {
+            failOnWarning(/Binding loop|TypeError|ReferenceError/)
+            scene.blocks = [
+                { ID: 2, Conversation: 1, Role: "user", Kind: "text", Text: "old one", Message: 2, Editable: true },
+                { ID: 3, Conversation: 1, Role: "assistant", Kind: "text", Text: "reply one", Message: 3, Status: "done" },
+                { ID: 4, Conversation: 1, Role: "user", Kind: "text", Text: "old two", Message: 4, Editable: true },
+                { ID: 5, Conversation: 1, Role: "assistant", Kind: "text", Text: "reply two", Message: 5, Status: "done" }
+            ]
+            scene.messageTexts = { 2: "old one", 4: "old two" }
+            if (d.mode === "streaming-resend") {
+                scene.brokerState = "streaming"
+                scene.turnStatus = { Token: "stream-tok", State: "sent" }
+            }
+
+            const chat = loadTab(366, 350, false)
+            const panel = panelOf(chat)
+            const c = composerOf(chat)
+            compare(c.text, "", d.tag + ": must start with no saved aside")
+
+            // Open edit on message 2 and revise it with real keystrokes.
+            clickPencil(chat, 0)
+            tryVerify(() => !chat.pending && chat.editSynced && find(chat, "aiEditStrip", true) !== null, 2000)
+            compare(c.text, "old one")
+            compare(c.activeFocus, true)
+            typeKeys(" fix")
+            compare(c.text, "old one fix")
+            verify(c.canUndo)
+
+            let openingTok = ""
+            scene.sent = []
+            if (d.mode === "turn-held") {
+                scene.holdWhen = req => req.indexOf("turn:") === 0
+                keyClick(Qt.Key_Return)
+                tryVerify(() => requests("turn:").length === 1 && scene.held.length === 1, 2000)
+            } else if (d.mode === "opening-poll") {
+                scene.override = req => {
+                    if (req.indexOf("turn:") === 0) {
+                        const body = JSON.parse(req.slice(5))
+                        openingTok = body.Token
+                        scene.brokerState = "connecting"
+                        scene.turnStatus = { Token: openingTok, State: "opening" }
+                        return { value: JSON.stringify(scene.viewPayload()) }
+                    }
+                    return undefined
+                }
+                keyClick(Qt.Key_Return)
+                tryVerify(() => !chat.pending && chat.openingTurn && requests("turn:").length === 1, 2000)
+                scene.override = null
+            } else {
+                scene.override = req => {
+                    if (req === "cancel") {
+                        scene.brokerState = "ready"
+                        scene.turnStatus = null
+                        return { value: JSON.stringify(scene.viewPayload()) }
+                    }
+                    return undefined
+                }
+                scene.holdWhen = req => req.indexOf("turn:") === 0
+                const resendBtn = findStripAction(chat, "Gửi lại")
+                verify(resendBtn !== null && resendBtn.enabled, "Gửi lại must be enabled while streaming")
+                mouseClick(resendBtn)
+                tryVerify(() => requests("turn:").length === 1 && scene.held.length === 1, 2000)
+                scene.override = null
+                c.forceActiveFocus()
+            }
+
+            compare(JSON.parse(requests("turn:")[0].slice(5)).Edits, 2)
+            compare(c.text, "", d.tag + ": composer must clear on resubmit")
+            compare(c.canUndo, false)
+            compare(c.canRedo, false)
+            keyClick(Qt.Key_Up)
+            compare(c.text, "", d.tag + ": Up before ack must not disclose old sent text")
+
+            // Type B before the delayed edited-turn acknowledgement arrives.
+            typeKeys("draft B")
+            compare(c.text, "draft B")
+            verify(c.canUndo)
+            if (d.undoBeforeAck) {
+                keyClick(Qt.Key_Up)
+                compare(c.text, "", d.tag + ": Up before ack must undo B to empty")
+                compare(c.canRedo, true)
+            } else {
+                c.select(0, 5)
+                compare(c.selectedText, "draft")
+            }
+
+            // Deliver delayed edited-turn acknowledgement on the same conversation.
+            if (d.mode === "opening-poll") {
+                const msgNo = scene.nextMsgId++
+                scene.blocks[0] = Object.assign({}, scene.blocks[0], { Edited: true })
+                scene.blocks = scene.blocks.concat([
+                    { ID: scene.nextBlockId++, Conversation: 1, Role: "user", Kind: "text", Text: "old one fix", Message: msgNo, Editable: true, Edits: 2 }
+                ])
+                scene.messageTexts[msgNo] = "old one fix"
+                scene.endBrokerEdit()
+                scene.brokerState = "streaming"
+                scene.turnStatus = { Token: openingTok, State: "sent" }
+                chat.pollNow()
+                tryVerify(() => !chat.pending && !chat.turnUnsettled && panel.blockCount === 5, 2000)
+                scene.brokerState = "ready"
+                scene.turnStatus = null
+                chat.pollNow()
+                tryVerify(() => !chat.pending && chat.phase === "ready", 2000)
+            } else {
+                scene.holdWhen = null
+                scene.flushHeld()
+                tryVerify(() => !chat.pending && !chat.turnUnsettled && panel.blockCount === 5, 2000)
+            }
+
+            compare(chat.viewedChat, scene.chatId)
+            compare(chat.editingActive, false)
+            compare(Object.keys(AiDraft.aside), [])
+
+            if (d.undoBeforeAck) {
+                compare(c.text, "", d.tag + ": undone B stays empty after delayed ack")
+                compare(c.canRedo, true, d.tag + ": redo stack for B must survive delayed ack")
+                keyClick(Qt.Key_Down)
+                compare(c.text, "draft B", d.tag + ": Down after delayed ack must redo B")
+                compare(AiDraft.get(scene.chatId).text, "draft B")
+            } else {
+                compare(c.text, "draft B", d.tag + ": B must survive delayed ack")
+                compare(AiDraft.get(scene.chatId).text, "draft B")
+                compare(c.canUndo, true, d.tag + ": native undo stack for B must survive delayed ack")
+                compare(c.selectedText, "draft", d.tag + ": selection inside B must survive delayed ack")
+                c.deselect()
+                c.cursorPosition = c.length
+            }
+
+            // Native undo of B via Up and Ctrl+Z, transient recall of latest confirmed text on empty,
+            // Down unwinds recall and still redoes B, with zero undo disclosure of prior edit or auto-send.
+            keyClick(Qt.Key_Up)
+            compare(c.text, "", d.tag + ": Up after delayed ack must undo B")
+            compare(AiDraft.get(scene.chatId).text, "")
+            compare(c.canUndo, false, d.tag + ": native undo must stay empty after undoing B")
+            keyClick(Qt.Key_Z, Qt.ControlModifier)
+            compare(c.text, "", d.tag + ": extra Ctrl+Z must never disclose old sent text")
+
+            keyClick(Qt.Key_Up)
+            compare(c.text, "old one fix", d.tag + ": extra Up on empty must recall latest confirmed user text")
+            compare(AiDraft.get(scene.chatId).text, "", d.tag + ": transient recall must not overwrite empty draft")
+            compare(chat.editingActive, false, d.tag + ": recall must not re-enter edit mode")
+            compare(requests("turn:").length, 1, d.tag + ": recall must not auto-send")
+            keyClick(Qt.Key_Up)
+            compare(c.text, "old two", d.tag + ": older Up must step to previous eligible message")
+            keyClick(Qt.Key_Up)
+            compare(c.text, "old two", d.tag + ": recall must skip edited-away original old one")
+            keyClick(Qt.Key_Down)
+            compare(c.text, "old one fix")
+            keyClick(Qt.Key_Down)
+            compare(c.text, "", d.tag + ": Down must unwind transient recall back to empty")
+            keyClick(Qt.Key_Z, Qt.ControlModifier)
+            compare(c.text, "", d.tag + ": Ctrl+Z after unwinding recall must never disclose old sent text")
+
+            keyClick(Qt.Key_Down)
+            compare(c.text, "draft B", d.tag + ": Down after delayed ack must redo B")
+            compare(AiDraft.get(scene.chatId).text, "draft B")
+            keyClick(Qt.Key_Z, Qt.ControlModifier)
+            compare(c.text, "", d.tag + ": Ctrl+Z after delayed ack must undo B")
+            verify(c.canRedo || chat.canRestoredRedo(), d.tag + ": redo for B must stay available after Ctrl+Z")
+            keyClick(Qt.Key_Down)
+            compare(c.text, "draft B", d.tag + ": Down must still redo B after Ctrl+Z")
+            keyClick(Qt.Key_Z, Qt.ControlModifier)
+            compare(c.text, "", d.tag + ": second Ctrl+Z must undo B again")
+            compare(requests("turn:").length, 1, d.tag + ": recall and undo/redo must never auto-send")
+
+            if (d.undoBeforeAck) {
+                // Direct re-edit of message 2 with matching draft text catches stale loadedEditMessage === 2.
+                typeKeys("old one")
+                compare(c.text, "old one")
+                verify(c.canUndo)
+                clickPencil(chat, 0)
+                tryVerify(() => !chat.pending && chat.editSynced && chat.editingMessage === 2, 2000)
+                compare(c.text, "old one")
+                compare(c.canUndo, false, d.tag + ": re-entering edit of message 2 must clear prior draft undo")
+                keyClick(Qt.Key_Up)
+                compare(c.text, "old one", d.tag + ": Up inside fresh edit must not undo pre-edit draft")
+                mouseClick(findCancelEditAction(chat))
+                tryVerify(() => !chat.pending && !chat.editingActive, 2000)
+                compare(c.text, "old one")
+                c.text = ""
+                typeKeys("draft B")
+                keyClick(Qt.Key_Up)
+                compare(c.text, "")
+                compare(c.canRedo, true)
+            }
+
+            // Unrelated edit on message 4 must not inherit B's redo history.
+            clickPencil(chat, 1)
+            tryVerify(() => !chat.pending && chat.editSynced && chat.editingMessage === 4, 2000)
+            compare(c.text, "old two")
+            compare(c.canUndo, false, d.tag + ": entering unrelated edit must clear undo")
+            compare(c.canRedo, false, d.tag + ": entering unrelated edit must clear redo")
+            keyClick(Qt.Key_Up)
+            keyClick(Qt.Key_Down)
+            compare(c.text, "old two", d.tag + ": B must not carry into unrelated edit")
+            mouseClick(findCancelEditAction(chat))
+            tryVerify(() => !chat.pending && !chat.editingActive, 2000)
+            compare(c.text, "")
+        }
+
+        function test_edit_undo_redo_boundaries_stay_isolated() {
+            failOnWarning(/Binding loop|TypeError|ReferenceError/)
+            scene.blocks = [
+                { ID: 2, Conversation: 1, Role: "user", Kind: "text", Text: "old one", Message: 2, Editable: true },
+                { ID: 3, Conversation: 1, Role: "assistant", Kind: "text", Text: "reply one", Message: 3, Status: "done" }
+            ]
+            scene.messageTexts = { 2: "old one" }
+            const chat = loadTab(366, 350, false)
+            const c = composerOf(chat)
+
+            // 1. Cancelling an edit with no saved aside clears redo so cancelled edit text cannot leak.
+            clickPencil(chat, 0)
+            tryVerify(() => !chat.pending && chat.editSynced, 2000)
+            c.selectAll()
+            keyClick(Qt.Key_Backspace)
+            compare(c.text, "")
+            verify(c.canUndo)
+            mouseClick(findCancelEditAction(chat))
+            tryVerify(() => !chat.pending && !chat.editingActive, 2000)
+            compare(c.text, "")
+            compare(c.canUndo, false, "cancelling edit must clear edit undo stack")
+            compare(c.canRedo, false, "cancelling edit must clear edit redo stack")
+            keyClick(Qt.Key_Up)
+            keyClick(Qt.Key_Down)
+            compare(c.text, "")
+
+            // 2. Non-empty saved aside merges cleanly on delayed ack without disclosing old sent edit text.
+            typeKeys("aside draft")
+            clickPencil(chat, 0)
+            tryVerify(() => !chat.pending && chat.editSynced, 2000)
+            typeKeys(" fix")
+            scene.holdWhen = req => req.indexOf("turn:") === 0
+            keyClick(Qt.Key_Return)
+            tryVerify(() => scene.held.length === 1, 2000)
+            typeKeys("draft B")
+            scene.holdWhen = null
+            scene.flushHeld()
+            tryVerify(() => !chat.pending && !chat.turnUnsettled && !chat.editingActive, 2000)
+            compare(c.text, "aside draft\n\ndraft B")
+            compare(c.canUndo, false)
+            keyClick(Qt.Key_Up)
+            compare(c.text, "aside draft\n\ndraft B")
+
+            // 3. Leaving the conversation while an empty-aside edited turn is in flight isolates B's redo.
+            c.text = ""
+            clickPencil(chat, 0)
+            tryVerify(() => !chat.pending && chat.editSynced, 2000)
+            typeKeys(" fix2")
+            scene.holdWhen = req => req.indexOf("turn:") === 0
+            keyClick(Qt.Key_Return)
+            tryVerify(() => scene.held.length === 1, 2000)
+            typeKeys("secret B")
+            keyClick(Qt.Key_Up)
+            compare(c.text, "")
+            compare(c.canRedo, true)
+            verify(chat.openChat(scene.otherChatId))
+            scene.holdWhen = null
+            scene.flushHeld()
+            tryVerify(() => !chat.pending && chat.viewedChat === scene.otherChatId && chat.hasHydrated, 2000)
+            compare(c.text, "")
+            compare(c.canRedo, false, "switching chats must clear redo from previous conversation")
+            c.forceActiveFocus()
+            keyClick(Qt.Key_Down)
+            compare(c.text, "")
+
+            // 4. Another copy submitting the edit must not let this copy's stale edit undo leak old text.
+            tab.source = ""
+            wait(0)
+            AiDraft.clear()
+            scene.resetBroker()
+            scene.blocks = [
+                { ID: 2, Conversation: 1, Role: "user", Kind: "text", Text: "old one", Message: 2, Editable: true },
+                { ID: 3, Conversation: 1, Role: "assistant", Kind: "text", Text: "reply one", Message: 3, Status: "done" }
+            ]
+            scene.messageTexts = { 2: "old one" }
+            const a = loadTab(366, 350, false)
+            const ca = composerOf(a)
+            const b = loadSecondTab(366, 350)
+            clickPencil(a, 0)
+            tryVerify(() => !a.pending && a.editSynced, 2000)
+            b.pollNow()
+            tryVerify(() => !b.pending && b.editSynced, 2000)
+            ca.forceActiveFocus()
+            ca.selectAll()
+            keyClick(Qt.Key_Backspace)
+            compare(ca.text, "")
+            verify(ca.canUndo)
+            // B submits the edit and holds its reply; A polls the settled reply first.
+            scene.holdWhen = req => req.indexOf("turn:") === 0
+            b.submit()
+            tryVerify(() => scene.held.length === 1, 2000)
+            const bTok = JSON.parse(requests("turn:")[0].slice(5)).Token
+            scene.endBrokerEdit()
+            scene.turnStatus = { Token: bTok, State: "sent" }
+            scene.holdWhen = null
+            a.pollNow()
+            tryVerify(() => !a.pending && !a.turnUnsettled && !a.editingActive, 2000)
+            compare(ca.text, "")
+            compare(ca.canUndo, false, "other copy settling edit must clear this copy's stale edit undo")
+            keyClick(Qt.Key_Z, Qt.ControlModifier)
+            compare(ca.text, "", "Ctrl+Z must never expose cleared stale edit undo")
+            const turnCount = requests("turn:").length
+            keyClick(Qt.Key_Up)
+            compare(ca.text, "old one", "plain Up on empty must recall latest confirmed user text")
+            compare(a.editingActive, false, "recall must not re-enter edit mode")
+            compare(AiDraft.get(scene.chatId).text, "", "transient recall must not pollute empty draft")
+            compare(requests("turn:").length, turnCount, "recall must not auto-send")
+            keyClick(Qt.Key_Down)
+            compare(ca.text, "", "Down must unwind transient recall back to empty")
+            keyClick(Qt.Key_Z, Qt.ControlModifier)
+            compare(ca.text, "", "Ctrl+Z after unwinding recall must never expose cleared stale edit undo")
+            scene.flushHeld()
+        }
+
+        function test_unload_before_deferred_kept_place_restore() {
+            failOnWarning(/Binding loop|TypeError|ReferenceError/)
+            const chat = loadTab(366, 350, false)
+            const panel = panelOf(chat)
+            const list = find(chat, "transcript", false)
+            list.positionViewAtBeginning()
+            list.forceLayout()
+            const firstRow = list.itemAtIndex(0)
+            verify(firstRow !== null, "first transcript row must exist")
+            list.contentY = firstRow.y
+            panel.atTail = false
+            verify(panel.readingAt() !== null, "must capture a reading place before revive")
+
+            chat.serviceOwned = false
+            chat.serviceChanged(false)
+            scene.runId = "2".repeat(32)
+            scene.holdWhen = req => req.indexOf("poll:") === 0
+            chat.serviceOwned = true
+            chat.serviceChanged(true)
+            verify(chat.keptPlace !== null, "revive must store keptPlace")
+            tryVerify(() => scene.held.length === 1, 2000)
+
+            // Flush the final poll synchronously, then unload before Qt.callLater restores keptPlace.
+            scene.holdWhen = null
+            scene.flushHeld()
+            compare(chat.hasHydrated, true)
+            compare(chat.keptPlace, null)
+            tab.source = ""
+            wait(0)
         }
     }
 }

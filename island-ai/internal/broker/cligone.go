@@ -35,7 +35,7 @@ func (t *Broker) cliGoneLocked() (then func()) {
 	} else if lt := t.live; lt != nil && lt.run == s.run && lt.send.Kind == "send" {
 		if lt.cancelled || lt.stopped || lt.moved {
 			// Not writing, or the end of the run would cut it off first.
-			lt.run, lt.writing = 0, false
+			lt.run, lt.writing, lt.delivered = 0, false, false
 			then = func() { t.endUnsent(lt) }
 		} else {
 			t.parkLocked(lt)
@@ -89,9 +89,10 @@ func (t *Broker) parkLocked(lt *liveTurn) {
 	if lt.fresh { // a session without a turn may not be there to go on with
 		value = ""
 	}
-	lt.run, lt.writing = 0, false
+	lt.run, lt.writing, lt.delivered = 0, false, false
 	lt.moved = true
 	t.opening = &openStep{chat: lt.chat, value: value, state: "streaming", live: lt}
+	t.syncCompactBusyLocked()
 }
 
 // stoppedUnsentLocked reports that the owner stopped lt while no CLI had any
@@ -178,12 +179,13 @@ func (t *Broker) sendAgain(o *openStep) {
 	}
 	t.opening = nil
 	n, send := o.run, lt.send
-	lt.run, lt.writing = n, true
+	lt.run, lt.writing, lt.delivered = n, true, false
 	t.mu.Unlock()
 	t.histMu.Unlock()
 	if t.sendWorkerMsg(n, send) != nil {
 		t.failWrite(n, unsentNotice)
 	} else {
+		t.markWriteDelivered(lt, n)
 		t.delivered(lt)
 	}
 	t.writtenTurn(lt, n)

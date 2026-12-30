@@ -13,12 +13,13 @@ const (
 	notifyPath  = dbus.ObjectPath("/org/freedesktop/Notifications")
 
 	// Fixed words: a notification carries nothing of a conversation.
-	answeredText = "Gemini đã trả lời xong"
-	cutText      = "Câu trả lời bị ngắt"
-	unsentText   = "Tin nhắn chưa được gửi"
-	openText     = "Mở"
-	noteApp      = "Island AI"
-	noteIcon     = "tools-wizard-symbolic"
+	answeredText        = "Gemini đã trả lời xong"
+	genericAnsweredText = "Đã có câu trả lời"
+	cutText             = "Câu trả lời bị ngắt"
+	unsentText          = "Tin nhắn chưa được gửi"
+	openText            = "Mở"
+	noteApp             = "Island AI"
+	noteIcon            = "tools-wizard-symbolic"
 	// The signal the Island hears when the owner asks for the conversation.
 	openSignal = "OpenRequested"
 
@@ -53,6 +54,15 @@ func (t *Broker) noteJobLocked(f func(context.Context)) {
 		defer cancel()
 		f(ctx)
 	}()
+}
+
+// answeredNotice avoids attributing Claude answers to Gemini while keeping
+// notifications fixed and free of conversation or model details.
+func answeredNotice(model string) string {
+	if isClaudeModel(model) {
+		return genericAnsweredText
+	}
+	return answeredText
 }
 
 // notifyLocked tells an owner who is not looking that an answer has ended. A

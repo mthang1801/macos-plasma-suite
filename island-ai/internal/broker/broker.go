@@ -170,7 +170,7 @@ type Broker struct {
 func (t *Broker) savedModelPref() (string, string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if !strings.HasPrefix(t.pref.Model, "gemini-") || !worker.SafeModelValue(t.pref.Model) {
+	if !acp.IsSupportedModel(t.pref.Model) {
 		return "", ""
 	}
 	effort := t.pref.Effort
@@ -248,7 +248,7 @@ func (t *Broker) Dispatch(sender dbus.Sender, request string) (string, *dbus.Err
 					t.mu.Unlock()
 					return "", busError("InvalidAction")
 				}
-			} else if !strings.HasPrefix(val, "gemini-") || !worker.SafeModelValue(val) || !worker.HasChoice(v.Models, val) {
+			} else if !acp.IsSupportedModel(val) || !worker.HasChoice(v.Models, val) {
 				t.mu.Unlock()
 				return "", busError("InvalidAction")
 			}
@@ -375,8 +375,11 @@ func (t *Broker) event(e worker.Event) bool {
 		}
 	}
 	switch e.Kind {
-	case "delta", "done", "empty", "limit", "refused", "cancelled", "interrupted", "cli-gone":
+	case "delta", "done", "empty", "limit", "refused", "cancelled", "interrupted":
+		t.markReplyDelivered()
 		t.delivered(nil) // the worker answers only what it has, or passes it on
+	case "cli-gone":
+		t.delivered(nil) // publish for chat semantics; CLI never received it
 	}
 	if e.Kind == "cli-gone" {
 		t.step("gone")
@@ -410,7 +413,7 @@ func (t *Broker) event(e worker.Event) bool {
 			return false
 		}
 		if t.hasCatalog {
-			if !strings.HasPrefix(e.Value, "gemini-") || !worker.SafeModelValue(e.Value) || worker.CurrentChoice(v.Models) != e.Value {
+			if !acp.IsSupportedModel(e.Value) || worker.CurrentChoice(v.Models) != e.Value {
 				t.mu.Unlock()
 				return false
 			}
@@ -436,7 +439,7 @@ func (t *Broker) event(e worker.Event) bool {
 		t.held, t.heldFresh = "", false
 		ask = t.learnLocked()
 	case e.Kind == "chosen" && v.State == "connecting" && t.pendingModel && t.opening == nil && t.hasCatalog:
-		if !strings.HasPrefix(e.Value, "gemini-") || !worker.SafeModelValue(e.Value) || worker.CurrentChoice(v.Models) != e.Value {
+		if !acp.IsSupportedModel(e.Value) || worker.CurrentChoice(v.Models) != e.Value {
 			t.mu.Unlock()
 			return false
 		}

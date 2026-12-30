@@ -62,6 +62,22 @@ func isSafeValue(s string) bool {
 	return true
 }
 
+// IsSupportedModel reports whether s is a safe Gemini, Claude Sonnet, or Claude Opus model ID.
+func IsSupportedModel(s string) bool {
+	if !isSafeValue(s) {
+		return false
+	}
+	if strings.HasPrefix(s, geminiPrefix) {
+		return true
+	}
+	for _, family := range []string{"claude-sonnet", "claude-opus"} {
+		if s == family || (strings.HasPrefix(s, family+"-") && len(s) > len(family)+1 && !strings.HasSuffix(s, "-")) {
+			return true
+		}
+	}
+	return false
+}
+
 func isUsableName(s string) bool {
 	if !utf8.ValidString(s) || strings.TrimSpace(s) == "" || utf8.RuneCountInString(s) > maxNameRunes {
 		return false
@@ -97,7 +113,7 @@ func isEffortSuffix(s string) bool {
 
 func splitCombinedModel(value string) (base, effort string) {
 	idx := strings.LastIndexByte(value, '-')
-	if idx <= len(geminiPrefix)-1 {
+	if idx < 0 {
 		return value, ""
 	}
 	suffix := value[idx+1:]
@@ -105,7 +121,7 @@ func splitCombinedModel(value string) (base, effort string) {
 		return value, ""
 	}
 	candidate := value[:idx]
-	if !strings.HasPrefix(candidate, geminiPrefix) {
+	if !IsSupportedModel(candidate) {
 		return value, ""
 	}
 	return candidate, suffix
@@ -161,7 +177,7 @@ func parseCatalog(s settings) (entries []modelEntry, curModel, curEffort string,
 		}
 		seenModel := make(map[string]bool, len(m.Options))
 		for _, opt := range m.Options {
-			if len(entries) >= maxModels || !strings.HasPrefix(opt.Value, geminiPrefix) || !isSafeValue(opt.Value) || seenModel[opt.Value] {
+			if len(entries) >= maxModels || !IsSupportedModel(opt.Value) || seenModel[opt.Value] {
 				continue
 			}
 			name, ok := resolveName(opt.Name, opt.Value, "")
@@ -184,7 +200,7 @@ func parseCatalog(s settings) (entries []modelEntry, curModel, curEffort string,
 
 	byBase := make(map[string]int)
 	for _, opt := range m.Options {
-		if !strings.HasPrefix(opt.Value, geminiPrefix) || !isSafeValue(opt.Value) {
+		if !IsSupportedModel(opt.Value) {
 			continue
 		}
 		base, effort := splitCombinedModel(opt.Value)
@@ -252,7 +268,7 @@ func pickEffort(efforts []effortEntry, current string) effortEntry {
 	return efforts[0]
 }
 
-// Models returns the Gemini models advertised by the current session.
+// Models returns the supported models advertised by the current session.
 func (c *Client) Models() []Choice {
 	entries, curModel, _, _ := parseCatalog(c.config)
 	out := make([]Choice, len(entries))
@@ -262,7 +278,7 @@ func (c *Client) Models() []Choice {
 	return out
 }
 
-// Efforts returns the reasoning efforts for the current Gemini model.
+// Efforts returns the reasoning efforts for the current supported model.
 func (c *Client) Efforts() []Choice {
 	entries, curModel, curEffort, _ := parseCatalog(c.config)
 	if curModel == "" {
@@ -279,11 +295,11 @@ func (c *Client) Efforts() []Choice {
 	return out
 }
 
-// SetModel switches to a listed Gemini model, preserving the current effort when
+// SetModel switches to a listed supported model, preserving the current effort when
 // offered, otherwise medium, otherwise the first offered effort.
 func (c *Client) SetModel(ctx context.Context, value string) error {
 	c.confirmed = false
-	if c.session == "" || !strings.HasPrefix(value, geminiPrefix) || !isSafeValue(value) {
+	if c.session == "" || !IsSupportedModel(value) {
 		return ErrChooseModel
 	}
 	m := c.config.model()
@@ -311,7 +327,8 @@ func (c *Client) SetModel(ctx context.Context, value string) error {
 				if err := c.set(ctx, th, wantEffort.wire); err != nil {
 					return err
 				}
-				if c.config.model().CurrentValue != target.value || c.config.thought().CurrentValue != wantEffort.wire {
+				cm := c.config.model()
+				if cm.CurrentValue != target.value || !cm.offers(target.value) || c.config.thought().CurrentValue != wantEffort.wire {
 					return ErrChooseModel
 				}
 			}
@@ -338,7 +355,7 @@ func (c *Client) SetModel(ctx context.Context, value string) error {
 	return nil
 }
 
-// SetEffort switches the reasoning effort of the current Gemini model.
+// SetEffort switches the reasoning effort of the current supported model.
 func (c *Client) SetEffort(ctx context.Context, value string) error {
 	c.confirmed = false
 	if c.session == "" || !isSafeValue(value) {
@@ -360,7 +377,8 @@ func (c *Client) SetEffort(ctx context.Context, value string) error {
 		if err := c.set(ctx, c.config.thought(), eff.wire); err != nil {
 			return err
 		}
-		if c.config.model().CurrentValue != cur.value || c.config.thought().CurrentValue != eff.wire {
+		cm := c.config.model()
+		if cm.CurrentValue != cur.value || !cm.offers(cur.value) || c.config.thought().CurrentValue != eff.wire {
 			return ErrChooseModel
 		}
 		c.confirmed = true

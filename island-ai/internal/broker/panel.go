@@ -21,10 +21,13 @@ type trialBlock struct {
 	ID, Conversation int
 	Role, Kind, Text string
 	Language         string `json:",omitempty"`
+	Model            string `json:",omitempty"` // confirmed turn model, first assistant block only
 	Message          int    `json:",omitempty"` // as stored, for rating
 	Editable         bool   `json:",omitempty"`
 	Edited           bool   `json:",omitempty"`
 	Edits            int    `json:",omitempty"` // tells a page past the original which message to mark
+	AttachmentChars  int    `json:",omitempty"` // UTF-16 length of display-only file suffix on final user block
+	Unsent           bool   `json:",omitempty"` // user question recorded on disk or page but never confirmed sent
 	// The last block of a finished answer.
 	Ended  int64  `json:",omitempty"` // Unix ms
 	Millis int64  `json:",omitempty"`
@@ -196,7 +199,7 @@ func marshalPage(res trialPage) ([]byte, error) {
 
 func sameBlockMeta(a, b trialBlock) bool {
 	return a.ID == b.ID && a.Conversation == b.Conversation && a.Role == b.Role &&
-		a.Kind == b.Kind && a.Language == b.Language && a.Message == b.Message &&
+		a.Kind == b.Kind && a.Language == b.Language && a.Model == b.Model && a.Message == b.Message &&
 		a.Ended == b.Ended && a.Millis == b.Millis && a.Status == b.Status && a.Rating == b.Rating
 }
 

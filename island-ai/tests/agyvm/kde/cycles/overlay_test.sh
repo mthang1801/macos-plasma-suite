@@ -43,10 +43,108 @@ for item in IslandPopup IslandMorphWindow; do
 done
 ! grep -Fq 'TrialChat {' "$work/whole/main.qml" || fail "main.qml: eager TrialChat instantiation"
 
-# "Mở" of the helper's notification: one opener beside the morph window.
+# Plain IslandCompact ships without optional AI and must not require QtQuick.Shapes.
+[[ -f "$island/IslandCompact.qml" ]] || fail "IslandCompact.qml: missing from plain Island"
+! grep -Eq '^[[:space:]]*import[[:space:]]+QtQuick\.Shapes([[:space:];]|$)' "$island/IslandCompact.qml" \
+    || fail "IslandCompact.qml: plain Island must not import QtQuick.Shapes"
+
+# "Mở" of the helper's notification: one opener beside the morph window, also driving compact aiBusy.
 [[ $(grep -c 'AiOpener {' "$work/whole/main.qml") == 1 ]] || fail "main.qml: no single AiOpener"
-grep -Fxq '    AiOpener { shown: root.activeTab === "ai" && (morphOverlay.isExpanded || (root.inPanel ? root.expanded : root.previewPopupOpen)); onOpenRequested: root.openTab("ai") }' \
-    "$work/whole/main.qml" || fail "main.qml: the opener does not open the AI tab"
+grep -Fxq '    AiOpener { id: aiOpener; shown: root.activeTab === "ai" && (morphOverlay.isExpanded || (root.inPanel ? root.expanded : root.previewPopupOpen)); onOpenRequested: root.openTab("ai") }' \
+    "$work/whole/main.qml" || fail "main.qml: the opener does not expose aiOpener and open the AI tab"
+
+# Wire aiBusy: aiOpener.busy once inside each IslandCompact (panel and preview).
+[[ $(grep -c 'aiBusy: aiOpener\.busy' "$work/whole/main.qml") == 2 ]] \
+    || fail "main.qml: expected aiBusy: aiOpener.busy twice (panel and preview IslandCompact)"
+awk '
+    function delta(line,    s, o, c) {
+        s = line; o = gsub(/\{/, "{", s)
+        s = line; c = gsub(/\}/, "}", s)
+        return o - c
+    }
+    /^[[:space:]]*compactRepresentation:[[:space:]]*IslandCompact[[:space:]]*\{/ {
+        in_panel = 1; panel_depth = delta($0)
+        if ($0 ~ /aiBusy:[[:space:]]*aiOpener\.busy/) panel_hits++
+        next
+    }
+    in_panel {
+        if ($0 ~ /aiBusy:[[:space:]]*aiOpener\.busy/) panel_hits++
+        panel_depth += delta($0)
+        if (panel_depth <= 0) in_panel = 0
+        next
+    }
+    /^[[:space:]]+IslandCompact[[:space:]]*\{/ {
+        in_preview = 1; preview_depth = delta($0)
+        if ($0 ~ /aiBusy:[[:space:]]*aiOpener\.busy/) preview_hits++
+        next
+    }
+    in_preview {
+        if ($0 ~ /aiBusy:[[:space:]]*aiOpener\.busy/) preview_hits++
+        preview_depth += delta($0)
+        if (preview_depth <= 0) in_preview = 0
+        next
+    }
+    END { exit !(panel_hits == 1 && preview_hits == 1) }
+' "$work/whole/main.qml" || fail "main.qml: aiBusy: aiOpener.busy must be wired once in each IslandCompact"
+
+# Slice 2 integration wiring checks on patched main.qml (PlasmoidItem cannot load standalone).
+qml_block() {
+    awk -v pat="$1" '
+        function delta(line,    s, o, c) {
+            s = line; o = gsub(/\{/, "{", s)
+            s = line; c = gsub(/\}/, "}", s)
+            return o - c
+        }
+        !in_blk && $0 ~ pat { in_blk = 1; depth = 0 }
+        in_blk {
+            print
+            depth += delta($0)
+            if (depth <= 0) exit
+        }
+    ' "${2:--}"
+}
+
+visible_blk=$(qml_block '^[[:space:]]*function visibleTab[(]' "$work/whole/main.qml")
+resolve_blk=$(qml_block '^[[:space:]]*function resolveTargetTab[(]' "$work/whole/main.qml")
+toggle_blk=$(qml_block '^[[:space:]]*function toggleOrOpenTab[(]' "$work/whole/main.qml")
+expanded_blk=$(qml_block '^[[:space:]]*onExpandedChanged:' "$work/whole/main.qml")
+preview_close_blk=$(qml_block '^[[:space:]]*onPreviewPopupOpenChanged:' "$work/whole/main.qml")
+popup_item_blk=$(awk '/id: popupCardLoader/ { seen = 1 } seen { print }' "$work/whole/main.qml" | qml_block '^[[:space:]]*onItemChanged:')
+
+# #1: AI-only config resolves and tracks "ai" via visibleTab/morphOverlay/popupCardRef without !root.inPanel gate.
+[[ -n "$visible_blk" ]] && grep -Fq 'popupCardRef.resolvedTab' <<<"$visible_blk" \
+    && grep -Fq 'morphOverlay.resolvedTab' <<<"$visible_blk" \
+    && grep -Fq 'isTabEnabled(' <<<"$visible_blk" \
+    && ! grep -Fq '!root.inPanel' <<<"$visible_blk" \
+    || fail "main.qml: visibleTab() must resolve enabled popupCardRef/morphOverlay tab in all modes"
+grep -Fq 'if (tabId && isTabEnabled(tabId))' <<<"$resolve_blk" \
+    && grep -Fq 'visibleTab()' <<<"$resolve_blk" \
+    && ! grep -Fq '!root.inPanel' <<<"$resolve_blk" \
+    || fail "main.qml: resolveTargetTab() must keep explicit enabled tabId first and fall back to visibleTab() in panel and preview"
+
+# #3 & #1: toggleOrOpenTab compares actual visibleTab() against resolved targetTab so disable-current and AI-only disabled-media toggle in one click.
+! grep -Fq 'root.activeTab === tabId' <<<"$toggle_blk" \
+    && grep -Fq 'visibleTab()' <<<"$toggle_blk" \
+    && grep -Fq 'resolveTargetTab(tabId)' <<<"$toggle_blk" \
+    || fail "main.qml: toggleOrOpenTab() must compare visibleTab() against resolveTargetTab(tabId) instead of root.activeTab === tabId"
+
+# #4: Second keyboard activation closes open or pending morph and leaves explicit open untouched.
+grep -Fq 'root._openingExplicitTab' <<<"$expanded_blk" \
+    && grep -Fq 'morphOverlay.isExpanded' <<<"$expanded_blk" \
+    && grep -Fq 'morphOverlay.pendingExpandOnFrame' <<<"$expanded_blk" \
+    && grep -Fq 'morphOverlay.collapse()' <<<"$expanded_blk" \
+    || fail "main.qml: onExpandedChanged must collapse open or pending morph while preserving _openingExplicitTab"
+
+# Preview startup/close: do not pin startup lastUsedTab on popupCardLoader load; record visibleTab on close without overriding a later tab; keep previewPillLoader out of outer root.
+! grep -Fq 'selectTab(' <<<"$popup_item_blk" \
+    || fail "main.qml: popupCardLoader.onItemChanged must not pin startup lastUsedTab via selectTab()"
+grep -Fq '!root.inPanel' <<<"$preview_close_blk" \
+    && grep -Fq '!root.previewPopupOpen' <<<"$preview_close_blk" \
+    && grep -Fq 'root.lastUsedTab === ""' <<<"$preview_close_blk" \
+    && grep -Fq 'selectTab(visibleTab())' <<<"$preview_close_blk" \
+    || fail "main.qml: onPreviewPopupOpenChanged must remember visibleTab() on preview close when lastUsedTab is still empty"
+! awk '/^[[:space:]]*fullRepresentation:/ { exit } { print }' "$work/whole/main.qml" | grep -Fq 'previewPillLoader' \
+    || fail "main.qml: outer root must not reference previewPillLoader (different component scope)"
 
 # A layer surface over everything would hide the Island's own file dialog.
 grep -Fxq '    LayerShell.Window.layer: morphWin.fileDialogOpen && morphWin.activeFocusItem === null ? LayerShell.Window.LayerBottom : LayerShell.Window.LayerOverlay' \
@@ -86,6 +184,8 @@ stops twice "failed to patch the tab list in $work/twice/IslandMorphWindow.qml: 
 cases=(
     'main.qml|function isTabEnabled(tabId) {|isTabEnabled'
     'main.qml|IslandMorphWindow {|AiOpener'
+    'main.qml|compactRepresentation: IslandCompact {|compact aiBusy'
+    'main.qml|                        IslandCompact {|preview aiBusy'
     'IslandMorphWindow.qml|LayerShell.Window.layer: LayerShell.Window.LayerOverlay|the layer rule'
 )
 for item in IslandPopup IslandMorphWindow; do

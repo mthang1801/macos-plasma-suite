@@ -747,5 +747,88 @@ Item {
             verify(at.y >= -0.5 && at.y + face.height <= chat.height + 0.5,
                    "from " + at.y + " to " + (at.y + face.height) + " in " + chat.height)
         }
+
+        function test_desktop_effort_menu_one_popup_and_escape() {
+            failOnWarning(/Binding loop|TypeError|ReferenceError/)
+            load(600, 472); apply({ Desktop: true, Items: [] })
+            const effortChip = find(chat, "aiEffortChip")
+            verify(effortChip !== null && effortChip.visible, "desktop with 2+ efforts must show aiEffortChip")
+            const effortMenu = find(chat, "aiEffortMenu")
+                || (effortChip.popup && effortChip.popup.objectName === "aiEffortMenu" ? effortChip.popup : null)
+            verify(effortMenu !== null, "desktop effort selector must provide aiEffortMenu")
+            const openEffort = byKeys => {
+                if (byKeys) { effortChip.forceActiveFocus(Qt.TabFocusReason); keyClick(Qt.Key_Space) } else { press(effortChip) }
+                tryCompare(effortMenu, "opened", true, 1000); waitForPolish(popupLayout); waitForRendering(effortMenu.background)
+            }
+            for (const other of ["gear", "attach", "model", "folder", "mention"]) {
+                open(other); openEffort(false)
+                tryCompare(menu(other), "visible", false, 500, "opening effort must close " + other); compare(chat.anyPopupOpen, true)
+                if (other === "mention") composer().text = ""
+                open(other); tryCompare(effortMenu, "visible", false, 500, "opening " + other + " must close effort")
+                menu(other).close(); tryCompare(menu(other), "visible", false, 500)
+                if (other === "mention") composer().text = ""
+            }
+            openEffort(false); mouseClick(effortChip)
+            tryCompare(effortMenu, "visible", false, 500); compare(chat.anyPopupOpen, false)
+            openEffort(false); const transcript = find(chat, "transcript")
+            mouseClick(transcript, 8, transcript.height / 2); tryCompare(effortMenu, "visible", false, 500)
+            for (const byKeys of [false, true]) {
+                composer().forceActiveFocus(); openEffort(byKeys); keyClick(Qt.Key_Escape)
+                tryCompare(effortMenu, "visible", false, 500); tryCompare(effortChip, "activeFocus", true, 500)
+                if (byKeys) tryCompare(effortChip, "visualFocus", true, 500)
+            }
+        }
+
+        function test_desktop_effort_menu_closes_on_confirm_chat_switch_and_destroy() {
+            failOnWarning(/Binding loop|TypeError|ReferenceError/)
+            load(600, 472); apply({ Desktop: true, Lazy: true, Items: [] })
+            const effortChip = find(chat, "aiEffortChip")
+            const effortMenu = find(chat, "aiEffortMenu")
+            verify(effortChip !== null && effortChip.visible && effortMenu !== null)
+            const openEffort = () => {
+                press(effortChip)
+                tryCompare(effortMenu, "opened", true, 1000)
+                waitForPolish(popupLayout); waitForRendering(effortMenu.background)
+            }
+
+            // Confirmations (consent & signout) must close effortMenu rather than leaving it over AiShareNotice.
+            for (const c of [
+                { mode: "consent", turn: { Text: "x", Items: [] } },
+                { mode: "signout", turn: null }
+            ]) {
+                openEffort()
+                chat.openShareNotice(c.mode, c.turn)
+                tryCompare(effortMenu, "visible", false, 500, c.mode + " confirmation must close aiEffortMenu")
+                chat.closeShareNotice(false)
+                waitForPolish(popupLayout)
+            }
+
+            // Focusing composer, switching chat, hiding panel, and losing helper must all close effortMenu.
+            openEffort(); composer().forceActiveFocus()
+            tryCompare(effortMenu, "visible", false, 500, "composer focus must close aiEffortMenu")
+
+            openEffort(); chat.newChat(false)
+            tryCompare(effortMenu, "visible", false, 500, "newChat must close aiEffortMenu")
+
+            openEffort(); chat.openChat("b".repeat(32))
+            tryCompare(effortMenu, "visible", false, 500, "openChat must close aiEffortMenu")
+
+            openEffort(); host.visible = false
+            tryCompare(effortMenu, "visible", false, 500, "hiding panel must close aiEffortMenu")
+            host.visible = true; waitForPolish(popupLayout)
+
+            openEffort(); chat.helperLost()
+            tryCompare(effortMenu, "visible", false, 500, "helperLost must close aiEffortMenu")
+
+            // Destroying chat while effortMenu is open must leave no visible overlay leak or warning.
+            chat.helperGone = false
+            apply({ Desktop: true, Lazy: true, Items: [] })
+            openEffort()
+            const overlay = T.Overlay.overlay
+            loader.setSource("")
+            wait(50)
+            if (overlay)
+                compare(overlay.children.filter(c => c.visible).length, 0, "no visible overlay child may leak on destroy")
+        }
     }
 }
