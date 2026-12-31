@@ -22,9 +22,14 @@
 
 Widget và cấu hình giao diện nằm trong thư mục người dùng. Trình cài sao lưu thiết lập panel và theme. Dịch vụ Bluetooth LE tùy chọn cho iPhone cần quyền quản trị. Xem [Cài đặt nhanh](#cài-đặt-nhanh) để biết phần nào có sẵn và cách bật AI.
 
-[![Xem video giới thiệu macOS Liquid Glass Plasma Suite trên YouTube](docs/media/promo-thumbnail.jpg)](https://www.youtube.com/watch?v=0JLFfjljgrY)
+[![Xem video trải nghiệm bằng tiếng Việt, 1080p ở 60 fps](docs/media/promo-60fps.jpg)](docs/media/macos-plasma-suite-promo-60fps.mp4)
 
-<sub>Xem trên [YouTube](https://www.youtube.com/watch?v=0JLFfjljgrY) (1080p · 1:30) hoặc file cục bộ: [macos-plasma-suite-promo.mp4](docs/media/macos-plasma-suite-promo.mp4) — nhạc nền: "Inspired" của Kevin MacLeod (incompetech.com), CC BY 4.0.</sub>
+**[Xem video trải nghiệm](docs/media/macos-plasma-suite-promo-60fps.mp4)** · 1080p60 · 1:46 · Tiếng Việt
+
+- **0:54 · Live** — Sao chép mã OTP từ iPhone, xử lý cuộc gọi, trả lời tin nhắn Android, chia sẻ nội dung qua clipboard và tìm điện thoại.
+- **1:26 · Island AI** — Hỏi thời tiết, gửi tiếp câu hỏi vào hàng đợi và xem nên mang gì khi đi Đà Lạt.
+
+<sub>Video quay trong phiên Plasma cách ly với điện thoại mô phỏng và hội thoại mẫu. Cảnh OCR dùng tư liệu demo của dự án. Xem bản gốc dài 1:30 trên [YouTube](https://www.youtube.com/watch?v=0JLFfjljgrY) hoặc [tải MP4](docs/media/macos-plasma-suite-promo.mp4). Nhạc [“Inspired”](https://incompetech.com/) của Kevin MacLeod ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)) được biên tập theo thời lượng phim.</sub>
 
 ## Giao diện Dark & Light Mode
 

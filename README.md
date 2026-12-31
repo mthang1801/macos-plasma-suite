@@ -22,9 +22,14 @@
 
 Widgets and theme settings live in your user profile. The installer backs up the panel and theme configuration. The optional iPhone Bluetooth LE system service needs administrator access. See [Quick installation](#quick-installation) for the default features and the separate AI setup.
 
-[![Watch the macOS Liquid Glass Plasma Suite promo video on YouTube](docs/media/promo-thumbnail.jpg)](https://www.youtube.com/watch?v=0JLFfjljgrY)
+[![Watch the desktop tour in Vietnamese, 1080p at 60 fps](docs/media/promo-60fps.jpg)](docs/media/macos-plasma-suite-promo-60fps.mp4)
 
-<sub>Watch on [YouTube](https://www.youtube.com/watch?v=0JLFfjljgrY) (1080p · 1:30) or locally: [macos-plasma-suite-promo.mp4](docs/media/macos-plasma-suite-promo.mp4) — music: "Inspired" by Kevin MacLeod (incompetech.com), CC BY 4.0.</sub>
+**[Watch the desktop tour](docs/media/macos-plasma-suite-promo-60fps.mp4)** · 1080p60 · 1:46 · Vietnamese
+
+- **0:54 · Live** — Copy an iPhone verification code, handle a call, reply on Android, share clipboard text and ring a phone.
+- **1:26 · Island AI** — Ask about the weather, queue a follow-up and see what to pack for Đà Lạt.
+
+<sub>Recorded in an isolated Plasma session with simulated phones and sample chats. The OCR view comes from the project demo. Original 1:30 promo on [YouTube](https://www.youtube.com/watch?v=0JLFfjljgrY) or [MP4](docs/media/macos-plasma-suite-promo.mp4). Music by Kevin MacLeod, [“Inspired”](https://incompetech.com/) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), edited for length.</sub>
 
 ## Dark & Light Mode Previews
 
