@@ -163,6 +163,7 @@ PlasmoidItem {
         use24Hour: Plasmoid.configuration.use24Hour
         showCalendarWidget: Plasmoid.configuration.showCalendarWidget
         weekStartsMonday: Plasmoid.configuration.weekStartsMonday
+        showLunarCalendar: Plasmoid.configuration.showLunarCalendar
         showWeatherWidget: Plasmoid.configuration.showWeatherWidget
         showDevicesWidget: Plasmoid.configuration.showDevicesWidget
         showWorldClocksWidget: Plasmoid.configuration.showWorldClocksWidget
@@ -242,6 +243,7 @@ PlasmoidItem {
                 use24Hour: Plasmoid.configuration.use24Hour
                 showCalendarWidget: Plasmoid.configuration.showCalendarWidget
                 weekStartsMonday: Plasmoid.configuration.weekStartsMonday
+                showLunarCalendar: Plasmoid.configuration.showLunarCalendar
                 showWeatherWidget: Plasmoid.configuration.showWeatherWidget
                 showDevicesWidget: Plasmoid.configuration.showDevicesWidget
                 showWorldClocksWidget: Plasmoid.configuration.showWorldClocksWidget

@@ -14,6 +14,7 @@ KCM.SimpleKCM {
     property alias cfg_showUnreadDot: showUnreadDotCheck.checked
     property alias cfg_showCalendarWidget: showCalendarCheck.checked
     property alias cfg_weekStartsMonday: weekMondayCheck.checked
+    property alias cfg_showLunarCalendar: showLunarCalendarCheck.checked
     property alias cfg_showWeatherWidget: showWeatherCheck.checked
     property alias cfg_weatherLocation: weatherLocationField.text
     property string cfg_weatherUnit: "C"
@@ -154,6 +155,12 @@ KCM.SimpleKCM {
             id: weekMondayCheck
             enabled: showCalendarCheck.checked
             text: i18n("Start week on Monday")
+        }
+
+        CheckBox {
+            id: showLunarCalendarCheck
+            enabled: showCalendarCheck.checked
+            text: i18n("Show Vietnamese lunar dates")
         }
 
         CheckBox {

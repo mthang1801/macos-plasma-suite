@@ -14,6 +14,7 @@ ColumnLayout {
     property bool use24Hour: false
     property bool showCalendarWidget: true
     property bool weekStartsMonday: true
+    property bool showLunarCalendar: true
     property bool showWeatherWidget: true
     property bool showDevicesWidget: true
     property bool showWorldClocksWidget: true
@@ -1229,6 +1230,7 @@ ColumnLayout {
                         visible: contentRoot.showCalendarWidget
                         Layout.fillWidth: true
                         weekStartsMonday: contentRoot.weekStartsMonday
+                        showLunarCalendar: contentRoot.showLunarCalendar
                         glassIntensity: contentRoot.glassIntensity
                         tintMode: contentRoot.tintMode
                         nowDate: contentRoot.shownDate

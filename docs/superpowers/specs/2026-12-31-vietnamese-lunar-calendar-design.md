@@ -1,0 +1,13 @@
+# Vietnamese lunar dates in Notification Center
+
+The monthly calendar in both the drawer and popup shows a small second line directly under each Gregorian date. This includes leading and trailing cells. The setting is on by default in all locales. One setting next to the Monday-first preference restores the exact single-line layout and avoids conversion when off. Keep the setting when the calendar itself is disabled.
+
+Use the displayed Gregorian civil date, not an instant. Use Vietnamese lunar rules at UTC+7 independently of the computer's time zone. Work offline, locally in QML with a small JS helper, without network, required services, shell commands, third-party data dumps or extra packages. Support at least 1900–2100 using the modern convention and leave lunar text blank outside the supported interval. Preserve Gregorian navigation. A normal lunar day shows its number without padding, day one shows 1/month. Distinguish a leap month with a short N marker (e.g. 1/6N, 2N) with a full localized explanation on hover. Gregorian text stays prominent. Preserve today, selected date, hover, adjacent month dimming, first weekday, navigation and Today. Keep 7 × 6 dates, avoid overlaps and reflow, and keep the other widgets accessible by scrolling. Do not recompute astronomical data on each clock tick, hover or selection.
+
+Success requires independent Vietnamese anchors including Tet, leap month and UTC+7/UTC+8 divergence, calendar UI and setting integration checks, existing notification regressions, style and layout review. Changes are confined to the notifications plasmoid, tests and relevant documentation. No desktop installation or restart.
+
+## Layout and data contract
+
+Use showLunarCalendar (default true) and the i18n source string “Show Vietnamese lunar dates”. On every supported date the hover text uses “Vietnamese lunar date: %1” or “Vietnamese lunar date: %1 (leap month)” with one day/month/year argument. Use the existing Plasma translation mechanism. Clear the tooltip when disabled. In the two-line view use a rounded highlight behind both lines, readable on today and selected states. Fit even 1/11N without clipping in a 250 px card. Include both 10 px margins in the two-line height. Keep the old geometry with the setting off.
+
+The supported range refers to Gregorian years 1900 through 2100 inclusive. Calculate surrounding lunations as needed. Cells outside this range retain their Gregorian label only. The public cell model has a lunar field containing day, month (1–12), year and leap, or null when unavailable. Cache only bounded data. Gate calculations when the widget or the setting is off. Both fullRepresentation and the drawer pass the same flag.

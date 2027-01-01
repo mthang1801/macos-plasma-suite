@@ -2,11 +2,14 @@ import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls
 import "shared" as Glass
+import "VietnameseLunar.js" as VietnameseLunar
 
 Glass.GlassSurface {
     id: calCard
 
     property bool weekStartsMonday: true
+    property bool showLunarCalendar: true
+    readonly property bool lunarActive: showLunarCalendar && visible
     property int glassIntensity: 1
     property var nowDate: new Date()
 
@@ -26,7 +29,7 @@ Glass.GlassSurface {
         : ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"]
 
     readonly property string monthYearTitle: {
-        const dt = new Date(viewYear, viewMonth, 1);
+        const dt = new Date(viewYear, viewMonth, 1, 12, 0, 0);
         try {
             return dt.toLocaleDateString(Qt.locale(), "MMMM yyyy");
         } catch (e) {
@@ -38,30 +41,33 @@ Glass.GlassSurface {
         }
     }
 
-    readonly property var cells: buildCalendarCells(viewYear, viewMonth, weekStartsMonday)
+    readonly property var cells: buildCalendarCells(viewYear, viewMonth, weekStartsMonday, lunarActive)
 
-    function buildCalendarCells(year, month, mondayFirst) {
-        const firstDay = new Date(year, month, 1);
-        const rawDow = firstDay.getDay(); // 0=Sun..6=Sat
+    function buildCalendarCells(year, month, mondayFirst, computeLunar) {
+        const firstDay = new Date(Date.UTC(year, month, 1));
+        const rawDow = firstDay.getUTCDay(); // 0=Sun..6=Sat
         const leading = mondayFirst ? ((rawDow + 6) % 7) : rawDow;
-        const startDate = new Date(year, month, 1 - leading);
         const list = [];
         for (let i = 0; i < 42; ++i) {
-            const d = new Date(startDate.getFullYear(), startDate.getMonth(), startDate.getDate() + i);
+            const d = new Date(Date.UTC(year, month, 1 - leading + i));
+            const cy = d.getUTCFullYear();
+            const cm = d.getUTCMonth();
+            const cd = d.getUTCDate();
             list.push({
-                year: d.getFullYear(),
-                month: d.getMonth(),
-                day: d.getDate(),
-                inMonth: d.getFullYear() === year && d.getMonth() === month
+                year: cy,
+                month: cm,
+                day: cd,
+                inMonth: cy === year && cm === month,
+                lunar: computeLunar ? VietnameseLunar.solarToLunar(cy, cm + 1, cd) : null
             });
         }
         return list;
     }
 
     function stepMonth(delta) {
-        const next = new Date(viewYear, viewMonth + delta, 1);
-        viewYear = next.getFullYear();
-        viewMonth = next.getMonth();
+        const next = new Date(Date.UTC(viewYear, viewMonth + delta, 1));
+        viewYear = next.getUTCFullYear();
+        viewMonth = next.getUTCMonth();
     }
 
     function resetToToday() {
@@ -77,7 +83,7 @@ Glass.GlassSurface {
     radius: 18
     enablePointerSheen: false
 
-    implicitHeight: Math.round(innerCol.implicitHeight + 18)
+    implicitHeight: Math.round(innerCol.implicitHeight + (calCard.showLunarCalendar ? 20 : 18))
 
     ColumnLayout {
         id: innerCol
@@ -213,15 +219,24 @@ Glass.GlassSurface {
                     readonly property bool isSelected: modelData.year === calCard.selectedYear
                         && modelData.month === calCard.selectedMonth
                         && modelData.day === calCard.selectedDay
+                    readonly property string lunarShortText: (calCard.showLunarCalendar && modelData.lunar)
+                        ? VietnameseLunar.formatShort(modelData.lunar)
+                        : ""
+                    readonly property string lunarTooltipText: (!calCard.showLunarCalendar || !modelData.lunar)
+                        ? ""
+                        : (modelData.lunar.leap
+                            ? i18n("Vietnamese lunar date: %1 (leap month)", VietnameseLunar.formatDate(modelData.lunar))
+                            : i18n("Vietnamese lunar date: %1", VietnameseLunar.formatDate(modelData.lunar)))
 
                     width: parent.cellWidth
-                    height: 21
+                    height: calCard.showLunarCalendar ? 34 : 21
 
                     Rectangle {
+                        id: highlightRect
                         anchors.centerIn: parent
-                        width: 20
-                        height: 20
-                        radius: 10
+                        width: calCard.showLunarCalendar ? Math.min(parent.width, 38) : 20
+                        height: calCard.showLunarCalendar ? (parent.height - 2) : 20
+                        radius: calCard.showLunarCalendar ? 8 : 10
                         color: dayCell.isToday
                             ? "#FF453A"
                             : (dayCell.isSelected
@@ -233,15 +248,45 @@ Glass.GlassSurface {
                         border.color: Glass.GlassTokens.specularTopColor(calCard.glassIntensity)
                     }
 
-                    Label {
+                    Column {
                         anchors.centerIn: parent
-                        text: String(dayCell.modelData.day)
-                        font.pixelSize: 11
-                        font.weight: (dayCell.isToday || dayCell.isSelected) ? Font.DemiBold : Font.Normal
-                        color: dayCell.isToday
-                            ? "#FFFFFF"
-                            : Glass.GlassTokens.textPrimary
-                        opacity: dayCell.isToday ? 1.0 : (dayCell.modelData.inMonth ? 0.94 : 0.36)
+                        width: calCard.showLunarCalendar ? Math.max(1, highlightRect.width - 2) : parent.width
+                        spacing: 0
+
+                        Label {
+                            width: parent.width
+                            horizontalAlignment: Text.AlignHCenter
+                            topPadding: 0
+                            bottomPadding: 0
+                            text: String(dayCell.modelData.day)
+                            font.pixelSize: 11
+                            font.weight: (dayCell.isToday || dayCell.isSelected) ? Font.DemiBold : Font.Normal
+                            color: dayCell.isToday
+                                ? "#FFFFFF"
+                                : Glass.GlassTokens.textPrimary
+                            opacity: dayCell.isToday ? 1.0 : (dayCell.modelData.inMonth ? 0.94 : 0.36)
+                        }
+
+                        Label {
+                            visible: calCard.showLunarCalendar
+                            width: parent.width
+                            horizontalAlignment: Text.AlignHCenter
+                            topPadding: 0
+                            bottomPadding: 0
+                            maximumLineCount: 1
+                            text: dayCell.lunarShortText
+                            font.pixelSize: 9
+                            fontSizeMode: Text.HorizontalFit
+                            minimumPixelSize: 7
+                            color: dayCell.isToday
+                                ? "#FFFFFF"
+                                : Glass.GlassTokens.textSecondary
+                            opacity: dayCell.isToday
+                                ? 0.90
+                                : (dayCell.isSelected
+                                    ? 0.96
+                                    : (dayCell.modelData.inMonth ? 0.78 : 0.34))
+                        }
                     }
 
                     MouseArea {
@@ -249,6 +294,9 @@ Glass.GlassSurface {
                         anchors.fill: parent
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
+                        ToolTip.visible: dayMouse.containsMouse && dayCell.lunarTooltipText.length > 0
+                        ToolTip.delay: 400
+                        ToolTip.text: dayCell.lunarTooltipText
                         onClicked: {
                             calCard.selectedYear = dayCell.modelData.year;
                             calCard.selectedMonth = dayCell.modelData.month;

@@ -46,6 +46,11 @@
       <default>true</default>
     </entry>
 
+    <entry name="showLunarCalendar" type="Bool">
+      <label>Show Vietnamese lunar dates beneath each Gregorian date in the calendar.</label>
+      <default>true</default>
+    </entry>
+
     <entry name="showWeatherWidget" type="Bool">
       <label>Show Weather Summary widget in the Notification Center drawer.</label>
       <default>true</default>

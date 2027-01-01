@@ -12,6 +12,7 @@ Window {
     property bool use24Hour: false
     property bool showCalendarWidget: true
     property bool weekStartsMonday: true
+    property bool showLunarCalendar: true
     property bool showWeatherWidget: true
     property bool showDevicesWidget: true
     property bool showWorldClocksWidget: true
@@ -192,6 +193,7 @@ Window {
                     use24Hour: drawerWin.use24Hour
                     showCalendarWidget: drawerWin.showCalendarWidget
                     weekStartsMonday: drawerWin.weekStartsMonday
+                    showLunarCalendar: drawerWin.showLunarCalendar
                     showWeatherWidget: drawerWin.showWeatherWidget
                     showDevicesWidget: drawerWin.showDevicesWidget
                     showWorldClocksWidget: drawerWin.showWorldClocksWidget
