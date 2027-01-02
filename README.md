@@ -8,6 +8,7 @@
 
 [![Release](https://img.shields.io/badge/release-v1.2.0-0A84FF?style=for-the-badge)](https://github.com/mthang1801/macos-plasma-suite/releases/tag/v1.2.0)
 [![KDE Plasma](<https://img.shields.io/badge/KDE%20Plasma-6%20(Wayland)-1d99f3?style=for-the-badge&logo=kde>)](https://kde.org/plasma-desktop/)
+[![Fedora KDE](https://img.shields.io/badge/Fedora%20KDE-42%20–%2045-51A2DA?style=for-the-badge&logo=fedora&logoColor=white)](#supported-versions-fedora-kde-4245)
 [![License: MIT](https://img.shields.io/badge/license-MIT-30D158?style=for-the-badge)](LICENSE)
 [![Widgets](https://img.shields.io/badge/widgets-6%20Plasmoids-BF5AF2?style=for-the-badge)](#monorepo-structure)
 [![Installation](https://img.shields.io/badge/install-Quick%20start-FF9F0A?style=for-the-badge)](#quick-installation)
@@ -22,14 +23,16 @@
 
 Widgets and theme settings live in your user profile. The installer backs up the panel and theme configuration. The optional iPhone Bluetooth LE system service needs administrator access. See [Quick installation](#quick-installation) for the default features and the separate AI setup.
 
-[![Watch the desktop tour in Vietnamese, 1080p at 60 fps](docs/media/promo-60fps.jpg)](docs/media/macos-plasma-suite-promo-60fps.mp4)
+[![Watch the desktop tour in English, 1080p at 60 fps](docs/media/promo-60fps.jpg)](docs/media/macos-plasma-suite-promo-60fps.mp4)
 
-**[Watch the desktop tour](docs/media/macos-plasma-suite-promo-60fps.mp4)** · 1080p60 · 1:46 · Vietnamese
+**[Watch the desktop tour](docs/media/macos-plasma-suite-promo-60fps.mp4)** · 1080p60 · 2:00 · English
 
-- **0:54 · Live** — Copy an iPhone verification code, handle a call, reply on Android, share clipboard text and ring a phone.
-- **1:26 · Island AI** — Ask about the weather, queue a follow-up and see what to pack for Đà Lạt.
+- **0:33 · Vietnamese Lunar Calendar** — Two-line solar & lunar calendar with first-of-month, leap month `N` markers and hover tooltips (offline 1900–2100).
+- **0:59 · Live** — Copy an iPhone verification code, handle a call, reply on Android, share clipboard text and ring a phone.
+- **1:31 · Island AI** — Ask about the weather, queue a follow-up and see what to pack for Da Lat.
+- **1:45 · One-Command Setup** — Clone and install the full suite in a single command with `./scripts/setup-all.sh`.
 
-<sub>Recorded in an isolated Plasma session with simulated phones and sample chats. The OCR view comes from the project demo. Original 1:30 promo on [YouTube](https://www.youtube.com/watch?v=0JLFfjljgrY) or [MP4](docs/media/macos-plasma-suite-promo.mp4). Music by Kevin MacLeod, [“Inspired”](https://incompetech.com/) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), edited for length.</sub>
+<sub>Recorded in an isolated Plasma session with simulated phones and sample chats. Compatible with Fedora KDE 42–45 (Plasma 6.3–6.8), Arch and Debian/Ubuntu. The OCR view comes from the project demo. Original 1:30 promo on [YouTube](https://www.youtube.com/watch?v=0JLFfjljgrY) or [MP4](docs/media/macos-plasma-suite-promo.mp4). Music by Kevin MacLeod, [“Beauty Flow”](https://incompetech.com/) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), edited for length.</sub>
 
 ## Dark & Light Mode Previews
 
@@ -319,9 +322,39 @@ The suite enables `macos-continuity.service` when its dependencies and the syste
 
 ## Quick installation
 
-Run these commands from the project root in your Plasma 6 Wayland session as your normal user. Wait until the panels have loaded. For the features shown here, use a checkout containing [the resize and source link updates](https://github.com/mthang1801/macos-plasma-suite/commit/2793b0096a2f834d6f6ac1aa46265118adf5b9c1). For a fresh copy of the preview, [download the ZIP](https://github.com/mthang1801/macos-plasma-suite/archive/2793b0096a2f834d6f6ac1aa46265118adf5b9c1.zip), extract it and open a terminal in the extracted folder.
+Run these commands in your Plasma 6 Wayland session as your normal user and wait until the panels have loaded.
 
-### 1. Install the suite
+### One-command full setup (recommended)
+
+To install **every feature in a single command** on **Fedora KDE 42–45** (as well as Arch and Debian/Ubuntu Plasma 6) — missing system & runtime packages (Theme, `qt6-qttools`, ABI-matched Darkly, Vietnamese/English OCR, Phone Continuity, Island AI deps), macOS Tahoe theme, all 6 Liquid Glass widgets (with **Vietnamese Lunar Calendar** enabled by default), `macosglass-agent`, Top Panel + Floating Dock + shortcuts, Phone Continuity, and **Island AI** (when Go & `agy` are installed) with a single Plasma restart at the end:
+
+```bash
+git clone https://github.com/mthang1801/macos-plasma-suite && ./macos-plasma-suite/scripts/setup-all.sh
+```
+
+Or from inside an existing checkout:
+
+```bash
+./scripts/setup-all.sh --dry-run   # preview all steps without changing anything
+./scripts/setup-all.sh             # full install + single Plasma restart
+```
+
+`setup-all.sh` forwards all flags to `scripts/install-suite.sh --full --restart`, creates an automatic backup before modifying settings, and supports overrides such as `--theme-mode light`, `--all-screens`, `--skip-island-ai`, `--skip-packages`, `--no-restart`, `--restore`, or `--uninstall`.
+
+### Supported versions (Fedora KDE 42–45)
+
+| Fedora KDE | Plasma / Qt6 stack | Darkly & Qt6 style handling | D-Bus & Window Decorations |
+| --- | --- | --- | --- |
+| **Fedora 42** | Plasma 6.3–6.5 · Qt 6.9 | Bundled `public/darkly-0.5.21.fc42.x86_64.rpm` (or COPR on `aarch64`) + Kvantum fallback | `qt6-qttools` (`qdbus-qt6`), auto-detects `aurorae` / `aurorae.v2` |
+| **Fedora 43** | Plasma 6.5–6.7 · Qt 6.10 | ABI-matched `deltacopy/darkly` COPR (`fedora-43`) + Kvantum fallback | `qt6-qttools` (`qdbus-qt6`), `org.kde.kwin.aurorae.v2` |
+| **Fedora 44** | Plasma 6.6–6.8 · Qt 6.11 | ABI-matched `deltacopy/darkly` COPR (`fedora-44`) + Kvantum fallback | `qt6-qttools` (`qdbus-qt6`), `org.kde.kwin.aurorae.v2` |
+| **Fedora 45** | Plasma 6.8+ · Qt 6.12 | ABI-matched `deltacopy/darkly` COPR (`fedora-45`) + Kvantum fallback | `qt6-qttools` (`qdbus-qt6`), `org.kde.kwin.aurorae.v2` |
+
+Other Plasma 6 Wayland distros (Arch Linux `pacman`, Debian/Ubuntu `apt-get`) are also supported by `setup-all.sh` using Kvantum/Darkly + `qdbus-qt6` / `qdbus6`.
+
+### Step-by-step / user-space only installation
+
+If you prefer to skip system package installation and start with the 5-tab Dynamic Island (adding Island AI separately later), use `install-suite.sh` directly:
 
 The default setup checks for `unzip`, `kwriteconfig6`, `kpackagetool6`, `jq`, `python3` and `qdbus` or `qdbus-qt6`. Read the dry run's warnings before installing. Missing optional dependencies can leave a feature unavailable even after setup completes.
 
@@ -330,7 +363,7 @@ The default setup checks for `unzip`, `kwriteconfig6`, `kpackagetool6`, `jq`, `p
 ./scripts/install-suite.sh --verbose --restart
 ```
 
-The [installer](scripts/install-suite.sh) backs up your panel and theme settings, installs the theme, six widgets and Dock pin bridge, sets up the panels, glass and shortcuts, then restarts Plasma. **Dynamic Island starts with five tabs.** All five support resizing and remember the size you choose.
+The [installer](scripts/install-suite.sh) backs up your panel and theme settings, installs the theme, six widgets (including Vietnamese Lunar Calendar) and Dock pin bridge, sets up the panels, glass and shortcuts, then restarts Plasma. **Dynamic Island starts with five tabs** unless `--with-island-ai` or `--full` is passed. All tabs support resizing and remember the size you choose.
 
 | Component | What to check |
 | --- | --- |
@@ -367,6 +400,8 @@ Live Dark ↔ Light theme switching from CLI (preserves Dock pins, panels and a 
 
 Common `install-suite.sh` options:
 
+- `--full` / `--all`: one-command complete install (same preset used by `scripts/setup-all.sh`: runtime packages, theme, 6 widgets + Lunar Calendar, agent, continuity, Island AI, and a single restart).
+- `--with-island-ai` / `--skip-island-ai`: enable or skip the 6th Dynamic Island AI tab inside `install-suite.sh`.
 - `--skip-theme`: skip theme provisioning and install only the widgets & panel layouts.
 - `--theme-mode dark|light` and `--theme-style auto|darkly|kvantum|breeze`: select initial appearance and Qt/KDE widget style.
 - `--topbar-height 34 --topbar-bg` / `--transparent-topbar`: adjust Top Bar height and backdrop (borderless transparent Tahoe bar by default).
@@ -699,6 +734,7 @@ macos-plasma-suite/
 │   ├── visualintelligence/         # [F] com.macosglass.visualintelligence (v1.2.0)
 │   └── dock-pin-bridge/            # Hidden Task Manager pin bridge for AppGrid/Kickoff (v1.2.0)
 ├── scripts/
+│   ├── setup-all.sh                # One-command full setup (packages, theme, 6 widgets + Lunar Calendar, agent, continuity, Island AI)
 │   ├── install-suite.sh            # Theme, six widgets, panels, shortcuts and optional services
 │   ├── setup-island-ai.sh          # Enable, update, check or remove the sixth Island tab
 │   ├── setup-iphone-le.sh          # System service (sudo) that keeps paired iPhones on Bluetooth LE for their notifications

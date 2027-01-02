@@ -8,6 +8,7 @@
 
 [![Release](https://img.shields.io/badge/release-v1.2.0-0A84FF?style=for-the-badge)](https://github.com/mthang1801/macos-plasma-suite/releases/tag/v1.2.0)
 [![KDE Plasma](https://img.shields.io/badge/KDE%20Plasma-6%20(Wayland)-1d99f3?style=for-the-badge&logo=kde)](https://kde.org/plasma-desktop/)
+[![Fedora KDE](https://img.shields.io/badge/Fedora%20KDE-42%20–%2045-51A2DA?style=for-the-badge&logo=fedora&logoColor=white)](#phiên-bản-tương-thích-fedora-kde-4245)
 [![License: MIT](https://img.shields.io/badge/license-MIT-30D158?style=for-the-badge)](LICENSE)
 [![Widgets](https://img.shields.io/badge/widgets-6%20Plasmoids-BF5AF2?style=for-the-badge)](#cấu-trúc-monorepo)
 [![Cài đặt](https://img.shields.io/badge/install-Quick%20start-FF9F0A?style=for-the-badge)](#cài-đặt-nhanh)
@@ -22,14 +23,16 @@
 
 Widget và cấu hình giao diện nằm trong thư mục người dùng. Trình cài sao lưu thiết lập panel và theme. Dịch vụ Bluetooth LE tùy chọn cho iPhone cần quyền quản trị. Xem [Cài đặt nhanh](#cài-đặt-nhanh) để biết phần nào có sẵn và cách bật AI.
 
-[![Xem video trải nghiệm bằng tiếng Việt, 1080p ở 60 fps](docs/media/promo-60fps.jpg)](docs/media/macos-plasma-suite-promo-60fps.mp4)
+[![Xem video trải nghiệm bằng tiếng Anh, 1080p ở 60 fps](docs/media/promo-60fps.jpg)](docs/media/macos-plasma-suite-promo-60fps.mp4)
 
-**[Xem video trải nghiệm](docs/media/macos-plasma-suite-promo-60fps.mp4)** · 1080p60 · 1:46 · Tiếng Việt
+**[Xem video trải nghiệm](docs/media/macos-plasma-suite-promo-60fps.mp4)** · 1080p60 · 2:00 · Tiếng Anh
 
-- **0:54 · Live** — Sao chép mã OTP từ iPhone, xử lý cuộc gọi, trả lời tin nhắn Android, chia sẻ nội dung qua clipboard và tìm điện thoại.
-- **1:26 · Island AI** — Hỏi thời tiết, gửi tiếp câu hỏi vào hàng đợi và xem nên mang gì khi đi Đà Lạt.
+- **0:33 · Lịch Âm Việt Nam** — Lịch 2 dòng dương – âm tích hợp sẵn, hiển thị mùng 1, tháng nhuận `N` và chú thích khi rê chuột (ngoại tuyến 1900–2100).
+- **0:59 · Live** — Sao chép mã OTP từ iPhone, xử lý cuộc gọi, trả lời tin nhắn Android, chia sẻ nội dung qua clipboard và tìm điện thoại.
+- **1:31 · Island AI** — Hỏi thời tiết, gửi tiếp câu hỏi vào hàng đợi và xem nên mang gì khi đi Đà Lạt.
+- **1:45 · Cài đặt 1 lệnh** — Tải mã nguồn và cài đầy đủ toàn bộ dự án chỉ với 1 lệnh `./scripts/setup-all.sh`.
 
-<sub>Video quay trong phiên Plasma cách ly với điện thoại mô phỏng và hội thoại mẫu. Cảnh OCR dùng tư liệu demo của dự án. Xem bản gốc dài 1:30 trên [YouTube](https://www.youtube.com/watch?v=0JLFfjljgrY) hoặc [tải MP4](docs/media/macos-plasma-suite-promo.mp4). Nhạc [“Inspired”](https://incompetech.com/) của Kevin MacLeod ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)) được biên tập theo thời lượng phim.</sub>
+<sub>Video quay trong phiên Plasma cách ly với điện thoại mô phỏng và hội thoại mẫu. Tương thích Fedora KDE 42–45 (Plasma 6.3–6.8), Arch và Debian/Ubuntu. Cảnh OCR dùng tư liệu demo của dự án. Xem bản gốc dài 1:30 trên [YouTube](https://www.youtube.com/watch?v=0JLFfjljgrY) hoặc [tải MP4](docs/media/macos-plasma-suite-promo.mp4). Nhạc [“Beauty Flow”](https://incompetech.com/) của Kevin MacLeod ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)) được biên tập theo thời lượng phim.</sub>
 
 ## Giao diện Dark & Light Mode
 
@@ -129,9 +132,9 @@ Mỗi phiên thủ công cho gửi năm tin. Chỉ dùng nội dung giả. Đọ
 <details>
 <summary><b>Thiết kế và số đo</b></summary>
 
-- **Kế hoạch** · [Thiết kế Go + QML và tiêu chí phát hành](docs/specs/2026-12-16-island-ai.html).
-- **Desktop** · [Lịch vẽ khung hình và độ trễ chữ](island-ai/README.md#p05g), [Trò chuyện và gõ tiếng Việt](island-ai/README.md#p05f), [Quyền sở hữu cửa sổ Wayland](island-ai/README.md#p05e), [số đo Qt Quick](island-ai/README.md#p02d), [benchmark tốc độ mở](island-ai/README.md#p02c) và [kiểm tra máy ít RAM](island-ai/README.md#p02b).
-- **Agent** · [Giao diện mới và lịch sử](island-ai/README.md#p05n7), [Đính kèm, mô hình và giọng nói](island-ai/README.md#p05n6), [Kéo giãn tab và kiểm tra rò rỉ](island-ai/README.md#p05n5), [Bộ nhớ của bảng agent](island-ai/README.md#p05n4), [Môi trường cách ly của bảng agent](island-ai/README.md#p05n2), [Bản vẽ và kế hoạch](docs/specs/2026-12-16-island-ai.html#agent-panel), [Chạy thử tương tác trong máy ảo](island-ai/README.md#p05m), [Độ ổn định desktop](island-ai/README.md#p05l), [Khôi phục khi lỗi](island-ai/README.md#p05k), [Kế hoạch Ask Review / Auto](docs/specs/2026-12-16-island-ai.html#modes), [Dò MCP và cài đặt CLI](island-ai/README.md#p05j), [Bộ nhớ, CPU của CLI và máy ít RAM](island-ai/README.md#p05i), [Đăng nhập và sandbox KDE Live](island-ai/README.md#p05h1), [Số đo CPU và bộ nhớ khi không có mạng](island-ai/README.md#p05d), [Kiểm tra READ và SHARE](island-ai/README.md#p05c), [cách ly mạng](island-ai/README.md#p05b) và [bắt tay ACP không mạng](island-ai/README.md#p05a).
+* **Kế hoạch** · [Thiết kế Go + QML và tiêu chí phát hành](docs/specs/2026-12-16-island-ai.html).
+* **Desktop** · [Lịch vẽ khung hình và độ trễ chữ](island-ai/README.md#p05g), [Trò chuyện và gõ tiếng Việt](island-ai/README.md#p05f), [Quyền sở hữu cửa sổ Wayland](island-ai/README.md#p05e), [số đo Qt Quick](island-ai/README.md#p02d), [benchmark tốc độ mở](island-ai/README.md#p02c) và [kiểm tra máy ít RAM](island-ai/README.md#p02b).
+* **Agent** · [Giao diện mới và lịch sử](island-ai/README.md#p05n7), [Đính kèm, mô hình và giọng nói](island-ai/README.md#p05n6), [Kéo giãn tab và kiểm tra rò rỉ](island-ai/README.md#p05n5), [Bộ nhớ của bảng agent](island-ai/README.md#p05n4), [Môi trường cách ly của bảng agent](island-ai/README.md#p05n2), [Bản vẽ và kế hoạch](docs/specs/2026-12-16-island-ai.html#agent-panel), [Chạy thử tương tác trong máy ảo](island-ai/README.md#p05m), [Độ ổn định desktop](island-ai/README.md#p05l), [Khôi phục khi lỗi](island-ai/README.md#p05k), [Kế hoạch Ask Review / Auto](docs/specs/2026-12-16-island-ai.html#modes), [Dò MCP và cài đặt CLI](island-ai/README.md#p05j), [Bộ nhớ, CPU của CLI và máy ít RAM](island-ai/README.md#p05i), [Đăng nhập và sandbox KDE Live](island-ai/README.md#p05h1), [Số đo CPU và bộ nhớ khi không có mạng](island-ai/README.md#p05d), [Kiểm tra READ và SHARE](island-ai/README.md#p05c), [cách ly mạng](island-ai/README.md#p05b) và [bắt tay ACP không mạng](island-ai/README.md#p05a).
 
 </details>
 
@@ -272,9 +275,9 @@ Bộ cài bật `macos-continuity.service` khi đã có đủ thư viện và ph
 
 1. Đảm bảo `macos-continuity.service` đang chạy (`./scripts/setup-continuity.sh --status` hiện `BLE Adv: True`).
 2. **Ghép đôi từ phía iPhone** *(quan trọng: **không** bấm "Add New Device" từ KDE Bluetooth, vì cách đó chỉ ghép Bluetooth Classic âm thanh `BR/EDR` mà không tạo khoá BLE ANCS)*:
-   - Trên **iPhone**, mở **Cài đặt → Bluetooth** → nhìn xuống mục **Thiết bị khác (Other Devices)** và chạm vào tên máy Linux (`<hostname>`, ví dụ `fedora`).
-   - Bấm **Ghép đôi (Pair)** trên cả iPhone & thông báo Bluetooth KDE, rồi bấm **Cho phép (Allow)** khi iOS hỏi chia sẻ thông báo *(hoặc chạm **`ⓘ`** bên cạnh tên máy → bật **Chia sẻ thông báo hệ thống** / Share System Notifications)*.
-   - *(Nếu trước đó bạn từng ghép máy tính theo kiểu Bluetooth Classic nên không thấy hiện ở Thiết bị khác, hãy bấm **`ⓘ` → Quên thiết bị này** trên iPhone và xoá thiết bị cũ trên KDE / `bluetoothctl remove <MAC>`, rồi ghép mới từ iPhone.)*
+   * Trên **iPhone**, mở **Cài đặt → Bluetooth** → nhìn xuống mục **Thiết bị khác (Other Devices)** và chạm vào tên máy Linux (`<hostname>`, ví dụ `fedora`).
+   * Bấm **Ghép đôi (Pair)** trên cả iPhone & thông báo Bluetooth KDE, rồi bấm **Cho phép (Allow)** khi iOS hỏi chia sẻ thông báo *(hoặc chạm **`ⓘ`** bên cạnh tên máy → bật **Chia sẻ thông báo hệ thống** / Share System Notifications)*.
+   * *(Nếu trước đó bạn từng ghép máy tính theo kiểu Bluetooth Classic nên không thấy hiện ở Thiết bị khác, hãy bấm **`ⓘ` → Quên thiết bị này** trên iPhone và xoá thiết bị cũ trên KDE / `bluetoothctl remove <MAC>`, rồi ghép mới từ iPhone.)*
 3. Dynamic Island có thể hiển thị tin nhắn được chia sẻ, mã OTP, thông báo cuộc gọi thoại và video FaceTime cùng mức pin iPhone. Dịch vụ tự kết nối lại qua BLE khi iPhone ở gần máy.
 
 > **Vì sao bước cài hỏi `sudo` một lần:** sau khi khởi động lại máy, BlueZ cho iPhone đã ghép đôi nối cả bằng Bluetooth cổ điển. iPhone sẽ ưu tiên đường đó, và ở đó nó báo có tin nhưng không bao giờ gửi nội dung. Vì vậy bước cài thêm một dịch vụ hệ thống nhỏ, `macos-iphone-le.service`, giữ iPhone đã ghép đôi ở Bluetooth LE mỗi khi Bluetooth khởi động. Tai nghe và thiết bị khác không bị ảnh hưởng.
@@ -289,21 +292,21 @@ Bộ cài bật `macos-continuity.service` khi đã có đủ thư viện và ph
 2. Mở Camera iPhone quét mã QR từ lệnh `./scripts/setup-continuity.sh --qr` (hoặc bấm **`QR Pair`** trong Dynamic Island → tab **Live**) để mở trang **`/setup`** trên Safari.
 3. Chọn 1 trong 2 cách (hoặc dùng song song cả 2):
 
-- **Cách A — Gửi / Nhận ngay trên trình duyệt (không cần tạo Shortcut):**
-  - Dán hoặc gõ văn bản, đường link, mã code vào ô nhập ngay mục 1 trên trang `/setup` → bấm **Gửi lên KDE** (trên Linux bấm `Ctrl+V` là dán được ngay), hoặc bấm **Lấy từ KDE** → **Copy về iPhone**.
-  - *Mẹo:* Bấm nút **Chia sẻ (Share)** của Safari → **Thêm vào MH chính** để mở nhanh như ứng dụng riêng.
+* **Cách A — Gửi / Nhận ngay trên trình duyệt (không cần tạo Shortcut):**
+  * Dán hoặc gõ văn bản, đường link, mã code vào ô nhập ngay mục 1 trên trang `/setup` → bấm **Gửi lên KDE** (trên Linux bấm `Ctrl+V` là dán được ngay), hoặc bấm **Lấy từ KDE** → **Copy về iPhone**.
+  * *Mẹo:* Bấm nút **Chia sẻ (Share)** của Safari → **Thêm vào MH chính** để mở nhanh như ứng dụng riêng.
 
-- **Cách B — Gõ mặt lưng siêu nhanh (`Chạm 2 lần` = Gửi, `Chạm 3 lần` = Dán) bằng Apple Shortcuts:**
+* **Cách B — Gõ mặt lưng siêu nhanh (`Chạm 2 lần` = Gửi, `Chạm 3 lần` = Dán) bằng Apple Shortcuts:**
   1. Trên trang `/setup`, bấm nút **Copy URL Phím tắt** (sao chép sẵn đường link mDNS `http://<host>.local:8765/api/v1/clipboard?token=...` — **không cần nhập phần Tiêu đề / Headers**, và đổi mạng Wi-Fi/đổi IP LAN vẫn tự tìm thấy máy).
   2. **Tạo phím tắt `Send to KDE` (gọn chỉ 1 tác vụ — tránh Shortcuts tự nối nhầm biến Bảng ghi nhớ vào ô URL):**
-     - Mở app **Phím tắt** (*Shortcuts*) → bấm **`+`** → đặt tên là **`Send to KDE`**.
-     - Chỉ cần thêm **1 tác vụ**: **`Lấy nội dung của URL`** (*Get Contents of URL*) → chạm vào chữ `URL` và dán **URL Phím tắt** vừa copy ở trên.
-     - Bấm mũi tên mở rộng **`>`** → chọn **Phương thức** (*Method*) = **`POST`** → **Yêu cầu nội dung** (*Request Body*) = **`Tệp`** (*File*) → chạm ô **`Tệp`** chọn biến hệ thống **`Bảng ghi nhớ`** (*Clipboard*). Để trống phần **Tiêu đề**.
-     - *(Tuỳ chọn)* Thêm tác vụ **`Rung thiết bị`** (*Vibrate Device*) ở cuối để iPhone rung nhẹ báo gửi thành công mà không bật hộp thoại JSON.
+     * Mở app **Phím tắt** (*Shortcuts*) → bấm **`+`** → đặt tên là **`Send to KDE`**.
+     * Chỉ cần thêm **1 tác vụ**: **`Lấy nội dung của URL`** (*Get Contents of URL*) → chạm vào chữ `URL` và dán **URL Phím tắt** vừa copy ở trên.
+     * Bấm mũi tên mở rộng **`>`** → chọn **Phương thức** (*Method*) = **`POST`** → **Yêu cầu nội dung** (*Request Body*) = **`Tệp`** (*File*) → chạm ô **`Tệp`** chọn biến hệ thống **`Bảng ghi nhớ`** (*Clipboard*). Để trống phần **Tiêu đề**.
+     * *(Tuỳ chọn)* Thêm tác vụ **`Rung thiết bị`** (*Vibrate Device*) ở cuối để iPhone rung nhẹ báo gửi thành công mà không bật hộp thoại JSON.
   3. **Tạo phím tắt `Paste from KDE` (2 tác vụ):**
-     - Bấm **`+`** → đặt tên là **`Paste from KDE`**.
-     - Thêm tác vụ **`Lấy nội dung của URL`** → dán cùng **URL Phím tắt** (giữ nguyên **Phương thức: `GET`**).
-     - Thêm tác vụ **`Sao chép vào bảng nhớ tạm`** (*Copy to Clipboard*) → *(tuỳ chọn)* thêm **`Rung thiết bị`**.
+     * Bấm **`+`** → đặt tên là **`Paste from KDE`**.
+     * Thêm tác vụ **`Lấy nội dung của URL`** → dán cùng **URL Phím tắt** (giữ nguyên **Phương thức: `GET`**).
+     * Thêm tác vụ **`Sao chép vào bảng nhớ tạm`** (*Copy to Clipboard*) → *(tuỳ chọn)* thêm **`Rung thiết bị`**.
   4. **Gán vào Chạm mặt sau (Back Tap):** Vào **Cài đặt → Trợ năng → Cảm ứng → Chạm mặt sau** → cuộn xuống cuối trang (nhóm **Phím tắt**) → gán **Chạm 2 lần** = `Send to KDE` và **Chạm 3 lần** = `Paste from KDE`.
 
 #### Bước 4 — Ghép nối Android (Tự động 100% qua KDE Connect)
@@ -315,17 +318,47 @@ Bộ cài bật `macos-continuity.service` khi đã có đủ thư viện và ph
 
 #### Kiến trúc Bảo mật & Quyền riêng tư
 
-- **Chỉ hoạt động trong mạng cục bộ:** Cổng LAN API (`0.0.0.0:8765`) áp dụng tường lửa IP chỉ cho phép loopback, mạng LAN riêng RFC1918 (`192.168.0.0/16`, `10.0.0.0/8`, `172.16.0.0/12`), link-local và Tailscale (`100.64.0.0/10`).
-- **Khoá bí mật 256-bit:** Lưu với quyền `0600` tại `~/.config/macos-plasma-suite/continuity.json`, đối chiếu an toàn bằng `hmac.compare_digest` (hỗ trợ `?token=`, `Authorization: Bearer ...`, và `X-Continuity-Token`).
-- **Bridge QML chỉ mở trên loopback:** Dynamic Island chỉ giao tiếp nội bộ qua `127.0.0.1:18765` bằng long-polling siêu nhẹ — hoàn toàn không có server cloud hay dịch vụ trung gian bên ngoài.
+* **Chỉ hoạt động trong mạng cục bộ:** Cổng LAN API (`0.0.0.0:8765`) áp dụng tường lửa IP chỉ cho phép loopback, mạng LAN riêng RFC1918 (`192.168.0.0/16`, `10.0.0.0/8`, `172.16.0.0/12`), link-local và Tailscale (`100.64.0.0/10`).
+* **Khoá bí mật 256-bit:** Lưu với quyền `0600` tại `~/.config/macos-plasma-suite/continuity.json`, đối chiếu an toàn bằng `hmac.compare_digest` (hỗ trợ `?token=`, `Authorization: Bearer ...`, và `X-Continuity-Token`).
+* **Bridge QML chỉ mở trên loopback:** Dynamic Island chỉ giao tiếp nội bộ qua `127.0.0.1:18765` bằng long-polling siêu nhẹ — hoàn toàn không có server cloud hay dịch vụ trung gian bên ngoài.
 
 ---
 
 ## Cài đặt nhanh
 
-Chạy lệnh từ thư mục gốc của dự án bằng tài khoản thường trong phiên Plasma 6 Wayland. Chờ panel hiện đầy đủ. Để có các tính năng trong video, hãy dùng phiên bản đã có [bản cập nhật kéo giãn và liên kết nguồn](https://github.com/mthang1801/macos-plasma-suite/commit/2793b0096a2f834d6f6ac1aa46265118adf5b9c1). Nếu cài mới, bạn có thể [tải bản xem trước dạng ZIP](https://github.com/mthang1801/macos-plasma-suite/archive/2793b0096a2f834d6f6ac1aa46265118adf5b9c1.zip), giải nén rồi mở terminal trong thư mục vừa giải nén.
+Chạy lệnh bằng tài khoản thường trong phiên Plasma 6 Wayland và chờ panel hiện đầy đủ.
 
-### 1. Cài bộ widget
+### Cài đầy đủ chỉ với 1 lệnh (khuyên dùng)
+
+Để cài **trọn bộ mọi tính năng chỉ trong 1 lệnh duy nhất** trên **Fedora KDE 42–45** (cũng như Arch, Debian/Ubuntu Plasma 6) — tự cài gói hệ thống/runtime còn thiếu (Theme, `qt6-qttools`, Darkly đúng chuẩn ABI theo bản Fedora, OCR tiếng Việt/Anh, Phone Continuity, phụ thuộc Island AI), giao diện macOS Tahoe, đủ 6 widget Liquid Glass (bật sẵn **Lịch Âm Việt Nam**), `macosglass-agent`, Top Bar + Floating Dock + phím tắt, Phone Continuity và **Island AI** (khi có Go & `agy`), chỉ khởi động lại Plasma 1 lần ở cuối:
+
+```bash
+git clone https://github.com/mthang1801/macos-plasma-suite && ./macos-plasma-suite/scripts/setup-all.sh
+```
+
+Hoặc ngay trong thư mục dự án đã tải sẵn:
+
+```bash
+./scripts/setup-all.sh --dry-run   # xem trước toàn bộ các bước, không sửa file nào
+./scripts/setup-all.sh             # cài đầy đủ + khởi động lại Plasma 1 lần
+```
+
+`setup-all.sh` gọi `scripts/install-suite.sh --full --restart`, tự động sao lưu cấu hình cũ trước khi áp dụng, và hỗ trợ tuỳ chỉnh thêm như `--theme-mode light`, `--all-screens`, `--skip-island-ai`, `--skip-packages`, `--no-restart`, `--restore` hoặc `--uninstall`.
+
+### Phiên bản tương thích (Fedora KDE 42–45)
+
+| Fedora KDE | Plasma / Qt6 | Cài đặt Darkly & Style Qt6 | D-Bus & Viền cửa sổ |
+| --- | --- | --- | --- |
+| **Fedora 42** | Plasma 6.3–6.5 · Qt 6.9 | RPM đi kèm `public/darkly-0.5.21.fc42.x86_64.rpm` (hoặc COPR cho `aarch64`), tự fallback Kvantum | `qt6-qttools` (`qdbus-qt6`), tự nhận `aurorae` / `aurorae.v2` |
+| **Fedora 43** | Plasma 6.5–6.7 · Qt 6.10 | `deltacopy/darkly` COPR đúng ABI (`fedora-43`), tự fallback Kvantum | `qt6-qttools` (`qdbus-qt6`), `org.kde.kwin.aurorae.v2` |
+| **Fedora 44** | Plasma 6.6–6.8 · Qt 6.11 | `deltacopy/darkly` COPR đúng ABI (`fedora-44`), tự fallback Kvantum | `qt6-qttools` (`qdbus-qt6`), `org.kde.kwin.aurorae.v2` |
+| **Fedora 45** | Plasma 6.8+ · Qt 6.12 | `deltacopy/darkly` COPR đúng ABI (`fedora-45`), tự fallback Kvantum | `qt6-qttools` (`qdbus-qt6`), `org.kde.kwin.aurorae.v2` |
+
+Các bản phân phối Plasma 6 Wayland khác (Arch Linux `pacman`, Debian/Ubuntu `apt-get`) cũng được `setup-all.sh` hỗ trợ với Kvantum/Darkly và `qdbus-qt6` / `qdbus6`.
+
+### Cài từng bước (chỉ trong thư mục người dùng)
+
+Nếu muốn bỏ qua bước cài gói hệ thống và bắt đầu với Dynamic Island 5 tab (cài riêng Island AI sau), dùng trực tiếp `install-suite.sh`:
 
 Trình cài mặc định kiểm tra `unzip`, `kwriteconfig6`, `kpackagetool6`, `jq`, `python3` và `qdbus` hoặc `qdbus-qt6`. Hãy đọc cảnh báo của lệnh `--dry-run` trước khi cài. Nếu thiếu thành phần tùy chọn, một số tính năng có thể chưa dùng được dù trình cài đã chạy xong.
 
@@ -334,7 +367,7 @@ Trình cài mặc định kiểm tra `unzip`, `kwriteconfig6`, `kpackagetool6`, 
 ./scripts/install-suite.sh --verbose --restart
 ```
 
-[Trình cài đặt](scripts/install-suite.sh) sao lưu cấu hình panel và giao diện, cài theme, 6 widget và cầu nối ghim ứng dụng vào Dock, thiết lập panel, hiệu ứng kính và phím tắt rồi khởi động lại Plasma. **Dynamic Island mặc định có 5 tab.** Cả 5 tab đều cho phép kéo giãn và ghi nhớ kích thước chung.
+[Trình cài đặt](scripts/install-suite.sh) sao lưu cấu hình panel và giao diện, cài theme, 6 widget (kèm Lịch Âm Việt Nam) và cầu nối ghim ứng dụng vào Dock, thiết lập panel, hiệu ứng kính và phím tắt rồi khởi động lại Plasma. **Dynamic Island mặc định có 5 tab** trừ khi truyền `--with-island-ai` hoặc `--full`. Tất cả các tab đều cho phép kéo giãn và ghi nhớ kích thước chung.
 
 | Thành phần | Cách kiểm tra |
 | --- | --- |
@@ -371,19 +404,21 @@ Chuyển nhanh Dark ↔ Light bằng dòng lệnh (giữ nguyên Dock, bố cụ
 
 Các tuỳ chọn thường dùng của `install-suite.sh`:
 
-- `--skip-theme`: bỏ qua bước thiết lập theme macOS, chỉ cài widget & bố cục panel.
-- `--theme-mode dark|light` và `--theme-style auto|darkly|kvantum|breeze`: chọn giao diện sáng/tối và Application Style Qt/KDE.
-- `--topbar-height 34 --topbar-bg` / `--transparent-topbar`: chỉnh chiều cao và kiểu nền Top Bar (mặc định trong suốt không viền chuẩn Tahoe).
-- `--glass-level 35 --tint auto`: chọn mức độ mờ kính (`0–100`) và sắc thái (`auto`, `clear`, `dark`, `light`, `keep`) đồng bộ cho cả 6 widget.
-- `--all-screens`: áp dụng Top Panel + Floating Dock trên mọi màn hình đang kết nối.
-- `--dock-backdrop blur|popout`: chọn nền Dock KWin Blur hoặc popout.
-- `--skip-continuity` / `--with-continuity`: bỏ qua hoặc bật cài dịch vụ Phone Continuity `macos-continuity.service` (mặc định tự bật khi có sẵn `dbus_next` & `aiohttp`). Kèm theo `macos-iphone-le.service`, phần này cần `sudo`.
-- `--skip-agent`: không build, không cài và không cập nhật `macosglass-agent` (xem bên dưới). Khi không có dịch vụ này thì không có sự kiện System Services và không có lịch sử thông báo; bản đã cài từ trước vẫn chạy và lưu tiếp.
-- `--with-packages` / `--with-boot-themes`: tuỳ chọn opt-in (cần `sudo`) cài thêm RPM Fedora còn thiếu hoặc theme SDDM/Plymouth.
-- `--restore --restart` / `--uninstall`: khôi phục bản backup (theme + panel) trước đó hoặc gỡ toàn bộ bộ widget.
+* `--full` / `--all`: cài trọn bộ mọi tính năng chỉ với 1 lệnh (cấu hình mặc định của `scripts/setup-all.sh`: gói runtime, theme, 6 widget + Lịch Âm, agent, continuity, Island AI và khởi động lại Plasma 1 lần).
+* `--with-island-ai` / `--skip-island-ai`: bật hoặc bỏ qua tab thứ 6 Island AI ngay trong `install-suite.sh`.
+* `--skip-theme`: bỏ qua bước thiết lập theme macOS, chỉ cài widget & bố cục panel.
+* `--theme-mode dark|light` và `--theme-style auto|darkly|kvantum|breeze`: chọn giao diện sáng/tối và Application Style Qt/KDE.
+* `--topbar-height 34 --topbar-bg` / `--transparent-topbar`: chỉnh chiều cao và kiểu nền Top Bar (mặc định trong suốt không viền chuẩn Tahoe).
+* `--glass-level 35 --tint auto`: chọn mức độ mờ kính (`0–100`) và sắc thái (`auto`, `clear`, `dark`, `light`, `keep`) đồng bộ cho cả 6 widget.
+* `--all-screens`: áp dụng Top Panel + Floating Dock trên mọi màn hình đang kết nối.
+* `--dock-backdrop blur|popout`: chọn nền Dock KWin Blur hoặc popout.
+* `--skip-continuity` / `--with-continuity`: bỏ qua hoặc bật cài dịch vụ Phone Continuity `macos-continuity.service` (mặc định tự bật khi có sẵn `dbus_next` & `aiohttp`). Kèm theo `macos-iphone-le.service`, phần này cần `sudo`.
+* `--skip-agent`: không build, không cài và không cập nhật `macosglass-agent` (xem bên dưới). Khi không có dịch vụ này thì không có sự kiện System Services và không có lịch sử thông báo; bản đã cài từ trước vẫn chạy và lưu tiếp.
+* `--with-packages` / `--with-boot-themes`: tuỳ chọn opt-in (cần `sudo`) cài thêm RPM Fedora còn thiếu hoặc theme SDDM/Plymouth.
+* `--restore --restart` / `--uninstall`: khôi phục bản backup (theme + panel) trước đó hoặc gỡ toàn bộ bộ widget.
 
 | Phím tắt / Thao tác | Tính năng mở ra |
-|---|---|
+| --- | --- |
 | `Meta` (Windows) / `Alt+F1` | Mở **App Grid Launcher Center** (Dock) |
 | `Shift+Meta+Space` | Mở **Visual Intelligence** (OCR cục bộ / QR / Ask AI) |
 | Click đồng hồ góc trên phải | Trượt mở **Notification & Widgets Center** |
@@ -392,13 +427,13 @@ Các tuỳ chọn thường dùng của `install-suite.sh`:
 
 `macosglass-agent` là một dịch vụ user nhỏ làm bảy việc:
 
-- Báo cho Control Center khi camera, micro, ghi màn hình, ứng dụng chặn ngủ, vị trí hoặc Night Light thay đổi, nhờ đó Control Center không phải chạy script Python liên tục.
-- Báo cho Control Center khi âm lượng, trạng thái tắt tiếng hoặc thiết bị phát thay đổi, và thực hiện các thao tác âm thanh.
-- Đếm thùng rác cho Dock mỗi khi có thay đổi; chương trình của nó cũng liệt kê và mở ứng dụng, thư mục cho Dock.
-- Hỏi menu của ứng dụng cho Top Bar, thay cho một tiến trình Python chạy thường trực trên mỗi màn hình.
-- Chương trình của nó lấy thời tiết, thiết bị KDE Connect và giờ thế giới cho Notification Center, đổi giao diện sáng/tối và đồng bộ kính cho Control Center.
-- Chương trình của nó chụp ảnh, đọc chữ và mã QR, sao chép và hỏi AI cho Visual Intelligence.
-- Lưu [lịch sử thông báo](#lịch-sử-thông-báo) mà Notification Center hiển thị.
+* Báo cho Control Center khi camera, micro, ghi màn hình, ứng dụng chặn ngủ, vị trí hoặc Night Light thay đổi, nhờ đó Control Center không phải chạy script Python liên tục.
+* Báo cho Control Center khi âm lượng, trạng thái tắt tiếng hoặc thiết bị phát thay đổi, và thực hiện các thao tác âm thanh.
+* Đếm thùng rác cho Dock mỗi khi có thay đổi; chương trình của nó cũng liệt kê và mở ứng dụng, thư mục cho Dock.
+* Hỏi menu của ứng dụng cho Top Bar, thay cho một tiến trình Python chạy thường trực trên mỗi màn hình.
+* Chương trình của nó lấy thời tiết, thiết bị KDE Connect và giờ thế giới cho Notification Center, đổi giao diện sáng/tối và đồng bộ kính cho Control Center.
+* Chương trình của nó chụp ảnh, đọc chữ và mã QR, sao chép và hỏi AI cho Visual Intelligence.
+* Lưu [lịch sử thông báo](#lịch-sử-thông-báo) mà Notification Center hiển thị.
 
 Khi không có dịch vụ, hoặc dịch vụ đã dừng hay không trả lời, các widget dùng script Python và Center hiện danh sách của chính Plasma. Không có dữ liệu nào nó đọc được rời khỏi máy, trừ hai trường hợp giống hệt khi không có dịch vụ: widget thời tiết hỏi wttr.in về địa điểm bạn đặt, và Ask AI gửi câu hỏi kèm chữ hoặc ảnh đến AI bạn đã chọn, khi bạn hỏi.
 
@@ -417,34 +452,34 @@ Khi `macosglass-agent` đang chạy, Notification Center giữ lại thông báo
 
 **Trong Center**
 
-- Tin nhắn được gom nhóm theo ứng dụng, mỗi lúc chỉ mở một nhóm. Center hiện tối đa 500 nhóm: các nhóm mới nhất và nhóm đang mở.
-- Khi bạn đang cuộn xuống dưới, tin mới không làm danh sách xê dịch. Nút **↑ N new** đếm số tin mới và đưa bạn về đầu danh sách.
-- **Clear All**, hoặc **×** trên một nhóm, xoá các tin đó và cho **Undo** trong tối đa 5 giây. **×** trên một tin riêng xoá ngay. Không có gì bị xoá trên iPhone.
-- Thông báo mà bạn đóng hoặc bấm vào hành động của nó, hoặc ứng dụng tự rút lại, sẽ rời khỏi lịch sử, nếu lúc đó dịch vụ đang chạy. Thông báo chỉ hết thời gian hiện popup thì vẫn còn, và thông báo mà bạn đã mở liên kết cũng vậy.
+* Tin nhắn được gom nhóm theo ứng dụng, mỗi lúc chỉ mở một nhóm. Center hiện tối đa 500 nhóm: các nhóm mới nhất và nhóm đang mở.
+* Khi bạn đang cuộn xuống dưới, tin mới không làm danh sách xê dịch. Nút **↑ N new** đếm số tin mới và đưa bạn về đầu danh sách.
+* **Clear All**, hoặc **×** trên một nhóm, xoá các tin đó và cho **Undo** trong tối đa 5 giây. **×** trên một tin riêng xoá ngay. Không có gì bị xoá trên iPhone.
+* Thông báo mà bạn đóng hoặc bấm vào hành động của nó, hoặc ứng dụng tự rút lại, sẽ rời khỏi lịch sử, nếu lúc đó dịch vụ đang chạy. Thông báo chỉ hết thời gian hiện popup thì vẫn còn, và thông báo mà bạn đã mở liên kết cũng vậy.
 
 **Lưu những gì, ở đâu**
 
-- Tên ứng dụng và tên icon, tiêu đề (tối đa 512 ký tự), nội dung (tối đa 4.096) kèm địa chỉ của các liên kết trong đó, thời gian và mức khẩn cấp. Không lưu hình ảnh.
-- **Dữ liệu không được mã hoá.** Nội dung, kể cả mã OTP, nằm trong `~/.local/share/macos-plasma-suite/history/` (hoặc dưới `$XDG_DATA_HOME` nếu bạn có đặt), tài khoản của bạn đọc được. Ai đọc được file của bạn, bản sao lưu hoặc snapshot của đĩa thì đọc được nội dung đó.
-- Không lưu: ứng dụng đã tắt "Show in history" trong phần cài đặt thông báo của Plasma, và thông báo mà ứng dụng đánh dấu là tạm thời. Tắt một ứng dụng không xoá những gì đã lưu, và nếu không đọc được cài đặt của Plasma lúc dịch vụ khởi động thì không ứng dụng nào bị loại ra. Tin đã chờ sẵn trên iPhone lúc nó kết nối không bao giờ vào lịch sử.
-- Tin cũ hơn số ngày lưu sẽ bị xoá, và chỉ giữ tối đa 5.000 tin. Tin bạn dọn được ẩn ngay và bị xoá vài giây sau khi nút **Undo** biến mất. Mục đã xoá bị ghi đè trong cơ sở dữ liệu, thường trong vòng nửa phút; các bản sao do hệ thống file tạo ra (snapshot, sao lưu, bản thân ổ SSD) nằm ngoài tầm kiểm soát.
-- Cơ sở dữ liệu bị hỏng được để riêng thành `history.db.broken` và bị xoá sau 7 ngày.
+* Tên ứng dụng và tên icon, tiêu đề (tối đa 512 ký tự), nội dung (tối đa 4.096) kèm địa chỉ của các liên kết trong đó, thời gian và mức khẩn cấp. Không lưu hình ảnh.
+* **Dữ liệu không được mã hoá.** Nội dung, kể cả mã OTP, nằm trong `~/.local/share/macos-plasma-suite/history/` (hoặc dưới `$XDG_DATA_HOME` nếu bạn có đặt), tài khoản của bạn đọc được. Ai đọc được file của bạn, bản sao lưu hoặc snapshot của đĩa thì đọc được nội dung đó.
+* Không lưu: ứng dụng đã tắt "Show in history" trong phần cài đặt thông báo của Plasma, và thông báo mà ứng dụng đánh dấu là tạm thời. Tắt một ứng dụng không xoá những gì đã lưu, và nếu không đọc được cài đặt của Plasma lúc dịch vụ khởi động thì không ứng dụng nào bị loại ra. Tin đã chờ sẵn trên iPhone lúc nó kết nối không bao giờ vào lịch sử.
+* Tin cũ hơn số ngày lưu sẽ bị xoá, và chỉ giữ tối đa 5.000 tin. Tin bạn dọn được ẩn ngay và bị xoá vài giây sau khi nút **Undo** biến mất. Mục đã xoá bị ghi đè trong cơ sở dữ liệu, thường trong vòng nửa phút; các bản sao do hệ thống file tạo ra (snapshot, sao lưu, bản thân ổ SSD) nằm ngoài tầm kiểm soát.
+* Cơ sở dữ liệu bị hỏng được để riêng thành `history.db.broken` và bị xoá sau 7 ngày.
 
 **Đổi số ngày, hoặc tắt**
 
 Trong phần cài đặt của widget, vào **General → Notification History → Days to keep** (0 đến 30), rồi bấm **Apply**.
 
-- **0** tắt lịch sử và xoá các tin đã lưu. Center lại hiện danh sách của Plasma.
-- Bật lại thì lịch sử bắt đầu từ trống. Sau đó Center thêm vào những gì Plasma còn giữ và chưa quá hạn, nên các thông báo đó xuất hiện lại. Tin đến trong lúc dịch vụ không chạy cũng được bù theo cách này.
-- Khi dịch vụ đã dừng hoặc đã gỡ, tin đã lưu vẫn nằm trên đĩa và không tự hết hạn. `./scripts/setup-agent.sh --uninstall` cho biết thư mục để bạn xoá.
+* **0** tắt lịch sử và xoá các tin đã lưu. Center lại hiện danh sách của Plasma.
+* Bật lại thì lịch sử bắt đầu từ trống. Sau đó Center thêm vào những gì Plasma còn giữ và chưa quá hạn, nên các thông báo đó xuất hiện lại. Tin đến trong lúc dịch vụ không chạy cũng được bù theo cách này.
+* Khi dịch vụ đã dừng hoặc đã gỡ, tin đã lưu vẫn nằm trên đĩa và không tự hết hạn. `./scripts/setup-agent.sh --uninstall` cho biết thư mục để bạn xoá.
 
 **Khi không có dịch vụ**, Center hoạt động như trước, dùng danh sách của Plasma: tối đa 1.000 thông báo, mất khi đăng xuất. Center cũng quay về danh sách đó khi không ghi được lịch sử, ví dụ khi đĩa đầy.
 
 **Nút mở liên kết**
 
-- Tin có địa chỉ `http://` hoặc `https://` sẽ có nút **Open link · example.com** cho mỗi địa chỉ khác nhau, tối đa ba nút. Nút ghi đúng tên máy chủ thật, và không gì được mở cho đến khi bạn bấm; khi đó trình duyệt nhận toàn bộ địa chỉ. Địa chỉ có kèm tên người dùng (`https://bank.com@evil.example`) không có nút.
-- Tin iPhone từ Messenger, Facebook, Zalo, WhatsApp, Telegram, Gmail, Instagram, X, Discord và Slack còn có thêm nút **Open …** trong phần **Details**. Nút này mở bản web của ứng dụng, không mở đúng cuộc trò chuyện.
-- iPhone chỉ gửi phần đầu của tin dài, nên địa chỉ ở gần cuối có thể bị thiếu hoặc không đầy đủ. Nội dung như vậy kết thúc bằng "…", và địa chỉ bị cắt cụt ở đó không có nút.
+* Tin có địa chỉ `http://` hoặc `https://` sẽ có nút **Open link · example.com** cho mỗi địa chỉ khác nhau, tối đa ba nút. Nút ghi đúng tên máy chủ thật, và không gì được mở cho đến khi bạn bấm; khi đó trình duyệt nhận toàn bộ địa chỉ. Địa chỉ có kèm tên người dùng (`https://bank.com@evil.example`) không có nút.
+* Tin iPhone từ Messenger, Facebook, Zalo, WhatsApp, Telegram, Gmail, Instagram, X, Discord và Slack còn có thêm nút **Open …** trong phần **Details**. Nút này mở bản web của ứng dụng, không mở đúng cuộc trò chuyện.
+* iPhone chỉ gửi phần đầu của tin dài, nên địa chỉ ở gần cuối có thể bị thiếu hoặc không đầy đủ. Nội dung như vậy kết thúc bằng "…", và địa chỉ bị cắt cụt ở đó không có nút.
 
 ## Benchmark & dung lượng cài đặt
 
@@ -465,9 +500,9 @@ Trong phần cài đặt của widget, vào **General → Notification History �
 | **Toàn bộ suite kèm theme**                       | **~152 MB** |  **~25.000** |
 | `macosglass-agent`, tuỳ chọn, không tính vào tổng |     13,5 MB |            1 |
 
-- Bộ icon gồm hàng nghìn file rất nhỏ, nên toàn bộ suite chiếm khoảng **320 MB dung lượng đĩa thực tế** trên Btrfs.
-- Clone rút gọn (`git clone --depth 1`) tải khoảng 87 MB và chiếm 187 MB trên đĩa.
-- Chưa tính các gói cài thêm bằng `--with-packages` hoặc `--with-boot-themes`.
+* Bộ icon gồm hàng nghìn file rất nhỏ, nên toàn bộ suite chiếm khoảng **320 MB dung lượng đĩa thực tế** trên Btrfs.
+* Clone rút gọn (`git clone --depth 1`) tải khoảng 87 MB và chiếm 187 MB trên đĩa.
+* Chưa tính các gói cài thêm bằng `--with-packages` hoặc `--with-boot-themes`.
 
 ### Mức tiêu thụ khi để yên
 
@@ -664,20 +699,20 @@ Khởi chạy một phiên `kwin_wayland` + `plasmashell` riêng (D-Bus riêng, 
 
 Các tuỳ chọn hữu ích:
 
-- `--width 1440 --height 900`: chỉnh kích thước cửa sổ sandbox.
-- `--with-app`: tự mở thêm Konsole bên trong sandbox để test Active App Name & App Menu.
-- `--bwrap`: bọc thêm Linux mount namespace qua `bwrap` để ẩn `$HOME` thật.
-- `--light`: chạy sandbox ở chế độ Light (mặc định: Dark).
-- `--reset`: xoá trạng thái `.sandbox/tier2/` để boot lại layout sạch.
+* `--width 1440 --height 900`: chỉnh kích thước cửa sổ sandbox.
+* `--with-app`: tự mở thêm Konsole bên trong sandbox để test Active App Name & App Menu.
+* `--bwrap`: bọc thêm Linux mount namespace qua `bwrap` để ẩn `$HOME` thật.
+* `--light`: chạy sandbox ở chế độ Light (mặc định: Dark).
+* `--reset`: xoá trạng thái `.sandbox/tier2/` để boot lại layout sạch.
 
 ## Tuỳ chỉnh độ trong suốt Liquid Glass (kiểu CSS `opacity`)
 
 Trong **Configure macOS Liquid Glass Top Bar → General → Liquid Glass** (hoặc chỉnh đồng bộ qua Control Center / `sync-glass.sh`):
 
-- **Apply Liquid Glass transparency to parent Top Panel**: thay lớp nền đục của Top Panel bằng lớp kính trong suốt (giữ nguyên KWin Blur).
-- **Glass tint mode**: `Auto (Follow Theme)`, `Clear Neutral`, `Dark Smoked`, `Light Frosted`.
-- **Top Panel opacity (%)** (`0–70%`) và **Dropdown menu opacity (%)** (`10–80%`).
-- **Specular intensity**: `Subtle` / `Balanced` / `Vivid` điều chỉnh độ sáng viền kính và hiệu ứng sheen.
+* **Apply Liquid Glass transparency to parent Top Panel**: thay lớp nền đục của Top Panel bằng lớp kính trong suốt (giữ nguyên KWin Blur).
+* **Glass tint mode**: `Auto (Follow Theme)`, `Clear Neutral`, `Dark Smoked`, `Light Frosted`.
+* **Top Panel opacity (%)** (`0–70%`) và **Dropdown menu opacity (%)** (`10–80%`).
+* **Specular intensity**: `Subtle` / `Balanced` / `Vivid` điều chỉnh độ sáng viền kính và hiệu ứng sheen.
 
 ## Cấu trúc Monorepo
 
@@ -703,6 +738,7 @@ macos-plasma-suite/
 │   ├── visualintelligence/         # [F] com.macosglass.visualintelligence (v1.2.0)
 │   └── dock-pin-bridge/            # Bridge ẩn đồng bộ Pin to Task Manager cho Dock (v1.2.0)
 ├── scripts/
+│   ├── setup-all.sh                # Cài trọn bộ chỉ 1 lệnh (gói hệ thống, theme, 6 widget + Lịch Âm, agent, continuity, Island AI)
 │   ├── install-suite.sh            # Giao diện, 6 widget, panel, phím tắt và dịch vụ tùy chọn
 │   ├── setup-island-ai.sh          # Bật, cập nhật, kiểm tra hoặc gỡ tab AI
 │   ├── setup-iphone-le.sh          # Dịch vụ hệ thống (sudo) giữ iPhone đã ghép đôi ở Bluetooth LE để nhận được thông báo
@@ -753,8 +789,8 @@ macos-plasma-suite/
 
 ## Đóng góp & Giấy phép
 
-- Hoan nghênh mọi đóng góp — xem hướng dẫn tại [CONTRIBUTING.md](CONTRIBUTING.md) và lịch sử thay đổi tại [CHANGELOG.md](CHANGELOG.md).
-- Dự án được phát hành theo giấy phép **MIT** — xem chi tiết trong [LICENSE](LICENSE).
+* Hoan nghênh mọi đóng góp — xem hướng dẫn tại [CONTRIBUTING.md](CONTRIBUTING.md) và lịch sử thay đổi tại [CHANGELOG.md](CHANGELOG.md).
+* Dự án được phát hành theo giấy phép **MIT** — xem chi tiết trong [LICENSE](LICENSE).
 
 ## Lịch sử sao trên GitHub
 
