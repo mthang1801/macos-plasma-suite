@@ -54,7 +54,7 @@ class ClipboardSync:
         self._last_hash = ""
         self._last_hash_time = 0.0
         self._mock_clipboard = ""
-        self._qdbus_bin = shutil.which("qdbus") or shutil.which("qdbus-qt6")
+        self._qdbus_bin = shutil.which("qdbus-qt6") or shutil.which("qdbus6") or shutil.which("qdbus")
         self._wl_copy = shutil.which("wl-copy")
         self._wl_paste = shutil.which("wl-paste")
 

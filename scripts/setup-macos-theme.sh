@@ -42,7 +42,7 @@ Options:
   --no-fonts                   Skip installing SF Pro / Nerd fonts into XDG_DATA_HOME/fonts
   --no-kwin-effects            Skip installing macOS KWin scripts/effects from archive
   --no-fix-dolphin             Skip running fix-dolphin-background.sh
-  --with-packages              Opt-in: install missing Fedora RPMs (kvantum, darkly RPM, unzip, sassc, dconf) via sudo dnf
+  --with-packages              Opt-in: install missing Fedora KDE 42-45 RPMs (kvantum, qt6-qttools, darkly, unzip, sassc, dconf) via sudo dnf
   --with-boot-themes           Opt-in: install SDDM & Plymouth boot themes into /usr/share via sudo
   --restore [backup-dir]       Restore theme configs from latest (or given) theme-* backup
   -h, --help                   Show this help message
@@ -158,7 +158,47 @@ DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}"
 THEMES_DIR="$HOME/.themes"
 USER_ICONS_DIR="$HOME/.icons"
 BACKUP_BASE="$DATA_DIR/macos-plasma-suite/backups"
-QDBUS_BIN="$(command -v qdbus || command -v qdbus-qt6 || true)"
+QDBUS_BIN="$(command -v qdbus-qt6 || command -v qdbus6 || command -v qdbus || true)"
+
+detect_fedora_release() {
+    local rel=""
+    if command -v rpm >/dev/null 2>&1; then
+        rel="$(rpm -E '%{fedora}' 2>/dev/null || true)"
+        if [[ "$rel" =~ ^[0-9]+$ ]]; then
+            echo "$rel"
+            return 0
+        fi
+    fi
+    if [[ -r /etc/os-release ]]; then
+        local os_id="" os_like="" ver_id=""
+        os_id="$(sed -n 's/^ID=//p' /etc/os-release | tr -d '"' | head -n 1)"
+        os_like="$(sed -n 's/^ID_LIKE=//p' /etc/os-release | tr -d '"' | head -n 1)"
+        ver_id="$(sed -n 's/^VERSION_ID=//p' /etc/os-release | tr -d '"' | head -n 1)"
+        if [[ ( "$os_id" == "fedora" || "$os_like" == *fedora* ) && "$ver_id" =~ ^[0-9]+$ ]]; then
+            echo "$ver_id"
+            return 0
+        fi
+    fi
+    echo ""
+}
+
+resolve_aurorae_library() {
+    # Plasma 6.4-6.8 (Fedora 42 updates - 45) ships org.kde.kwin.aurorae.v2; Plasma 6.3 (early Fedora 42) uses org.kde.kwin.aurorae
+    local libdir
+    for libdir in /usr/lib64/qt6/plugins/org.kde.kdecoration3 /usr/lib/qt6/plugins/org.kde.kdecoration3; do
+        if [[ -f "$libdir/org.kde.kwin.aurorae.v2.so" ]]; then
+            echo "org.kde.kwin.aurorae.v2"
+            return 0
+        fi
+    done
+    for libdir in /usr/lib64/qt6/plugins/org.kde.kdecoration3 /usr/lib/qt6/plugins/org.kde.kdecoration3; do
+        if [[ -f "$libdir/org.kde.kwin.aurorae.so" ]]; then
+            echo "org.kde.kwin.aurorae"
+            return 0
+        fi
+    done
+    echo "org.kde.kwin.aurorae.v2"
+}
 
 step() {
     local idx="$1"
@@ -645,7 +685,8 @@ PY
     kwriteconfig6 --file "$CONFIG_DIR/kwinrc" --group org.kde.kdecoration2 --key BorderSize "Normal"
     kwriteconfig6 --file "$CONFIG_DIR/kwinrc" --group org.kde.kdecoration2 --key BorderSizeAuto false
     if [[ "$HAS_AURORAE" -eq 1 ]]; then
-        kwriteconfig6 --file "$CONFIG_DIR/kwinrc" --group org.kde.kdecoration2 --key library "org.kde.kwin.aurorae.v2"
+        AURORAE_LIBRARY="$(resolve_aurorae_library)"
+        kwriteconfig6 --file "$CONFIG_DIR/kwinrc" --group org.kde.kdecoration2 --key library "$AURORAE_LIBRARY"
         kwriteconfig6 --file "$CONFIG_DIR/kwinrc" --group org.kde.kdecoration2 --key theme "$TARGET_AURORAE_THEME"
     fi
     kwriteconfig6 --file "$CONFIG_DIR/kwinrc" --group Plugins --key blurEnabled true
@@ -702,21 +743,44 @@ if [[ "$WITH_PACKAGES" -eq 0 && "$WITH_BOOT_THEMES" -eq 0 ]]; then
     info "Skipped (user-space only; pass --with-packages or --with-boot-themes to install via sudo)"
 else
     if [[ "$WITH_PACKAGES" -eq 1 ]]; then
+        local fed_ver="" arch=""
+        fed_ver="$(detect_fedora_release)"
+        arch="$(uname -m)"
         if [[ "$DRY_RUN" -eq 1 ]]; then
-            info "[DRY-RUN] Would install missing Fedora RPMs (kvantum, unzip, sassc, dconf, darkly RPM) via sudo dnf"
+            info "[DRY-RUN] Would install missing Fedora${fed_ver:+ $fed_ver} RPMs (kvantum, qt6-qttools, unzip, sassc, dconf, ABI-matched darkly) via sudo dnf"
         elif command -v dnf >/dev/null 2>&1; then
             needed_pkgs=()
-            for pkg in unzip zip dconf sassc kvantum qt5-qttools; do
+            for pkg in unzip zip dconf sassc kvantum qt6-qttools; do
                 rpm -q "$pkg" >/dev/null 2>&1 || needed_pkgs+=("$pkg")
             done
             if [[ "${#needed_pkgs[@]}" -gt 0 ]]; then
                 sudo dnf install -y "${needed_pkgs[@]}" >/dev/null
             fi
-            DARKLY_RPM="$ASSETS_DIR/darkly-0.5.21.fc42.x86_64.rpm"
-            if ! rpm -q darkly >/dev/null 2>&1 && [[ -f "$DARKLY_RPM" ]]; then
-                sudo dnf install -y "$DARKLY_RPM" >/dev/null
+            if ! rpm -q darkly >/dev/null 2>&1; then
+                local matched_darkly=""
+                if [[ -n "$fed_ver" ]]; then
+                    for cand in "$ASSETS_DIR"/darkly-*.fc"${fed_ver}"."${arch}".rpm; do
+                        [[ -f "$cand" ]] && { matched_darkly="$cand"; break; }
+                    done
+                fi
+                if [[ -n "$matched_darkly" ]]; then
+                    sudo dnf install -y "$matched_darkly" >/dev/null || warn "Could not install $(basename "$matched_darkly"); keeping Kvantum/Breeze"
+                elif [[ "$fed_ver" =~ ^[0-9]+$ && "$fed_ver" -ge 42 ]]; then
+                    local copr_ok=0
+                    if dnf copr --help >/dev/null 2>&1; then
+                        sudo dnf copr enable -y deltacopy/darkly >/dev/null 2>&1 && copr_ok=1
+                    elif command -v curl >/dev/null 2>&1; then
+                        local repo_url="https://copr.fedorainfracloud.org/coprs/deltacopy/darkly/repo/fedora-${fed_ver}/deltacopy-darkly-fedora-${fed_ver}.repo"
+                        curl -fsSL "$repo_url" | sudo tee "/etc/yum.repos.d/deltacopy-darkly-fedora-${fed_ver}.repo" >/dev/null && copr_ok=1
+                    fi
+                    if [[ "$copr_ok" -eq 1 ]]; then
+                        sudo dnf install -y darkly >/dev/null || warn "Could not install darkly from COPR deltacopy/darkly for Fedora $fed_ver; keeping Kvantum/Breeze"
+                    else
+                        warn "Could not enable COPR deltacopy/darkly for Fedora $fed_ver; keeping Kvantum/Breeze"
+                    fi
+                fi
             fi
-            ok "Verified Fedora theme packages"
+            ok "Verified Fedora${fed_ver:+ $fed_ver} theme packages"
         else
             warn "--with-packages currently supports Fedora dnf only"
         fi

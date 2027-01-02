@@ -183,7 +183,7 @@ if [[ "$DO_RESTORE" -eq 1 ]]; then
         exit 1
     fi
 
-QDBUS_BIN="$(command -v qdbus || command -v qdbus-qt6 || true)"
+QDBUS_BIN="$(command -v qdbus-qt6 || command -v qdbus6 || command -v qdbus || true)"
 
     if [[ "$restored_kwinrc" -eq 1 && "$DO_RESTART" -eq 1 && -n "$QDBUS_BIN" ]]; then
         "$QDBUS_BIN" org.kde.KWin /KWin reconfigure >/dev/null 2>&1 || true
@@ -207,7 +207,7 @@ if [[ -f "$DATA_DIR/plasma/plasmoids/org.kde.plasma.expandingiconstaskmanager/me
     PIN_BRIDGE_INSTALLED=true
 fi
 
-QDBUS_BIN="$(command -v qdbus || command -v qdbus-qt6 || true)"
+QDBUS_BIN="$(command -v qdbus-qt6 || command -v qdbus6 || command -v qdbus || true)"
 if [[ -z "$QDBUS_BIN" ]]; then
     echo "Error: qdbus / qdbus-qt6 command not found" >&2
     exit 1
@@ -238,7 +238,7 @@ const APPGRID_INSTALLED = $APPGRID_INSTALLED;
 const PIN_BRIDGE_INSTALLED = $PIN_BRIDGE_INSTALLED;
 const PIN_BRIDGE_ID = "org.kde.plasma.expandingiconstaskmanager";
 const APPGRID_ICON = "${APPGRID_ICON//\"/}";
-const LAUNCHER_CMD = "qdbus org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell.activateLauncherMenu";
+const LAUNCHER_CMD = "$QDBUS_BIN org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell.activateLauncherMenu";
 const BACKDROP_MODE = $BACKDROP_MODE;
 const BACKDROP_NAME = "$BACKDROP";
 const DRY_RUN = $([[ "$DRY_RUN" -eq 1 ]] && echo "true" || echo "false");

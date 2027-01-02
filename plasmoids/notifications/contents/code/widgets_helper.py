@@ -233,7 +233,7 @@ def fetch_kdeconnect() -> dict[str, Any]:
     if is_sandbox():
         return {"ok": True, "sandbox": True, "devices": []}
 
-    qdbus_bin = shutil.which("qdbus") or shutil.which("qdbus-qt6")
+    qdbus_bin = shutil.which("qdbus-qt6") or shutil.which("qdbus6") or shutil.which("qdbus")
     if not qdbus_bin:
         return {"ok": True, "devices": []}
 

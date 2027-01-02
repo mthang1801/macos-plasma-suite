@@ -73,9 +73,11 @@ DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}"
 BACKUP_BASE="$DATA_DIR/macos-plasma-suite/backups-dolphin"
 
 reconfigure_kwin_if_reachable() {
-    if command -v qdbus >/dev/null 2>&1 \
-        && qdbus org.kde.KWin /KWin org.freedesktop.DBus.Peer.Ping >/dev/null 2>&1; then
-        qdbus org.kde.KWin /KWin reconfigure >/dev/null 2>&1 || true
+    local qdbus_bin
+    qdbus_bin="$(command -v qdbus-qt6 || command -v qdbus6 || command -v qdbus || true)"
+    if [[ -n "$qdbus_bin" ]] \
+        && "$qdbus_bin" org.kde.KWin /KWin org.freedesktop.DBus.Peer.Ping >/dev/null 2>&1; then
+        "$qdbus_bin" org.kde.KWin /KWin reconfigure >/dev/null 2>&1 || true
     fi
 }
 

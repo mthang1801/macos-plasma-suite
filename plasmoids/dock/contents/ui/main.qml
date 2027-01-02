@@ -990,7 +990,7 @@ PlasmoidItem {
             tasksModel.requestNewInstance(tasksModel.makeModelIndex(row));
         }
         onExposeAppRequested: {
-            root.runCommand("qdbus org.kde.kglobalaccel /component/kwin invokeShortcut ExposeClass");
+            root.runCommand("sh -c 'exec \"$(command -v qdbus-qt6 || command -v qdbus6 || command -v qdbus)\" org.kde.kglobalaccel /component/kwin invokeShortcut ExposeClass'");
         }
     }
 
@@ -1006,7 +1006,7 @@ PlasmoidItem {
             tasksModel.requestNewInstance(tasksModel.makeModelIndex(row));
         }
         onExposeAppRequested: {
-            root.runCommand("qdbus org.kde.kglobalaccel /component/kwin invokeShortcut ExposeClass");
+            root.runCommand("sh -c 'exec \"$(command -v qdbus-qt6 || command -v qdbus6 || command -v qdbus)\" org.kde.kglobalaccel /component/kwin invokeShortcut ExposeClass'");
         }
         onToggleMinimizeRequested: function(row) {
             tasksModel.requestToggleMinimized(tasksModel.makeModelIndex(row));
@@ -1511,7 +1511,7 @@ PlasmoidItem {
                                         } else if (actionMode === 1) {
                                             root.cancelSwitcherHover();
                                             dockSwitcher.closeSwitcher();
-                                            root.runCommand("qdbus org.kde.kglobalaccel /component/kwin invokeShortcut ExposeClass");
+                                            root.runCommand("sh -c 'exec \"$(command -v qdbus-qt6 || command -v qdbus6 || command -v qdbus)\" org.kde.kglobalaccel /component/kwin invokeShortcut ExposeClass'");
                                         } else {
                                             root.cancelSwitcherHover();
                                             dockSwitcher.closeSwitcher();

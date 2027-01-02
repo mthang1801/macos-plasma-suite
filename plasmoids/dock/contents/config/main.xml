@@ -78,7 +78,7 @@
 
     <entry name="launchpadCommand" type="String">
       <label>Shell command executed when Launcher behavior is set to External Command.</label>
-      <default>qdbus org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell.activateLauncherMenu</default>
+      <default>qdbus-qt6 org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell.activateLauncherMenu</default>
     </entry>
 
     <entry name="showLeadingSeparator" type="Bool">

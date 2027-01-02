@@ -4,6 +4,7 @@
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 
@@ -109,7 +110,9 @@ def toggle_nightlight():
             None,
         )
     except Exception:
-        _run(["qdbus", "org.kde.KWin", "/KWin", "reconfigure"])
+        qdbus_bin = shutil.which("qdbus-qt6") or shutil.which("qdbus6") or shutil.which("qdbus")
+        if qdbus_bin:
+            _run([qdbus_bin, "org.kde.KWin", "/KWin", "reconfigure"])
 
     return {"ok": True, "enabled": not enabled}
 

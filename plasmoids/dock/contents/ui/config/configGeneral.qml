@@ -63,7 +63,7 @@ KCM.SimpleKCM {
             Kirigami.FormData.label: i18n("Launcher command:")
             enabled: showLaunchpadCheckBox.checked && configRoot.cfg_launcherMode === 1
             Layout.fillWidth: true
-            placeholderText: "qdbus org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell.activateLauncherMenu"
+            placeholderText: "qdbus-qt6 org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell.activateLauncherMenu"
         }
 
         CheckBox {

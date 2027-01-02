@@ -877,7 +877,7 @@ Item {
                 id: -542,
                 type: "item",
                 kind: "command",
-                command: "qdbus org.kde.kglobalaccel /component/kwin invokeShortcut Overview",
+                command: "sh -c 'exec \"$(command -v qdbus-qt6 || command -v qdbus6 || command -v qdbus)\" org.kde.kglobalaccel /component/kwin invokeShortcut Overview'",
                 label: i18n("Mission Control / Overview"),
                 subtitle: "",
                 iconName: "preferences-system-windows-effect-overview-symbolic",

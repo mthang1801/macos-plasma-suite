@@ -33,9 +33,10 @@ fi
 plasmashell --no-respawn &
 PLASMA_PID=$!
 
+QDBUS_BIN="$(command -v qdbus-qt6 || command -v qdbus6 || command -v qdbus || true)"
 ready=0
 for _ in $(seq 1 40); do
-    if qdbus org.kde.plasmashell /PlasmaShell org.freedesktop.DBus.Peer.Ping >/dev/null 2>&1; then
+    if [[ -n "$QDBUS_BIN" ]] && "$QDBUS_BIN" org.kde.plasmashell /PlasmaShell org.freedesktop.DBus.Peer.Ping >/dev/null 2>&1; then
         ready=1
         break
     fi
@@ -85,13 +86,13 @@ if (dockW) {
     dockW.writeConfig("showLaunchpad", true);
     dockW.writeConfig("showLeadingSeparator", false);
     dockW.writeConfig("launcherMode", 0);
-    dockW.writeConfig("launchpadCommand", "qdbus org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell.activateLauncherMenu");
+    dockW.writeConfig("launchpadCommand", "${QDBUS_BIN:-qdbus-qt6} org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell.activateLauncherMenu");
     try { dockW.reloadConfig(); } catch (e) {}
 }
 try { bottomPanel.addWidget("org.kde.plasma.expandingiconstaskmanager"); } catch (e) {}
 EOF
 )
-    if qdbus org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell.evaluateScript "$LAYOUT_JS" >/dev/null 2>&1; then
+    if [[ -n "$QDBUS_BIN" ]] && "$QDBUS_BIN" org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell.evaluateScript "$LAYOUT_JS" >/dev/null 2>&1; then
         touch "$SANDBOX_ROOT/.layout_initialized"
     else
         echo "Warning: evaluateScript layout setup returned non-zero status" >&2

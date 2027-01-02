@@ -60,7 +60,7 @@ def build_profile(level: int, tint_mode: int) -> dict[str, Any]:
 
 
 def find_qdbus() -> str | None:
-    return shutil.which("qdbus") or shutil.which("qdbus-qt6")
+    return shutil.which("qdbus-qt6") or shutil.which("qdbus6") or shutil.which("qdbus")
 
 
 def run_plasma_sync(profile: dict[str, Any], dry_run: bool) -> tuple[bool, int, list[str], str]:

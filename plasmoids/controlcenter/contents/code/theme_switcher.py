@@ -51,7 +51,17 @@ def set_ini_key(cfg: configparser.RawConfigParser, section: str, key: str, value
 
 
 def find_qdbus() -> str | None:
-    return shutil.which("qdbus") or shutil.which("qdbus-qt6")
+    return shutil.which("qdbus-qt6") or shutil.which("qdbus6") or shutil.which("qdbus")
+
+
+def resolve_aurorae_library() -> str:
+    for base in ("/usr/lib64/qt6/plugins/org.kde.kdecoration3", "/usr/lib/qt6/plugins/org.kde.kdecoration3"):
+        if (Path(base) / "org.kde.kwin.aurorae.v2.so").is_file():
+            return "org.kde.kwin.aurorae.v2"
+    for base in ("/usr/lib64/qt6/plugins/org.kde.kdecoration3", "/usr/lib/qt6/plugins/org.kde.kdecoration3"):
+        if (Path(base) / "org.kde.kwin.aurorae.so").is_file():
+            return "org.kde.kwin.aurorae"
+    return "org.kde.kwin.aurorae.v2"
 
 
 def detect_current_mode() -> str:
@@ -383,7 +393,7 @@ def apply_mode(
     set_ini_key(kwin, "org.kde.kdecoration2", "ButtonsOnLeft", "XIA")
     set_ini_key(kwin, "org.kde.kdecoration2", "ButtonsOnRight", "")
     if assets["auroraeTheme"]:
-        set_ini_key(kwin, "org.kde.kdecoration2", "library", "org.kde.kwin.aurorae.v2")
+        set_ini_key(kwin, "org.kde.kdecoration2", "library", resolve_aurorae_library())
         set_ini_key(kwin, "org.kde.kdecoration2", "theme", assets["auroraeTheme"])
     write_ini(kwin_path, kwin)
 

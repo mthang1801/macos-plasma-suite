@@ -294,7 +294,7 @@ if [[ "$DO_RESTORE" -eq 1 ]]; then
     exit 0
 fi
 
-QDBUS_BIN="$(command -v qdbus || command -v qdbus-qt6 || true)"
+QDBUS_BIN="$(command -v qdbus-qt6 || command -v qdbus6 || command -v qdbus || true)"
 if [[ -z "$QDBUS_BIN" ]]; then
     echo "Error: qdbus / qdbus-qt6 command not found" >&2
     exit 1

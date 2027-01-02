@@ -671,7 +671,7 @@ Glass.GlassSurface {
             break;
         case "overview":
             closeRequested();
-            runCommandRequested("qdbus org.kde.kglobalaccel /component/kwin invokeShortcut Overview");
+            runCommandRequested("sh -c 'exec \"$(command -v qdbus-qt6 || command -v qdbus6 || command -v qdbus)\" org.kde.kglobalaccel /component/kwin invokeShortcut Overview'");
             break;
         case "nightlight":
             if (audioCtrl) {

@@ -22,7 +22,7 @@ EOF
 }
 
 if [[ $# -eq 0 ]]; then
-    QDBUS_BIN="$(command -v qdbus || command -v qdbus-qt6 || true)"
+    QDBUS_BIN="$(command -v qdbus-qt6 || command -v qdbus6 || command -v qdbus || true)"
     if [[ -z "$QDBUS_BIN" ]]; then
         echo "Error: qdbus / qdbus-qt6 not found" >&2
         exit 1
@@ -57,7 +57,11 @@ fi
 
 case "${1:-}" in
     --bind-shortcut)
-        QDBUS_BIN="$(command -v qdbus || command -v qdbus-qt6)"
+        QDBUS_BIN="$(command -v qdbus-qt6 || command -v qdbus6 || command -v qdbus || true)"
+        if [[ -z "$QDBUS_BIN" ]]; then
+            echo "Error: qdbus-qt6 / qdbus6 / qdbus not found" >&2
+            exit 1
+        fi
         "$QDBUS_BIN" org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell.evaluateScript '
         let bound = false;
         const ps = panels();
